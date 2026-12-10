@@ -73,6 +73,7 @@ resolved from the current workspace's repo, then created on first use.
 ```bash
 # Board (q quit · hjkl nav · n new · s start · m move · d done ·
 #        b/u block · e edit · L/U link · C cancelled · R rename ·
+#        S start sprint · X close sprint · P plan item · V history ·
 #        / filter · f focus · J/K details scroll · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
@@ -130,6 +131,16 @@ herdr-scrum doctor
 `item new` joins the active sprint by default (`--sprint auto`); use
 `--sprint backlog` to keep an item in the product backlog. `sprint close`
 returns unfinished sprint items to the backlog and records velocity.
+
+The board can run the whole sprint loop without the CLI:
+
+- `S` opens the start-sprint form (days and goal, Enter on `[ Start sprint ]`)
+- `X` asks for confirmation, then closes the sprint (shows done points and how
+  many unfinished items return to the backlog)
+- `P` toggles the selected item between the active sprint and the backlog
+- `V` opens sprint history (newest first); ↑/↓ selects, Enter switches the
+  board to that sprint (or **All items**), Esc closes. Closed sprints are
+  read-only; pick **All items** to edit again
 
 `item start` requires a **Ready** item on a repo-backed board. It creates a new
 Herdr workspace, starts the agent, sends the generated task brief, and links the

@@ -4,13 +4,14 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap,
+    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, Wrap,
 };
 
-use crate::domain::{ItemEvent, Status};
+use crate::domain::{ItemEvent, Sprint, Status};
 use crate::tui::app::{
-    BoardView, Dropdown, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
-    NoteForm, RenameForm, StartField, StartForm, visible_event_note,
+    BoardView, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
+    NewItemForm, NoteAction, NoteForm, RenameForm, SprintField, SprintForm, SprintHistory,
+    SprintView, StartField, StartForm, visible_event_note,
 };
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
@@ -57,6 +58,24 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         draw_rename_form(frame, form, frame.area());
     }
 
+    if let Some(form) = &view.sprint_form {
+        draw_sprint_form(frame, form, frame.area());
+    }
+
+    if let Some(preview) = &view.pending_close_sprint {
+        draw_close_sprint_modal(frame, preview, frame.area());
+    }
+
+    if let Some(history) = &view.sprint_history {
+        draw_sprint_history(
+            frame,
+            history,
+            &view.sprints,
+            view.sprint_view,
+            frame.area(),
+        );
+    }
+
     if let Some(form) = &view.new_item {
         draw_new_item_modal(frame, form, frame.area());
     }
@@ -71,15 +90,23 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 }
 
 fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
-    let sprint_label = match &view.sprint {
-        Some(sprint) => {
-            let today = Local::now().date_naive();
-            match sprint.days_left(today) {
-                Some(days) => format!("{} · {days}d left", sprint.name),
-                None => sprint.name.clone(),
+    let sprint_label = match view.sprint_view {
+        SprintView::Sprint(id) => view
+            .sprints
+            .iter()
+            .find(|sprint| sprint.id == id)
+            .map(|sprint| format!("viewing {} · {}", sprint.name, sprint.state.as_str()))
+            .unwrap_or_else(|| format!("viewing #{id}")),
+        SprintView::All => match &view.sprint {
+            Some(sprint) => {
+                let today = Local::now().date_naive();
+                match sprint.days_left(today) {
+                    Some(days) => format!("{} · {days}d left", sprint.name),
+                    None => sprint.name.clone(),
+                }
             }
-        }
-        None => "no active sprint".to_string(),
+            None => "no active sprint".to_string(),
+        },
     };
 
     let filter = if view.filter_mode {
@@ -225,6 +252,16 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(acceptance) = &item.acceptance {
             lines.push(Line::from(format!("acceptance:  {acceptance}")));
         }
+        let sprint_label = match item.sprint_id {
+            Some(id) => view
+                .sprints
+                .iter()
+                .find(|sprint| sprint.id == id)
+                .map(|sprint| sprint.name.clone())
+                .unwrap_or_else(|| format!("#{id}")),
+            None => "backlog".to_string(),
+        };
+        lines.push(Line::from(format!("sprint:      {sprint_label}")));
         if item.workspace_id.is_some() || item.pane_id.is_some() || item.agent_name.is_some() {
             let status = item
                 .pane_id
@@ -315,7 +352,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · C cancelled · R rename · / filter · f focus · J/K details · r",
+        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · C cancelled · R rename · S sprint · X close · P plan · V history · / filter · f focus · J/K details · r",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
@@ -677,6 +714,155 @@ fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
     frame.render_widget(text, popup);
 }
 
+fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
+    let popup = centered_rect_fixed(70, 10, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(" Start sprint ");
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(5), Constraint::Length(3)])
+        .split(inner);
+
+    let rows = vec![
+        form_row(
+            "Days",
+            active_text(form.field == SprintField::Days, &form.days),
+            form.field == SprintField::Days,
+        ),
+        form_row(
+            "Goal",
+            active_text(form.field == SprintField::Goal, &form.goal),
+            form.field == SprintField::Goal,
+        ),
+    ];
+    let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .column_spacing(2);
+    frame.render_widget(table, chunks[0]);
+
+    let button_style = if form.field == SprintField::Start {
+        active_style()
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(Span::styled("[ Start sprint ]", button_style)),
+        Line::from(Span::styled(
+            "Tab field · Enter next/start · Esc cancel",
+            Style::default().fg(Color::DarkGray),
+        )),
+    ])
+    .alignment(Alignment::Center);
+    frame.render_widget(footer, chunks[1]);
+}
+
+fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
+    let popup = centered_rect_fixed(66, 9, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from(format!("Close {}?", preview.name)),
+        Line::from(format!(
+            "{} done item(s) · {} points counted as velocity",
+            preview.done_count, preview.done_points
+        )),
+        Line::from(format!(
+            "{} unfinished item(s) return to the backlog",
+            preview.carryover_count
+        )),
+        Line::from(""),
+        Line::from("[y] close sprint   [n] cancel"),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Close sprint "),
+    );
+    frame.render_widget(text, popup);
+}
+
+fn draw_sprint_history(
+    frame: &mut Frame,
+    history: &SprintHistory,
+    sprints: &[Sprint],
+    current: SprintView,
+    area: Rect,
+) {
+    let count = sprints.len() as u16 + 1; // "All items" + sprints
+    let max_height = area.height.saturating_sub(2).max(5);
+    let height = (count + 3).min(max_height);
+    let popup = centered_rect_fixed(90, height, area);
+    frame.render_widget(Clear, popup);
+
+    let mut items = Vec::new();
+
+    let all_selected = history.selected == 0;
+    let all_current = current == SprintView::All;
+    items.push(ListItem::new(Line::from(Span::styled(
+        format!(
+            "{}All items{}",
+            if all_selected { "▸ " } else { "  " },
+            if all_current { "  •" } else { "" }
+        ),
+        if all_selected {
+            active_style()
+        } else {
+            Style::default()
+        },
+    ))));
+
+    for (index, sprint) in sprints.iter().enumerate() {
+        let selected = history.selected == index + 1;
+        let is_current = current == SprintView::Sprint(sprint.id);
+        let velocity = sprint
+            .velocity_points
+            .map(|points| format!("{points} pts"))
+            .unwrap_or_else(|| "-".to_string());
+        let marker = if selected { "▸ " } else { "  " };
+        let current_marker = if is_current { "  •" } else { "" };
+        let text = format!(
+            "{marker}{:<20}  {:<7}  {} → {}  velocity {}{}",
+            sprint.name,
+            sprint.state.as_str(),
+            sprint.starts_on,
+            sprint.ends_on,
+            velocity,
+            current_marker
+        );
+        items.push(ListItem::new(Line::from(Span::styled(
+            text,
+            if selected {
+                active_style()
+            } else {
+                Style::default()
+            },
+        ))));
+    }
+
+    // `List` adjusts the state's offset so the selected row stays visible,
+    // which keeps long histories navigable without manual scrolling.
+    let selected = history.selected.min(items.len().saturating_sub(1));
+    let mut state = ListState::default().with_selected(Some(selected));
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(
+                " Sprint history · {}/{} · Enter view · Esc close ",
+                selected + 1,
+                count
+            )),
+    );
+    frame.render_stateful_widget(list, popup, &mut state);
+}
+
 fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
     let height = picker.options.len() as u16 + 2;
     let popup = centered_rect_fixed(36, height, area);
@@ -777,7 +963,7 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Item, ItemEvent, ItemKind, Status};
+    use crate::domain::{Item, ItemEvent, ItemKind, SprintState, Status};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -893,6 +1079,10 @@ mod tests {
                 note: Some("need API key".to_string()),
             }],
         );
+
+        // The sprint membership line pushes the note below the 7-row panel,
+        // so scroll to the bottom before asserting it is rendered.
+        view.scroll_details(10);
 
         terminal
             .draw(|frame| draw(frame, &view))
@@ -1079,5 +1269,128 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_sprint_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprint_form = Some(SprintForm {
+            days: "14".to_string(),
+            goal: "ship the sprint".to_string(),
+            field: SprintField::Goal,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Start sprint"));
+    }
+
+    #[test]
+    fn renders_close_sprint_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_close_sprint = Some(CloseSprintPreview {
+            name: "sprint-1".to_string(),
+            done_points: 5,
+            done_count: 2,
+            carryover_count: 1,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Close sprint"));
+    }
+
+    #[test]
+    fn renders_sprint_history_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprints = vec![Sprint {
+            id: 1,
+            board_id: 1,
+            name: "sprint-1".to_string(),
+            goal: None,
+            starts_on: "2026-12-01".to_string(),
+            ends_on: "2026-12-14".to_string(),
+            state: SprintState::Closed,
+            velocity_points: Some(5),
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+            closed_at: Some("2026-12-14T00:00:00Z".to_string()),
+        }];
+        view.sprint_history = Some(SprintHistory { selected: 1 });
+        view.sprint_view = SprintView::Sprint(1);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Sprint history"));
+    }
+
+    #[test]
+    fn sprint_history_scrolls_to_the_selected_row() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprints = (0..60)
+            .map(|index| Sprint {
+                id: index + 1,
+                board_id: 1,
+                name: format!("sprint-{index:02}"),
+                goal: None,
+                starts_on: "2026-12-01".to_string(),
+                ends_on: "2026-12-14".to_string(),
+                state: SprintState::Closed,
+                velocity_points: Some(5),
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+                closed_at: Some("2026-12-14T00:00:00Z".to_string()),
+            })
+            .collect();
+        // Entry 0 is "All items", so 60 selects the last sprint.
+        view.sprint_history = Some(SprintHistory { selected: 60 });
+        view.sprint_view = SprintView::Sprint(60);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("sprint-59"));
+        assert!(!contents.contains("sprint-00"));
     }
 }

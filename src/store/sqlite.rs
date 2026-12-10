@@ -228,6 +228,26 @@ impl Store {
         Ok(items)
     }
 
+    /// Items assigned to one sprint, including closed sprints. Used by the
+    /// board's history view.
+    pub fn list_items_for_sprint(
+        &self,
+        board_id: i64,
+        sprint_id: i64,
+    ) -> Result<Vec<Item>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS} FROM item
+             WHERE board_id = ?1 AND sprint_id = ?2
+             ORDER BY priority ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map(params![board_id, sprint_id], map_item)?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
     pub fn move_item(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
         let tx = self.conn.transaction()?;
         let item = query_item(&tx, board_id, key)?
@@ -383,6 +403,57 @@ impl Store {
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
             params![item.id, now, item.status.as_str()],
+        )?;
+
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Move an item into the active sprint, or back to the backlog with
+    /// `sprint_id = None`. Done and cancelled items are historical, so they
+    /// cannot be replanned.
+    pub fn set_item_sprint(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        sprint_id: Option<i64>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if matches!(item.status, Status::Done | Status::Cancelled) {
+            return Err(StoreError::ItemNotPlannable(item.status));
+        }
+
+        let sprint_name = match sprint_id {
+            Some(id) => {
+                let name = tx
+                    .query_row(
+                        "SELECT name FROM sprint
+                         WHERE id = ?1 AND board_id = ?2 AND state = 'active'",
+                        params![id, board_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                Some(name.ok_or(StoreError::NoActiveSprint(board_id))?)
+            }
+            None => None,
+        };
+
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![sprint_id, now, item.id],
+        )?;
+        let note = match &sprint_name {
+            Some(name) => format!("added to sprint {name}"),
+            None => "returned to backlog".to_string(),
+        };
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note)
+             VALUES (?1, ?2, 'planned', ?3)",
+            params![item.id, now, note],
         )?;
 
         tx.commit()?;
@@ -592,6 +663,21 @@ impl Store {
                 map_sprint,
             )
             .optional()?)
+    }
+
+    /// All sprints for a board, newest first: active first, then history.
+    pub fn list_sprints(&self, board_id: i64) -> Result<Vec<Sprint>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, board_id, name, goal, starts_on, ends_on, state,
+                    velocity_points, created_at, closed_at
+             FROM sprint WHERE board_id = ?1 ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([board_id], map_sprint)?;
+        let mut sprints = Vec::new();
+        for row in rows {
+            sprints.push(row?);
+        }
+        Ok(sprints)
     }
 
     pub fn close_sprint(&mut self, board_id: i64) -> Result<SprintCloseSummary, StoreError> {
@@ -943,6 +1029,9 @@ pub enum StoreError {
 
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),
+
+    #[error("cannot move a {0} item between sprints and backlog")]
+    ItemNotPlannable(Status),
 
     #[error("no active sprint on board {0}")]
     NoActiveSprint(i64),

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use chrono::Local;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::config::Config;
@@ -9,7 +10,7 @@ use crate::domain::{
 };
 use crate::herdr::Herdr;
 use crate::service::{StartOptions, clear_item_badges, refresh_item_badges, start_item};
-use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store};
+use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
@@ -193,6 +194,92 @@ pub struct NoteForm {
 #[derive(Debug, Clone)]
 pub struct RenameForm {
     pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintField {
+    Days,
+    Goal,
+    Start,
+}
+
+#[derive(Debug, Clone)]
+pub struct SprintForm {
+    pub days: String,
+    pub goal: String,
+    pub field: SprintField,
+}
+
+impl SprintForm {
+    pub fn new(days: u32) -> Self {
+        Self {
+            days: days.to_string(),
+            goal: String::new(),
+            field: SprintField::Days,
+        }
+    }
+
+    fn next_field(&mut self) {
+        self.field = match self.field {
+            SprintField::Days => SprintField::Goal,
+            SprintField::Goal => SprintField::Start,
+            SprintField::Start => SprintField::Days,
+        };
+    }
+
+    fn prev_field(&mut self) {
+        self.field = match self.field {
+            SprintField::Days => SprintField::Start,
+            SprintField::Goal => SprintField::Days,
+            SprintField::Start => SprintField::Goal,
+        };
+    }
+
+    fn input_char(&mut self, character: char) {
+        match self.field {
+            SprintField::Days => {
+                if character.is_ascii_digit() {
+                    self.days.push(character);
+                }
+            }
+            SprintField::Goal => self.goal.push(character),
+            SprintField::Start => {}
+        }
+    }
+
+    fn backspace(&mut self) {
+        match self.field {
+            SprintField::Days => {
+                self.days.pop();
+            }
+            SprintField::Goal => {
+                self.goal.pop();
+            }
+            SprintField::Start => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CloseSprintPreview {
+    pub name: String,
+    pub done_points: u32,
+    pub done_count: u32,
+    pub carryover_count: u32,
+}
+
+/// Which slice of items the board is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SprintView {
+    #[default]
+    All,
+    Sprint(i64),
+}
+
+#[derive(Debug, Clone)]
+pub struct SprintHistory {
+    /// 0 = "All items"; 1..=sprints.len() selects `sprints[selected - 1]`.
+    pub selected: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,6 +536,12 @@ pub struct BoardView {
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
     pub rename_form: Option<RenameForm>,
+    pub sprint_form: Option<SprintForm>,
+    pub pending_close_sprint: Option<CloseSprintPreview>,
+    /// All sprints for the board, newest first (active + history).
+    pub sprints: Vec<Sprint>,
+    pub sprint_view: SprintView,
+    pub sprint_history: Option<SprintHistory>,
     pub move_picker: Option<MovePicker>,
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
@@ -467,12 +560,20 @@ impl BoardView {
     /// Details panel is 9 rows tall with a one-row border on each side.
     pub const DETAILS_INNER_ROWS: u16 = 7;
 
+    /// A closed sprint is shown read-only so history cannot be rewritten.
+    pub fn read_only(&self) -> bool {
+        match self.sprint_view {
+            SprintView::Sprint(id) => self.sprint.as_ref().map(|sprint| sprint.id) != Some(id),
+            SprintView::All => false,
+        }
+    }
+
     pub fn details_line_count(&self) -> usize {
         let Some(item) = self.selected_item() else {
             return 2; // "No item selected" + version
         };
 
-        let mut lines = 2; // meta line + title
+        let mut lines = 3; // meta line + title + sprint membership
         if item.description.is_some() {
             lines += 1;
         }
@@ -679,6 +780,24 @@ impl App {
         }
     }
 
+    /// Load items for the current `SprintView` (all items or one sprint).
+    fn load_items(&mut self) -> Result<(), StoreError> {
+        let items = match self.view.sprint_view {
+            SprintView::All => self.store.list_items(
+                self.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                },
+            )?,
+            SprintView::Sprint(id) => self.store.list_items_for_sprint(self.board.id, id)?,
+        };
+        self.view.items = items;
+        self.view.clamp_selection();
+        self.view.clamp_details_scroll();
+        Ok(())
+    }
+
     pub fn reload(&mut self) {
         let herdr = Herdr::new();
         self.view.herdr_version = herdr
@@ -732,15 +851,13 @@ impl App {
             Err(error) => problems.push(format!("sprint: {error}")),
         }
 
-        match self.store.list_items(
-            self.board.id,
-            ItemFilter {
-                status: None,
-                sprint: SprintFilter::All,
-            },
-        ) {
-            Ok(items) => self.view.items = items,
-            Err(error) => problems.push(format!("items: {error}")),
+        match self.store.list_sprints(self.board.id) {
+            Ok(sprints) => self.view.sprints = sprints,
+            Err(error) => problems.push(format!("sprints: {error}")),
+        }
+
+        if let Err(error) = self.load_items() {
+            problems.push(format!("items: {error}"));
         }
 
         match self.store.events_for_board(self.board.id) {
@@ -1159,6 +1276,92 @@ impl App {
             return;
         }
 
+        if self.view.sprint_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.sprint_form = None;
+                    self.view.status = "start sprint cancelled".to_string();
+                }
+                KeyCode::Enter => {
+                    let Some(field) = self.view.sprint_form.as_ref().map(|form| form.field) else {
+                        return;
+                    };
+                    if field == SprintField::Start {
+                        self.submit_sprint_form();
+                    } else if let Some(form) = &mut self.view.sprint_form {
+                        form.next_field();
+                    }
+                }
+                KeyCode::Tab | KeyCode::Down => {
+                    if let Some(form) = &mut self.view.sprint_form {
+                        form.next_field();
+                    }
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    if let Some(form) = &mut self.view.sprint_form {
+                        form.prev_field();
+                    }
+                }
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.sprint_form {
+                        form.backspace();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.sprint_form {
+                        form.input_char(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.pending_close_sprint.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Char('y') | KeyCode::Char('Y') => self.confirm_close_sprint(),
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    self.view.pending_close_sprint = None;
+                    self.view.status = "close sprint cancelled".to_string();
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.sprint_history.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('V') => {
+                    self.view.sprint_history = None;
+                    self.view.status = "sprint history closed".to_string();
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    let len = self.view.sprints.len() + 1;
+                    if let Some(history) = &mut self.view.sprint_history {
+                        history.selected = (history.selected + len - 1) % len;
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let len = self.view.sprints.len() + 1;
+                    if let Some(history) = &mut self.view.sprint_history {
+                        history.selected = (history.selected + 1) % len;
+                    }
+                }
+                KeyCode::Enter => self.apply_sprint_history_selection(),
+                _ => {}
+            }
+            return;
+        }
+
         if self.view.filter_mode {
             match code {
                 KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -1202,6 +1405,10 @@ impl App {
             KeyCode::Char('e') => self.request_edit(),
             KeyCode::Char('n') => self.request_new_item(),
             KeyCode::Char('R') => self.open_rename_form(),
+            KeyCode::Char('S') => self.open_sprint_form(),
+            KeyCode::Char('X') => self.request_close_sprint(),
+            KeyCode::Char('P') => self.plan_selected_item(),
+            KeyCode::Char('V') => self.open_sprint_history(),
             KeyCode::Char('C') => {
                 self.view.toggle_cancelled();
                 self.view.status = if self.view.show_cancelled {
@@ -1251,7 +1458,19 @@ impl App {
         }
     }
 
+    /// Block item mutations while a closed sprint is being browsed.
+    fn guard_read_only(&mut self) -> bool {
+        if self.view.read_only() {
+            self.view.status = "historical sprint is read-only · V → All items to edit".to_string();
+            return true;
+        }
+        false
+    }
+
     fn request_new_item(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         self.view.new_item = Some(NewItemForm::default());
         self.view.dropdown = None;
         self.long_text_request = None;
@@ -1383,6 +1602,9 @@ impl App {
     }
 
     fn request_edit(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
             self.view.status = "no item selected".to_string();
             return;
@@ -1391,6 +1613,9 @@ impl App {
     }
 
     fn open_start_form(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some((key, status)) = self
             .view
             .selected_item()
@@ -1466,6 +1691,9 @@ impl App {
     }
 
     fn open_move_picker(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some((key, from)) = self
             .view
             .selected_item()
@@ -1488,6 +1716,9 @@ impl App {
     }
 
     fn open_link_form(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some(item) = self.view.selected_item() else {
             self.view.status = "no item selected".to_string();
             return;
@@ -1502,6 +1733,9 @@ impl App {
     }
 
     fn open_unlink(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
             self.view.status = "no item selected".to_string();
             return;
@@ -1540,6 +1774,9 @@ impl App {
     }
 
     fn request_done(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some((key, status)) = self
             .view
             .selected_item()
@@ -1561,6 +1798,9 @@ impl App {
     }
 
     fn open_note_form(&mut self, action: NoteAction) {
+        if self.guard_read_only() {
+            return;
+        }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
             self.view.status = "no item selected".to_string();
             return;
@@ -1622,6 +1862,207 @@ impl App {
         match Herdr::new().agent_focus(&name) {
             Ok(()) => self.view.status = format!("focused agent {name}"),
             Err(error) => self.view.status = format!("focus: {error}"),
+        }
+    }
+
+    fn open_sprint_form(&mut self) {
+        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
+            self.view.status = format!("{} is active; close it first (X)", active.name);
+            return;
+        }
+
+        let days = Config::load().sprint_days();
+        self.view.sprint_form = Some(SprintForm::new(days));
+        self.view.status = "start sprint: set days and goal · Enter on [ Start ]".to_string();
+    }
+
+    fn submit_sprint_form(&mut self) {
+        let Some(form) = self.view.sprint_form.clone() else {
+            return;
+        };
+        let days = match form.days.trim().parse::<u32>() {
+            Ok(days) if (1..=90).contains(&days) => days,
+            _ => {
+                self.view.status = "start sprint: days must be 1..=90".to_string();
+                return;
+            }
+        };
+
+        let name = format!("sprint-{}", Local::now().format("%Y-%m-%d"));
+        let goal = clean_option(&form.goal);
+        match self
+            .store
+            .start_sprint(self.board.id, &name, days, goal.as_deref())
+        {
+            Ok(sprint) => {
+                self.view.sprint_form = None;
+                // A new sprint means new work: leave any history view behind.
+                self.view.sprint_view = SprintView::All;
+                self.view.status = format!("started {} ({} days)", sprint.name, days);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("start sprint: {error}"),
+        }
+    }
+
+    fn request_close_sprint(&mut self) {
+        let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
+            self.view.status = "no active sprint".to_string();
+            return;
+        };
+
+        // Query the active sprint directly: the board may be showing a
+        // historical sprint, whose item list must not affect this preview.
+        let items = match self.store.list_items_for_sprint(self.board.id, sprint.id) {
+            Ok(items) => items,
+            Err(error) => {
+                self.view.status = format!("close sprint: {error}");
+                return;
+            }
+        };
+
+        let mut done_points = 0u32;
+        let mut done_count = 0u32;
+        let mut carryover_count = 0u32;
+        for item in &items {
+            match item.status {
+                Status::Done => {
+                    done_count += 1;
+                    done_points += item.points.unwrap_or(0);
+                }
+                Status::Cancelled => {}
+                _ => carryover_count += 1,
+            }
+        }
+
+        self.view.pending_close_sprint = Some(CloseSprintPreview {
+            name: sprint.name,
+            done_points,
+            done_count,
+            carryover_count,
+        });
+    }
+
+    fn confirm_close_sprint(&mut self) {
+        match self.store.close_sprint(self.board.id) {
+            Ok(summary) => {
+                self.view.pending_close_sprint = None;
+                self.view.status = format!(
+                    "closed {}: {} done ({} pts), {} to backlog",
+                    summary.sprint.name,
+                    summary.done_count,
+                    summary.done_points,
+                    summary.carryover_count
+                );
+                self.reload_requested = true;
+            }
+            Err(error) => {
+                self.view.pending_close_sprint = None;
+                self.view.status = format!("close sprint: {error}");
+            }
+        }
+    }
+
+    fn plan_selected_item(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some((key, sprint_id, status)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.sprint_id, item.status))
+        else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+
+        if matches!(status, Status::Done | Status::Cancelled) {
+            self.view.status = format!("{key} is {}; cannot plan it", status.label());
+            return;
+        }
+        let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
+            self.view.status = "no active sprint".to_string();
+            return;
+        };
+
+        let target = if sprint_id == Some(sprint.id) {
+            None
+        } else {
+            Some(sprint.id)
+        };
+        match self.store.set_item_sprint(self.board.id, &key, target) {
+            Ok(item) => {
+                self.view.status = if target.is_some() {
+                    format!("{} planned into {}", item.key, sprint.name)
+                } else {
+                    format!("{} returned to backlog", item.key)
+                };
+                self.pending_select = Some(item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("plan: {error}"),
+        }
+    }
+
+    fn open_sprint_history(&mut self) {
+        match self.store.list_sprints(self.board.id) {
+            Ok(sprints) => {
+                self.view.sprints = sprints;
+                let selected = match self.view.sprint_view {
+                    SprintView::All => 0,
+                    SprintView::Sprint(id) => self
+                        .view
+                        .sprints
+                        .iter()
+                        .position(|sprint| sprint.id == id)
+                        .map(|index| index + 1)
+                        .unwrap_or(0),
+                };
+                self.view.sprint_history = Some(SprintHistory { selected });
+                self.view.status =
+                    "sprint history: ↑/↓ select · Enter view · Esc close".to_string();
+            }
+            Err(error) => self.view.status = format!("sprint history: {error}"),
+        }
+    }
+
+    fn apply_sprint_history_selection(&mut self) {
+        let Some(selected) = self
+            .view
+            .sprint_history
+            .as_ref()
+            .map(|history| history.selected)
+        else {
+            return;
+        };
+
+        let target = if selected == 0 {
+            SprintView::All
+        } else {
+            let Some(sprint) = self.view.sprints.get(selected - 1) else {
+                return;
+            };
+            SprintView::Sprint(sprint.id)
+        };
+        let label = match target {
+            SprintView::All => "all items".to_string(),
+            SprintView::Sprint(id) => self
+                .view
+                .sprints
+                .iter()
+                .find(|sprint| sprint.id == id)
+                .map(|sprint| format!("{} ({})", sprint.name, sprint.state.as_str()))
+                .unwrap_or_else(|| format!("#{id}")),
+        };
+
+        self.view.sprint_view = target;
+        self.view.sprint_history = None;
+        self.view.selected_col = 0;
+        self.view.selected_row = 0;
+        self.view.details_scroll = 0;
+        match self.load_items() {
+            Ok(()) => self.view.status = format!("viewing {label}"),
+            Err(error) => self.view.status = format!("view: {error}"),
         }
     }
 }
@@ -1774,12 +2215,12 @@ mod tests {
     #[test]
     fn details_count_includes_visible_notes_only() {
         let mut view = blocked_view();
-        // 2 header + description + labels + blocked + 2 events + 1 note + version
-        assert_eq!(view.details_line_count(), 9);
-        assert_eq!(view.max_details_scroll(), 2);
+        // 2 header + sprint + description + labels + blocked + 2 events + 1 note + version
+        assert_eq!(view.details_line_count(), 10);
+        assert_eq!(view.max_details_scroll(), 3);
 
         view.scroll_details(10);
-        assert_eq!(view.details_scroll, 2);
+        assert_eq!(view.details_scroll, 3);
         view.scroll_details(-10);
         assert_eq!(view.details_scroll, 0);
     }
@@ -1827,5 +2268,188 @@ mod tests {
         view.clamp_details_scroll();
         assert_eq!(view.details_scroll, 0);
         assert_eq!(view.details_key.as_deref(), None);
+    }
+
+    fn sample_new_item(title: &str) -> NewItem {
+        NewItem {
+            kind: ItemKind::Task,
+            title: title.to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: Some(3),
+            labels: Vec::new(),
+            workspace_id: None,
+            pane_id: None,
+            agent_name: None,
+        }
+    }
+
+    fn load_all_items(app: &mut App) {
+        app.view.items = app
+            .store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                },
+            )
+            .expect("items");
+    }
+
+    #[test]
+    fn sprint_form_starts_a_sprint() {
+        let mut app = test_app();
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+
+        app.view.sprint_form = Some(SprintForm {
+            days: "7".to_string(),
+            goal: "ship it".to_string(),
+            field: SprintField::Start,
+        });
+        app.submit_sprint_form();
+
+        let sprint = app.store.current_sprint(app.board.id).unwrap().unwrap();
+        assert_eq!(sprint.goal.as_deref(), Some("ship it"));
+        assert_eq!(sprint.total_days(), Some(7));
+        assert!(app.view.sprint_form.is_none());
+    }
+
+    #[test]
+    fn sprint_form_rejects_out_of_range_days() {
+        let mut app = test_app();
+        app.view.sprint_form = Some(SprintForm {
+            days: "0".to_string(),
+            goal: String::new(),
+            field: SprintField::Start,
+        });
+        app.submit_sprint_form();
+
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+        assert!(app.view.sprint_form.is_some());
+    }
+
+    #[test]
+    fn planning_toggles_item_between_sprint_and_backlog() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("plan me"), None)
+            .unwrap();
+        load_all_items(&mut app);
+        app.view.selected_col = 0; // Backlog column
+        app.view.selected_row = 0;
+
+        app.plan_selected_item();
+        let planned = app
+            .store
+            .get_item(app.board.id, &item.key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(planned.sprint_id, Some(sprint.id));
+
+        load_all_items(&mut app);
+        app.view.selected_col = 0;
+        app.view.selected_row = 0;
+        app.plan_selected_item();
+        let unplanned = app
+            .store
+            .get_item(app.board.id, &item.key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unplanned.sprint_id, None);
+    }
+
+    #[test]
+    fn closing_sprint_returns_unfinished_items_to_backlog() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(
+                app.board.id,
+                &sample_new_item("unfinished"),
+                Some(sprint.id),
+            )
+            .unwrap();
+        load_all_items(&mut app);
+
+        app.request_close_sprint();
+        let preview = app.view.pending_close_sprint.clone().expect("preview");
+        assert_eq!(preview.done_count, 0);
+        assert_eq!(preview.done_points, 0);
+        assert_eq!(preview.carryover_count, 1);
+
+        app.confirm_close_sprint();
+        let carried = app
+            .store
+            .get_item(app.board.id, &item.key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(carried.sprint_id, None);
+        assert_eq!(carried.status, Status::Backlog);
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+        assert!(app.view.pending_close_sprint.is_none());
+    }
+
+    #[test]
+    fn sprint_view_filters_items_to_the_selected_sprint() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let in_sprint = app
+            .store
+            .create_item(app.board.id, &sample_new_item("in sprint"), Some(sprint.id))
+            .unwrap();
+        app.store
+            .create_item(app.board.id, &sample_new_item("backlog"), None)
+            .unwrap();
+
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+        app.load_items().unwrap();
+        assert_eq!(app.view.items.len(), 1);
+        assert_eq!(app.view.items[0].key, in_sprint.key);
+
+        app.view.sprint_view = SprintView::All;
+        app.load_items().unwrap();
+        assert_eq!(app.view.items.len(), 2);
+    }
+
+    #[test]
+    fn history_selection_switches_the_board_view() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("in sprint"), Some(sprint.id))
+            .unwrap();
+
+        app.open_sprint_history();
+        assert_eq!(
+            app.view.sprint_history.as_ref().map(|h| h.selected),
+            Some(0)
+        );
+
+        app.view.sprint_history.as_mut().unwrap().selected = 1;
+        app.apply_sprint_history_selection();
+
+        assert_eq!(app.view.sprint_view, SprintView::Sprint(sprint.id));
+        assert_eq!(app.view.items.len(), 1);
+        assert_eq!(app.view.items[0].key, item.key);
+        assert!(app.view.sprint_history.is_none());
+    }
+
+    #[test]
+    fn closed_sprint_view_is_read_only() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.store.close_sprint(app.board.id).unwrap();
+        app.view.sprint = None; // what reload leaves after the sprint closes
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+
+        assert!(app.view.read_only());
+        app.request_done();
+        assert!(app.view.status.contains("read-only"));
     }
 }
