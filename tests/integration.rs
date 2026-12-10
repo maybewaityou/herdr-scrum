@@ -4092,3 +4092,107 @@ fn m7_sprint_capacity_and_wip_warnings() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn m7_retro_write_generates_a_template() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "start",
+            "--name",
+            "retro",
+            "--days",
+            "7",
+            "--capacity",
+            "20",
+            "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "done-work", "--points", "5", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+
+    let written = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["retro", "write", "--sprint", "retro", "--json"],
+    );
+    let path = PathBuf::from(written["path"].as_str().expect("path"));
+    assert!(
+        path.is_file(),
+        "retro file should exist: {}",
+        path.display()
+    );
+    let content = fs::read_to_string(&path).expect("read retro");
+    assert!(content.contains("# Retrospective · retro"));
+    assert!(content.contains("- Capacity: 20 points"));
+    assert!(content.contains("- Velocity: 5 points"));
+    assert!(content.contains("S-1 done-work (5 pts)"));
+    assert!(content.contains("## What went well"));
+    assert!(content.contains("## Action items"));
+
+    let again = scrum(
+        &state,
+        &config,
+        &project,
+        &["retro", "write", "--sprint", "retro"],
+    );
+    assert!(
+        !again.status.success(),
+        "existing file must not be overwritten"
+    );
+    let stderr = String::from_utf8_lossy(&again.stderr);
+    assert!(stderr.contains("already exists"), "stderr: {stderr}");
+
+    let forced = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["retro", "write", "--sprint", "retro", "--force", "--json"],
+    );
+    assert_eq!(forced["sprint"]["name"], "retro");
+
+    let custom = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "write",
+            "--sprint",
+            "retro",
+            "--out",
+            "custom-retro.md",
+            "--json",
+        ],
+    );
+    let custom_path = PathBuf::from(custom["path"].as_str().expect("path"));
+    let custom_path = if custom_path.is_absolute() {
+        custom_path
+    } else {
+        project.join(custom_path)
+    };
+    assert!(custom_path.is_file(), "custom retro should exist");
+}

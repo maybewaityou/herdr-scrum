@@ -175,6 +175,10 @@ herdr-scrum report burndown --format json --out burndown.json
 # 速率、前置时间与周期时间
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+
+# 回顾模板(docs/retro/<冲刺名>.md)
+herdr-scrum retro write --sprint sprint-1
+herdr-scrum retro write --sprint sprint-1 --force --edit
 # `standup` 插件动作会在弹窗中打开同一份报告。
 
 # 同步 Agent 状态并刷新工作区/窗格徽章
@@ -349,6 +353,8 @@ command = "my-notifier"
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 `report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图,或 `--format json` 输出 JSON。`--out` 写入文件。
+
+`retro write` 会在 `docs/retro/<冲刺名>.md`(或用 `--out`)生成 Markdown 回顾模板,包含日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成工作项,以及空的"What went well / What to improve / Action items"小节。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
 
 `sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。
 

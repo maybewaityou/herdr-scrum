@@ -10,6 +10,7 @@ pub mod plan;
 pub mod report;
 pub mod requirements;
 pub mod restore;
+pub mod retro;
 pub mod sprint;
 pub mod standup;
 pub mod startup;

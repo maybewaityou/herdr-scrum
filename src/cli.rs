@@ -36,6 +36,8 @@ pub enum Command {
     Standup(StandupArgs),
     /// Record snapshots and render sprint burndown reports
     Report(ReportArgs),
+    /// Generate a sprint retrospective template
+    Retro(RetroArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
     /// Refresh workspace/pane metadata badges
@@ -612,6 +614,40 @@ pub struct ReportBurndownArgs {
 pub enum ReportFormat {
     Md,
     Json,
+}
+
+#[derive(Debug, Args)]
+pub struct RetroArgs {
+    #[command(subcommand)]
+    pub command: RetroCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RetroCommand {
+    /// Write a Markdown retrospective template for a sprint
+    Write(RetroWriteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RetroWriteArgs {
+    /// Sprint name (default: the active sprint, then the most recently closed)
+    #[arg(long)]
+    pub sprint: Option<String>,
+
+    /// Output path (default: docs/retro/<sprint-name>.md in the repository)
+    #[arg(long)]
+    pub out: Option<String>,
+
+    /// Overwrite an existing file
+    #[arg(long)]
+    pub force: bool,
+
+    /// Open the file in $VISUAL / $EDITOR after writing (requires a terminal)
+    #[arg(long)]
+    pub edit: bool,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

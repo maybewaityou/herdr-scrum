@@ -182,6 +182,10 @@ herdr-scrum report burndown --format json --out burndown.json
 # Velocity, lead time and cycle time
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+
+# Retrospective template (docs/retro/<sprint>.md)
+herdr-scrum retro write --sprint sprint-1
+herdr-scrum retro write --sprint sprint-1 --force --edit
 # The `standup` plugin action opens the same report in a popup.
 
 # Sync agent states and refresh workspace/pane badges
@@ -503,6 +507,13 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars, or JSON
 with `--format json`. `--out` writes to a file.
+
+`retro write` generates a Markdown retrospective template at
+`docs/retro/<sprint-name>.md` (or `--out`). It includes dates, goal, capacity,
+committed points, velocity, remaining points at close, the completed items,
+and empty "What went well / What to improve / Action items" sections. An
+existing file is not overwritten unless `--force`; `--edit` opens it in
+`$VISUAL` / `$EDITOR` when running in a terminal.
 
 `sprint start`, `sprint schedule` and `sprint edit` accept `--capacity N`
 (story points); `sprint edit --clear-capacity` removes it. Capacity is shown

@@ -356,6 +356,7 @@ in one SQLite transaction.
 | `report burndown [--sprint NAME] [--format md\|json] [--out FILE]` | Sprint burndown report |
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
+| `retro write [--sprint NAME] [--out FILE] [--force] [--edit] [--json]` | Write a retrospective Markdown template |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
@@ -399,6 +400,16 @@ names such as `../secret` fail rather than escaping the directory:
   "content": "# Spec ...\n"
 }
 ```
+
+### Retrospectives
+
+`retro write` writes `docs/retro/<sprint-name>.md` (or `--out`) with sprint
+dates, goal, capacity, committed points, velocity, remaining points at close,
+completed items and empty reflection sections. Defaults to the active sprint,
+then the most recently closed one; `--sprint NAME` selects explicitly.
+Existing files are kept unless `--force`; `--edit` opens `$VISUAL`/`$EDITOR`
+and requires a terminal. The file is written even if `--edit` is rejected for
+a missing terminal.
 
 ### Capacity and WIP warnings
 

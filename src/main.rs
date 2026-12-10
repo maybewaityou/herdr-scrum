@@ -22,6 +22,7 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Boards(args) => commands::boards::run(args, board),
         cli::Command::Standup(args) => commands::standup::run(args, board),
         cli::Command::Report(args) => commands::report::run(args, board),
+        cli::Command::Retro(args) => commands::retro::run(args, board),
         cli::Command::Sync(args) => commands::sync::run(args, board),
         cli::Command::Badges => commands::badges::run(board),
         cli::Command::Export(args) => commands::export::run(args, board),
