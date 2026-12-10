@@ -100,7 +100,9 @@ to see each board's `slug` and `repo_root`.
 10. **Respect dependencies.** `item move ... in-progress` fails while a blocker
     is open. Pick work with `item list --ready --json`. Do not pass `--force`
     unless the user explicitly asks.
-11. **Archiving is a human decision.** Do not run `item archive`,
+11. **Keep the hierarchy sane.** Use `--parent` / `--clear-parent` only when
+    the user asks; the CLI rejects self-parenting and cycles.
+12. **Archiving is a human decision.** Do not run `item archive`,
     `item unarchive`, `boards archive`, or `boards unarchive` unless the user
     asks. Archiving hides work, releases managed tabs, and clears the link.
 

@@ -62,6 +62,12 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         SprintArg::Backlog => None,
     };
 
+    if let Some(parent) = args.parent.as_deref() {
+        store
+            .get_item(board.id, parent)?
+            .ok_or_else(|| anyhow!("parent item not found: {parent}"))?;
+    }
+
     let new = NewItem {
         kind: args.kind.into(),
         title: args.title,
@@ -77,7 +83,10 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         agent_name,
     };
 
-    let item = store.create_item(board.id, &new, sprint_id)?;
+    let mut item = store.create_item(board.id, &new, sprint_id)?;
+    if let Some(parent) = args.parent.as_deref() {
+        item = store.set_parent(board.id, &item.key, Some(parent))?;
+    }
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -177,6 +186,7 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let events = store.events_for_item(item.id)?;
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
+    let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
 
     if args.json {
         let payload = serde_json::json!({
@@ -185,6 +195,10 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
             "dependencies": {
                 "blocked_by": blocked_by.iter().map(|item| &item.key).collect::<Vec<_>>(),
                 "blocks": blocks.iter().map(|item| &item.key).collect::<Vec<_>>(),
+            },
+            "hierarchy": {
+                "parent": parent.as_ref().map(|item| &item.key),
+                "children": children.iter().map(|item| &item.key).collect::<Vec<_>>(),
             },
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
@@ -221,6 +235,19 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         println!(
             "  blocks:      {}",
             blocks
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if let Some(parent) = &parent {
+        println!("  parent:      {}", parent.key);
+    }
+    if !children.is_empty() {
+        println!(
+            "  children:    {}",
+            children
                 .iter()
                 .map(|item| item.key.as_str())
                 .collect::<Vec<_>>()
@@ -531,7 +558,7 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let has_flags = args.title.is_some()
+    let has_field_flags = args.title.is_some()
         || args.kind.is_some()
         || args.points.is_some()
         || args.priority.is_some()
@@ -544,8 +571,14 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         || args.clear_labels
         || args.external_ref.is_some()
         || args.clear_external_ref;
+    let has_parent_flags = args.parent.is_some() || args.clear_parent;
+    let parent = if args.clear_parent {
+        None
+    } else {
+        args.parent.as_deref()
+    };
 
-    let updated = if has_flags {
+    let updated = if has_field_flags {
         let points = if args.clear_points {
             None
         } else {
@@ -585,7 +618,14 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             labels,
             external_ref,
         };
-        store.update_item(board.id, &args.key, &edit)?
+        let updated = store.update_item(board.id, &args.key, &edit)?;
+        if has_parent_flags {
+            store.set_parent(board.id, &updated.key, parent)?
+        } else {
+            updated
+        }
+    } else if has_parent_flags {
+        store.set_parent(board.id, &item.key, parent)?
     } else {
         edit_item_interactive(&mut store, &board, &args.key)?
     };

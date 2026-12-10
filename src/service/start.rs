@@ -567,6 +567,7 @@ mod tests {
             completed_at: None,
             archived_at: None,
             rank: 0,
+            parent_id: None,
             awaiting_agent_work: false,
         }
     }

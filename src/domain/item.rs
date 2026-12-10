@@ -98,6 +98,9 @@ pub struct Item {
     /// Manual position inside the item's status + priority group.
     #[serde(default)]
     pub rank: i64,
+    /// Parent item id for epics/subtasks.
+    #[serde(default)]
+    pub parent_id: Option<i64>,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.

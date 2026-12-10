@@ -16,7 +16,7 @@ use crate::domain::{
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
-                            archived_at, rank, awaiting_agent_work";
+                            archived_at, rank, parent_id, awaiting_agent_work";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -27,7 +27,7 @@ const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kin
                                       item.agent_name, item.blocked_by, item.labels, \
                                       item.external_ref, item.created_at, item.updated_at, \
                                       item.completed_at, item.archived_at, item.rank, \
-                                      item.awaiting_agent_work";
+                                      item.parent_id, item.awaiting_agent_work";
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
@@ -160,6 +160,34 @@ impl Store {
         for key in payload.events.keys() {
             if !item_keys.contains(key) {
                 return Err(StoreError::UnknownEventItem(key.clone()));
+            }
+        }
+
+        let item_ids: HashSet<i64> = payload.items.iter().map(|item| item.id).collect();
+        let mut parents: HashMap<i64, i64> = HashMap::new();
+        for item in &payload.items {
+            let Some(parent_id) = item.parent_id else {
+                continue;
+            };
+            if parent_id == item.id {
+                return Err(StoreError::ParentSelf(item.key.clone()));
+            }
+            if !item_ids.contains(&parent_id) {
+                return Err(StoreError::UnknownParentReference {
+                    key: item.key.clone(),
+                    parent_id,
+                });
+            }
+            parents.insert(item.id, parent_id);
+        }
+        for item in &payload.items {
+            let mut seen = HashSet::new();
+            let mut current = parents.get(&item.id).copied();
+            while let Some(id) = current {
+                if id == item.id || !seen.insert(id) {
+                    return Err(StoreError::BackupParentCycle(item.key.clone()));
+                }
+                current = parents.get(&id).copied();
             }
         }
 
@@ -299,6 +327,24 @@ impl Store {
                     )?;
                 }
             }
+        }
+
+        for item in &payload.items {
+            let Some(parent_id) = item.parent_id else {
+                continue;
+            };
+            let parent = payload
+                .items
+                .iter()
+                .find(|candidate| candidate.id == parent_id)
+                .ok_or_else(|| StoreError::UnknownParentReference {
+                    key: item.key.clone(),
+                    parent_id,
+                })?;
+            tx.execute(
+                "UPDATE item SET parent_id = ?1 WHERE id = ?2",
+                params![item_ids[&parent.key], item_ids[&item.key]],
+            )?;
         }
 
         for dependency in &payload.dependencies {
@@ -723,6 +769,95 @@ impl Store {
 
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Set or clear an item's parent. Any item may be a parent; cycles and
+    /// self-parenting are rejected.
+    pub fn set_parent(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        parent_key: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+        let parent_id = match parent_key {
+            Some(parent_key) => {
+                let parent = query_item(&tx, board_id, parent_key)?
+                    .ok_or_else(|| StoreError::ItemNotFound(parent_key.to_string()))?;
+                if parent.id == item.id {
+                    return Err(StoreError::ParentSelf(item.key));
+                }
+                if parent_would_cycle(&tx, board_id, item.id, parent.id)? {
+                    return Err(StoreError::ParentCycle(item.key, parent.key));
+                }
+                Some(parent.id)
+            }
+            None => None,
+        };
+        if item.parent_id == parent_id {
+            return Ok(item);
+        }
+
+        tx.execute(
+            "UPDATE item SET parent_id = ?1 WHERE id = ?2",
+            params![parent_id, item.id],
+        )?;
+        let note = match parent_key {
+            Some(parent) => format!("parent {parent}"),
+            None => "parent cleared".to_string(),
+        };
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'parent_changed', ?3)",
+            params![item.id, now_rfc3339(), note],
+        )?;
+        tx.commit()?;
+
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn children_of(&self, board_id: i64, key: &str) -> Result<Vec<Item>, StoreError> {
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS} FROM item
+             WHERE board_id = ?1 AND parent_id = ?2 AND archived_at IS NULL
+             ORDER BY priority ASC, rank ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map(params![board_id, item.id], map_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The parent and direct children of one item.
+    pub fn hierarchy_for_item(
+        &self,
+        board_id: i64,
+        key: &str,
+    ) -> Result<(Option<Item>, Vec<Item>), StoreError> {
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let parent = match item.parent_id {
+            Some(parent_id) => self.get_item_by_id(board_id, parent_id)?,
+            None => None,
+        };
+        let children = self.children_of(board_id, key)?;
+        Ok((parent, children))
+    }
+
+    fn get_item_by_id(&self, board_id: i64, id: i64) -> Result<Option<Item>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ITEM_COLUMNS} FROM item WHERE board_id = ?1 AND id = ?2"),
+                params![board_id, id],
+                map_item,
+            )
+            .optional()?)
     }
 
     pub fn start_item_link(
@@ -2088,6 +2223,7 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         completed_at: row.get("completed_at")?,
         archived_at: row.get("archived_at")?,
         rank: row.get("rank")?,
+        parent_id: row.get("parent_id")?,
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
     })
 }
@@ -2228,6 +2364,32 @@ fn assign_reused_items(
         )?;
     }
     Ok(())
+}
+
+/// True when making `parent_id` the parent of `item_id` would close a cycle,
+/// i.e. walking up from the prospective parent reaches the item.
+fn parent_would_cycle(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    item_id: i64,
+    parent_id: i64,
+) -> Result<bool, StoreError> {
+    let mut current = Some(parent_id);
+    let mut seen = HashSet::new();
+    while let Some(id) = current {
+        if id == item_id || !seen.insert(id) {
+            return Ok(true);
+        }
+        current = tx
+            .query_row(
+                "SELECT parent_id FROM item WHERE board_id = ?1 AND id = ?2",
+                params![board_id, id],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten();
+    }
+    Ok(false)
 }
 
 /// True when adding `blocker -> blocked` would close a cycle, i.e. a path
@@ -2423,6 +2585,18 @@ pub enum StoreError {
 
     #[error("rank anchor not found in the same list: {0}")]
     RankAnchorMissing(String),
+
+    #[error("item {0} cannot be its own parent")]
+    ParentSelf(String),
+
+    #[error("parenting {0} under {1} would create a cycle")]
+    ParentCycle(String, String),
+
+    #[error("backup item {key} references parent id {parent_id} that is not in the backup")]
+    UnknownParentReference { key: String, parent_id: i64 },
+
+    #[error("backup item hierarchy contains a cycle at {0}")]
+    BackupParentCycle(String),
 
     #[error("item {0} cannot depend on itself")]
     DependencySelf(String),
@@ -3571,6 +3745,82 @@ mod tests {
             ),
             Err(StoreError::RankMismatch(_, _))
         ));
+    }
+
+    #[test]
+    fn sets_clears_and_reports_parents() {
+        let mut store = store();
+        let board = board(&mut store);
+        let parent = store
+            .create_item(board.id, &new_item("parent", None), None)
+            .expect("parent");
+        let child = store
+            .create_item(board.id, &new_item("child", None), None)
+            .expect("child");
+
+        let updated = store
+            .set_parent(board.id, &child.key, Some(&parent.key))
+            .expect("set parent");
+        assert_eq!(updated.parent_id, Some(parent.id));
+
+        let (found_parent, children) = store
+            .hierarchy_for_item(board.id, &child.key)
+            .expect("hierarchy");
+        assert_eq!(found_parent.expect("parent").key, parent.key);
+        assert!(children.is_empty());
+        assert_eq!(
+            store.children_of(board.id, &parent.key).expect("children")[0].key,
+            child.key
+        );
+        assert!(
+            store
+                .events_for_item(child.id)
+                .expect("events")
+                .iter()
+                .any(|event| event.kind == "parent_changed")
+        );
+
+        let cleared = store.set_parent(board.id, &child.key, None).expect("clear");
+        assert_eq!(cleared.parent_id, None);
+    }
+
+    #[test]
+    fn rejects_self_and_cyclic_parents() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", None), None)
+            .expect("second");
+        let third = store
+            .create_item(board.id, &new_item("third", None), None)
+            .expect("third");
+
+        assert!(matches!(
+            store.set_parent(board.id, &first.key, Some(&first.key)),
+            Err(StoreError::ParentSelf(_))
+        ));
+        store
+            .set_parent(board.id, &second.key, Some(&first.key))
+            .expect("second under first");
+        store
+            .set_parent(board.id, &third.key, Some(&second.key))
+            .expect("third under second");
+        assert!(matches!(
+            store.set_parent(board.id, &first.key, Some(&third.key)),
+            Err(StoreError::ParentCycle(_, _))
+        ));
+        assert_eq!(
+            store
+                .get_item(board.id, &first.key)
+                .expect("get")
+                .expect("item")
+                .parent_id,
+            None,
+            "a rejected parent change must not be stored"
+        );
     }
 
     #[test]

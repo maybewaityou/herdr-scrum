@@ -634,6 +634,23 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             blocks.sort_unstable();
             lines.push(Line::from(format!("blocks:      {}", blocks.join(", "))));
         }
+        if let Some(parent_id) = item.parent_id
+            && let Some(parent) = view
+                .items
+                .iter()
+                .find(|candidate| candidate.id == parent_id)
+        {
+            lines.push(Line::from(format!("parent:      {}", parent.key)));
+        }
+        let children: Vec<&str> = view
+            .items
+            .iter()
+            .filter(|candidate| candidate.parent_id == Some(item.id))
+            .map(|candidate| candidate.key.as_str())
+            .collect();
+        if !children.is_empty() {
+            lines.push(Line::from(format!("children:    {}", children.join(", "))));
+        }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
@@ -2018,6 +2035,7 @@ mod tests {
             completed_at: None,
             archived_at: None,
             rank: 0,
+            parent_id: None,
             awaiting_agent_work: false,
         };
 

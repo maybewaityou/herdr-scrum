@@ -3493,3 +3493,161 @@ fn m7_bulk_move_filters_and_rank() {
         .collect();
     assert_eq!(keys, vec!["S-3", "S-2"]);
 }
+
+#[test]
+fn m7_item_parent_hierarchy() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "epic", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "child", "--parent", "S-1", "--json"],
+    );
+
+    let child = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert_eq!(child["hierarchy"]["parent"], "S-1");
+    let parent = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(parent["hierarchy"]["children"][0], "S-2");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-2", "--clear-parent", "--json"],
+    );
+    let child = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert!(child["hierarchy"]["parent"].is_null());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-2", "--parent", "S-1", "--json"],
+    );
+    let cycle = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--parent", "S-2"],
+    );
+    assert!(!cycle.status.success(), "cycle must be rejected");
+    let stderr = String::from_utf8_lossy(&cycle.stderr);
+    assert!(stderr.contains("cycle"), "stderr: {stderr}");
+
+    let self_parent = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--parent", "S-1"],
+    );
+    assert!(!self_parent.status.success());
+
+    let before = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let before_count = before.as_array().expect("items").len();
+    let unknown = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "orphan", "--parent", "S-99"],
+    );
+    assert!(!unknown.status.success(), "unknown parent must fail");
+    let after = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert_eq!(
+        after.as_array().expect("items").len(),
+        before_count,
+        "a bad parent must not create the item"
+    );
+}
+
+#[test]
+fn m7_backup_round_trips_parents() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "epic", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "child", "--parent", "S-1", "--json"],
+    );
+
+    let backup = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", "backup.json", "--json"],
+    );
+    let child = backup["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["key"] == "S-2")
+        .expect("child");
+    assert!(child["parent_id"].as_i64().is_some());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "restore",
+            "--from",
+            "backup.json",
+            "--as-slug",
+            "restored",
+            "--repo-root",
+            project.to_str().expect("path"),
+            "--json",
+        ],
+    );
+
+    let restored = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["--board", "restored", "item", "show", "S-2", "--json"],
+    );
+    assert_eq!(restored["hierarchy"]["parent"], "S-1");
+    let parent = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["--board", "restored", "item", "show", "S-1", "--json"],
+    );
+    assert_eq!(parent["hierarchy"]["children"][0], "S-2");
+}

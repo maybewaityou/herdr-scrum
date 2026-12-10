@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -37,6 +37,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 7 {
         conn.execute_batch(SCHEMA_V7)?;
+        conn.pragma_update(None, "user_version", 7)?;
+    }
+
+    if version < 8 {
+        conn.execute_batch(SCHEMA_V8)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -150,4 +155,11 @@ ALTER TABLE item ADD COLUMN archived_at TEXT;
 /// first; equal ranks fall back to id.
 const SCHEMA_V7: &str = r#"
 ALTER TABLE item ADD COLUMN rank INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// v8 adds a self-referencing parent for epics/subtasks. Any item may be a
+/// parent; the kind does not change.
+const SCHEMA_V8: &str = r#"
+ALTER TABLE item ADD COLUMN parent_id INTEGER REFERENCES item(id);
+CREATE INDEX idx_item_parent ON item(parent_id);
 "#;

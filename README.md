@@ -119,6 +119,11 @@ herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
 herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
 
+# Parent / subtask hierarchy (any item may be a parent)
+herdr-scrum item new "Add pagination" --parent S-3
+herdr-scrum item edit S-4 --parent S-3
+herdr-scrum item edit S-4 --clear-parent
+
 # Start a Ready item as a tab + agent (dry-run first)
 herdr-scrum item start S-1 --agent claude --dry-run
 herdr-scrum item start S-1 --agent claude
@@ -379,6 +384,13 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
 `{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
 `(none)`. The built-in template is used when neither field is set.
+
+Any item can be a parent for another (no extra `kind` is introduced).
+`item new --parent KEY` and `item edit --parent KEY` / `--clear-parent` set or
+clear the link; self-parenting and cycles are rejected. `item show --json`
+returns `"hierarchy": {"parent": "...", "children": [...]}`, and the TUI
+details panel lists `parent` / `children` for the selected item. Archiving a
+parent does not archive its children.
 
 `item archive` soft-archives an item: it stays in the database and its events
 remain, but it is hidden from lists, the board, standup and exports. Archiving

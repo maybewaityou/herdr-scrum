@@ -63,6 +63,7 @@ Consequences for agents:
 - `--accept TEXT` (alias `--acceptance`)
 - `--label TEXT` (repeatable)
 - `--external-ref TEXT`
+- `--parent KEY` (link the new item under an existing item)
 - `--sprint auto|current|backlog` (default `auto`)
 - `--json`
 
@@ -74,7 +75,8 @@ the item out of the sprint.
 
 `--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
 `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
-`--clear-labels`, `--external-ref`, `--clear-external-ref`, `--json`.
+`--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
+`--clear-parent`, `--json`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.
@@ -95,6 +97,20 @@ reads stdin; passing both a message and `--from-file` is an error.
   warning, not a prompt failure.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
+
+### Parent / subtask hierarchy
+
+Any item can be the parent of another; no new `kind` is introduced.
+
+- `item new ... --parent S-3` and `item edit KEY --parent S-3` link an item.
+  `item edit KEY --clear-parent` removes the link.
+- Self-parenting and cycles are rejected (`ParentSelf` / `ParentCycle`).
+- `item show --json` includes
+  `"hierarchy": {"parent": "S-3", "children": ["S-7"]}`. Children are
+  non-archived and ordered by priority, rank, id.
+- Events are recorded as `parent_changed` on the child.
+- Backups carry `parent_id`; restore remaps the old ids to the restored board
+  and validates the hierarchy for cycles.
 
 ### Bulk moves and ordering
 

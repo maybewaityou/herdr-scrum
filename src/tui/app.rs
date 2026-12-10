@@ -917,6 +917,16 @@ impl BoardView {
         {
             lines += 1;
         }
+        if item.parent_id.is_some() {
+            lines += 1;
+        }
+        if self
+            .items
+            .iter()
+            .any(|candidate| candidate.parent_id == Some(item.id))
+        {
+            lines += 1;
+        }
 
         let events = self.events_for_selected();
         if events.is_empty() {
@@ -3563,6 +3573,7 @@ mod tests {
             completed_at: None,
             archived_at: None,
             rank: 0,
+            parent_id: None,
             awaiting_agent_work: false,
         };
 
