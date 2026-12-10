@@ -1,4 +1,5 @@
-use crate::domain::{Board, Item};
+use crate::config::{Config, WorkspaceMode};
+use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
@@ -19,17 +20,48 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
         },
     )?;
     let herdr = Herdr::new();
+    let mode = Config::load().workspace_mode();
     let mut count = 0;
 
     for item in &items {
-        if item.workspace_id.is_none() {
+        if item.workspace_id.is_none() && item.pane_id.is_none() {
             continue;
         }
-        refresh_item_badges(&herdr, item);
+        refresh_item_badges_in_mode(&herdr, item, mode);
         count += 1;
     }
 
+    if mode == WorkspaceMode::Shared {
+        let board = store
+            .board_by_id(board.id)?
+            .unwrap_or_else(|| board.clone());
+        refresh_shared_summary(&herdr, &board, &items);
+    }
+
     Ok(count)
+}
+
+/// Refresh only the board-level summary written to the shared workspace.
+/// Called after moves, blocks and unlinks so the counts stay current.
+pub fn refresh_workspace_summary(herdr: &Herdr, store: &Store, board: &Board) {
+    if Config::load().workspace_mode() != WorkspaceMode::Shared {
+        return;
+    }
+    let Ok(items) = store.list_items(
+        board.id,
+        ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+        },
+    ) else {
+        return;
+    };
+    let board = store
+        .board_by_id(board.id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| board.clone());
+    refresh_shared_summary(herdr, &board, &items);
 }
 
 pub fn refresh_all_badges(store: &Store) -> anyhow::Result<usize> {
@@ -45,34 +77,93 @@ pub fn refresh_all_badges(store: &Store) -> anyhow::Result<usize> {
 /// The old target must be cleared explicitly, otherwise its badges linger
 /// until the metadata TTL expires.
 pub fn refresh_after_link_change(herdr: &Herdr, before: &Item, after: &Item) {
-    if before.workspace_id != after.workspace_id || before.pane_id != after.pane_id {
-        clear_item_badges(herdr, before);
+    let mode = Config::load().workspace_mode();
+
+    if before.pane_id != after.pane_id {
+        clear_pane_badges(herdr, before);
     }
-    refresh_item_badges(herdr, after);
+    if mode == WorkspaceMode::PerItem && before.workspace_id != after.workspace_id {
+        clear_workspace_badges(herdr, before);
+    }
+    refresh_item_badges_in_mode(herdr, after, mode);
 }
 
 pub fn refresh_item_badges(herdr: &Herdr, item: &Item) {
-    let tokens = badge_tokens(item);
-    let refs: Vec<(&str, &str)> = tokens
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
+    let mode = Config::load().workspace_mode();
+    refresh_item_badges_in_mode(herdr, item, mode);
+}
 
-    if let Some(workspace_id) = item.workspace_id.as_deref() {
-        let _ = herdr.workspace_report_metadata(workspace_id, &refs);
-    }
+fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) {
+    let tokens = badge_tokens(item);
+
     if let Some(pane_id) = item.pane_id.as_deref() {
-        let _ = herdr.pane_report_metadata(pane_id, &refs);
+        let _ = herdr.pane_report_metadata(pane_id, &token_refs(&tokens));
+    }
+    // In shared mode the workspace badge is a board summary, so individual
+    // items must not overwrite it with their own state.
+    if mode == WorkspaceMode::PerItem
+        && let Some(workspace_id) = item.workspace_id.as_deref()
+    {
+        let _ = herdr.workspace_report_metadata(workspace_id, &token_refs(&tokens));
     }
 }
 
 pub fn clear_item_badges(herdr: &Herdr, item: &Item) {
-    if let Some(workspace_id) = item.workspace_id.as_deref() {
-        let _ = herdr.workspace_clear_metadata(workspace_id, &BADGE_KEYS);
+    let mode = Config::load().workspace_mode();
+    clear_pane_badges(herdr, item);
+    if mode == WorkspaceMode::PerItem {
+        clear_workspace_badges(herdr, item);
     }
+}
+
+fn clear_pane_badges(herdr: &Herdr, item: &Item) {
     if let Some(pane_id) = item.pane_id.as_deref() {
         let _ = herdr.pane_clear_metadata(pane_id, &BADGE_KEYS);
     }
+}
+
+fn clear_workspace_badges(herdr: &Herdr, item: &Item) {
+    if let Some(workspace_id) = item.workspace_id.as_deref() {
+        let _ = herdr.workspace_clear_metadata(workspace_id, &BADGE_KEYS);
+    }
+}
+
+fn refresh_shared_summary(herdr: &Herdr, board: &Board, items: &[Item]) {
+    let Some(workspace_id) = board.workspace_id.as_deref() else {
+        return;
+    };
+
+    let linked = items
+        .iter()
+        .filter(|item| item.workspace_id.is_some() || item.pane_id.is_some())
+        .count();
+    let working = items
+        .iter()
+        .filter(|item| item.status == Status::InProgress)
+        .count();
+    let blocked = items
+        .iter()
+        .filter(|item| item.status == Status::Blocked)
+        .count();
+    let review = items
+        .iter()
+        .filter(|item| item.status == Status::Review)
+        .count();
+
+    let tokens = [
+        ("scrum_items".to_string(), linked.to_string()),
+        ("scrum_working".to_string(), working.to_string()),
+        ("scrum_blocked".to_string(), blocked.to_string()),
+        ("scrum_review".to_string(), review.to_string()),
+    ];
+    let _ = herdr.workspace_report_metadata(workspace_id, &token_refs(&tokens));
+}
+
+fn token_refs(tokens: &[(String, String)]) -> Vec<(&str, &str)> {
+    tokens
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
 }
 
 fn badge_tokens(item: &Item) -> Vec<(String, String)> {

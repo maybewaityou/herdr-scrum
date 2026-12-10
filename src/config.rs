@@ -4,12 +4,41 @@ use std::path::PathBuf;
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
+/// How `item start` arranges Herdr workspaces.
+///
+/// `Shared` keeps one workspace per board and opens one tab per item.
+/// `PerItem` creates a dedicated workspace for every started item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkspaceMode {
+    #[default]
+    Shared,
+    PerItem,
+}
+
+impl WorkspaceMode {
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "per-item" | "per_item" | "peritem" | "per_item_workspace" => Self::PerItem,
+            _ => Self::Shared,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::PerItem => "per-item",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
     pub default_board: Option<String>,
     pub default_sprint_days: Option<u32>,
     pub default_agent_kind: Option<String>,
+    /// `"shared"` (default) or `"per-item"`.
+    pub workspace_mode: Option<String>,
     /// Native arguments passed to the agent binary, keyed by Herdr agent kind.
     ///
     /// ```toml
@@ -34,6 +63,13 @@ impl Config {
 
     pub fn agent_args_for(&self, kind: &str) -> Vec<String> {
         self.agent_args.get(kind).cloned().unwrap_or_default()
+    }
+
+    pub fn workspace_mode(&self) -> WorkspaceMode {
+        self.workspace_mode
+            .as_deref()
+            .map(WorkspaceMode::parse)
+            .unwrap_or_default()
     }
 }
 

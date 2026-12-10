@@ -1,12 +1,17 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;
+        conn.pragma_update(None, "user_version", 1)?;
+    }
+
+    if version < 2 {
+        conn.execute_batch(SCHEMA_V2)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -75,4 +80,11 @@ CREATE TABLE IF NOT EXISTS item_event (
   payload_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_event_item ON item_event(item_id, id);
+"#;
+
+/// v2 adds shared-workspace bookkeeping: the board's single workspace and
+/// the per-item tab created inside it.
+const SCHEMA_V2: &str = r#"
+ALTER TABLE board ADD COLUMN workspace_id TEXT;
+ALTER TABLE item ADD COLUMN tab_id TEXT;
 "#;

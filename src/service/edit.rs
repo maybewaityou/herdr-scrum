@@ -211,6 +211,7 @@ mod tests {
             sprint_id: None,
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: None,
             blocked_by: None,
             labels: vec!["auth".to_string(), "web".to_string()],

@@ -83,6 +83,8 @@ pub struct Item {
     pub sprint_id: Option<i64>,
     pub workspace_id: Option<String>,
     pub pane_id: Option<String>,
+    /// Herdr tab created for this item in shared-workspace mode.
+    pub tab_id: Option<String>,
     pub agent_name: Option<String>,
     pub blocked_by: Option<BlockedBy>,
     pub labels: Vec<String>,
@@ -115,6 +117,7 @@ pub struct NewItem {
     pub labels: Vec<String>,
     pub workspace_id: Option<String>,
     pub pane_id: Option<String>,
+    pub tab_id: Option<String>,
     pub agent_name: Option<String>,
 }
 

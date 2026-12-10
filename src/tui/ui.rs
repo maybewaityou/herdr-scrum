@@ -262,7 +262,11 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             None => "backlog".to_string(),
         };
         lines.push(Line::from(format!("sprint:      {sprint_label}")));
-        if item.workspace_id.is_some() || item.pane_id.is_some() || item.agent_name.is_some() {
+        if item.workspace_id.is_some()
+            || item.tab_id.is_some()
+            || item.pane_id.is_some()
+            || item.agent_name.is_some()
+        {
             let status = item
                 .pane_id
                 .as_ref()
@@ -270,8 +274,9 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .map(String::as_str)
                 .unwrap_or("-");
             lines.push(Line::from(format!(
-                "link:        workspace={} pane={} agent={} ({status})",
+                "link:        workspace={} tab={} pane={} agent={} ({status})",
                 item.workspace_id.as_deref().unwrap_or("-"),
+                item.tab_id.as_deref().unwrap_or("-"),
                 item.pane_id.as_deref().unwrap_or("-"),
                 item.agent_name.as_deref().unwrap_or("-"),
             )));
@@ -638,7 +643,7 @@ fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
 
 fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     let width = area.width.saturating_sub(30).min(76);
-    let popup = centered_rect_fixed(width, 9, area);
+    let popup = centered_rect_fixed(width, 10, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -657,6 +662,11 @@ fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
             "Workspace",
             active_text(form.field == LinkField::Workspace, &form.workspace),
             form.field == LinkField::Workspace,
+        ),
+        form_row(
+            "Tab",
+            active_text(form.field == LinkField::Tab, &form.tab),
+            form.field == LinkField::Tab,
         ),
         form_row(
             "Pane",
@@ -682,7 +692,7 @@ fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     let footer = Paragraph::new(vec![
         Line::from(Span::styled("[ Link ]", button_style)),
         Line::from(Span::styled(
-            "Tab field · Enter next/link · Esc cancel",
+            "Tab cycles fields · Enter next/link · Esc cancel",
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -1001,6 +1011,7 @@ mod tests {
             sprint_id: None,
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: Some("claude".to_string()),
             blocked_by: None,
             labels: vec!["tui".to_string()],
@@ -1228,6 +1239,7 @@ mod tests {
         view.link_form = Some(LinkForm {
             item_key: "S-1".to_string(),
             workspace: "w1".to_string(),
+            tab: "w1:t2".to_string(),
             pane: "w1:p1".to_string(),
             agent: "reviewer".to_string(),
             field: LinkField::Workspace,

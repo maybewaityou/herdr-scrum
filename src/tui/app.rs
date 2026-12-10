@@ -12,7 +12,7 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::service::{
     StartOptions, StartOutcome, clear_item_badges, refresh_after_link_change, refresh_item_badges,
-    start_item,
+    refresh_workspace_summary, release_managed_tab, start_item,
 };
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
@@ -307,6 +307,7 @@ pub struct SprintHistory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkField {
     Workspace,
+    Tab,
     Pane,
     Agent,
     Link,
@@ -316,6 +317,7 @@ pub enum LinkField {
 pub struct LinkForm {
     pub item_key: String,
     pub workspace: String,
+    pub tab: String,
     pub pane: String,
     pub agent: String,
     pub field: LinkField,
@@ -324,7 +326,8 @@ pub struct LinkForm {
 impl LinkForm {
     fn next_field(&mut self) {
         self.field = match self.field {
-            LinkField::Workspace => LinkField::Pane,
+            LinkField::Workspace => LinkField::Tab,
+            LinkField::Tab => LinkField::Pane,
             LinkField::Pane => LinkField::Agent,
             LinkField::Agent => LinkField::Link,
             LinkField::Link => LinkField::Workspace,
@@ -334,7 +337,8 @@ impl LinkForm {
     fn prev_field(&mut self) {
         self.field = match self.field {
             LinkField::Workspace => LinkField::Link,
-            LinkField::Pane => LinkField::Workspace,
+            LinkField::Tab => LinkField::Workspace,
+            LinkField::Pane => LinkField::Tab,
             LinkField::Agent => LinkField::Pane,
             LinkField::Link => LinkField::Agent,
         };
@@ -343,6 +347,7 @@ impl LinkForm {
     fn input_char(&mut self, character: char) {
         match self.field {
             LinkField::Workspace => self.workspace.push(character),
+            LinkField::Tab => self.tab.push(character),
             LinkField::Pane => self.pane.push(character),
             LinkField::Agent => self.agent.push(character),
             LinkField::Link => {}
@@ -353,6 +358,9 @@ impl LinkForm {
         match self.field {
             LinkField::Workspace => {
                 self.workspace.pop();
+            }
+            LinkField::Tab => {
+                self.tab.pop();
             }
             LinkField::Pane => {
                 self.pane.pop();
@@ -617,7 +625,11 @@ impl BoardView {
         if item.acceptance.is_some() {
             lines += 1;
         }
-        if item.workspace_id.is_some() || item.pane_id.is_some() || item.agent_name.is_some() {
+        if item.workspace_id.is_some()
+            || item.tab_id.is_some()
+            || item.pane_id.is_some()
+            || item.agent_name.is_some()
+        {
             lines += 1;
         }
         if item.status == Status::Blocked {
@@ -940,6 +952,7 @@ impl App {
         if let Err(error) = self.load_items() {
             problems.push(format!("items: {error}"));
         }
+        refresh_workspace_summary(&herdr, &self.store, &self.board);
 
         match self.store.events_for_board(self.board.id) {
             Ok(events) => self.view.events = events,
@@ -1008,11 +1021,17 @@ impl App {
                 }
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     self.view.pending_unlink = None;
-                    if let Ok(Some(item)) = self.store.get_item(self.board.id, &item_key) {
-                        clear_item_badges(&Herdr::new(), &item);
+                    let herdr = Herdr::new();
+                    let existing = self.store.get_item(self.board.id, &item_key).ok().flatten();
+                    if let Some(item) = existing.as_ref() {
+                        clear_item_badges(&herdr, item);
                     }
                     match self.store.unlink_item(self.board.id, &item_key) {
                         Ok(item) => {
+                            if let Some(existing) = existing.as_ref() {
+                                release_managed_tab(&herdr, existing);
+                            }
+                            refresh_workspace_summary(&herdr, &self.store, &self.board);
                             self.view.status = format!("{} unlinked", item.key);
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
@@ -1087,10 +1106,14 @@ impl App {
                             let herdr = Herdr::new();
                             match &existing {
                                 Some(existing) => {
-                                    refresh_after_link_change(&herdr, existing, &item)
+                                    refresh_after_link_change(&herdr, existing, &item);
+                                    if existing.tab_id != item.tab_id {
+                                        release_managed_tab(&herdr, existing);
+                                    }
                                 }
                                 None => refresh_item_badges(&herdr, &item),
                             }
+                            refresh_workspace_summary(&herdr, &self.store, &self.board);
                             self.view.status = format!("{} -> {}", item.key, item.status.label());
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
@@ -1211,7 +1234,10 @@ impl App {
                         return;
                     };
                     match field {
-                        LinkField::Workspace | LinkField::Pane | LinkField::Agent => {
+                        LinkField::Workspace
+                        | LinkField::Tab
+                        | LinkField::Pane
+                        | LinkField::Agent => {
                             if let Some(form) = &mut self.view.link_form {
                                 form.next_field();
                             }
@@ -1650,6 +1676,7 @@ impl App {
             labels,
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: None,
         };
 
@@ -1754,11 +1781,13 @@ impl App {
             return;
         };
 
-        let agent_args = Config::load().agent_args_for(&agent_kind);
+        let config = Config::load();
+        let agent_args = config.agent_args_for(&agent_kind);
         let options = StartOptions {
             agent_kind,
             agent_args,
             dry_run: form.dry_run,
+            workspace_mode: config.workspace_mode(),
         };
 
         if form.dry_run {
@@ -1839,6 +1868,7 @@ impl App {
         self.view.link_form = Some(LinkForm {
             item_key: item.key.clone(),
             workspace: item.workspace_id.clone().unwrap_or_default(),
+            tab: item.tab_id.clone().unwrap_or_default(),
             pane: item.pane_id.clone().unwrap_or_default(),
             agent: item.agent_name.clone().unwrap_or_default(),
             field: LinkField::Workspace,
@@ -1861,9 +1891,10 @@ impl App {
             return;
         };
         let workspace = clean_option(&form.workspace);
+        let tab = clean_option(&form.tab);
         let pane = clean_option(&form.pane);
         let agent = clean_option(&form.agent);
-        if workspace.is_none() && pane.is_none() && agent.is_none() {
+        if workspace.is_none() && tab.is_none() && pane.is_none() && agent.is_none() {
             self.view.status = "link: provide at least one field".to_string();
             return;
         }
@@ -1873,6 +1904,7 @@ impl App {
             &form.item_key,
             workspace.as_deref(),
             pane.as_deref(),
+            tab.as_deref(),
             agent.as_deref(),
         ) {
             Ok(item) => {
@@ -2235,6 +2267,7 @@ mod tests {
             sprint_id: None,
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: None,
             blocked_by: Some(crate::domain::BlockedBy::Human),
             labels: vec!["tui".to_string()],
@@ -2399,6 +2432,7 @@ mod tests {
             labels: Vec::new(),
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: None,
         }
     }
@@ -2538,9 +2572,12 @@ mod tests {
         StartOutcome {
             key: key.to_string(),
             workspace_id: Some("w9".to_string()),
+            tab_id: Some("w9:t2".to_string()),
             pane_id: Some("w9:p1".to_string()),
             agent_name: "scrum-s-1".to_string(),
-            workspace_label: "[S-1] task".to_string(),
+            workspace_label: "demo · scrum".to_string(),
+            tab_label: "[S-1] task".to_string(),
+            workspace_mode: "shared".to_string(),
             prompt: "do the work".to_string(),
             agent_args: Vec::new(),
             dry_run: false,

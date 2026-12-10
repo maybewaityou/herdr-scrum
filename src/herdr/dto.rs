@@ -89,6 +89,33 @@ pub struct PaneRef {
 #[serde(default)]
 pub struct WorkspaceCreated {
     pub workspace: Workspace,
+    pub tab: Option<TabInfo>,
+    pub root_pane: PaneRef,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct TabInfo {
+    pub tab_id: String,
+    pub workspace_id: Option<String>,
+    pub number: Option<u64>,
+    pub label: Option<String>,
+    pub focused: bool,
+    pub pane_count: Option<u64>,
+    pub agent_status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct TabList {
+    pub r#type: String,
+    pub tabs: Vec<TabInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct TabCreated {
+    pub tab: TabInfo,
     pub root_pane: PaneRef,
 }
 

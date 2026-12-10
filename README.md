@@ -2,18 +2,21 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M4 / MVP**. SQLite store, item/sprint CLI, workspace/agent start,
-> status sync, standup reports, badges, `$EDITOR` editing, TUI filters and
-> export are working. See [PLAN.md](PLAN.md).
+> Status: **M5 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
+> start, status sync, standup reports, badges, `$EDITOR` editing, TUI filters
+> and export are working. See [PLAN.md](PLAN.md).
 
 ## What it will do
 
 - Six-column board: Backlog / Ready / In Progress / Blocked / Review / Done
 - Sprint timebox, velocity, daily standup, sprint close (unfinished items return to Backlog)
-- Link a work item to a Herdr workspace / pane / agent
-- Start an item as a new Herdr workspace + coding agent in one action
+- Link a work item to a Herdr workspace / tab / pane / agent
+- Start an item as a tab in the board's shared Herdr workspace + coding agent
+  (one workspace per board by default; `per-item` mode still creates a
+  workspace per item)
 - Agent status flows back to the board, but **Done requires human confirmation**
-- Workspace/pane metadata badges so task state is visible in the Herdr sidebar
+- Pane metadata badges per tab, plus a workspace-level summary, so task state
+  is visible in the Herdr sidebar
 - CLI with `--json`, so agents can create and move work items too
 
 ## Requirements
@@ -95,14 +98,14 @@ herdr-scrum item unblock S-1
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
 
-# Start a Ready item as workspace + agent (dry-run first)
+# Start a Ready item as a tab + agent (dry-run first)
 herdr-scrum item start S-1 --agent claude --dry-run
 herdr-scrum item start S-1 --agent claude
 # Native agent args go after `--`; repeat --agent-arg for more than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
 # Manual link / unlink
-herdr-scrum item link S-1 --workspace w1 --pane w1:p1 --agent reviewer
+herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
 herdr-scrum item unlink S-1
 
 # Sprints
@@ -144,15 +147,24 @@ The board can run the whole sprint loop without the CLI:
   board to that sprint (or **All items**), Esc closes. Closed sprints are
   read-only; pick **All items** to edit again
 
-`item start` requires a **Ready** item on a repo-backed board. It creates a new
-Herdr workspace, starts the agent, sends the generated task brief, and links the
-item to the workspace/pane/agent. Use `--dry-run` to inspect the prompt and
-workspace label without changing anything. Moving an item back to Ready (or
-Backlog/Cancelled) clears its link, and a stale link whose agent no longer
-exists is cleared automatically instead of blocking the next start. In the TUI
-the Agent field is a dropdown of herdr's supported kinds: Enter/Space opens it,
-↑/↓ or j/k selects, Enter confirms. A `default_agent_kind` that is not in the
-built-in list is still offered first so custom values stay selectable.
+`item start` requires a **Ready** item on a repo-backed board. In the default
+`shared` mode it binds the board to one Herdr workspace named
+`<board name> · scrum`, opens a tab for the item (labelled `[S-12] title`),
+starts the agent in that tab, sends the generated task brief, and links the
+item to the workspace/tab/pane/agent. Later starts reuse the same workspace and
+open another tab, so all of a project's agents live together. If the shared
+workspace was closed, the next start recreates it; a concurrent first start is
+resolved atomically through SQLite (the loser closes its duplicate workspace).
+
+Set `workspace_mode = "per-item"` in the plugin config to keep the old
+behaviour: every start creates a dedicated workspace and no tab is tracked
+separately. Use `--dry-run` to inspect the prompt and labels without changing
+anything. Moving an item back to Ready (or Backlog/Cancelled) clears its link;
+in shared mode the managed tab is also closed. A stale link whose agent no
+longer exists is cleared automatically instead of blocking the next start. In
+the TUI the Agent field is a dropdown of herdr's supported kinds: Enter/Space
+opens it, ↑/↓ or j/k selects, Enter confirms. A `default_agent_kind` that is not
+in the built-in list is still offered first so custom values stay selectable.
 
 The TUI runs real starts on a worker thread: the start dialog closes as soon as
 you press Start, the board stays responsive while herdr boots the agent, and
@@ -167,6 +179,7 @@ to every start, including the TUI `s` flow:
 
 ```toml
 default_agent_kind = "claude"
+workspace_mode = "shared"   # or "per-item"
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
@@ -189,9 +202,13 @@ never cleared automatically. **Done must be accepted from Review**; the TUI
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
 
 `sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,
-`scrum_points` and `scrum_sprint` tokens on linked workspaces/panes. Herdr
-rejects dotted token keys, so the names use underscores. The `startup` hook
-reapplies badges to every board after a server restart.
+`scrum_points` and `scrum_sprint` tokens on each linked tab's pane. In shared
+mode the workspace itself carries a summary instead: `scrum_items`,
+`scrum_working`, `scrum_blocked` and `scrum_review`. In per-item mode the
+item tokens stay on its dedicated workspace. Herdr rejects dotted token keys,
+so the names use underscores. Add the custom tokens to your sidebar config,
+for example `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`.
+The `startup` hook reapplies badges to every board after a server restart.
 
 `item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple
 template. The TUI `e` key does the same with terminal suspend/resume. `/`

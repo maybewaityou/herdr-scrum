@@ -10,7 +10,7 @@ use crate::domain::{Item, ItemEvent, NewItem};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
     StartOptions, clear_item_badges, edit_item_interactive, refresh_after_link_change,
-    refresh_item_badges, start_item,
+    refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
 };
 use crate::store::{ItemEdit, ItemFilter, Store};
 
@@ -65,6 +65,7 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         labels: args.labels,
         workspace_id,
         pane_id,
+        tab_id: context.as_ref().and_then(|context| context.tab_id.clone()),
         agent_name,
     };
 
@@ -164,7 +165,12 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let item = store.move_item(board.id, &args.key, args.status.into())?;
-    refresh_after_link_change(&Herdr::new(), &existing, &item);
+    let herdr = Herdr::new();
+    refresh_after_link_change(&herdr, &existing, &item);
+    if existing.tab_id != item.tab_id {
+        release_managed_tab(&herdr, &existing);
+    }
+    refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -186,6 +192,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .agent
         .or(config.default_agent_kind.clone())
         .unwrap_or_else(|| "claude".to_string());
+    let workspace_mode = config.workspace_mode();
     let agent_args = if args.agent_args.is_empty() {
         config.agent_args_for(&agent_kind)
     } else {
@@ -200,6 +207,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             agent_kind,
             agent_args,
             dry_run: args.dry_run,
+            workspace_mode,
         },
     )?;
 
@@ -214,7 +222,9 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         if !outcome.agent_args.is_empty() {
             println!("agent args: {}", outcome.agent_args.join(" "));
         }
+        println!("mode: {}", outcome.workspace_mode);
         println!("workspace label: {}", outcome.workspace_label);
+        println!("tab label:       {}", outcome.tab_label);
         println!("prompt:\n{}", outcome.prompt);
         return Ok(());
     }
@@ -223,10 +233,12 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     if !outcome.agent_args.is_empty() {
         println!("agent args: {}", outcome.agent_args.join(" "));
     }
+    println!("mode:      {}", outcome.workspace_mode);
     println!(
         "workspace: {}",
         outcome.workspace_id.as_deref().unwrap_or("-")
     );
+    println!("tab:       {}", outcome.tab_id.as_deref().unwrap_or("-"));
     println!("pane:      {}", outcome.pane_id.as_deref().unwrap_or("-"));
     if let Some(error) = &outcome.prompt_error {
         println!("warning: prompt was not delivered: {error}");
@@ -236,9 +248,10 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 }
 
 fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
-    if args.workspace.is_none() && args.pane.is_none() && args.agent.is_none() {
+    if args.workspace.is_none() && args.pane.is_none() && args.tab.is_none() && args.agent.is_none()
+    {
         return Err(anyhow!(
-            "provide at least one of --workspace, --pane or --agent"
+            "provide at least one of --workspace, --pane, --tab or --agent"
         ));
     }
 
@@ -249,6 +262,7 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         &args.key,
         args.workspace.as_deref(),
         args.pane.as_deref(),
+        args.tab.as_deref(),
         args.agent.as_deref(),
     )?;
     refresh_item_badges(&Herdr::new(), &item);
@@ -257,9 +271,10 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&item)?);
     } else {
         println!(
-            "{} linked to workspace={} pane={} agent={}",
+            "{} linked to workspace={} tab={} pane={} agent={}",
             item.key,
             item.workspace_id.as_deref().unwrap_or("-"),
+            item.tab_id.as_deref().unwrap_or("-"),
             item.pane_id.as_deref().unwrap_or("-"),
             item.agent_name.as_deref().unwrap_or("-")
         );
@@ -274,9 +289,12 @@ fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let existing = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    clear_item_badges(&Herdr::new(), &existing);
+    let herdr = Herdr::new();
+    clear_item_badges(&herdr, &existing);
 
     let item = store.unlink_item(board.id, &args.key)?;
+    release_managed_tab(&herdr, &existing);
+    refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -358,7 +376,9 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
-    refresh_item_badges(&Herdr::new(), &item);
+    let herdr = Herdr::new();
+    refresh_item_badges(&herdr, &item);
+    refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -376,7 +396,9 @@ fn unblock(args: ItemUnblockArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let item = store.unblock_item(board.id, &args.key, args.note.as_deref())?;
-    refresh_item_badges(&Herdr::new(), &item);
+    let herdr = Herdr::new();
+    refresh_item_badges(&herdr, &item);
+    refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);

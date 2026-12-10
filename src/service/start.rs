@@ -3,11 +3,12 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
-use super::badges::{clear_item_badges, refresh_item_badges};
+use super::badges::{clear_item_badges, refresh_board_badges, refresh_item_badges};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -15,6 +16,7 @@ pub struct StartOptions {
     /// Native arguments passed to the agent binary after `--`.
     pub agent_args: Vec<String>,
     pub dry_run: bool,
+    pub workspace_mode: WorkspaceMode,
 }
 
 impl Default for StartOptions {
@@ -23,6 +25,7 @@ impl Default for StartOptions {
             agent_kind: "claude".to_string(),
             agent_args: Vec::new(),
             dry_run: false,
+            workspace_mode: WorkspaceMode::Shared,
         }
     }
 }
@@ -31,9 +34,12 @@ impl Default for StartOptions {
 pub struct StartOutcome {
     pub key: String,
     pub workspace_id: Option<String>,
+    pub tab_id: Option<String>,
     pub pane_id: Option<String>,
     pub agent_name: String,
     pub workspace_label: String,
+    pub tab_label: String,
+    pub workspace_mode: String,
     pub prompt: String,
     pub agent_args: Vec<String>,
     pub dry_run: bool,
@@ -66,16 +72,23 @@ pub fn start_item(
     }
 
     let prompt = build_prompt(item, repo_root);
-    let label = workspace_label(item);
+    let tab_label = item_label(item);
+    let workspace_label = match options.workspace_mode {
+        WorkspaceMode::Shared => shared_workspace_label(board),
+        WorkspaceMode::PerItem => tab_label.clone(),
+    };
     let herdr = Herdr::new();
 
     if options.dry_run {
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
+            tab_id: None,
             pane_id: None,
             agent_name: base_agent_name(item),
-            workspace_label: label,
+            workspace_label,
+            tab_label,
+            workspace_mode: options.workspace_mode.as_str().to_string(),
             prompt,
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -87,7 +100,7 @@ pub fn start_item(
     // that was closed (or an agent that exited) leaves a stale link behind;
     // clear it so the item can be restarted instead of dead-ending here.
     let mut item = item.clone();
-    if item.agent_name.is_some() || item.pane_id.is_some() {
+    if item.agent_name.is_some() || item.pane_id.is_some() || item.tab_id.is_some() {
         if linked_agent_alive(&herdr, &item) {
             return Err(anyhow!(
                 "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
@@ -98,19 +111,47 @@ pub fn start_item(
             ));
         }
         clear_item_badges(&herdr, &item);
+        if let Some(tab_id) = item.tab_id.as_deref() {
+            // Shared mode leaves the tab behind when its agent exits.
+            let _ = herdr.tab_close(tab_id);
+        }
         item = store.unlink_item(board.id, &item.key)?;
     }
 
     let agent_name = agent_name_for(&item, &herdr)?;
-    let created = herdr
-        .workspace_create(repo, &label)
-        .with_context(|| format!("create workspace for {}", item.key))?;
 
-    let workspace_id = created.workspace.workspace_id;
-    let pane_id = created.root_pane.pane_id;
-    if workspace_id.is_empty() || pane_id.is_empty() {
-        return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
-    }
+    let (workspace_id, tab_id, pane_id) = match options.workspace_mode {
+        WorkspaceMode::Shared => {
+            let workspace_id = ensure_shared_workspace(store, &herdr, board, repo)?;
+            let created = herdr
+                .tab_create(&workspace_id, repo, &tab_label)
+                .with_context(|| format!("create tab for {}", item.key))?;
+            let tab_id = created.tab.tab_id;
+            let pane_id = created.root_pane.pane_id;
+            if tab_id.is_empty() || pane_id.is_empty() {
+                let _ = herdr.tab_close(&tab_id);
+                return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+            }
+            (workspace_id, Some(tab_id), pane_id)
+        }
+        WorkspaceMode::PerItem => {
+            let created = herdr
+                .workspace_create(repo, &workspace_label)
+                .with_context(|| format!("create workspace for {}", item.key))?;
+            let workspace_id = created.workspace.workspace_id;
+            let pane_id = created.root_pane.pane_id;
+            let tab_id = created
+                .tab
+                .map(|tab| tab.tab_id)
+                .filter(|tab_id| !tab_id.is_empty())
+                .or_else(|| created.root_pane.tab_id.clone());
+            if workspace_id.is_empty() || pane_id.is_empty() {
+                let _ = herdr.workspace_close(&workspace_id);
+                return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
+            }
+            (workspace_id, tab_id, pane_id)
+        }
+    };
 
     if let Err(error) = herdr.agent_start(
         &agent_name,
@@ -118,7 +159,12 @@ pub fn start_item(
         &pane_id,
         &options.agent_args,
     ) {
-        let _ = herdr.workspace_close(&workspace_id);
+        close_start_target(
+            &herdr,
+            options.workspace_mode,
+            &workspace_id,
+            tab_id.as_deref(),
+        );
         return Err(error).with_context(|| {
             format!(
                 "start {} agent {} in workspace {}",
@@ -132,27 +178,146 @@ pub fn start_item(
         .err()
         .map(|error| error.to_string());
 
-    let linked =
-        match store.start_item_link(board.id, &item.key, &workspace_id, &pane_id, &agent_name) {
-            Ok(item) => item,
-            Err(error) => {
-                let _ = herdr.workspace_close(&workspace_id);
-                return Err(error.into());
-            }
-        };
+    let linked = match store.start_item_link(
+        board.id,
+        &item.key,
+        &workspace_id,
+        &pane_id,
+        tab_id.as_deref(),
+        &agent_name,
+    ) {
+        Ok(item) => item,
+        Err(error) => {
+            close_start_target(
+                &herdr,
+                options.workspace_mode,
+                &workspace_id,
+                tab_id.as_deref(),
+            );
+            return Err(error.into());
+        }
+    };
     refresh_item_badges(&herdr, &linked);
+    if options.workspace_mode == WorkspaceMode::Shared {
+        // The shared workspace badge is a board-level summary.
+        let _ = refresh_board_badges(store, board);
+    }
 
     Ok(StartOutcome {
         key: item.key.clone(),
         workspace_id: Some(workspace_id),
+        tab_id,
         pane_id: Some(pane_id),
         agent_name,
-        workspace_label: label,
+        workspace_label,
+        tab_label,
+        workspace_mode: options.workspace_mode.as_str().to_string(),
         prompt,
         agent_args: options.agent_args.clone(),
         dry_run: false,
         prompt_error,
     })
+}
+
+/// Bind the board to a single workspace, creating it on first use.
+///
+/// `claim_board_workspace` makes the slot atomic across CLI processes and TUI
+/// workers: when two starts race, the loser closes its duplicate workspace and
+/// reuses the winner's.
+fn ensure_shared_workspace(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    repo: &Path,
+) -> anyhow::Result<String> {
+    let label = shared_workspace_label(board);
+    let workspaces = herdr.workspaces().context("list herdr workspaces")?;
+
+    // Re-read the board: another start may have claimed the slot already.
+    let current = store
+        .board_by_id(board.id)?
+        .ok_or_else(|| anyhow!("board {} disappeared", board.slug))?;
+    if let Some(workspace_id) = current.workspace_id.as_deref() {
+        if let Some(workspace) = workspaces
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.workspace_id == workspace_id)
+        {
+            // Keep the label in sync if the board was renamed.
+            if workspace.label.as_deref() != Some(label.as_str()) {
+                let _ = herdr.workspace_rename(workspace_id, &label);
+            }
+            return Ok(workspace_id.to_string());
+        }
+        // The user closed the shared workspace; start a fresh one.
+        store.set_board_workspace(board.id, None)?;
+    }
+
+    // Reuse a workspace left by an earlier start whose DB write was lost.
+    if let Some(workspace_id) = workspaces
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.label.as_deref() == Some(label.as_str()))
+        .map(|workspace| workspace.workspace_id.clone())
+    {
+        if store.claim_board_workspace(board.id, &workspace_id)? {
+            return Ok(workspace_id);
+        }
+        return claimed_workspace(store, board.id);
+    }
+
+    let created = herdr
+        .workspace_create(repo, &label)
+        .with_context(|| format!("create shared workspace for {}", board.slug))?;
+    let workspace_id = created.workspace.workspace_id;
+    if workspace_id.is_empty() {
+        return Err(anyhow!("herdr returned an empty workspace id"));
+    }
+    if store.claim_board_workspace(board.id, &workspace_id)? {
+        return Ok(workspace_id);
+    }
+
+    // Lost the race: keep the winner's workspace and drop ours.
+    let _ = herdr.workspace_close(&workspace_id);
+    claimed_workspace(store, board.id)
+}
+
+fn claimed_workspace(store: &Store, board_id: i64) -> anyhow::Result<String> {
+    store
+        .board_by_id(board_id)?
+        .and_then(|board| board.workspace_id)
+        .ok_or_else(|| anyhow!("could not claim a shared workspace for board {board_id}"))
+}
+
+fn close_start_target(
+    herdr: &Herdr,
+    mode: WorkspaceMode,
+    workspace_id: &str,
+    tab_id: Option<&str>,
+) {
+    match mode {
+        WorkspaceMode::Shared => {
+            if let Some(tab_id) = tab_id {
+                let _ = herdr.tab_close(tab_id);
+            }
+        }
+        WorkspaceMode::PerItem => {
+            if !workspace_id.is_empty() {
+                let _ = herdr.workspace_close(workspace_id);
+            }
+        }
+    }
+}
+
+/// Close the tab scrum created for an item when the shared workspace owns it.
+/// Per-item mode closes whole workspaces on rollback, never on unlink.
+pub fn release_managed_tab(herdr: &Herdr, item: &Item) {
+    if Config::load().workspace_mode() != WorkspaceMode::Shared {
+        return;
+    }
+    if let Some(tab_id) = item.tab_id.as_deref() {
+        let _ = herdr.tab_close(tab_id);
+    }
 }
 
 fn base_agent_name(item: &Item) -> String {
@@ -198,7 +363,11 @@ fn agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
     ))
 }
 
-fn workspace_label(item: &Item) -> String {
+fn shared_workspace_label(board: &Board) -> String {
+    format!("{} · scrum", board.name)
+}
+
+fn item_label(item: &Item) -> String {
     let mut label = format!("[{}] {}", item.key, item.title);
     if label.chars().count() > 80 {
         label = label.chars().take(77).collect::<String>() + "...";
@@ -258,6 +427,7 @@ mod tests {
             sprint_id: None,
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: None,
             blocked_by: None,
             labels: vec![],
@@ -280,5 +450,27 @@ mod tests {
     #[test]
     fn agent_name_is_derived_from_key() {
         assert_eq!(base_agent_name(&item()), "scrum-s-12");
+    }
+
+    #[test]
+    fn labels_put_the_item_key_first() {
+        assert_eq!(item_label(&item()), "[S-12] Fix login timeout");
+    }
+
+    #[test]
+    fn shared_workspace_is_named_after_the_board() {
+        assert_eq!(shared_workspace_label(&board()), "herdr-scrum · scrum");
+    }
+
+    fn board() -> Board {
+        Board {
+            id: 1,
+            slug: "herdr-scrum".to_string(),
+            name: "herdr-scrum".to_string(),
+            repo_root: Some("/tmp/repo".to_string()),
+            workspace_id: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            archived_at: None,
+        }
     }
 }

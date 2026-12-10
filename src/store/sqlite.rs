@@ -14,7 +14,7 @@ use crate::domain::{
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
-                            priority, points, sprint_id, workspace_id, pane_id, agent_name, \
+                            priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at";
 
 pub struct Store {
@@ -75,7 +75,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, slug, name, repo_root, created_at, archived_at
+                "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
                  FROM board WHERE slug = ?1",
                 [slug],
                 map_board,
@@ -87,12 +87,40 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, slug, name, repo_root, created_at, archived_at
+                "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
                  FROM board WHERE id = ?1",
                 [id],
                 map_board,
             )
             .optional()?)
+    }
+
+    /// Bind (or clear) the shared workspace used by this board.
+    pub fn set_board_workspace(
+        &mut self,
+        board_id: i64,
+        workspace_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE board SET workspace_id = ?1 WHERE id = ?2",
+            params![workspace_id, board_id],
+        )?;
+        Ok(())
+    }
+
+    /// Atomically claim the board's shared workspace slot. Returns false when
+    /// another process won the race, so the caller can close its extra
+    /// workspace and reuse the winner's.
+    pub fn claim_board_workspace(
+        &mut self,
+        board_id: i64,
+        workspace_id: &str,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE board SET workspace_id = ?1 WHERE id = ?2 AND workspace_id IS NULL",
+            params![workspace_id, board_id],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn board_by_slug_or_id(&self, value: &str) -> Result<Option<Board>, StoreError> {
@@ -123,7 +151,7 @@ impl Store {
 
     pub fn list_boards(&self) -> Result<Vec<Board>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, slug, name, repo_root, created_at, archived_at
+            "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
              FROM board ORDER BY id ASC",
         )?;
         let rows = stmt.query_map([], map_board)?;
@@ -157,12 +185,12 @@ impl Store {
         tx.execute(
             "INSERT INTO item
                (board_id, key, kind, title, description, acceptance, status, priority, points,
-                sprint_id, workspace_id, pane_id, agent_name, blocked_by, labels, external_ref,
-                created_at, updated_at, completed_at)
+                sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
+                external_ref, created_at, updated_at, completed_at)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
-                ?9, ?10, ?11, ?12, NULL, ?13, NULL,
-                ?14, ?14, NULL)",
+                ?9, ?10, ?11, ?12, ?13, NULL, ?14, NULL,
+                ?15, ?15, NULL)",
             params![
                 board_id,
                 key,
@@ -175,6 +203,7 @@ impl Store {
                 sprint_id,
                 new.workspace_id.as_deref(),
                 new.pane_id.as_deref(),
+                new.tab_id.as_deref(),
                 new.agent_name.as_deref(),
                 labels,
                 now,
@@ -274,6 +303,7 @@ impl Store {
         key: &str,
         workspace_id: &str,
         pane_id: &str,
+        tab_id: Option<&str>,
         agent_name: &str,
     ) -> Result<Item, StoreError> {
         let tx = self.conn.transaction()?;
@@ -287,11 +317,11 @@ impl Store {
         let now = now_rfc3339();
         tx.execute(
             "UPDATE item
-             SET workspace_id = ?1, pane_id = ?2, agent_name = ?3,
+             SET workspace_id = ?1, pane_id = ?2, tab_id = ?3, agent_name = ?4,
                  status = 'in_progress', blocked_by = NULL, completed_at = NULL,
-                 updated_at = ?4
-             WHERE id = ?5",
-            params![workspace_id, pane_id, agent_name, now, item.id],
+                 updated_at = ?5
+             WHERE id = ?6",
+            params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
@@ -310,6 +340,7 @@ impl Store {
         key: &str,
         workspace_id: Option<&str>,
         pane_id: Option<&str>,
+        tab_id: Option<&str>,
         agent_name: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.conn.transaction()?;
@@ -321,10 +352,11 @@ impl Store {
             "UPDATE item
              SET workspace_id = COALESCE(?1, workspace_id),
                  pane_id = COALESCE(?2, pane_id),
-                 agent_name = COALESCE(?3, agent_name),
-                 updated_at = ?4
-             WHERE id = ?5",
-            params![workspace_id, pane_id, agent_name, now, item.id],
+                 tab_id = COALESCE(?3, tab_id),
+                 agent_name = COALESCE(?4, agent_name),
+                 updated_at = ?5
+             WHERE id = ?6",
+            params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note)
@@ -345,7 +377,7 @@ impl Store {
 
         tx.execute(
             "UPDATE item
-             SET workspace_id = NULL, pane_id = NULL, agent_name = NULL,
+             SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
                  blocked_by = NULL, updated_at = ?1
              WHERE id = ?2",
             params![now, item.id],
@@ -937,7 +969,7 @@ fn clears_link_on_move(from: Status, to: Status) -> bool {
 fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE item
-         SET workspace_id = NULL, pane_id = NULL, agent_name = NULL
+         SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL
          WHERE id = ?1",
         params![item_id],
     )?;
@@ -950,6 +982,7 @@ fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
         slug: row.get("slug")?,
         name: row.get("name")?,
         repo_root: row.get("repo_root")?,
+        workspace_id: row.get("workspace_id")?,
         created_at: row.get("created_at")?,
         archived_at: row.get("archived_at")?,
     })
@@ -980,6 +1013,7 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         sprint_id: row.get("sprint_id")?,
         workspace_id: row.get("workspace_id")?,
         pane_id: row.get("pane_id")?,
+        tab_id: row.get("tab_id")?,
         agent_name: row.get("agent_name")?,
         blocked_by,
         labels,
@@ -1139,6 +1173,75 @@ mod tests {
         Store::open_in_memory().expect("in-memory store")
     }
 
+    #[test]
+    fn migrates_v1_databases_to_shared_workspace_columns() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("v1.db");
+        {
+            let conn = Connection::open(&path).expect("open v1");
+            conn.execute_batch(
+                r#"
+                CREATE TABLE board (
+                  id INTEGER PRIMARY KEY,
+                  slug TEXT NOT NULL UNIQUE,
+                  name TEXT NOT NULL,
+                  repo_root TEXT,
+                  created_at TEXT NOT NULL,
+                  archived_at TEXT
+                );
+                CREATE TABLE item (
+                  id INTEGER PRIMARY KEY,
+                  board_id INTEGER NOT NULL REFERENCES board(id),
+                  key TEXT NOT NULL,
+                  kind TEXT NOT NULL,
+                  title TEXT NOT NULL,
+                  description TEXT,
+                  acceptance TEXT,
+                  status TEXT NOT NULL,
+                  priority INTEGER NOT NULL DEFAULT 3,
+                  points INTEGER,
+                  sprint_id INTEGER,
+                  workspace_id TEXT,
+                  pane_id TEXT,
+                  agent_name TEXT,
+                  blocked_by TEXT,
+                  labels TEXT,
+                  external_ref TEXT,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  completed_at TEXT,
+                  UNIQUE(board_id, key)
+                );
+                CREATE TABLE item_event (
+                  id INTEGER PRIMARY KEY,
+                  item_id INTEGER NOT NULL REFERENCES item(id),
+                  at TEXT NOT NULL,
+                  kind TEXT NOT NULL,
+                  from_status TEXT,
+                  to_status TEXT,
+                  note TEXT,
+                  payload_json TEXT
+                );
+                INSERT INTO board (slug, name, created_at)
+                  VALUES ('demo', 'Demo', '2026-12-10T00:00:00Z');
+                INSERT INTO item (board_id, key, kind, title, status, created_at, updated_at)
+                  VALUES (1, 'S-1', 'task', 'old item', 'ready',
+                          '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z');
+                PRAGMA user_version = 1;
+                "#,
+            )
+            .expect("v1 schema");
+        }
+
+        let mut store = Store::open(&path).expect("migrate v1 to v2");
+        let board = store.board_by_id(1).expect("board").expect("board row");
+        assert_eq!(board.workspace_id, None);
+        let item = store.get_item(1, "S-1").expect("item").expect("item row");
+        assert_eq!(item.tab_id, None);
+        assert!(store.claim_board_workspace(1, "w9").expect("claim"));
+        assert!(!store.claim_board_workspace(1, "w10").expect("second claim"));
+    }
+
     fn board(store: &mut Store) -> Board {
         store
             .get_or_create_board("demo", "Demo", None)
@@ -1156,6 +1259,7 @@ mod tests {
             labels: vec!["test".to_string()],
             workspace_id: None,
             pane_id: None,
+            tab_id: None,
             agent_name: None,
         }
     }
@@ -1284,7 +1388,7 @@ mod tests {
             .expect("ready");
 
         let item = store
-            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
             .expect("start link");
         assert_eq!(item.status, Status::InProgress);
         assert_eq!(item.workspace_id.as_deref(), Some("w9"));
@@ -1345,7 +1449,7 @@ mod tests {
             .move_item(board.id, &item.key, Status::Ready)
             .expect("ready");
         store
-            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
             .expect("start link");
 
         let ready = store
@@ -1366,6 +1470,7 @@ mod tests {
                 &item.key,
                 Some("w9"),
                 Some("w9:p1"),
+                None,
                 Some("scrum-s-1"),
             )
             .expect("link");
@@ -1395,7 +1500,7 @@ mod tests {
             .move_item(board.id, &item.key, Status::Ready)
             .expect("ready");
         store
-            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
             .expect("start link");
 
         let update = AgentStateUpdate {
@@ -1436,7 +1541,7 @@ mod tests {
             .move_item(board.id, &item.key, Status::Ready)
             .expect("ready");
         store
-            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
             .expect("start link");
 
         // Fresh link: herdr may not list the agent yet, so do nothing.
@@ -1561,6 +1666,7 @@ mod tests {
                 &item.key,
                 Some("w1"),
                 Some("w1:p1"),
+                None,
                 Some("reviewer"),
             )
             .expect("link");

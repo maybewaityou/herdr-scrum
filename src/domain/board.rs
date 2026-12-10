@@ -6,6 +6,8 @@ pub struct Board {
     pub slug: String,
     pub name: String,
     pub repo_root: Option<String>,
+    /// Shared workspace bound to this board when `workspace_mode = "shared"`.
+    pub workspace_id: Option<String>,
     pub created_at: String,
     pub archived_at: Option<String>,
 }

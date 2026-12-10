@@ -72,7 +72,7 @@ pub enum ItemCommand {
     Show(ItemShowArgs),
     /// Move a work item to another status
     Move(ItemMoveArgs),
-    /// Start a Ready item as a new Herdr workspace + agent
+    /// Start a Ready item as a Herdr tab/workspace + agent
     Start(ItemStartArgs),
     /// Link an item to an existing workspace/pane/agent
     Link(ItemLinkArgs),
@@ -192,6 +192,9 @@ pub struct ItemLinkArgs {
 
     #[arg(long)]
     pub pane: Option<String>,
+
+    #[arg(long)]
+    pub tab: Option<String>,
 
     #[arg(long)]
     pub agent: Option<String>,

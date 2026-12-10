@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
-use super::dto::{Agent, AgentList, AgentResult, WorkspaceCreated, WorkspaceList};
+use super::dto::{Agent, AgentList, AgentResult, TabCreated, WorkspaceCreated, WorkspaceList};
 use crate::config;
 
 #[derive(Debug, Clone)]
@@ -66,8 +66,37 @@ impl Herdr {
         ])
     }
 
+    pub fn workspace_rename(&self, workspace_id: &str, label: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["workspace", "rename", workspace_id, label])
+    }
+
     pub fn workspace_close(&self, workspace_id: &str) -> Result<(), HerdrError> {
         self.run_ok(&["workspace", "close", workspace_id])
+    }
+
+    /// Create a tab in an existing workspace and return its root pane.
+    pub fn tab_create(
+        &self,
+        workspace_id: &str,
+        cwd: &Path,
+        label: &str,
+    ) -> Result<TabCreated, HerdrError> {
+        let cwd = cwd.to_string_lossy().to_string();
+        self.run_json(&[
+            "tab",
+            "create",
+            "--workspace",
+            workspace_id,
+            "--cwd",
+            &cwd,
+            "--label",
+            label,
+            "--no-focus",
+        ])
+    }
+
+    pub fn tab_close(&self, tab_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["tab", "close", tab_id])
     }
 
     /// Start an agent. Native arguments are passed after `--` so they reach

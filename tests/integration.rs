@@ -7,15 +7,44 @@ use serde_json::Value;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
+state="${log}.state"
+mkdir -p "$state"
 echo "$*" >> "$log"
+
+flag_value() {
+  wanted="$1"
+  shift
+  prev=""
+  value=""
+  for arg in "$@"; do
+    if [ "$prev" = "$wanted" ]; then
+      value="$arg"
+    fi
+    prev="$arg"
+  done
+  printf '%s' "$value"
+}
+
 case "$1" in
   --version)
     echo 'herdr 0.9.5'
     ;;
   workspace)
     case "$2" in
+      list)
+        if [ -f "$state/workspace_id" ]; then
+          ws=$(cat "$state/workspace_id")
+          label=$(cat "$state/workspace_label")
+          printf '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"%s","label":"%s","focused":false}]}}\n' "$ws" "$label"
+        else
+          echo '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[]}}'
+        fi
+        ;;
       create)
-        echo '{"id":"cli:workspace:create","result":{"workspace":{"workspace_id":"w9","label":"demo"},"root_pane":{"pane_id":"w9:p1"}}}'
+        label=$(flag_value --label "$@")
+        printf 'w9' > "$state/workspace_id"
+        printf '%s' "$label" > "$state/workspace_label"
+        echo '{"id":"cli:workspace:create","result":{"workspace":{"workspace_id":"w9","label":"demo"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","tab_id":"w9:t1"}}}'
         ;;
       close)
         echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
@@ -25,6 +54,28 @@ case "$1" in
         ;;
       *)
         echo '{"error":{"code":"unexpected","message":"unexpected workspace command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  tab)
+    case "$2" in
+      create)
+        count_file="$state/tab_count"
+        count=$(cat "$count_file" 2>/dev/null || echo 0)
+        count=$((count + 1))
+        printf '%s' "$count" > "$count_file"
+        ws=$(flag_value --workspace "$@")
+        number=$((count + 1))
+        tab="$ws:t$number"
+        pane="$ws:p$number"
+        printf '{"id":"cli:tab:create","result":{"tab":{"tab_id":"%s","workspace_id":"%s"},"root_pane":{"pane_id":"%s","tab_id":"%s"}}}\n' "$tab" "$ws" "$pane" "$tab"
+        ;;
+      close)
+        echo '{"id":"cli:tab:close","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected tab command"}}' >&2
         exit 1
         ;;
     esac
@@ -50,7 +101,8 @@ case "$1" in
         fi
         ;;
       start|prompt)
-        printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"w9:p1","agent_status":"idle"}}}\n' "$3"
+        pane=$(flag_value --pane "$@")
+        printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;
       focus)
         echo '{"id":"cli:agent:focus","result":{"type":"ok"}}'
@@ -396,7 +448,9 @@ fn m2_start_item_creates_workspace_and_agent() {
 
     assert_eq!(outcome["dry_run"], false);
     assert_eq!(outcome["workspace_id"], "w9");
-    assert_eq!(outcome["pane_id"], "w9:p1");
+    assert_eq!(outcome["tab_id"], "w9:t2");
+    assert_eq!(outcome["pane_id"], "w9:p2");
+    assert_eq!(outcome["workspace_mode"], "shared");
     assert_eq!(outcome["agent_name"], "scrum-s-1");
     assert!(
         outcome["prompt"]
@@ -413,11 +467,13 @@ fn m2_start_item_creates_workspace_and_agent() {
     );
     assert_eq!(shown["item"]["status"], "in_progress");
     assert_eq!(shown["item"]["workspace_id"], "w9");
-    assert_eq!(shown["item"]["pane_id"], "w9:p1");
+    assert_eq!(shown["item"]["tab_id"], "w9:t2");
+    assert_eq!(shown["item"]["pane_id"], "w9:p2");
     assert_eq!(shown["item"]["agent_name"], "scrum-s-1");
 
     let log = fs::read_to_string(&log).expect("read fake herdr log");
     assert!(log.contains("workspace create"), "log: {log}");
+    assert!(log.contains("tab create"), "log: {log}");
     assert!(log.contains("agent start"), "log: {log}");
     assert!(log.contains("agent prompt"), "log: {log}");
 }
@@ -479,6 +535,12 @@ fn m2_sync_applies_agent_status() {
     let config = temp.path().join("config");
     let project = temp.path().join("demo-project");
     fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"per-item\"\n",
+    )
+    .expect("write config");
     let (herdr, log) = fake_herdr(temp.path());
 
     scrum_json(
@@ -621,7 +683,7 @@ fn start_passes_configured_agent_args() {
     let log_text = fs::read_to_string(&log).expect("read fake herdr log");
     assert!(
         log_text.contains(
-            "agent start scrum-s-1 --kind claude --pane w9:p1 -- --dangerously-skip-permissions"
+            "agent start scrum-s-1 --kind claude --pane w9:p2 -- --dangerously-skip-permissions"
         ),
         "log: {log_text}"
     );
@@ -681,6 +743,76 @@ fn start_agent_arg_flag_overrides_config() {
         "log: {log_text}"
     );
     assert!(!log_text.contains("--from-config"), "log: {log_text}");
+}
+
+#[test]
+fn m5_shared_workspace_opens_one_workspace_with_many_tabs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    for title in ["first task", "second task"] {
+        scrum_json(&state, &config, &project, &["item", "new", title, "--json"]);
+    }
+    for key in ["S-1", "S-2"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", key, "ready", "--json"],
+        );
+    }
+
+    let first = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    let second = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-2", "--agent", "claude", "--json"],
+    );
+
+    assert_eq!(first["workspace_id"], "w9");
+    assert_eq!(second["workspace_id"], "w9");
+    assert_eq!(first["tab_id"], "w9:t2");
+    assert_eq!(second["tab_id"], "w9:t3");
+    assert_ne!(first["pane_id"], second["pane_id"]);
+    assert_eq!(first["workspace_label"], "demo-project · scrum");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert_eq!(
+        log_text.matches("workspace create").count(),
+        1,
+        "workspace should be created once: {log_text}"
+    );
+    assert_eq!(
+        log_text.matches("tab create").count(),
+        2,
+        "each item gets a tab: {log_text}"
+    );
+    assert!(log_text.contains("[S-1] first task"), "log: {log_text}");
+    assert!(log_text.contains("[S-2] second task"), "log: {log_text}");
+    assert!(
+        log_text.contains("workspace report-metadata w9"),
+        "summary badge on the shared workspace: {log_text}"
+    );
+    assert!(
+        log_text.contains("scrum_items=2"),
+        "summary counts both tabs: {log_text}"
+    );
 }
 
 #[test]
@@ -1031,6 +1163,12 @@ fn m3_badges_and_startup_report_metadata() {
     let config = temp.path().join("config");
     let project = temp.path().join("demo-project");
     fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"per-item\"\n",
+    )
+    .expect("write config");
     let (herdr, log) = fake_herdr(temp.path());
 
     scrum_json(
