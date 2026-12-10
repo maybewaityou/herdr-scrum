@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,9 @@ use crate::domain::{
 };
 use crate::herdr::Herdr;
 use crate::service::{
-    StartOptions, StartOutcome, clear_item_badges, refresh_after_link_change, refresh_item_badges,
-    refresh_workspace_summary, release_managed_tab, start_item,
+    PLAN_REQUEST, SprintPlan, StartOptions, StartOutcome, clear_item_badges, detect_workflow,
+    parse_plan, refresh_after_link_change, refresh_item_badges, refresh_workspace_summary,
+    release_managed_tab, run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
 };
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
@@ -564,6 +566,73 @@ impl NewItemForm {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRole {
+    User,
+    Assistant,
+    Info,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+    pub role: ChatRole,
+    pub text: String,
+}
+
+/// The sprint planner's conversation. It is kept while the screen is closed,
+/// so `G` reopens the same chat; `Ctrl+L` replaces it with a fresh session.
+#[derive(Debug, Clone)]
+pub struct PlannerView {
+    pub session: String,
+    pub messages: Vec<ChatMessage>,
+    pub input: String,
+    pub busy: bool,
+    /// Lines scrolled up from the bottom; 0 follows the newest message.
+    pub scroll_back: u16,
+}
+
+impl Default for PlannerView {
+    fn default() -> Self {
+        Self {
+            session: new_planner_session(),
+            messages: vec![ChatMessage {
+                role: ChatRole::Assistant,
+                text: "Describe what this sprint should achieve. I will ask clarifying questions, then press Ctrl+G to draft a plan.".to_string(),
+            }],
+            input: String::new(),
+            busy: false,
+            scroll_back: 0,
+        }
+    }
+}
+
+impl PlannerView {
+    pub fn note(&mut self, role: ChatRole, text: impl Into<String>) {
+        self.messages.push(ChatMessage {
+            role,
+            text: text.into(),
+        });
+        self.scroll_back = 0;
+    }
+}
+
+fn new_planner_session() -> String {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("scrum-{}-{nanos}-{sequence}", std::process::id())
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannerPreview {
+    pub plan: SprintPlan,
+    pub scroll: u16,
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
@@ -593,6 +662,11 @@ pub struct BoardView {
     pub prompt_preview: Option<String>,
     pub new_item: Option<NewItemForm>,
     pub dropdown: Option<Dropdown>,
+    /// Full-screen requirements chat. The conversation lives here even when
+    /// the screen is closed.
+    pub planner: PlannerView,
+    pub planner_open: bool,
+    pub planner_preview: Option<PlannerPreview>,
     pub status: String,
     /// Whether `status` is an error, so the header can colour it.
     pub status_is_error: bool,
@@ -798,6 +872,21 @@ struct StartResult {
     outcome: Result<StartOutcome, String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlannerTurn {
+    Chat,
+    Plan,
+}
+
+struct PlannerResult {
+    /// Results from a cleared conversation are ignored.
+    session: String,
+    turn: PlannerTurn,
+    result: Result<String, String>,
+    /// Whether an installed skill workflow asked for a requirements document.
+    requirements_expected: bool,
+}
+
 pub struct App {
     pub view: BoardView,
     pub store: Store,
@@ -811,6 +900,8 @@ pub struct App {
     starting: HashSet<String>,
     start_tx: Sender<StartResult>,
     start_rx: Receiver<StartResult>,
+    planner_tx: Sender<PlannerResult>,
+    planner_rx: Receiver<PlannerResult>,
     /// Status to show after the next reload (e.g. "started S-1 as claude").
     pending_status: Option<String>,
     last_refresh: Instant,
@@ -830,6 +921,7 @@ fn initial_sprint_view(store: &Store, board_id: i64) -> SprintView {
 impl App {
     pub fn new(store: Store, board: Board) -> Self {
         let (start_tx, start_rx) = mpsc::channel();
+        let (planner_tx, planner_rx) = mpsc::channel();
         let mut app = Self {
             view: BoardView {
                 board_name: board.name.clone(),
@@ -846,6 +938,8 @@ impl App {
             starting: HashSet::new(),
             start_tx,
             start_rx,
+            planner_tx,
+            planner_rx,
             pending_status: None,
             last_refresh: Instant::now(),
         };
@@ -873,6 +967,83 @@ impl App {
                         Err(error) => {
                             self.view.error(format!("start: {error}"));
                         }
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
+    /// Drain planner turns and fold each reply into the conversation.
+    pub fn poll_planner_results(&mut self) {
+        loop {
+            match self.planner_rx.try_recv() {
+                Ok(result) => {
+                    // A cleared conversation starts a new session; late replies
+                    // from the old one must not leak into it.
+                    if result.session != self.view.planner.session {
+                        continue;
+                    }
+                    self.view.planner.busy = false;
+                    self.view.planner.scroll_back = 0;
+                    match result.turn {
+                        PlannerTurn::Chat => match result.result {
+                            Ok(text) => self.view.planner.note(ChatRole::Assistant, text),
+                            Err(error) => self
+                                .view
+                                .planner
+                                .note(ChatRole::Error, format!("planner error: {error}")),
+                        },
+                        PlannerTurn::Plan => match result.result {
+                            Ok(text) => {
+                                let days = Config::load().sprint_days();
+                                match parse_plan(&text, days) {
+                                    Ok(plan) => {
+                                        let missing_document = result.requirements_expected
+                                            && plan.requirements.is_none();
+                                        let document = if plan.requirements.is_some() {
+                                            " · requirements doc included"
+                                        } else {
+                                            ""
+                                        };
+                                        self.view.planner.note(
+                                            ChatRole::Info,
+                                            format!(
+                                                "sprint plan ready · {} items · {} points{document} · preview below",
+                                                plan.items.len(),
+                                                plan.total_points()
+                                            ),
+                                        );
+                                        if missing_document {
+                                            self.view.planner.note(
+                                                ChatRole::Info,
+                                                "the planner did not include a requirements document; refine the conversation and press Ctrl+G again to get one",
+                                            );
+                                        }
+                                        self.view.planner_preview = Some(PlannerPreview {
+                                            plan,
+                                            scroll: 0,
+                                        });
+                                        if !self.view.planner_open {
+                                            self.view.info(
+                                                "sprint plan ready · G to review".to_string(),
+                                            );
+                                        }
+                                    }
+                                    Err(error) => self.view.planner.note(
+                                        ChatRole::Error,
+                                        format!(
+                                            "could not read the plan: {error}. Refine the conversation and press Ctrl+G again."
+                                        ),
+                                    ),
+                                }
+                            }
+                            Err(error) => self
+                                .view
+                                .planner
+                                .note(ChatRole::Error, format!("planner error: {error}")),
+                        },
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -1012,6 +1183,65 @@ impl App {
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        // The planner is a full-screen mode; it owns every key while open.
+        if self.view.planner_open && self.view.planner_preview.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    self.accept_planner_plan();
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                    self.view.planner_preview = None;
+                    self.view.planner.note(
+                        ChatRole::Info,
+                        "plan preview closed · refine and press Ctrl+G again".to_string(),
+                    );
+                }
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
+                    if let Some(preview) = &mut self.view.planner_preview {
+                        preview.scroll = preview.scroll.saturating_sub(3);
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+                    if let Some(preview) = &mut self.view.planner_preview {
+                        preview.scroll = preview.scroll.saturating_add(3);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.planner_open {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => self.close_planner(),
+                KeyCode::Char('l') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.clear_planner();
+                }
+                KeyCode::Char('g') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.generate_planner_plan();
+                }
+                KeyCode::Enter => self.submit_planner_message(),
+                KeyCode::Backspace => {
+                    self.view.planner.input.pop();
+                }
+                KeyCode::Up | KeyCode::PageUp => {
+                    self.view.planner.scroll_back = self.view.planner.scroll_back.saturating_add(3);
+                }
+                KeyCode::Down | KeyCode::PageDown => {
+                    self.view.planner.scroll_back = self.view.planner.scroll_back.saturating_sub(3);
+                }
+                KeyCode::Char(character) => self.view.planner.input.push(character),
+                _ => {}
+            }
+            return;
+        }
+
         if let Some(key) = self.view.pending_done.clone() {
             match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -1541,6 +1771,7 @@ impl App {
             KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Char('e') => self.request_edit(),
             KeyCode::Char('n') => self.request_new_item(),
+            KeyCode::Char('G') => self.open_planner(),
             KeyCode::Char('R') => self.open_rename_form(),
             KeyCode::Char('S') => self.open_sprint_form(),
             KeyCode::Char('X') => self.request_close_sprint(),
@@ -2196,6 +2427,206 @@ impl App {
         }
     }
 
+    fn open_planner(&mut self) {
+        self.view.planner_open = true;
+        self.view.planner.scroll_back = 0;
+        self.view
+            .info("sprint planner: describe requirements · Ctrl+G drafts the sprint".to_string());
+    }
+
+    fn close_planner(&mut self) {
+        self.view.planner_open = false;
+        self.view.planner_preview = None;
+        self.view
+            .info("sprint planner closed · G to reopen".to_string());
+    }
+
+    /// Start over with a brand-new session id, so the headless agent also
+    /// forgets the old conversation.
+    fn clear_planner(&mut self) {
+        self.view.planner = PlannerView::default();
+        self.view.planner_preview = None;
+        self.view
+            .planner
+            .note(ChatRole::Info, "conversation cleared · new session");
+    }
+
+    fn submit_planner_message(&mut self) {
+        if self.view.planner.busy {
+            return;
+        }
+        let text = self.view.planner.input.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.view.planner.input.clear();
+        self.view.planner.note(ChatRole::User, text.clone());
+        self.view.planner.busy = true;
+        self.spawn_planner_turn(text, PlannerTurn::Chat);
+    }
+
+    fn generate_planner_plan(&mut self) {
+        if self.view.planner.busy {
+            return;
+        }
+        if !self
+            .view
+            .planner
+            .messages
+            .iter()
+            .any(|message| message.role == ChatRole::User)
+        {
+            self.view.planner.note(
+                ChatRole::Error,
+                "describe your requirements before generating a plan",
+            );
+            return;
+        }
+        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
+            self.view.planner.note(
+                ChatRole::Error,
+                format!(
+                    "{} is active; close it from the board (X) before starting a new sprint",
+                    active.name
+                ),
+            );
+            return;
+        }
+
+        self.view
+            .planner
+            .note(ChatRole::Info, "drafting the sprint plan…");
+        self.view.planner.busy = true;
+        self.spawn_planner_turn(PLAN_REQUEST.to_string(), PlannerTurn::Plan);
+    }
+
+    fn spawn_planner_turn(&mut self, message: String, turn: PlannerTurn) {
+        let config = Config::load();
+        let planner = config.sprint_planner.clone();
+        let session = self.view.planner.session.clone();
+        let board = self.board.clone();
+        let today = Local::now().date_naive();
+        let cwd = self
+            .board
+            .repo_root
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(|| {
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+            });
+
+        let result_session = session.clone();
+        let tx = self.planner_tx.clone();
+        std::thread::spawn(move || {
+            // Detection walks the skill directories, so keep it off the UI
+            // thread along with the rest of the planner turn.
+            let workflow = detect_workflow(planner.skills);
+            let system = system_prompt_with_skills(&board, today, workflow.as_ref());
+            let result = run_turn(&planner, &session, &system, &cwd, &message)
+                .map_err(|error| format!("{error}"));
+            let _ = tx.send(PlannerResult {
+                session: result_session,
+                turn,
+                result,
+                requirements_expected: workflow.is_some(),
+            });
+        });
+    }
+
+    fn accept_planner_plan(&mut self) {
+        let Some(preview) = self.view.planner_preview.clone() else {
+            return;
+        };
+        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
+            self.view.planner_preview = None;
+            self.view.planner.note(
+                ChatRole::Error,
+                format!(
+                    "{} is active; close it from the board (X), then press Ctrl+G again",
+                    active.name
+                ),
+            );
+            return;
+        }
+
+        let name = format!("sprint-{}", Local::now().format("%Y-%m-%d"));
+
+        // Persist the requirements document before touching SQLite. If the
+        // write fails the preview stays open, so the user can fix the path and
+        // retry instead of ending up with a sprint and no document.
+        let mut document_path = None;
+        if let Some(document) = preview.plan.requirements.as_deref() {
+            let repo_root = self.board.repo_root.clone();
+            let Some(repo_root) = repo_root.filter(|path| std::path::Path::new(path).is_dir())
+            else {
+                self.view.planner.note(
+                    ChatRole::Error,
+                    "this board has no repository root, so the requirements document cannot be saved",
+                );
+                return;
+            };
+            match save_requirements_doc(std::path::Path::new(&repo_root), &name, document) {
+                Ok(path) => {
+                    document_path = Some(
+                        path.strip_prefix(&repo_root)
+                            .unwrap_or(&path)
+                            .display()
+                            .to_string(),
+                    );
+                }
+                Err(error) => {
+                    self.view.planner.note(
+                        ChatRole::Error,
+                        format!("could not save the requirements document: {error}"),
+                    );
+                    return;
+                }
+            }
+        }
+
+        let items: Vec<NewItem> = preview
+            .plan
+            .items
+            .iter()
+            .map(|item| item.to_new_item())
+            .collect();
+        match self.store.start_sprint_with_items(
+            self.board.id,
+            &name,
+            preview.plan.days,
+            preview.plan.goal.as_deref(),
+            &items,
+        ) {
+            Ok((sprint, created)) => {
+                self.view.planner_preview = None;
+                self.view.planner_open = false;
+                self.view.sprint_view = SprintView::Sprint(sprint.id);
+                self.view.selected_col = 0;
+                self.view.selected_row = 0;
+                self.view.details_scroll = 0;
+                self.pending_select = created.first().map(|item| item.key.clone());
+                let mut message = format!(
+                    "started {} with {} items from the requirements chat",
+                    sprint.name,
+                    created.len()
+                );
+                if let Some(document) = document_path {
+                    message.push_str(&format!(" · requirements: {document}"));
+                }
+                self.view.info(message);
+                self.reload_requested = true;
+            }
+            Err(error) => {
+                self.view.planner_preview = None;
+                self.view.planner.note(
+                    ChatRole::Error,
+                    format!("could not create the sprint: {error}"),
+                );
+            }
+        }
+    }
+
     fn plan_selected_item(&mut self) {
         if self.guard_read_only() {
             return;
@@ -2321,6 +2752,7 @@ mod tests {
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
         let (start_tx, start_rx) = mpsc::channel();
+        let (planner_tx, planner_rx) = mpsc::channel();
         App {
             view: BoardView {
                 board_name: board.name.clone(),
@@ -2336,6 +2768,8 @@ mod tests {
             starting: HashSet::new(),
             start_tx,
             start_rx,
+            planner_tx,
+            planner_rx,
             pending_status: None,
             last_refresh: Instant::now(),
         }
@@ -2837,6 +3271,250 @@ mod tests {
         assert!(app.view.read_only());
         app.request_done();
         assert!(app.view.status.contains("read-only"));
+    }
+
+    #[test]
+    fn g_opens_the_planner_with_a_greeting() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Char('G'), KeyModifiers::NONE);
+
+        assert!(app.view.planner_open);
+        assert_eq!(app.view.planner.messages.len(), 1);
+        assert_eq!(app.view.planner.messages[0].role, ChatRole::Assistant);
+        assert!(!app.view.planner.session.is_empty());
+    }
+
+    #[test]
+    fn clearing_the_conversation_starts_a_new_session() {
+        let mut app = test_app();
+        app.view.planner_open = true;
+        app.view.planner.input = "draft".to_string();
+        app.view.planner.note(ChatRole::User, "hello");
+        let old_session = app.view.planner.session.clone();
+
+        app.handle_key(KeyCode::Char('l'), KeyModifiers::CONTROL);
+
+        assert_ne!(app.view.planner.session, old_session);
+        assert!(app.view.planner.input.is_empty());
+        assert_eq!(app.view.planner.messages[0].role, ChatRole::Assistant);
+        assert!(
+            app.view
+                .planner
+                .messages
+                .iter()
+                .any(|message| message.text.contains("cleared"))
+        );
+    }
+
+    #[test]
+    fn chat_replies_are_appended_and_clear_busy() {
+        let mut app = test_app();
+        app.view.planner_open = true;
+        app.view.planner.busy = true;
+        let session = app.view.planner.session.clone();
+        app.planner_tx
+            .send(PlannerResult {
+                session,
+                turn: PlannerTurn::Chat,
+                result: Ok("What is the goal?".to_string()),
+                requirements_expected: false,
+            })
+            .unwrap();
+
+        app.poll_planner_results();
+
+        assert!(!app.view.planner.busy);
+        assert_eq!(
+            app.view
+                .planner
+                .messages
+                .last()
+                .map(|message| message.text.as_str()),
+            Some("What is the goal?")
+        );
+    }
+
+    #[test]
+    fn replies_from_a_cleared_session_are_ignored() {
+        let mut app = test_app();
+        app.view.planner_open = true;
+        app.view.planner.busy = true;
+        let old_session = app.view.planner.session.clone();
+        app.clear_planner();
+        app.planner_tx
+            .send(PlannerResult {
+                session: old_session,
+                turn: PlannerTurn::Chat,
+                result: Ok("stale reply".to_string()),
+                requirements_expected: false,
+            })
+            .unwrap();
+
+        app.poll_planner_results();
+
+        assert!(
+            app.view
+                .planner
+                .messages
+                .iter()
+                .all(|message| message.text != "stale reply")
+        );
+    }
+
+    #[test]
+    fn plan_replies_open_a_preview() {
+        let mut app = test_app();
+        app.view.planner_open = true;
+        app.view.planner.busy = true;
+        let session = app.view.planner.session.clone();
+        app.planner_tx
+            .send(PlannerResult {
+                session,
+                turn: PlannerTurn::Plan,
+                result: Ok(
+                    r#"{"goal":"ship it","days":7,"items":[{"title":"Do it"}]}"#.to_string(),
+                ),
+                requirements_expected: false,
+            })
+            .unwrap();
+
+        app.poll_planner_results();
+
+        let preview = app.view.planner_preview.as_ref().expect("preview");
+        assert_eq!(preview.plan.goal.as_deref(), Some("ship it"));
+        assert_eq!(preview.plan.days, 7);
+        assert_eq!(preview.plan.items.len(), 1);
+    }
+
+    #[test]
+    fn a_missing_requirements_document_is_surfaced() {
+        let mut app = test_app();
+        app.view.planner_open = true;
+        app.view.planner.busy = true;
+        let session = app.view.planner.session.clone();
+        app.planner_tx
+            .send(PlannerResult {
+                session,
+                turn: PlannerTurn::Plan,
+                result: Ok(
+                    r#"{"goal":"ship it","days":7,"items":[{"title":"Do it"}]}"#.to_string(),
+                ),
+                requirements_expected: true,
+            })
+            .unwrap();
+
+        app.poll_planner_results();
+
+        assert!(app.view.planner_preview.is_some());
+        assert!(app.view.planner.messages.iter().any(|message| {
+            message
+                .text
+                .contains("did not include a requirements document")
+        }));
+    }
+
+    #[test]
+    fn accepting_a_plan_starts_a_sprint_and_creates_items() {
+        let mut app = test_app();
+        let plan = crate::service::parse_plan(
+            r#"{"goal":"ship it","days":7,"items":[{"title":"Do it","kind":"bug","priority":1,"points":2}]}"#,
+            14,
+        )
+        .expect("plan");
+        app.view.planner_open = true;
+        app.view.planner_preview = Some(PlannerPreview { plan, scroll: 0 });
+
+        app.accept_planner_plan();
+
+        let sprint = app.store.current_sprint(app.board.id).unwrap().unwrap();
+        assert_eq!(sprint.goal.as_deref(), Some("ship it"));
+        let items = app
+            .store
+            .list_items_for_sprint(app.board.id, sprint.id)
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Do it");
+        assert_eq!(items[0].kind, ItemKind::Bug);
+        assert_eq!(items[0].status, Status::Backlog);
+        assert!(!app.view.planner_open);
+        assert!(app.view.planner_preview.is_none());
+        assert_eq!(app.pending_select.as_deref(), Some(items[0].key.as_str()));
+        assert!(app.reload_requested);
+    }
+
+    #[test]
+    fn accepting_a_plan_writes_the_requirements_document() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.board.repo_root = Some(repo.path().display().to_string());
+        let plan = crate::service::parse_plan(
+            r##"{"goal":"ship it","days":7,"requirements":"# Spec\n\nBody","items":[{"title":"Do it"}]}"##,
+            14,
+        )
+        .expect("plan");
+        app.view.planner_open = true;
+        app.view.planner_preview = Some(PlannerPreview { plan, scroll: 0 });
+
+        app.accept_planner_plan();
+
+        let name = format!("sprint-{}.md", Local::now().format("%Y-%m-%d"));
+        let doc = repo.path().join("docs/requirements").join(name);
+        assert_eq!(std::fs::read_to_string(doc).unwrap(), "# Spec\n\nBody\n");
+        assert!(app.view.status.contains("requirements: docs/requirements/"));
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_plan_without_a_document_does_not_touch_docs() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.board.repo_root = Some(repo.path().display().to_string());
+        let plan = crate::service::parse_plan(
+            r#"{"goal":"ship it","days":7,"items":[{"title":"Do it"}]}"#,
+            14,
+        )
+        .expect("plan");
+        app.view.planner_open = true;
+        app.view.planner_preview = Some(PlannerPreview { plan, scroll: 0 });
+
+        app.accept_planner_plan();
+
+        assert!(!repo.path().join("docs").exists());
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn generating_before_describing_requirements_is_rejected() {
+        let mut app = test_app();
+
+        app.generate_planner_plan();
+
+        assert!(!app.view.planner.busy);
+        assert_eq!(
+            app.view.planner.messages.last().map(|message| message.role),
+            Some(ChatRole::Error)
+        );
+    }
+
+    #[test]
+    fn generating_while_a_sprint_is_active_is_rejected() {
+        let mut app = test_app();
+        app.store
+            .start_sprint(app.board.id, "current", 7, None)
+            .unwrap();
+        app.view.planner.note(ChatRole::User, "plan the next one");
+
+        app.generate_planner_plan();
+
+        assert!(!app.view.planner.busy);
+        assert!(
+            app.view
+                .planner
+                .messages
+                .last()
+                .is_some_and(|message| message.text.contains("is active"))
+        );
     }
 
     #[test]

@@ -2,9 +2,10 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M5 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
-> start, status sync, standup reports, badges, `$EDITOR` editing, TUI filters
-> and export are working. See [PLAN.md](PLAN.md).
+> Status: **M6 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
+> start, status sync, standup reports, badges, `$EDITOR` editing, TUI filters,
+> the requirements-to-sprint planner and export are working. See
+> [PLAN.md](PLAN.md).
 
 ## What it will do
 
@@ -74,8 +75,8 @@ The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (q quit · hjkl nav · n new · s start · m move · d done ·
-#        b/u block · e edit · L/U link · C cancelled · R rename ·
+# Board (q quit · hjkl nav · n new · G sprint wizard · s start · m move ·
+#        d done · b/u block · e edit · L/U link · C cancelled · R rename ·
 #        S start sprint · X close sprint · P plan item · V history ·
 #        / filter · f focus · J/K details scroll · r reload)
 herdr-scrum board
@@ -146,6 +147,63 @@ The board can run the whole sprint loop without the CLI:
 - `V` opens sprint history (newest first); ↑/↓ selects, Enter switches the
   board to that sprint (or **All items**), Esc closes. Closed sprints are
   read-only; pick **All items** to edit again
+- `G` opens the sprint planner (see below)
+
+### Sprint planner
+
+`G` opens a full-screen, multi-turn requirements chat. Type what the sprint
+should achieve; the assistant asks clarifying questions. When the requirements
+are clear, press `Ctrl+G`: the assistant is asked for a strict JSON plan, and a
+preview opens with the goal, timebox and work items.
+
+- `y` / Enter starts the sprint and creates every item in **one SQLite
+  transaction**, so a bad plan cannot leave an empty sprint behind
+- `n` / Esc returns to the conversation to refine it
+- `Ctrl+L` clears the whole conversation and starts a fresh headless session
+- Esc closes the planner but keeps the conversation; `G` reopens it
+
+The planner refuses to generate while a sprint is already active; close it
+with `X` first. It never starts agents or tools: each turn only sends the
+conversation, the board metadata, and (when installed) the text of the adopted
+workflow skill.
+
+#### Requirements workflow skills
+
+When a planner turn starts it checks whether [`mattpocock/skills`][matt-skills] or
+[`superpowers`][superpowers] is installed and, when it is, embeds that set's
+requirements workflow in the system prompt (the interviewer from `grilling`,
+the spec template from `to-spec`, or `brainstorming`'s design conversation).
+When both are installed, **Matt Pocock's skills win**. Detection looks at
+`~/.claude/skills`, `~/.agents/skills`, and every plugin listed in
+`~/.claude/plugins/installed_plugins.json` (honouring `CLAUDE_CONFIG_DIR`).
+
+With a workflow active, the final JSON also contains a `requirements` field:
+the complete Markdown requirements document. Accepting the plan writes it to
+`docs/requirements/<sprint-name>.md` in the board's repository (an existing
+file gets a `-2`, `-3`, … suffix). The document is written before the sprint
+transaction; if it cannot be saved, the preview stays open so you can fix the
+problem and retry. The planner itself still runs with `--no-tools` and cannot
+write files — the app writes the document.
+
+Set `skills` to `"auto"` (default), `"mattpocock"`, `"superpowers"`, or
+`"off"` to override detection:
+
+```toml
+[sprint_planner]
+command = "pi"
+args = ["-p", "--no-tools", "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "--no-approve", "--session-id", "{session}", "--system-prompt", "{system}"]
+timeout_secs = 180
+skills = "auto"
+```
+
+[matt-skills]: https://github.com/mattpocock/skills
+[superpowers]: https://github.com/obra/superpowers
+
+The default backend is `pi` in headless print mode. Its `--session-id` gives
+the planner its multi-turn memory, so clearing the chat is implemented as a new
+session. Configure another headless command in the plugin config; `{session}`,
+`{system}` and `{cwd}` are expanded in `args`, and the user's message is always
+appended as the last argument.
 
 `item start` requires a **Ready** item on a repo-backed board. In the default
 `shared` mode it binds the board to one Herdr workspace named

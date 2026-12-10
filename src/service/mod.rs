@@ -1,5 +1,7 @@
 pub mod badges;
 pub mod edit;
+pub mod planner;
+pub mod skills;
 pub mod start;
 
 pub use badges::{
@@ -7,4 +9,9 @@ pub use badges::{
     refresh_item_badges, refresh_workspace_summary,
 };
 pub use edit::{edit_item_interactive, edit_text_interactive};
+pub use planner::{
+    PLAN_REQUEST, SprintPlan, parse_plan, run_turn, save_requirements_doc,
+    system_prompt_with_skills,
+};
+pub use skills::detect_workflow;
 pub use start::{StartOptions, StartOutcome, release_managed_tab, start_item};

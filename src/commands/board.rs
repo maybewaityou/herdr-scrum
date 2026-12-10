@@ -58,6 +58,7 @@ fn run_loop(
         // closed when the start began, so the user sees progress instead of a
         // modal frozen behind a blocking `herdr agent start`.
         app.poll_start_results();
+        app.poll_planner_results();
         if app.reload_requested {
             app.reload_requested = false;
             app.reload();

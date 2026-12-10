@@ -646,6 +646,115 @@ impl Store {
         Ok(changes)
     }
 
+    /// Start a sprint and create its work items in one transaction.
+    ///
+    /// The sprint form's `days` and every item are validated before the
+    /// transaction opens, so a bad plan cannot leave an empty sprint behind.
+    pub fn start_sprint_with_items(
+        &mut self,
+        board_id: i64,
+        name: &str,
+        days: u32,
+        goal: Option<&str>,
+        items: &[NewItem],
+    ) -> Result<(Sprint, Vec<Item>), StoreError> {
+        if items.is_empty() {
+            return Err(StoreError::EmptySprintPlan);
+        }
+        if !(1..=90).contains(&days) {
+            return Err(StoreError::InvalidSprintDays(days));
+        }
+        for item in items {
+            item.validate()?;
+        }
+        if let Some(active) = self.current_sprint(board_id)? {
+            return Err(StoreError::ActiveSprintExists(active.name));
+        }
+
+        let today = Local::now().date_naive();
+        let ends = today
+            .checked_add_days(Days::new(u64::from(days - 1)))
+            .ok_or(StoreError::InvalidSprintDays(days))?;
+        let now = now_rfc3339();
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO sprint
+               (board_id, name, goal, starts_on, ends_on, state, velocity_points,
+                created_at, closed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'active', NULL, ?6, NULL)",
+            params![
+                board_id,
+                name,
+                goal,
+                today.format("%Y-%m-%d").to_string(),
+                ends.format("%Y-%m-%d").to_string(),
+                now,
+            ],
+        )?;
+        let sprint_id = tx.last_insert_rowid();
+
+        let next: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(key, 3) AS INTEGER)), 0) + 1
+             FROM item
+             WHERE board_id = ?1 AND key LIKE 'S-%'",
+            [board_id],
+            |row| row.get(0),
+        )?;
+
+        let mut keys = Vec::with_capacity(items.len());
+        for (offset, new) in items.iter().enumerate() {
+            let key = format!("S-{}", next + offset as i64);
+            let labels = serde_json::to_string(&new.labels)?;
+            tx.execute(
+                "INSERT INTO item
+                   (board_id, key, kind, title, description, acceptance, status, priority, points,
+                    sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
+                    external_ref, created_at, updated_at, completed_at)
+                 VALUES
+                   (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
+                    ?9, ?10, ?11, ?12, ?13, NULL, ?14,
+                    NULL, ?15, ?15, NULL)",
+                params![
+                    board_id,
+                    key,
+                    new.kind.as_str(),
+                    new.title.trim(),
+                    new.description.as_deref(),
+                    new.acceptance.as_deref(),
+                    new.priority,
+                    new.points,
+                    sprint_id,
+                    new.workspace_id.as_deref(),
+                    new.pane_id.as_deref(),
+                    new.tab_id.as_deref(),
+                    new.agent_name.as_deref(),
+                    labels,
+                    now,
+                ],
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
+                params![id, now, new.title.trim()],
+            )?;
+            keys.push(key);
+        }
+        tx.commit()?;
+
+        let sprint = self
+            .sprint_by_id(sprint_id)?
+            .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
+        let mut created = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(item) = self.get_item(board_id, &key)? {
+                created.push(item);
+            }
+        }
+        Ok((sprint, created))
+    }
+
     pub fn start_sprint(
         &mut self,
         board_id: i64,
@@ -1163,6 +1272,9 @@ pub enum StoreError {
 
     #[error("sprint length must be 1..=90 days, got {0}")]
     InvalidSprintDays(u32),
+
+    #[error("a sprint plan must contain at least one item")]
+    EmptySprintPlan,
 }
 
 #[cfg(test)]
@@ -1374,6 +1486,65 @@ mod tests {
             .expect("exists");
         assert_eq!(last.id, sprint.id);
         assert_eq!(last.velocity_points, Some(3));
+    }
+
+    #[test]
+    fn starts_a_sprint_and_items_in_one_transaction() {
+        let mut store = store();
+        let board = board(&mut store);
+        let items = vec![new_item("first", Some(2)), new_item("second", None)];
+
+        let (sprint, created) = store
+            .start_sprint_with_items(board.id, "planned", 7, Some("goal"), &items)
+            .expect("sprint with items");
+
+        assert_eq!(created.len(), 2);
+        assert_eq!(created[0].key, "S-1");
+        assert_eq!(created[1].key, "S-2");
+        assert!(
+            created
+                .iter()
+                .all(|item| item.status == Status::Backlog && item.sprint_id == Some(sprint.id))
+        );
+        let active = store
+            .current_sprint(board.id)
+            .expect("current sprint")
+            .expect("active");
+        assert_eq!(active.id, sprint.id);
+        assert_eq!(active.goal.as_deref(), Some("goal"));
+        assert_eq!(active.total_days(), Some(7));
+    }
+
+    #[test]
+    fn rejects_an_invalid_plan_without_creating_a_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+        let mut invalid = new_item("bad", None);
+        invalid.title = "   ".to_string();
+
+        let error = store
+            .start_sprint_with_items(board.id, "planned", 7, None, &[invalid])
+            .expect_err("invalid plan");
+
+        assert!(matches!(error, StoreError::Domain(_)));
+        assert!(
+            store
+                .current_sprint(board.id)
+                .expect("current sprint")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_plan() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let error = store
+            .start_sprint_with_items(board.id, "planned", 7, None, &[])
+            .expect_err("empty plan");
+
+        assert!(matches!(error, StoreError::EmptySprintPlan));
     }
 
     #[test]
