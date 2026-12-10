@@ -41,6 +41,16 @@ pub fn refresh_all_badges(store: &Store) -> anyhow::Result<usize> {
     Ok(count)
 }
 
+/// Refresh badges after a move that may have dropped the workspace/pane link.
+/// The old target must be cleared explicitly, otherwise its badges linger
+/// until the metadata TTL expires.
+pub fn refresh_after_link_change(herdr: &Herdr, before: &Item, after: &Item) {
+    if before.workspace_id != after.workspace_id || before.pane_id != after.pane_id {
+        clear_item_badges(herdr, before);
+    }
+    refresh_item_badges(herdr, after);
+}
+
 pub fn refresh_item_badges(herdr: &Herdr, item: &Item) {
     let tokens = badge_tokens(item);
     let refs: Vec<(&str, &str)> = tokens

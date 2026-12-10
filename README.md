@@ -145,12 +145,17 @@ The board can run the whole sprint loop without the CLI:
 `item start` requires a **Ready** item on a repo-backed board. It creates a new
 Herdr workspace, starts the agent, sends the generated task brief, and links the
 item to the workspace/pane/agent. Use `--dry-run` to inspect the prompt and
-workspace label without changing anything.
+workspace label without changing anything. Moving an item back to Ready (or
+Backlog/Cancelled) clears its link, and a stale link whose agent no longer
+exists is cleared automatically instead of blocking the next start.
 
 `sync` maps agent states onto linked items: `working → In Progress`,
-`blocked → Blocked (by agent)`, `done → Review`. A human-set block is never
-cleared automatically. **Done must be accepted from Review**; the TUI `d` key
-opens a confirmation dialog.
+`blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only
+treated as completion after a short grace period, so the initial idle state
+right after `start` is not mistaken for a finished run). Linked work whose
+agent or pane disappeared is also returned to Review. A human-set block is
+never cleared automatically. **Done must be accepted from Review**; the TUI
+`d` key opens a confirmation dialog.
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.

@@ -7,7 +7,7 @@ use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
-use super::badges::refresh_item_badges;
+use super::badges::{clear_item_badges, refresh_item_badges};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -50,15 +50,6 @@ pub fn start_item(
         ));
     }
 
-    if item.agent_name.is_some() || item.pane_id.is_some() {
-        return Err(anyhow!(
-            "{} is already linked to agent {} / pane {}",
-            item.key,
-            item.agent_name.as_deref().unwrap_or("-"),
-            item.pane_id.as_deref().unwrap_or("-")
-        ));
-    }
-
     let repo_root = board.repo_root.as_deref().ok_or_else(|| {
         anyhow!(
             "board {} has no repo_root; open it from a repository",
@@ -87,7 +78,25 @@ pub fn start_item(
         });
     }
 
-    let agent_name = agent_name_for(item, &herdr)?;
+    // A link only blocks a start while its agent is still alive. A workspace
+    // that was closed (or an agent that exited) leaves a stale link behind;
+    // clear it so the item can be restarted instead of dead-ending here.
+    let mut item = item.clone();
+    if item.agent_name.is_some() || item.pane_id.is_some() {
+        if linked_agent_alive(&herdr, &item) {
+            return Err(anyhow!(
+                "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
+                item.key,
+                item.agent_name.as_deref().unwrap_or("-"),
+                item.pane_id.as_deref().unwrap_or("-"),
+                item.key
+            ));
+        }
+        clear_item_badges(&herdr, &item);
+        item = store.unlink_item(board.id, &item.key)?;
+    }
+
+    let agent_name = agent_name_for(&item, &herdr)?;
     let created = herdr
         .workspace_create(repo, &label)
         .with_context(|| format!("create workspace for {}", item.key))?;
@@ -137,6 +146,16 @@ pub fn start_item(
 
 fn base_agent_name(item: &Item) -> String {
     format!("scrum-{}", item.key.to_ascii_lowercase())
+}
+
+fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
+    let Ok(list) = herdr.agents() else {
+        return true;
+    };
+    list.agents.iter().any(|agent| {
+        (item.pane_id.is_some() && agent.pane_id == item.pane_id)
+            || (item.agent_name.is_some() && agent.name == item.agent_name)
+    })
 }
 
 fn agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {

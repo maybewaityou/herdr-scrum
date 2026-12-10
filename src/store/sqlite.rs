@@ -3,7 +3,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{Days, Local, SecondsFormat, Utc};
+use chrono::{DateTime, Days, Local, SecondsFormat, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
@@ -256,6 +256,12 @@ impl Store {
 
         let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
         apply_transition(&tx, &item, to, blocked_by, "moved", None)?;
+        // A link belongs to the current run. Leaving the active flow (or
+        // reopening an accepted item) must drop it, otherwise the next start
+        // is rejected as "already linked" for a workspace that is long gone.
+        if clears_link_on_move(item.status, to) {
+            clear_link(&tx, item.id)?;
+        }
 
         tx.commit()?;
         self.get_item(board_id, key)?
@@ -518,41 +524,76 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
+        let now = Utc::now();
         let mut changes = Vec::new();
         for item in items {
+            let settled = !link_is_fresh(&item, now);
+
             let Some(update) = find_agent_update(&item, updates) else {
+                // Herdr only lists live agents. A linked item whose agent or
+                // pane disappeared (agent exited, workspace closed) would
+                // otherwise stay In Progress forever; bring it back for a
+                // human instead.
+                if settled && is_active_work(&item) && can_transition(item.status, Status::Review) {
+                    apply_transition(
+                        &tx,
+                        &item,
+                        Status::Review,
+                        None,
+                        "agent_sync",
+                        Some("agent exited"),
+                    )?;
+                    changes.push(AgentSyncChange {
+                        key: item.key.clone(),
+                        from: item.status,
+                        to: Status::Review,
+                        agent_status: "gone".to_string(),
+                    });
+                }
                 continue;
             };
 
-            let (target, blocked_by): (Option<Status>, Option<BlockedBy>) =
+            let (target, blocked_by, note): (Option<Status>, Option<BlockedBy>, &str) =
                 match update.status.as_str() {
                     "working" => {
                         if item.status == Status::Ready
                             || (item.status == Status::Blocked
                                 && item.blocked_by == Some(BlockedBy::Agent))
                         {
-                            (Some(Status::InProgress), None)
+                            (Some(Status::InProgress), None, "agent working")
                         } else {
-                            (None, None)
+                            (None, None, "")
                         }
                     }
                     "blocked" => {
                         if item.status == Status::InProgress {
-                            (Some(Status::Blocked), Some(BlockedBy::Agent))
+                            (
+                                Some(Status::Blocked),
+                                Some(BlockedBy::Agent),
+                                "agent blocked",
+                            )
                         } else {
-                            (None, None)
+                            (None, None, "")
                         }
                     }
                     "done" => {
                         if matches!(item.status, Status::InProgress | Status::Blocked)
                             && item.blocked_by != Some(BlockedBy::Human)
                         {
-                            (Some(Status::Review), None)
+                            (Some(Status::Review), None, "agent done")
                         } else {
-                            (None, None)
+                            (None, None, "")
                         }
                     }
-                    _ => (None, None),
+                    // A finished turn is reported as `done` until the user has
+                    // seen it, then as `idle`. Treat idle as completion, but
+                    // only after a short grace period so the immediate reload
+                    // after `start`/`link` (agent still idle, prompt not yet
+                    // picked up) cannot bounce the item into Review.
+                    "idle" if settled && is_active_work(&item) => {
+                        (Some(Status::Review), None, "agent finished")
+                    }
+                    _ => (None, None, ""),
                 };
 
             let Some(target) = target else { continue };
@@ -560,14 +601,7 @@ impl Store {
                 continue;
             }
 
-            apply_transition(
-                &tx,
-                &item,
-                target,
-                blocked_by,
-                "agent_sync",
-                Some(update.status.as_str()),
-            )?;
+            apply_transition(&tx, &item, target, blocked_by, "agent_sync", Some(note))?;
             changes.push(AgentSyncChange {
                 key: item.key.clone(),
                 from: item.status,
@@ -721,9 +755,13 @@ impl Store {
         let now = now_rfc3339();
         let mut carryover_keys = Vec::new();
         for (item_id, key, status) in carryover {
+            // Returning work to the backlog also ends its agent run, so the
+            // workspace/pane/agent link must not survive into the next sprint.
             tx.execute(
                 "UPDATE item
-                 SET sprint_id = NULL, status = 'backlog', blocked_by = NULL, updated_at = ?1
+                 SET sprint_id = NULL, status = 'backlog', blocked_by = NULL,
+                     workspace_id = NULL, pane_id = NULL, agent_name = NULL,
+                     updated_at = ?1
                  WHERE id = ?2",
                 params![now, item_id],
             )?;
@@ -787,6 +825,17 @@ impl Store {
             events.entry(event.item_id).or_default().push(event);
         }
         Ok(events)
+    }
+
+    /// Test helper: backdate `updated_at` so the settle grace has elapsed
+    /// without sleeping in tests.
+    #[cfg(test)]
+    fn backdate_item(&mut self, board_id: i64, key: &str, at: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item SET updated_at = ?1 WHERE board_id = ?2 AND key = ?3",
+            params![at, board_id, key],
+        )?;
+        Ok(())
     }
 }
 
@@ -854,6 +903,45 @@ fn find_agent_update<'a>(
     }
 
     None
+}
+
+/// How long a freshly started/linked run is protected from the agent's
+/// initial `idle` state. Covers the window between `agent prompt` returning
+/// and the agent actually transitioning to `working`.
+const AGENT_SETTLE_GRACE_SECS: i64 = 20;
+
+/// True while the link is younger than the settle grace. An unreadable
+/// timestamp counts as fresh so we never make a transition we cannot justify.
+fn link_is_fresh(item: &Item, now: DateTime<Utc>) -> bool {
+    let Ok(updated_at) = DateTime::parse_from_rfc3339(&item.updated_at) else {
+        return true;
+    };
+    let age = now.signed_duration_since(updated_at.with_timezone(&Utc));
+    age < TimeDelta::seconds(AGENT_SETTLE_GRACE_SECS)
+}
+
+/// The item is in a state where an agent is (or should be) actively working.
+/// Blocked-by-human items are excluded: a human owns their next transition.
+fn is_active_work(item: &Item) -> bool {
+    item.status == Status::InProgress
+        || (item.status == Status::Blocked && item.blocked_by != Some(BlockedBy::Human))
+}
+
+/// Moving back into the queue or cancelling ends a run. Reopening an accepted
+/// item also starts a new run, so the old agent link is meaningless.
+fn clears_link_on_move(from: Status, to: Status) -> bool {
+    matches!(to, Status::Backlog | Status::Ready | Status::Cancelled)
+        || (from == Status::Done && to == Status::InProgress)
+}
+
+fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE item
+         SET workspace_id = NULL, pane_id = NULL, agent_name = NULL
+         WHERE id = ?1",
+        params![item_id],
+    )?;
+    Ok(())
 }
 
 fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
@@ -1244,6 +1332,126 @@ mod tests {
         assert_eq!(unlinked.workspace_id, None);
         assert_eq!(unlinked.pane_id, None);
         assert_eq!(unlinked.agent_name, None);
+    }
+
+    #[test]
+    fn moving_back_to_ready_clears_the_agent_link() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("restart me", Some(3)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .expect("start link");
+
+        let ready = store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("back to ready");
+        assert_eq!(ready.status, Status::Ready);
+        assert_eq!(ready.workspace_id, None);
+        assert_eq!(ready.pane_id, None);
+        assert_eq!(ready.agent_name, None);
+
+        // A done item reopened for more work also starts a new run.
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("in progress");
+        store
+            .link_item(
+                board.id,
+                &item.key,
+                Some("w9"),
+                Some("w9:p1"),
+                Some("scrum-s-1"),
+            )
+            .expect("link");
+        store
+            .move_item(board.id, &item.key, Status::Review)
+            .expect("review");
+        store
+            .move_item(board.id, &item.key, Status::Done)
+            .expect("done");
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+        assert_eq!(reopened.status, Status::InProgress);
+        assert_eq!(reopened.workspace_id, None);
+        assert_eq!(reopened.pane_id, None);
+        assert_eq!(reopened.agent_name, None);
+    }
+
+    #[test]
+    fn idle_agent_finishes_after_the_settle_grace() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("idle task", Some(3)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .expect("start link");
+
+        let update = AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: "idle".to_string(),
+        };
+
+        // Right after start the agent is idle before it picks up the prompt.
+        let changes = store
+            .apply_agent_states(board.id, std::slice::from_ref(&update))
+            .expect("fresh idle sync");
+        assert!(changes.is_empty());
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::InProgress);
+
+        store
+            .backdate_item(board.id, &item.key, "2020-01-01T00:00:00Z")
+            .expect("backdate");
+        let changes = store
+            .apply_agent_states(board.id, std::slice::from_ref(&update))
+            .expect("settled idle sync");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].to, Status::Review);
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+        assert_eq!(item.blocked_by, None);
+    }
+
+    #[test]
+    fn disappeared_agent_returns_item_to_review() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("gone task", Some(3)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .expect("start link");
+
+        // Fresh link: herdr may not list the agent yet, so do nothing.
+        let changes = store.apply_agent_states(board.id, &[]).expect("fresh sync");
+        assert!(changes.is_empty());
+
+        store
+            .backdate_item(board.id, &item.key, "2020-01-01T00:00:00Z")
+            .expect("backdate");
+        let changes = store.apply_agent_states(board.id, &[]).expect("gone sync");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].to, Status::Review);
+        assert_eq!(changes[0].agent_status, "gone");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
     }
 
     #[test]

@@ -9,7 +9,8 @@ use crate::config::Config;
 use crate::domain::{Item, ItemEvent, NewItem};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
-    StartOptions, clear_item_badges, edit_item_interactive, refresh_item_badges, start_item,
+    StartOptions, clear_item_badges, edit_item_interactive, refresh_after_link_change,
+    refresh_item_badges, start_item,
 };
 use crate::store::{ItemEdit, ItemFilter, Store};
 
@@ -159,8 +160,11 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
 fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
+    let existing = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let item = store.move_item(board.id, &args.key, args.status.into())?;
-    refresh_item_badges(&Herdr::new(), &item);
+    refresh_after_link_change(&Herdr::new(), &existing, &item);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);

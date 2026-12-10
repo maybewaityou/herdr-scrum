@@ -580,6 +580,189 @@ fn m2_sync_applies_agent_status() {
 }
 
 #[test]
+fn moving_back_to_ready_allows_a_restart() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "restart me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    let first = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    assert_eq!(first["workspace_id"], "w9");
+
+    // Back to Ready: the link belongs to the old run and must be dropped.
+    let ready = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    assert_eq!(ready["status"], "ready");
+    assert!(ready["workspace_id"].is_null());
+    assert!(ready["pane_id"].is_null());
+    assert!(ready["agent_name"].is_null());
+
+    let second = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    assert_eq!(second["workspace_id"], "w9");
+    assert_eq!(second["agent_name"], "scrum-s-1");
+}
+
+#[test]
+fn start_clears_a_link_whose_agent_is_gone() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "stale link", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item",
+            "link",
+            "S-1",
+            "--workspace",
+            "w1",
+            "--pane",
+            "w1:p1",
+            "--agent",
+            "reviewer",
+            "--json",
+        ],
+    );
+
+    // The fake herdr returns no live agents, so the link is stale.
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    assert_eq!(outcome["workspace_id"], "w9");
+    assert_eq!(outcome["agent_name"], "scrum-s-1");
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["workspace_id"], "w9");
+    assert_eq!(shown["item"]["agent_name"], "scrum-s-1");
+}
+
+#[test]
+fn start_refuses_a_link_whose_agent_is_alive() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "live link", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item",
+            "link",
+            "S-1",
+            "--workspace",
+            "w1",
+            "--pane",
+            "w1:p1",
+            "--agent",
+            "reviewer",
+            "--json",
+        ],
+    );
+
+    // The fake herdr reports `reviewer` at w1:p1, so the link is live.
+    let output = scrum_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        Some("idle"),
+        &["item", "start", "S-1", "--agent", "claude"],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already linked"), "stderr: {stderr}");
+}
+
+#[test]
 fn m3_standup_reports_sections() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

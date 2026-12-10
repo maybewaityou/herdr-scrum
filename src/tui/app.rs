@@ -9,7 +9,9 @@ use crate::domain::{
     Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status, allowed_transitions,
 };
 use crate::herdr::Herdr;
-use crate::service::{StartOptions, clear_item_badges, refresh_item_badges, start_item};
+use crate::service::{
+    StartOptions, clear_item_badges, refresh_after_link_change, refresh_item_badges, start_item,
+};
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -985,12 +987,23 @@ impl App {
                         return;
                     }
 
+                    let existing = self
+                        .store
+                        .get_item(self.board.id, &picker.item_key)
+                        .ok()
+                        .flatten();
                     match self
                         .store
                         .move_item(self.board.id, &picker.item_key, target)
                     {
                         Ok(item) => {
-                            refresh_item_badges(&Herdr::new(), &item);
+                            let herdr = Herdr::new();
+                            match &existing {
+                                Some(existing) => {
+                                    refresh_after_link_change(&herdr, existing, &item)
+                                }
+                                None => refresh_item_badges(&herdr, &item),
+                            }
                             self.view.status = format!("{} -> {}", item.key, item.status.label());
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
