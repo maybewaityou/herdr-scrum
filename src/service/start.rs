@@ -122,17 +122,24 @@ pub fn start_item(
 
     let (workspace_id, tab_id, pane_id) = match options.workspace_mode {
         WorkspaceMode::Shared => {
-            let workspace_id = ensure_shared_workspace(store, &herdr, board, repo)?;
-            let created = herdr
-                .tab_create(&workspace_id, repo, &tab_label)
-                .with_context(|| format!("create tab for {}", item.key))?;
-            let tab_id = created.tab.tab_id;
-            let pane_id = created.root_pane.pane_id;
-            if tab_id.is_empty() || pane_id.is_empty() {
-                let _ = herdr.tab_close(&tab_id);
-                return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+            let shared = ensure_shared_workspace(store, &herdr, board, repo)?;
+            if let Some(seed) = shared.root_tab {
+                // The workspace was created for this start, so its root tab is
+                // still empty. Rename it instead of opening a second tab.
+                let _ = herdr.tab_rename(&seed.tab_id, &tab_label);
+                (shared.workspace_id, Some(seed.tab_id), seed.pane_id)
+            } else {
+                let created = herdr
+                    .tab_create(&shared.workspace_id, repo, &tab_label)
+                    .with_context(|| format!("create tab for {}", item.key))?;
+                let tab_id = created.tab.tab_id;
+                let pane_id = created.root_pane.pane_id;
+                if tab_id.is_empty() || pane_id.is_empty() {
+                    let _ = herdr.tab_close(&tab_id);
+                    return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+                }
+                (shared.workspace_id, Some(tab_id), pane_id)
             }
-            (workspace_id, Some(tab_id), pane_id)
         }
         WorkspaceMode::PerItem => {
             let created = herdr
@@ -219,6 +226,18 @@ pub fn start_item(
     })
 }
 
+struct SharedWorkspace {
+    workspace_id: String,
+    /// Root tab of a workspace created by this call. Reusing it avoids the
+    /// empty default tab that `workspace create` leaves behind.
+    root_tab: Option<SeedTab>,
+}
+
+struct SeedTab {
+    tab_id: String,
+    pane_id: String,
+}
+
 /// Bind the board to a single workspace, creating it on first use.
 ///
 /// `claim_board_workspace` makes the slot atomic across CLI processes and TUI
@@ -229,7 +248,7 @@ fn ensure_shared_workspace(
     herdr: &Herdr,
     board: &Board,
     repo: &Path,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<SharedWorkspace> {
     let label = shared_workspace_label(board);
     let workspaces = herdr.workspaces().context("list herdr workspaces")?;
 
@@ -247,7 +266,10 @@ fn ensure_shared_workspace(
             if workspace.label.as_deref() != Some(label.as_str()) {
                 let _ = herdr.workspace_rename(workspace_id, &label);
             }
-            return Ok(workspace_id.to_string());
+            return Ok(SharedWorkspace {
+                workspace_id: workspace_id.to_string(),
+                root_tab: None,
+            });
         }
         // The user closed the shared workspace; start a fresh one.
         store.set_board_workspace(board.id, None)?;
@@ -261,9 +283,15 @@ fn ensure_shared_workspace(
         .map(|workspace| workspace.workspace_id.clone())
     {
         if store.claim_board_workspace(board.id, &workspace_id)? {
-            return Ok(workspace_id);
+            return Ok(SharedWorkspace {
+                workspace_id,
+                root_tab: None,
+            });
         }
-        return claimed_workspace(store, board.id);
+        return Ok(SharedWorkspace {
+            workspace_id: claimed_workspace(store, board.id)?,
+            root_tab: None,
+        });
     }
 
     let created = herdr
@@ -274,12 +302,29 @@ fn ensure_shared_workspace(
         return Err(anyhow!("herdr returned an empty workspace id"));
     }
     if store.claim_board_workspace(board.id, &workspace_id)? {
-        return Ok(workspace_id);
+        let tab_id = created
+            .tab
+            .map(|tab| tab.tab_id)
+            .filter(|tab_id| !tab_id.is_empty())
+            .or_else(|| created.root_pane.tab_id.clone())
+            .filter(|tab_id| !tab_id.is_empty());
+        let pane_id = created.root_pane.pane_id;
+        let root_tab = match (tab_id, pane_id.is_empty()) {
+            (Some(tab_id), false) => Some(SeedTab { tab_id, pane_id }),
+            _ => None,
+        };
+        return Ok(SharedWorkspace {
+            workspace_id,
+            root_tab,
+        });
     }
 
     // Lost the race: keep the winner's workspace and drop ours.
     let _ = herdr.workspace_close(&workspace_id);
-    claimed_workspace(store, board.id)
+    Ok(SharedWorkspace {
+        workspace_id: claimed_workspace(store, board.id)?,
+        root_tab: None,
+    })
 }
 
 fn claimed_workspace(store: &Store, board_id: i64) -> anyhow::Result<String> {

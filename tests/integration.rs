@@ -448,8 +448,8 @@ fn m2_start_item_creates_workspace_and_agent() {
 
     assert_eq!(outcome["dry_run"], false);
     assert_eq!(outcome["workspace_id"], "w9");
-    assert_eq!(outcome["tab_id"], "w9:t2");
-    assert_eq!(outcome["pane_id"], "w9:p2");
+    assert_eq!(outcome["tab_id"], "w9:t1");
+    assert_eq!(outcome["pane_id"], "w9:p1");
     assert_eq!(outcome["workspace_mode"], "shared");
     assert_eq!(outcome["agent_name"], "scrum-s-1");
     assert!(
@@ -467,13 +467,14 @@ fn m2_start_item_creates_workspace_and_agent() {
     );
     assert_eq!(shown["item"]["status"], "in_progress");
     assert_eq!(shown["item"]["workspace_id"], "w9");
-    assert_eq!(shown["item"]["tab_id"], "w9:t2");
-    assert_eq!(shown["item"]["pane_id"], "w9:p2");
+    assert_eq!(shown["item"]["tab_id"], "w9:t1");
+    assert_eq!(shown["item"]["pane_id"], "w9:p1");
     assert_eq!(shown["item"]["agent_name"], "scrum-s-1");
 
     let log = fs::read_to_string(&log).expect("read fake herdr log");
     assert!(log.contains("workspace create"), "log: {log}");
-    assert!(log.contains("tab create"), "log: {log}");
+    assert!(log.contains("tab rename w9:t1"), "log: {log}");
+    assert!(!log.contains("tab create"), "log: {log}");
     assert!(log.contains("agent start"), "log: {log}");
     assert!(log.contains("agent prompt"), "log: {log}");
 }
@@ -683,7 +684,7 @@ fn start_passes_configured_agent_args() {
     let log_text = fs::read_to_string(&log).expect("read fake herdr log");
     assert!(
         log_text.contains(
-            "agent start scrum-s-1 --kind claude --pane w9:p2 -- --dangerously-skip-permissions"
+            "agent start scrum-s-1 --kind claude --pane w9:p1 -- --dangerously-skip-permissions"
         ),
         "log: {log_text}"
     );
@@ -787,8 +788,8 @@ fn m5_shared_workspace_opens_one_workspace_with_many_tabs() {
 
     assert_eq!(first["workspace_id"], "w9");
     assert_eq!(second["workspace_id"], "w9");
-    assert_eq!(first["tab_id"], "w9:t2");
-    assert_eq!(second["tab_id"], "w9:t3");
+    assert_eq!(first["tab_id"], "w9:t1");
+    assert_eq!(second["tab_id"], "w9:t2");
     assert_ne!(first["pane_id"], second["pane_id"]);
     assert_eq!(first["workspace_label"], "demo-project · scrum");
 
@@ -799,9 +800,14 @@ fn m5_shared_workspace_opens_one_workspace_with_many_tabs() {
         "workspace should be created once: {log_text}"
     );
     assert_eq!(
+        log_text.matches("tab rename").count(),
+        1,
+        "the seed tab is reused, not wasted: {log_text}"
+    );
+    assert_eq!(
         log_text.matches("tab create").count(),
-        2,
-        "each item gets a tab: {log_text}"
+        1,
+        "only the second item needs a new tab: {log_text}"
     );
     assert!(log_text.contains("[S-1] first task"), "log: {log_text}");
     assert!(log_text.contains("[S-2] second task"), "log: {log_text}");

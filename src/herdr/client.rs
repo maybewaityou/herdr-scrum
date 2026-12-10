@@ -99,6 +99,10 @@ impl Herdr {
         self.run_ok(&["tab", "close", tab_id])
     }
 
+    pub fn tab_rename(&self, tab_id: &str, label: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["tab", "rename", tab_id, label])
+    }
+
     /// Start an agent. Native arguments are passed after `--` so they reach
     /// the agent binary instead of being parsed by herdr.
     pub fn agent_start(

@@ -152,9 +152,11 @@ The board can run the whole sprint loop without the CLI:
 `<board name> · scrum`, opens a tab for the item (labelled `[S-12] title`),
 starts the agent in that tab, sends the generated task brief, and links the
 item to the workspace/tab/pane/agent. Later starts reuse the same workspace and
-open another tab, so all of a project's agents live together. If the shared
-workspace was closed, the next start recreates it; a concurrent first start is
-resolved atomically through SQLite (the loser closes its duplicate workspace).
+open another tab, so all of a project's agents live together. When the
+workspace is created, its root tab is renamed and used for the first item
+instead of leaving an empty tab behind. If the shared workspace was closed, the
+next start recreates it; a concurrent first start is resolved atomically
+through SQLite (the loser closes its duplicate workspace).
 
 Set `workspace_mode = "per-item"` in the plugin config to keep the old
 behaviour: every start creates a dedicated workspace and no tab is tracked
