@@ -1,0 +1,203 @@
+# herdr-scrum CLI reference
+
+This is the detailed companion to `SKILL.md`. Everything here is read-write
+unless a command is marked otherwise. All commands accept the global flag
+`--board <slug|id>` **before** the subcommand.
+
+## Binary and state
+
+- Binary name: `herdr-scrum`.
+- State: `$HERDR_PLUGIN_STATE_DIR/scrum.db`; when unset,
+  `~/.local/state/herdr/plugins/maybewaityou.scrum/scrum.db`.
+- Config: `$HERDR_PLUGIN_CONFIG_DIR/config.toml`; when unset,
+  `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`.
+- The database is owned by the plugin. Never open, copy or edit it; use the
+  CLI so the state machine and event history stay consistent.
+
+## Board resolution
+
+1. `--board <slug|id>` wins when present. An unknown value fails with
+   `board not found: <value>`.
+2. Otherwise `default_board` from `config.toml` wins when it exists.
+3. Otherwise the CLI takes the current git root (`git rev-parse
+   --show-toplevel`, falling back to the current directory), uses its folder
+   name as the board name, slugifies it, and creates the board on first use.
+
+Consequences for agents:
+
+- Running in a linked worktree creates a board named after the worktree. Use
+  the main checkout or pin `--board`.
+- Running outside a repository creates or uses a board named after the current
+  directory.
+- `boards --json` lists `id`, `slug`, `name`, `repo_root`, `workspace_id`,
+  `created_at`, `archived_at`.
+
+## Item commands
+
+| Command | Purpose |
+|---|---|
+| `item new <title> [flags]` | Create an item |
+| `item list [--status S] [--sprint all\|current\|backlog] [--json]` | List items |
+| `item show <key> [--json]` | One item plus events |
+| `item move <key> <status> [--json]` | Change status |
+| `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
+| `item block <key> [--reason TEXT] [--json]` | Mark blocked and record a reason |
+| `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
+| `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
+| `item unlink <key> [--json]` | Clear the Herdr binding |
+| `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
+
+### `item new` flags
+
+- `--kind story|task|bug|spike` (default `task`)
+- `--priority 1..5` (default `3`, lower number is higher priority)
+- `--points N`
+- `--desc TEXT` (alias `--description`)
+- `--accept TEXT` (alias `--acceptance`)
+- `--label TEXT` (repeatable)
+- `--sprint auto|current|backlog` (default `auto`)
+- `--json`
+
+`auto` joins the active sprint when one exists, otherwise the item stays in
+the backlog. `current` fails when no sprint is active. `backlog` always keeps
+the item out of the sprint.
+
+### `item edit` flags
+
+`--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
+`--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
+`--clear-labels`, `--json`.
+
+Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
+`vi`; agents must never do that.
+
+### `item list` filters
+
+- `--status backlog|ready|in-progress|blocked|review|done|cancelled`
+- `--sprint all|current|backlog` (default `all`)
+- `--json`
+
+## Status model
+
+```
+backlog ──► ready ──► in-progress ──► review ──► done
+   │          │           │  ▲          │  ▲       │
+   │          │           ▼  │          ▼  │       │
+   │          │        blocked ┘       blocked     │
+   │          │                                     │
+   └──────────┴──► cancelled ◄──────────────────────┘   (done cannot cancel)
+                 │
+                 └──► backlog
+```
+
+Legal transitions, exactly:
+
+- `backlog → ready`, `backlog → cancelled`
+- `ready → backlog`, `ready → in-progress`, `ready → cancelled`
+- `in-progress → ready`, `in-progress → blocked`, `in-progress → review`,
+  `in-progress → cancelled`
+- `blocked → in-progress`, `blocked → review`, `blocked → cancelled`
+- `review → in-progress`, `review → blocked`, `review → done`
+- `done → in-progress`
+- `cancelled → backlog`
+
+Illegal moves fail with exit code 1 and
+`transition error: cannot move an item from <from> to <to>`.
+
+Always use `item block` / `item unblock` for the blocked state so the reason
+and note are recorded as events.
+
+## Sprint commands
+
+| Command | Purpose |
+|---|---|
+| `sprint current [--json]` | Active sprint, its items, and the last closed sprint |
+| `sprint start [--name N] [--days N] [--goal G] [--json]` | Start a sprint |
+| `sprint close [--json]` | Close the sprint; unfinished items return to Backlog |
+
+Starting or closing a sprint is a human decision. Read `sprint current` freely;
+run the other two only when the user explicitly asks.
+
+`sprint current --json` shapes:
+
+```json
+{
+  "sprint": { "id": 1, "name": "sprint-1", "goal": "...", "starts_on": "...",
+              "ends_on": "...", "state": "active", "velocity_points": null },
+  "items": [ ... ],
+  "last_sprint": null
+}
+```
+
+When no sprint is active, `sprint` is `null`, `last_sprint` may be populated,
+and `items` is omitted.
+
+`sprint close --json` returns the closed sprint plus `done_points`,
+`done_count`, `carryover_count`, and `carryover_keys`.
+
+## Other commands
+
+| Command | Purpose |
+|---|---|
+| `standup [--since 24h] [--out FILE] [--json]` | Daily report |
+| `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
+| `sync [--json]` | Map Herdr agent states onto linked items |
+| `badges` | Publish Herdr pane/workspace tokens |
+| `boards [--json]` | List boards (read-only) |
+| `boards rename <name> [--json]` | Rename a board's display name |
+| `doctor` | Print Herdr/plugin diagnostics (read-only) |
+| `board` | **Interactive TUI**; agents must not run it |
+| `startup` | Herdr startup hook; agents must not run it |
+
+### `standup --json` shape
+
+```json
+{
+  "generated_at": "...",
+  "since": "...",
+  "yesterday": [
+    { "key": "S-1", "title": "...", "status": "review", "points": 3,
+      "agent": null, "agent_status": null, "note": null }
+  ],
+  "today": [ ... ],
+  "blockers": [ ... ]
+}
+```
+
+`yesterday` = items that reached Review or Done inside the window; `today` =
+items currently In Progress; `blockers` = every Blocked item, with a note
+saying whether a human or an agent owns the block. `--since` accepts `24h`,
+`7d`, `90m`, or an RFC3339 timestamp.
+
+### `sync`
+
+`sync` is normally driven by the board/Herdr workflow. It maps
+`working → In Progress`, `blocked → Blocked (by agent)`, and `done`/`idle →
+Review`; an item never goes straight to Done. `--json` returns the list of
+changes (empty when nothing changed). Agents should not poll it in a loop.
+
+## Configuration relevant to agents
+
+```toml
+default_board = "demo"        # board used when --board is omitted
+default_sprint_days = 14
+default_agent_kind = "claude"
+workspace_mode = "shared"     # or "per-item"
+
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+```
+
+`sprint_planner` configures the TUI requirements chat; agents do not need it.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `herdr-scrum: command not found` | Build with `cargo build --release` or install the Herdr plugin; set `HERDR_SCRUM_BIN` to the binary path. |
+| `board not found: X` | Run `boards --json` and use an existing `slug` or `id`. |
+| `transition error: cannot move ...` | Use the legal path; a backlog item needs `ready` before `in-progress`. |
+| `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
+| Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
+| `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
+| `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

@@ -1,0 +1,210 @@
+---
+name: herdr-scrum
+description: Drive a herdr-scrum board through its CLI. Inspect the active sprint, create or claim work items, move them from Ready to In Progress to Review, report blockers, and generate standup reports. Use when the user mentions the Scrum board, sprint, backlog, standup, or asks to file, claim, block, review, or update a work item (Scrum 看板、冲刺、站会、工作项).
+---
+
+# herdr-scrum
+
+herdr-scrum is a local, personal Scrum board for agent work. The board lives in
+a SQLite database owned by the Herdr plugin. Read and write it only through the
+`herdr-scrum` CLI; never open or edit the database, and never edit the plugin's
+files directly.
+
+The CLI is built for agents: read and write commands accept `--json`, print
+machine-readable output on stdout, and exit non-zero with the error on stderr.
+
+## Run the CLI
+
+This skill ships a wrapper that finds the binary:
+
+```bash
+sh scripts/scrum.sh item list --json
+```
+
+`scripts/scrum.sh` is relative to this `SKILL.md`. It resolves, in order:
+`$HERDR_SCRUM_BIN`, the path recorded when the skill was installed, the repo
+checkout's `target/release/herdr-scrum`, `herdr-scrum` on `PATH`, and Herdr
+plugin installations. If it fails, ask the user to run
+`cargo build --release` in the plugin checkout or install the Herdr plugin;
+then set `HERDR_SCRUM_BIN` to the binary path.
+
+The examples below write `herdr-scrum`; use the wrapper when the binary is not
+on `PATH`.
+
+## Read before you write
+
+```bash
+herdr-scrum boards --json
+herdr-scrum sprint current --json
+herdr-scrum item list --json
+herdr-scrum item list --sprint current --status ready --json
+herdr-scrum item show S-12 --json
+```
+
+- `item list --json` returns every item with `key`, `title`, `status`,
+  `priority`, `points`, `sprint_id` and link fields.
+- `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
+  block/unblock notes and the full status history.
+- `sprint current --json` returns `{ "sprint": ..., "items": [...],
+  "last_sprint": ... }`. `sprint` is `null` when no sprint is active.
+
+## Choose the board
+
+Without `--board`, the CLI resolves the board from the current git repository
+root and creates a board the first time it sees that repo. Use `boards --json`
+to see each board's `slug` and `repo_root`.
+
+- `--board` is a **global** flag and must come before the subcommand:
+  `herdr-scrum --board demo item list --json`.
+- In a linked git worktree, the git root is the worktree, not the main
+  checkout, so the CLI may create a second board. Work from the main repository
+  or pin `--board <slug>`.
+- If `default_board` is configured, it wins when `--board` is omitted.
+
+## Rules
+
+1. **Done belongs to the human.** Finish work by moving it to `review`, never
+   `done`. Move to `done` only when the user explicitly says they verified or
+   accepted the item. The state machine rejects `in-progress → done`.
+2. **Do not run `item start`.** It creates a Herdr tab and starts another
+   coding agent for the item; you are already that agent. Claim work with
+   `item move ... in-progress`.
+3. **Respect the state machine.** Legal moves:
+   - `backlog → ready`, `ready → in-progress`
+   - `in-progress → review`, `review → done`
+   - `in-progress ↔ blocked`, `review ↔ blocked`
+   - `in-progress → ready` (return to the queue)
+   - `review → in-progress` (changes requested)
+   - `done → in-progress` (reopen)
+   - `backlog|ready|in-progress|blocked|review → cancelled`
+   - `cancelled → backlog` (reopen)
+
+   A backlog item must reach `ready` before `in-progress`.
+4. **Blockers go through `item block`.** It records `--reason` in the item's
+   event history. Clear it with `item unblock --note`. Do not use
+   `item move ... blocked`, which records no reason.
+5. **Never start or close a sprint on your own.** Starting and closing are
+   human decisions. Read the active sprint freely; run `sprint start` or
+   `sprint close` only when the user explicitly asks.
+6. **Search before creating.** List items and compare titles; do not file
+   duplicates.
+7. **Stay non-interactive.** Never run the `board` TUI, `item start`, or an
+   `item edit` without flags (it opens `$EDITOR` and hangs).
+8. **Check the exit status.** JSON goes to stdout only; errors go to stderr
+   prefixed with `Error:`. Report failures instead of guessing.
+9. **Do not hand-edit links.** `item link` / `item unlink` are for the human
+   and the Herdr workflow; leave them alone unless the user asks.
+
+## Workflows
+
+### Pick the next item
+
+```bash
+herdr-scrum sprint current --json
+herdr-scrum item list --sprint current --status ready --json
+```
+
+Prefer the active sprint. Use `--status ready` for pickable work,
+`--status in-progress` for work already claimed (possibly by another agent),
+and `--status blocked` for open blockers. When the user names a specific item,
+prefer its key (`S-12`) over the title.
+
+### Claim an item
+
+```bash
+herdr-scrum item move S-12 ready          # only when it is in the backlog
+herdr-scrum item move S-12 in-progress
+```
+
+If the scope changes while you work, update the item instead of filing a new
+one:
+
+```bash
+herdr-scrum item edit S-12 --points 5 \
+  --desc "What changed and why" \
+  --accept "How to verify it" \
+  --label backend --json
+```
+
+Pass at least one field flag to `item edit`.
+
+### File new work
+
+```bash
+herdr-scrum item new "Fix login timeout" \
+  --kind bug --priority 1 --points 3 \
+  --desc "Repro: login after 30s idle fails" \
+  --accept "Login succeeds after 30s idle" \
+  --label auth --json
+```
+
+- `--kind`: `story`, `task` (default), `bug`, `spike`.
+- `--priority`: 1 (highest) to 5 (lowest).
+- `--desc` / `--accept` also accept `--description` / `--acceptance`.
+- By default a new item joins the active sprint when one exists and otherwise
+  stays in the backlog. Force it with `--sprint current` or `--sprint backlog`.
+
+Write a concrete description (how to reproduce or why it matters) and testable
+acceptance criteria; both show up in the board and in exports.
+
+### Report and clear a blocker
+
+```bash
+herdr-scrum item block S-12 --reason "Need a staging API key" --json
+# ... once unblocked ...
+herdr-scrum item unblock S-12 --note "Key rotated; resumed" --json
+```
+
+The reason is visible in the details panel and in the standup report, so make
+it specific and actionable.
+
+### Finish work
+
+```bash
+herdr-scrum item move S-12 review --json
+```
+
+Then summarize what changed, which checks passed, and what the reviewer should
+look at. Do not move it to `done`; the human accepts it from Review.
+
+### Standup
+
+```bash
+herdr-scrum standup --json
+herdr-scrum standup --since 48h            # Markdown
+herdr-scrum standup --json --out standup.md
+```
+
+The report groups items that reached Review/Done in the window, items in
+progress, and blockers. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
+timestamp.
+
+### Export
+
+```bash
+herdr-scrum export --format md
+herdr-scrum export --format json --out board.json
+```
+
+Use `export` for a whole-board snapshot; use `item list --json` for a compact
+machine-readable view.
+
+## Quick reference
+
+| Goal | Command |
+|---|---|
+| List boards | `boards --json` |
+| Active sprint + its items | `sprint current --json` |
+| All items | `item list --json` |
+| One item + history | `item show S-12 --json` |
+| Create | `item new "title" --kind task --points 3 --json` |
+| Claim | `item move S-12 in-progress --json` |
+| Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
+| Finish | `item move S-12 review --json` |
+| Standup | `standup --json` |
+| Diagnostics | `doctor` |
+
+## More detail
+
+`references/cli.md` covers the full command set, JSON shapes, the sprint
+lifecycle, configuration, and troubleshooting.
