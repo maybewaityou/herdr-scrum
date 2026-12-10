@@ -436,6 +436,12 @@ items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
 details panel; `item list --overdue` filters them on the CLI. Done and
 Cancelled items are not shown as overdue.
 
+In the TUI, `Space` marks or unmarks the selected card (`✓`); the footer status
+shows how many are marked. `m` with marks opens a batch move picker that only
+offers transitions legal for **every** marked item; blocking is excluded there
+(use `b` for a single item with a reason). `A` archives all marked items and
+releases their managed tabs/badges. `Esc` clears the selection before it quits.
+
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
 reorders inside the same status + priority group (`--top` or `--after KEY`),
@@ -522,6 +528,8 @@ TUI item actions mirror the CLI:
 | `item new` | `n` |
 | `item edit` | `e` |
 | `item move` | `m` (only legal transitions are listed) |
+| `item move --to` (batch) | Space marks items, then `m` moves them together |
+| `item archive` (batch) | `A` archives all marked items |
 | `item rank` | `[` / `]` (within the same priority group) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item prompt` | `p` (send a message to the linked agent) |

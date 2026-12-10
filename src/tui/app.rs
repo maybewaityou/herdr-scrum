@@ -153,6 +153,14 @@ pub struct MovePicker {
     pub selected: usize,
 }
 
+/// Batch move picker for Space-marked items.
+#[derive(Debug, Clone)]
+pub struct BatchMovePicker {
+    pub item_keys: Vec<String>,
+    pub options: Vec<Status>,
+    pub selected: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartField {
     Agent,
@@ -820,6 +828,9 @@ pub struct BoardView {
     pub sprint_view: SprintView,
     pub sprint_history: Option<SprintHistory>,
     pub move_picker: Option<MovePicker>,
+    pub batch_move: Option<BatchMovePicker>,
+    /// Item keys marked with Space for batch actions.
+    pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
     pub prompt_preview: Option<String>,
@@ -1368,6 +1379,9 @@ impl App {
         if let Err(error) = self.load_items() {
             problems.push(format!("items: {error}"));
         }
+        self.view
+            .marked
+            .retain(|key| self.view.items.iter().any(|item| &item.key == key));
         match self.store.dependencies_for_board(self.board.id) {
             Ok(dependencies) => self.view.dependencies = dependencies,
             Err(error) => problems.push(format!("dependencies: {error}")),
@@ -1608,6 +1622,39 @@ impl App {
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_unlink = None;
                     self.view.info("unlink cancelled".to_string());
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if let Some(picker) = self.view.batch_move.clone() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.batch_move = None;
+                    self.view.info("batch move cancelled".to_string());
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if let Some(picker) = &mut self.view.batch_move {
+                        let len = picker.options.len();
+                        picker.selected = (picker.selected + len - 1) % len;
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if let Some(picker) = &mut self.view.batch_move {
+                        let len = picker.options.len();
+                        picker.selected = (picker.selected + 1) % len;
+                    }
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    let target = picker.options.get(picker.selected).copied();
+                    self.view.batch_move = None;
+                    if let Some(target) = target {
+                        self.submit_batch_move(picker.item_keys, target);
+                    }
                 }
                 _ => {}
             }
@@ -2173,6 +2220,10 @@ impl App {
         }
 
         match code {
+            KeyCode::Esc if !self.view.marked.is_empty() => {
+                self.view.marked.clear();
+                self.view.info("selection cleared".to_string());
+            }
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.should_quit = true
@@ -2186,6 +2237,8 @@ impl App {
             KeyCode::Char('s') => self.open_start_form(),
             KeyCode::Char('p') => self.open_prompt_form(),
             KeyCode::Char('m') => self.open_move_picker(),
+            KeyCode::Char(' ') => self.toggle_mark(),
+            KeyCode::Char('A') => self.archive_marked(),
             KeyCode::Char('d') => self.request_done(),
             KeyCode::Char('[') => self.rank_selected(false),
             KeyCode::Char(']') => self.rank_selected(true),
@@ -2598,8 +2651,184 @@ impl App {
         }
     }
 
+    fn toggle_mark(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+            self.view.error("no item selected".to_string());
+            return;
+        };
+        if self.view.marked.remove(&key) {
+            self.view.info(format!(
+                "unmarked {key} · {} marked",
+                self.view.marked.len()
+            ));
+        } else {
+            self.view.marked.insert(key.clone());
+            self.view.info(format!(
+                "marked {key} · {} marked · m move · A archive · Esc clear",
+                self.view.marked.len()
+            ));
+        }
+    }
+
+    fn open_batch_move_picker(&mut self) {
+        let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
+        keys.sort();
+        if keys.is_empty() {
+            self.view.error("no items marked".to_string());
+            return;
+        }
+
+        let items: Vec<&Item> = keys
+            .iter()
+            .filter_map(|key| self.view.items.iter().find(|item| &item.key == key))
+            .collect();
+        if items.len() != keys.len() {
+            self.view
+                .error("some marked items are not visible; reload with r".to_string());
+            return;
+        }
+
+        let mut options: Option<Vec<Status>> = None;
+        for item in &items {
+            let allowed: Vec<Status> = allowed_transitions(item.status)
+                .into_iter()
+                .filter(|status| *status != Status::Blocked)
+                .collect();
+            options = Some(match options {
+                None => allowed,
+                Some(current) => current
+                    .into_iter()
+                    .filter(|status| allowed.contains(status))
+                    .collect(),
+            });
+        }
+        let options = options.unwrap_or_default();
+        if options.is_empty() {
+            self.view
+                .error("the marked items have no legal move in common".to_string());
+            return;
+        }
+
+        self.view.batch_move = Some(BatchMovePicker {
+            item_keys: keys,
+            options,
+            selected: 0,
+        });
+        self.view.info(format!(
+            "batch move {} item(s): ↑/↓ select · Enter apply · Esc cancel",
+            self.view.marked.len()
+        ));
+    }
+
+    fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {
+        if target == Status::InProgress {
+            for key in &keys {
+                match self.store.open_blockers(self.board.id, key) {
+                    Ok(blockers) if !blockers.is_empty() => {
+                        self.view.error(format!(
+                            "{} is blocked by {}; finish those first",
+                            key,
+                            blockers
+                                .iter()
+                                .map(|item| item.key.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        self.view.error(format!("move: {error}"));
+                        return;
+                    }
+                }
+            }
+        }
+
+        let existing: Vec<Item> = keys
+            .iter()
+            .filter_map(|key| self.store.get_item(self.board.id, key).ok().flatten())
+            .collect();
+        match self.store.move_items(self.board.id, &keys, target) {
+            Ok(items) => {
+                let herdr = Herdr::new();
+                for item in &items {
+                    match existing.iter().find(|before| before.key == item.key) {
+                        Some(before) => {
+                            refresh_after_link_change(&herdr, before, item);
+                            if before.tab_id != item.tab_id {
+                                release_managed_tab(&herdr, before);
+                            }
+                        }
+                        None => refresh_item_badges(&herdr, item),
+                    }
+                }
+                refresh_workspace_summary(&herdr, &self.store, &self.board);
+                self.view.marked.clear();
+                self.pending_select = items.first().map(|item| item.key.clone());
+                self.view.info(format!(
+                    "moved {} item(s) to {}",
+                    items.len(),
+                    target.label()
+                ));
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.error(format!("batch move: {error}")),
+        }
+    }
+
+    fn archive_marked(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
+        keys.sort();
+        if keys.is_empty() {
+            self.view
+                .error("mark items with Space before archiving".to_string());
+            return;
+        }
+
+        let herdr = Herdr::new();
+        let mut archived = 0;
+        for key in &keys {
+            let Ok(Some(before)) = self.store.get_item(self.board.id, key) else {
+                continue;
+            };
+            match self.store.archive_item(self.board.id, key) {
+                Ok(item) => {
+                    clear_item_badges(&herdr, &before);
+                    release_managed_tab(&herdr, &before);
+                    if item.workspace_id.is_some()
+                        || item.tab_id.is_some()
+                        || item.pane_id.is_some()
+                        || item.agent_name.is_some()
+                    {
+                        let _ = self.store.unlink_item(self.board.id, &item.key);
+                    }
+                    archived += 1;
+                }
+                Err(error) => {
+                    self.view.error(format!("archive {key}: {error}"));
+                    return;
+                }
+            }
+        }
+        refresh_workspace_summary(&herdr, &self.store, &self.board);
+        self.view.marked.clear();
+        self.view.info(format!("archived {archived} item(s)"));
+        self.reload_requested = true;
+    }
+
     fn open_move_picker(&mut self) {
         if self.guard_read_only() {
+            return;
+        }
+        if !self.view.marked.is_empty() {
+            self.open_batch_move_picker();
             return;
         }
         let Some((key, from)) = self
@@ -4080,6 +4309,106 @@ mod tests {
             .map(|item| item.key)
             .collect();
         assert_eq!(keys, vec!["S-2", "S-1", "S-3"]);
+    }
+
+    #[test]
+    fn space_marks_items_and_batch_moves_them() {
+        let mut app = test_app();
+        for title in ["first", "second"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        for key in ["S-1", "S-2"] {
+            app.store
+                .move_item(app.board.id, key, Status::Ready)
+                .expect("ready");
+        }
+        let filter = ItemFilter {
+            status: Some(Status::Ready),
+            sprint: SprintFilter::All,
+            include_archived: false,
+        };
+        app.view.items = app.store.list_items(app.board.id, filter).expect("items");
+        app.view.sprint_view = SprintView::All;
+        app.view.selected_col = 1;
+        app.view.selected_row = 0;
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert!(app.view.marked.contains("S-1"));
+        app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 2);
+
+        app.open_batch_move_picker();
+        let picker = app.view.batch_move.as_ref().expect("batch picker");
+        let index = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::InProgress)
+            .expect("in progress option");
+        app.view.batch_move.as_mut().expect("picker").selected = index;
+
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let statuses: Vec<Status> = app
+            .store
+            .list_items(app.board.id, filter)
+            .expect("items")
+            .into_iter()
+            .map(|item| item.status)
+            .collect();
+        assert!(statuses.iter().all(|status| *status == Status::InProgress));
+        assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn esc_clears_marks_before_quitting() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("marked"), None)
+            .expect("item");
+        app.view = blocked_view();
+        app.view.items[0].key = "S-1".to_string();
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.marked.is_empty());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn uppercase_a_archives_marked_items() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("archive me"), None)
+            .expect("item");
+        app.view.items = app
+            .store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: false,
+                },
+            )
+            .expect("items");
+        app.view.sprint_view = SprintView::All;
+        app.view.selected_col = 0;
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+
+        let item = app
+            .store
+            .get_item(app.board.id, "S-1")
+            .expect("get")
+            .expect("item");
+        assert!(item.archived_at.is_some());
+        assert!(app.view.marked.is_empty());
     }
 
     #[test]

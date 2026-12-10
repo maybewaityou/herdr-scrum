@@ -10,10 +10,10 @@ use ratatui::widgets::{
 use crate::domain::{Item, ItemEvent, Sprint, SprintState, Status};
 use crate::service::StandupItem;
 use crate::tui::app::{
-    BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField, LinkForm,
-    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview, PromptForm,
-    RenameForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintHistory,
-    SprintMode, SprintView, StandupView, StartField, StartForm, visible_event_note,
+    BatchMovePicker, BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField,
+    LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview,
+    PromptForm, RenameForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
+    SprintHistory, SprintMode, SprintView, StandupView, StartField, StartForm, visible_event_note,
 };
 
 // Tokyo Night (Night variant) accents for highlights. Kept as RGB so the board
@@ -68,6 +68,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(picker) = &view.move_picker {
         draw_move_picker(frame, picker, frame.area());
+    }
+
+    if let Some(picker) = &view.batch_move {
+        draw_batch_move_picker(frame, picker, frame.area());
     }
 
     if let Some(form) = &view.start_form {
@@ -412,6 +416,7 @@ fn card_lines(
     selected: bool,
     dim: bool,
     open_blockers: bool,
+    marked: bool,
 ) -> Vec<Line<'static>> {
     let style = if selected {
         Style::default()
@@ -442,10 +447,11 @@ fn card_lines(
         ),
     };
 
-    let mut title = vec![
-        Span::styled(format!("{arrow} "), style.fg(ACCENT)),
-        Span::styled(format!("{} ", item.key), style.fg(ACCENT)),
-    ];
+    let mut title = vec![Span::styled(format!("{arrow} "), style.fg(ACCENT))];
+    if marked {
+        title.push(Span::styled("✓ ", style.fg(Color::Green)));
+    }
+    title.push(Span::styled(format!("{} ", item.key), style.fg(ACCENT)));
     if open_blockers {
         title.push(Span::styled("⛓ ", style.fg(Color::Yellow)));
     }
@@ -558,6 +564,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
                     selected,
                     status == Status::Cancelled,
                     open_blockers,
+                    view.marked.contains(&item.key),
                 )
             })
             .collect();
@@ -1068,7 +1075,9 @@ const HELP_SECTIONS: &[HelpSection] = &[
         keys: &[
             ("n", "new item"),
             ("e", "edit item in $EDITOR"),
-            ("m", "move item"),
+            ("m", "move item (or marked items)"),
+            ("Space", "mark / unmark for batch actions"),
+            ("A", "archive marked items"),
             ("[ / ]", "move within the priority group"),
             ("s", "start Ready item as tab + agent"),
             ("p", "prompt the item's linked agent"),
@@ -1870,6 +1879,39 @@ fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
     frame.render_widget(list, popup);
 }
 
+fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rect) {
+    let height = picker.options.len() as u16 + 2;
+    let popup = centered_rect_fixed(46, height, area);
+    frame.render_widget(Clear, popup);
+
+    let items = picker
+        .options
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let selected = index == picker.selected;
+            let style = if selected {
+                active_style()
+            } else {
+                Style::default()
+            };
+            let prefix = if selected { "▸ " } else { "  " };
+            ListItem::new(Line::from(Span::styled(
+                format!("{prefix}{}", status.label()),
+                style,
+            )))
+        })
+        .collect::<Vec<_>>();
+
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" Move {} marked item(s) ", picker.item_keys.len())),
+    );
+    frame.render_widget(list, popup);
+}
+
 fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     let popup = centered_rect_fixed(52, 7, area);
     frame.render_widget(Clear, popup);
@@ -2430,6 +2472,36 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_batch_move_picker_and_marks() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.marked.insert(view.items[0].key.clone());
+        view.batch_move = Some(BatchMovePicker {
+            item_keys: vec!["S-7".to_string()],
+            options: vec![Status::InProgress, Status::Cancelled],
+            selected: 0,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            contents.contains("Move 1 marked item(s)"),
+            "contents: {contents}"
+        );
+        assert!(contents.contains('✓'), "contents: {contents}");
     }
 
     #[test]
