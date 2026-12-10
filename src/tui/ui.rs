@@ -8,7 +8,10 @@ use ratatui::widgets::{
 };
 
 use crate::domain::{ItemEvent, Status};
-use crate::tui::app::{BoardView, Dropdown, NewItemField, NewItemForm};
+use crate::tui::app::{
+    BoardView, Dropdown, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
+    NoteForm, StartField, StartForm,
+};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     let chunks = Layout::default()
@@ -25,6 +28,30 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     draw_columns(frame, view, chunks[1]);
     draw_details(frame, view, chunks[2]);
     draw_footer(frame, chunks[3]);
+
+    if let Some(prompt) = &view.prompt_preview {
+        draw_prompt_preview(frame, prompt, frame.area());
+    }
+
+    if let Some(key) = &view.pending_unlink {
+        draw_unlink_modal(frame, key, frame.area());
+    }
+
+    if let Some(picker) = &view.move_picker {
+        draw_move_picker(frame, picker, frame.area());
+    }
+
+    if let Some(form) = &view.start_form {
+        draw_start_form(frame, form, frame.area());
+    }
+
+    if let Some(form) = &view.link_form {
+        draw_link_form(frame, form, frame.area());
+    }
+
+    if let Some(form) = &view.note_form {
+        draw_note_form(frame, form, frame.area());
+    }
 
     if let Some(form) = &view.new_item {
         draw_new_item_modal(frame, form, frame.area());
@@ -251,7 +278,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · h/l column · j/k item · n new · s start · d done · b block · u unblock · e edit · / filter · f focus · r reload",
+        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · / filter · f focus · r",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
@@ -464,6 +491,213 @@ fn draw_done_modal(frame: &mut Frame, key: &str, area: Rect) {
     frame.render_widget(text, popup);
 }
 
+fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
+    let width = area.width.saturating_sub(40).min(70);
+    let popup = centered_rect_fixed(width, 8, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" Start {} ", form.item_key));
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Length(3)])
+        .split(inner);
+
+    let rows = vec![
+        form_row(
+            "Agent",
+            active_text(form.field == StartField::Agent, &form.agent_kind),
+            form.field == StartField::Agent,
+        ),
+        form_row(
+            "Dry run",
+            if form.dry_run {
+                "yes".to_string()
+            } else {
+                "no".to_string()
+            },
+            form.field == StartField::DryRun,
+        ),
+    ];
+    let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .column_spacing(2);
+    frame.render_widget(table, chunks[0]);
+
+    let button_style = if form.field == StartField::Start {
+        active_style()
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(Span::styled("[ Start ]", button_style)),
+        Line::from(Span::styled(
+            "Tab field · Enter toggle/run · Esc cancel",
+            Style::default().fg(Color::DarkGray),
+        )),
+    ])
+    .alignment(Alignment::Center);
+    frame.render_widget(footer, chunks[1]);
+}
+
+fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
+    let width = area.width.saturating_sub(30).min(76);
+    let popup = centered_rect_fixed(width, 9, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" Link {} ", form.item_key));
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(4), Constraint::Length(3)])
+        .split(inner);
+
+    let rows = vec![
+        form_row(
+            "Workspace",
+            active_text(form.field == LinkField::Workspace, &form.workspace),
+            form.field == LinkField::Workspace,
+        ),
+        form_row(
+            "Pane",
+            active_text(form.field == LinkField::Pane, &form.pane),
+            form.field == LinkField::Pane,
+        ),
+        form_row(
+            "Agent",
+            active_text(form.field == LinkField::Agent, &form.agent),
+            form.field == LinkField::Agent,
+        ),
+    ];
+    let table = Table::new(rows, [Constraint::Length(12), Constraint::Min(0)])
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .column_spacing(2);
+    frame.render_widget(table, chunks[0]);
+
+    let button_style = if form.field == LinkField::Link {
+        active_style()
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(Span::styled("[ Link ]", button_style)),
+        Line::from(Span::styled(
+            "Tab field · Enter next/link · Esc cancel",
+            Style::default().fg(Color::DarkGray),
+        )),
+    ])
+    .alignment(Alignment::Center);
+    frame.render_widget(footer, chunks[1]);
+}
+
+fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
+    let (title, label) = match form.action {
+        NoteAction::Block => ("Block", "Reason"),
+        NoteAction::Unblock => ("Unblock", "Note"),
+    };
+    let popup = centered_rect_fixed(60, 7, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from(format!("{label}:")),
+        Line::from(format!("{}_", form.text)),
+        Line::from(""),
+        Line::from("[Enter] submit   [Esc] cancel"),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" {title} {} ", form.item_key)),
+    );
+    frame.render_widget(text, popup);
+}
+
+fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
+    let height = picker.options.len() as u16 + 2;
+    let popup = centered_rect_fixed(36, height, area);
+    frame.render_widget(Clear, popup);
+
+    let items = picker
+        .options
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let selected = index == picker.selected;
+            let style = if selected {
+                active_style()
+            } else {
+                Style::default()
+            };
+            let prefix = if selected { "▸ " } else { "  " };
+            ListItem::new(Line::from(Span::styled(
+                format!("{prefix}{}", status.label()),
+                style,
+            )))
+        })
+        .collect::<Vec<_>>();
+
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(
+                " Move {} · from {} ",
+                picker.item_key,
+                picker.from.label()
+            )),
+    );
+    frame.render_widget(list, popup);
+}
+
+fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
+    let popup = centered_rect_fixed(52, 7, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from(format!("Unlink {key}?")),
+        Line::from("This clears workspace, pane and agent."),
+        Line::from(""),
+        Line::from("[y] unlink   [n] cancel"),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Unlink "),
+    );
+    frame.render_widget(text, popup);
+}
+
+fn draw_prompt_preview(frame: &mut Frame, prompt: &str, area: Rect) {
+    let popup = centered_rect(80, 82, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(prompt).wrap(Wrap { trim: false }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Dry run prompt · Esc to close "),
+    );
+    frame.render_widget(text, popup);
+}
+
+fn active_text(active: bool, value: &str) -> String {
+    if active {
+        format!("{value}_")
+    } else {
+        value.to_string()
+    }
+}
+
 fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
     let vertical = Layout::default()
         .direction(Direction::Vertical)
@@ -566,6 +800,98 @@ mod tests {
             field: NewItemField::Title,
             ..NewItemForm::default()
         });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_move_picker_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.move_picker = Some(MovePicker {
+            item_key: "S-1".to_string(),
+            from: Status::Backlog,
+            options: vec![Status::Ready, Status::Cancelled],
+            selected: 0,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_start_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.start_form = Some(StartForm {
+            item_key: "S-1".to_string(),
+            agent_kind: "claude".to_string(),
+            dry_run: true,
+            field: StartField::DryRun,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_note_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.note_form = Some(NoteForm {
+            item_key: "S-1".to_string(),
+            action: NoteAction::Block,
+            text: "waiting on API key".to_string(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_link_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.link_form = Some(LinkForm {
+            item_key: "S-1".to_string(),
+            workspace: "w1".to_string(),
+            pane: "w1:p1".to_string(),
+            agent: "reviewer".to_string(),
+            field: LinkField::Workspace,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_unlink_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_unlink = Some("S-1".to_string());
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_prompt_preview_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.prompt_preview = Some("You are working on Scrum item S-1".to_string());
 
         terminal
             .draw(|frame| draw(frame, &view))

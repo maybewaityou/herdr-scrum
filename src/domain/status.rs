@@ -25,6 +25,16 @@ impl Status {
         Status::Done,
     ];
 
+    pub const ALL: [Status; 7] = [
+        Status::Backlog,
+        Status::Ready,
+        Status::InProgress,
+        Status::Blocked,
+        Status::Review,
+        Status::Done,
+        Status::Cancelled,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Backlog => "backlog",

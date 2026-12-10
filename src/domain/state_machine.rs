@@ -27,6 +27,13 @@ pub fn can_transition(from: Status, to: Status) -> bool {
     )
 }
 
+pub fn allowed_transitions(from: Status) -> Vec<Status> {
+    Status::ALL
+        .into_iter()
+        .filter(|to| can_transition(from, *to))
+        .collect()
+}
+
 pub fn ensure_transition(from: Status, to: Status) -> Result<(), TransitionError> {
     if can_transition(from, to) {
         Ok(())
@@ -73,5 +80,15 @@ mod tests {
     fn rejects_skipping_ready() {
         assert!(!can_transition(Backlog, InProgress));
         assert!(!can_transition(Backlog, Review));
+    }
+
+    #[test]
+    fn lists_allowed_transitions() {
+        assert_eq!(
+            allowed_transitions(Status::Backlog),
+            vec![Status::Ready, Status::Cancelled]
+        );
+        assert!(allowed_transitions(Status::InProgress).contains(&Status::Review));
+        assert!(allowed_transitions(Status::Done).contains(&Status::InProgress));
     }
 }

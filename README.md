@@ -71,8 +71,8 @@ The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (n new, s start, d done, b block, u unblock, e edit, / filter,
-#        f focus, h/l columns, j/k items, r reload, q quit)
+# Board (q quit · hjkl nav · n new · s start · m move · d done ·
+#        b/u block · e edit · L/U link · / filter · f focus · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -164,6 +164,20 @@ keeps the item unassigned.
 
 The modal uses a ratatui `Table` for field alignment, a `List` for each
 dropdown, rounded `Block` borders and a centered `Create` button.
+
+TUI item actions mirror the CLI:
+
+| CLI | TUI |
+|---|---|
+| `item new` | `n` |
+| `item edit` | `e` |
+| `item move` | `m` (only legal transitions are listed) |
+| `item start` | `s` (agent kind + dry-run toggle; dry-run shows the prompt) |
+| `item link` | `L` |
+| `item unlink` | `U` (confirmation) |
+| `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
+| `item show` | Details panel |
+| `item list` | Board + `/` filter |
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
 

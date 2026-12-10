@@ -4,9 +4,11 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::config::Config;
-use crate::domain::{Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status};
+use crate::domain::{
+    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status, allowed_transitions,
+};
 use crate::herdr::Herdr;
-use crate::service::{StartOptions, refresh_item_badges, start_item};
+use crate::service::{StartOptions, clear_item_badges, refresh_item_badges, start_item};
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store};
 
 pub const COLUMN_COUNT: usize = 6;
@@ -120,6 +122,135 @@ pub struct Dropdown {
 pub struct TextEditRequest {
     pub field: NewItemField,
     pub initial: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MovePicker {
+    pub item_key: String,
+    pub from: Status,
+    pub options: Vec<Status>,
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartField {
+    Agent,
+    DryRun,
+    Start,
+}
+
+#[derive(Debug, Clone)]
+pub struct StartForm {
+    pub item_key: String,
+    pub agent_kind: String,
+    pub dry_run: bool,
+    pub field: StartField,
+}
+
+impl StartForm {
+    fn next_field(&mut self) {
+        self.field = match self.field {
+            StartField::Agent => StartField::DryRun,
+            StartField::DryRun => StartField::Start,
+            StartField::Start => StartField::Agent,
+        };
+    }
+
+    fn prev_field(&mut self) {
+        self.field = match self.field {
+            StartField::Agent => StartField::Start,
+            StartField::DryRun => StartField::Agent,
+            StartField::Start => StartField::DryRun,
+        };
+    }
+
+    fn input_char(&mut self, character: char) {
+        if self.field == StartField::Agent
+            && (character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        {
+            self.agent_kind.push(character);
+        }
+    }
+
+    fn backspace(&mut self) {
+        if self.field == StartField::Agent {
+            self.agent_kind.pop();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteAction {
+    Block,
+    Unblock,
+}
+
+#[derive(Debug, Clone)]
+pub struct NoteForm {
+    pub item_key: String,
+    pub action: NoteAction,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkField {
+    Workspace,
+    Pane,
+    Agent,
+    Link,
+}
+
+#[derive(Debug, Clone)]
+pub struct LinkForm {
+    pub item_key: String,
+    pub workspace: String,
+    pub pane: String,
+    pub agent: String,
+    pub field: LinkField,
+}
+
+impl LinkForm {
+    fn next_field(&mut self) {
+        self.field = match self.field {
+            LinkField::Workspace => LinkField::Pane,
+            LinkField::Pane => LinkField::Agent,
+            LinkField::Agent => LinkField::Link,
+            LinkField::Link => LinkField::Workspace,
+        };
+    }
+
+    fn prev_field(&mut self) {
+        self.field = match self.field {
+            LinkField::Workspace => LinkField::Link,
+            LinkField::Pane => LinkField::Workspace,
+            LinkField::Agent => LinkField::Pane,
+            LinkField::Link => LinkField::Agent,
+        };
+    }
+
+    fn input_char(&mut self, character: char) {
+        match self.field {
+            LinkField::Workspace => self.workspace.push(character),
+            LinkField::Pane => self.pane.push(character),
+            LinkField::Agent => self.agent.push(character),
+            LinkField::Link => {}
+        }
+    }
+
+    fn backspace(&mut self) {
+        match self.field {
+            LinkField::Workspace => {
+                self.workspace.pop();
+            }
+            LinkField::Pane => {
+                self.pane.pop();
+            }
+            LinkField::Agent => {
+                self.agent.pop();
+            }
+            LinkField::Link => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -310,6 +441,12 @@ pub struct BoardView {
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
+    pub pending_unlink: Option<String>,
+    pub note_form: Option<NoteForm>,
+    pub move_picker: Option<MovePicker>,
+    pub start_form: Option<StartForm>,
+    pub link_form: Option<LinkForm>,
+    pub prompt_preview: Option<String>,
     pub new_item: Option<NewItemForm>,
     pub dropdown: Option<Dropdown>,
     pub status: String,
@@ -525,6 +662,224 @@ impl App {
             return;
         }
 
+        if self.view.prompt_preview.is_some() {
+            if matches!(code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                self.view.prompt_preview = None;
+                self.view.status = "dry run preview closed".to_string();
+            }
+            return;
+        }
+
+        if let Some(item_key) = self.view.pending_unlink.clone() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.view.pending_unlink = None;
+                    if let Ok(Some(item)) = self.store.get_item(self.board.id, &item_key) {
+                        clear_item_badges(&Herdr::new(), &item);
+                    }
+                    match self.store.unlink_item(self.board.id, &item_key) {
+                        Ok(item) => {
+                            self.view.status = format!("{} unlinked", item.key);
+                            self.pending_select = Some(item.key);
+                            self.reload_requested = true;
+                        }
+                        Err(error) => self.view.status = format!("unlink: {error}"),
+                    }
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    self.view.pending_unlink = None;
+                    self.view.status = "unlink cancelled".to_string();
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if let Some(picker) = self.view.move_picker.clone() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.move_picker = None;
+                    self.view.status = "move cancelled".to_string();
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if let Some(picker) = &mut self.view.move_picker {
+                        let len = picker.options.len();
+                        picker.selected = (picker.selected + len - 1) % len;
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if let Some(picker) = &mut self.view.move_picker {
+                        let len = picker.options.len();
+                        picker.selected = (picker.selected + 1) % len;
+                    }
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    let target = picker.options.get(picker.selected).copied();
+                    self.view.move_picker = None;
+                    if let Some(target) = target {
+                        match self
+                            .store
+                            .move_item(self.board.id, &picker.item_key, target)
+                        {
+                            Ok(item) => {
+                                refresh_item_badges(&Herdr::new(), &item);
+                                self.view.status =
+                                    format!("{} -> {}", item.key, item.status.label());
+                                self.pending_select = Some(item.key);
+                                self.reload_requested = true;
+                            }
+                            Err(error) => self.view.status = format!("move: {error}"),
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.start_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.start_form = None;
+                    self.view.status = "start cancelled".to_string();
+                }
+                KeyCode::Tab | KeyCode::Down => {
+                    if let Some(form) = &mut self.view.start_form {
+                        form.next_field();
+                    }
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    if let Some(form) = &mut self.view.start_form {
+                        form.prev_field();
+                    }
+                }
+                KeyCode::Enter => {
+                    let Some(field) = self.view.start_form.as_ref().map(|form| form.field) else {
+                        return;
+                    };
+                    match field {
+                        StartField::Agent => {
+                            if let Some(form) = &mut self.view.start_form {
+                                form.next_field();
+                            }
+                        }
+                        StartField::DryRun => {
+                            if let Some(form) = &mut self.view.start_form {
+                                form.dry_run = !form.dry_run;
+                            }
+                        }
+                        StartField::Start => self.run_start(),
+                    }
+                }
+                KeyCode::Char(' ') => match self.view.start_form.as_ref().map(|form| form.field) {
+                    Some(StartField::DryRun) => {
+                        if let Some(form) = &mut self.view.start_form {
+                            form.dry_run = !form.dry_run;
+                        }
+                    }
+                    Some(StartField::Agent) => {
+                        if let Some(form) = &mut self.view.start_form {
+                            form.input_char(' ');
+                        }
+                    }
+                    _ => {}
+                },
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.start_form {
+                        form.backspace();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.start_form {
+                        form.input_char(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.link_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.link_form = None;
+                    self.view.status = "link cancelled".to_string();
+                }
+                KeyCode::Tab | KeyCode::Down => {
+                    if let Some(form) = &mut self.view.link_form {
+                        form.next_field();
+                    }
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    if let Some(form) = &mut self.view.link_form {
+                        form.prev_field();
+                    }
+                }
+                KeyCode::Enter => {
+                    let Some(field) = self.view.link_form.as_ref().map(|form| form.field) else {
+                        return;
+                    };
+                    match field {
+                        LinkField::Workspace | LinkField::Pane | LinkField::Agent => {
+                            if let Some(form) = &mut self.view.link_form {
+                                form.next_field();
+                            }
+                        }
+                        LinkField::Link => self.submit_link(),
+                    }
+                }
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.link_form {
+                        form.backspace();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.link_form {
+                        form.input_char(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.note_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.note_form = None;
+                    self.view.status = "note cancelled".to_string();
+                }
+                KeyCode::Enter => self.submit_note(),
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.note_form {
+                        form.text.pop();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.note_form {
+                        form.text.push(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if self.view.dropdown.is_some() {
             match code {
                 KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -665,10 +1020,13 @@ impl App {
                 self.should_quit = true
             }
             KeyCode::Char('r') => self.reload_requested = true,
-            KeyCode::Char('s') => self.start_selected(),
+            KeyCode::Char('s') => self.open_start_form(),
+            KeyCode::Char('m') => self.open_move_picker(),
             KeyCode::Char('d') => self.request_done(),
-            KeyCode::Char('b') => self.block_selected(),
-            KeyCode::Char('u') => self.unblock_selected(),
+            KeyCode::Char('b') => self.open_note_form(NoteAction::Block),
+            KeyCode::Char('u') => self.open_note_form(NoteAction::Unblock),
+            KeyCode::Char('L') => self.open_link_form(),
+            KeyCode::Char('U') => self.open_unlink(),
             KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Char('e') => self.request_edit(),
             KeyCode::Char('n') => self.request_new_item(),
@@ -813,16 +1171,51 @@ impl App {
         self.edit_requested = Some(key);
     }
 
-    fn start_selected(&mut self) {
-        let Some(item) = self.view.selected_item().cloned() else {
+    fn open_start_form(&mut self) {
+        let Some((key, status)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.status))
+        else {
             self.view.status = "no item selected".to_string();
             return;
         };
+
+        if status != Status::Ready {
+            self.view.status = format!("{key} is {}; move it to Ready first", status.label());
+            return;
+        }
 
         let config = Config::load();
         let agent_kind = config
             .default_agent_kind
             .unwrap_or_else(|| "claude".to_string());
+        self.view.start_form = Some(StartForm {
+            item_key: key,
+            agent_kind,
+            dry_run: false,
+            field: StartField::Agent,
+        });
+    }
+
+    fn run_start(&mut self) {
+        let Some(form) = self.view.start_form.clone() else {
+            return;
+        };
+        let agent_kind = form.agent_kind.trim().to_string();
+        if agent_kind.is_empty() {
+            self.view.status = "start: agent kind is required".to_string();
+            return;
+        }
+        let Some(item) = self
+            .store
+            .get_item(self.board.id, &form.item_key)
+            .ok()
+            .flatten()
+        else {
+            self.view.status = "start: item not found".to_string();
+            return;
+        };
 
         match start_item(
             &mut self.store,
@@ -830,14 +1223,100 @@ impl App {
             &item,
             &StartOptions {
                 agent_kind,
-                dry_run: false,
+                dry_run: form.dry_run,
             },
         ) {
             Ok(outcome) => {
-                self.view.status = format!("started {} as {}", outcome.key, outcome.agent_name);
-                self.reload_requested = true;
+                self.view.start_form = None;
+                if outcome.dry_run {
+                    self.view.prompt_preview = Some(outcome.prompt);
+                    self.view.status = "dry run: prompt preview".to_string();
+                } else {
+                    self.view.status = format!("started {} as {}", outcome.key, outcome.agent_name);
+                    if let Some(error) = outcome.prompt_error {
+                        self.view
+                            .status
+                            .push_str(&format!(" (prompt warning: {error})"));
+                    }
+                    self.pending_select = Some(outcome.key);
+                    self.reload_requested = true;
+                }
             }
             Err(error) => self.view.status = format!("start: {error}"),
+        }
+    }
+
+    fn open_move_picker(&mut self) {
+        let Some((key, from)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.status))
+        else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+        let options = allowed_transitions(from);
+        if options.is_empty() {
+            self.view.status = format!("{} has no available transitions", key);
+            return;
+        }
+        self.view.move_picker = Some(MovePicker {
+            item_key: key,
+            from,
+            options,
+            selected: 0,
+        });
+    }
+
+    fn open_link_form(&mut self) {
+        let Some(item) = self.view.selected_item() else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+        self.view.link_form = Some(LinkForm {
+            item_key: item.key.clone(),
+            workspace: item.workspace_id.clone().unwrap_or_default(),
+            pane: item.pane_id.clone().unwrap_or_default(),
+            agent: item.agent_name.clone().unwrap_or_default(),
+            field: LinkField::Workspace,
+        });
+    }
+
+    fn open_unlink(&mut self) {
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+        self.view.pending_unlink = Some(key);
+    }
+
+    fn submit_link(&mut self) {
+        let Some(form) = self.view.link_form.clone() else {
+            return;
+        };
+        let workspace = clean_option(&form.workspace);
+        let pane = clean_option(&form.pane);
+        let agent = clean_option(&form.agent);
+        if workspace.is_none() && pane.is_none() && agent.is_none() {
+            self.view.status = "link: provide at least one field".to_string();
+            return;
+        }
+
+        match self.store.link_item(
+            self.board.id,
+            &form.item_key,
+            workspace.as_deref(),
+            pane.as_deref(),
+            agent.as_deref(),
+        ) {
+            Ok(item) => {
+                refresh_item_badges(&Herdr::new(), &item);
+                self.view.status = format!("{} link updated", item.key);
+                self.view.link_form = None;
+                self.pending_select = Some(item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("link: {error}"),
         }
     }
 
@@ -862,35 +1341,52 @@ impl App {
         }
     }
 
-    fn block_selected(&mut self) {
+    fn open_note_form(&mut self, action: NoteAction) {
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
             self.view.status = "no item selected".to_string();
             return;
         };
-
-        match self.store.block_item(self.board.id, &key, None) {
-            Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &item);
-                self.view.status = format!("{} blocked", item.key);
-                self.reload_requested = true;
-            }
-            Err(error) => self.view.status = format!("block: {error}"),
-        }
+        self.view.note_form = Some(NoteForm {
+            item_key: key,
+            action,
+            text: String::new(),
+        });
     }
 
-    fn unblock_selected(&mut self) {
-        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.status = "no item selected".to_string();
+    fn submit_note(&mut self) {
+        let Some(form) = self.view.note_form.clone() else {
             return;
         };
+        let note = clean_option(&form.text);
+        let result = match form.action {
+            NoteAction::Block => {
+                self.store
+                    .block_item(self.board.id, &form.item_key, note.as_deref())
+            }
+            NoteAction::Unblock => {
+                self.store
+                    .unblock_item(self.board.id, &form.item_key, note.as_deref())
+            }
+        };
 
-        match self.store.unblock_item(self.board.id, &key, None) {
+        match result {
             Ok(item) => {
                 refresh_item_badges(&Herdr::new(), &item);
-                self.view.status = format!("{} unblocked", item.key);
+                self.view.status = match form.action {
+                    NoteAction::Block => format!("{} blocked", item.key),
+                    NoteAction::Unblock => format!("{} unblocked", item.key),
+                };
+                self.view.note_form = None;
+                self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.status = format!("unblock: {error}"),
+            Err(error) => {
+                let action = match form.action {
+                    NoteAction::Block => "block",
+                    NoteAction::Unblock => "unblock",
+                };
+                self.view.status = format!("{action}: {error}");
+            }
         }
     }
 
