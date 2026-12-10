@@ -41,6 +41,14 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         None => "no active sprint".to_string(),
     };
 
+    let filter = if view.filter_mode {
+        format!("  ·  filter: {}_", view.filter)
+    } else if !view.filter.is_empty() {
+        format!("  ·  filter: {}", view.filter)
+    } else {
+        String::new()
+    };
+
     let title = Line::from(vec![
         Span::styled(
             " Scrum ",
@@ -50,8 +58,8 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            "  {}  ·  {}  ·  {}",
-            view.board_name, sprint_label, view.status
+            "  {}  ·  {}{}  ·  {}",
+            view.board_name, sprint_label, filter, view.status
         )),
     ]);
 
@@ -233,7 +241,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · h/l column · j/k item · s start · d done · b block · u unblock · f focus · r reload",
+        "q quit · h/l column · j/k item · s start · d done · b block · u unblock · e edit · / filter · f focus · r reload",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
@@ -340,6 +348,16 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn filter_narrows_the_ready_column() {
+        let mut view = sample_view();
+        view.filter = "nomatch".to_string();
+        assert!(view.items_in_column(1).is_empty());
+
+        view.filter = "render".to_string();
+        assert_eq!(view.items_in_column(1).len(), 1);
     }
 
     #[test]

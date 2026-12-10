@@ -3,6 +3,7 @@ pub mod board;
 pub mod boards;
 pub mod context;
 pub mod doctor;
+pub mod export;
 pub mod item;
 pub mod sprint;
 pub mod standup;

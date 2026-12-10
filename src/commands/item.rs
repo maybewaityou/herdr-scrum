@@ -1,15 +1,17 @@
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
-    ItemArgs, ItemBlockArgs, ItemCommand, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs,
-    ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemArgs, ItemBlockArgs, ItemCommand, ItemEditArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
+    ItemNewArgs, ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::{Item, ItemEvent, NewItem};
 use crate::herdr::{Herdr, PluginContext};
-use crate::service::{StartOptions, clear_item_badges, refresh_item_badges, start_item};
-use crate::store::{ItemFilter, Store};
+use crate::service::{
+    StartOptions, clear_item_badges, edit_item_interactive, refresh_item_badges, start_item,
+};
+use crate::store::{ItemEdit, ItemFilter, Store};
 
 pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     match args.command {
@@ -20,6 +22,7 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Start(args) => start(args, board_arg),
         ItemCommand::Link(args) => link(args, board_arg),
         ItemCommand::Unlink(args) => unlink(args, board_arg),
+        ItemCommand::Edit(args) => edit(args, board_arg),
         ItemCommand::Block(args) => block(args, board_arg),
         ItemCommand::Unblock(args) => unblock(args, board_arg),
     }
@@ -263,6 +266,73 @@ fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&item)?);
     } else {
         println!("{} unlinked", item.key);
+    }
+
+    Ok(())
+}
+
+fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+
+    let has_flags = args.title.is_some()
+        || args.kind.is_some()
+        || args.points.is_some()
+        || args.priority.is_some()
+        || args.desc.is_some()
+        || args.accept.is_some()
+        || !args.labels.is_empty()
+        || args.clear_points
+        || args.clear_desc
+        || args.clear_accept
+        || args.clear_labels;
+
+    let updated = if has_flags {
+        let points = if args.clear_points {
+            None
+        } else {
+            args.points.or(item.points)
+        };
+        let description = if args.clear_desc {
+            None
+        } else {
+            args.desc.or(item.description)
+        };
+        let acceptance = if args.clear_accept {
+            None
+        } else {
+            args.accept.or(item.acceptance)
+        };
+        let labels = if args.clear_labels {
+            Vec::new()
+        } else if args.labels.is_empty() {
+            item.labels
+        } else {
+            args.labels
+        };
+        let edit = ItemEdit {
+            title: args.title.unwrap_or(item.title),
+            kind: args.kind.map(Into::into).unwrap_or(item.kind),
+            priority: args.priority.unwrap_or(item.priority),
+            points,
+            description,
+            acceptance,
+            labels,
+        };
+        store.update_item(board.id, &args.key, &edit)?
+    } else {
+        edit_item_interactive(&mut store, &board, &args.key)?
+    };
+
+    refresh_item_badges(&Herdr::new(), &updated);
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&updated)?);
+    } else {
+        print_item(&updated);
     }
 
     Ok(())

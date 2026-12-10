@@ -12,6 +12,7 @@ use ratatui::backend::CrosstermBackend;
 
 use crate::cli::BoardArgs;
 use crate::commands::context::resolve_board;
+use crate::service::edit_item_interactive;
 use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::ui;
@@ -69,6 +70,17 @@ fn run_loop(
             if app.should_quit {
                 break;
             }
+            if let Some(item_key) = app.take_edit_request() {
+                suspend_terminal(terminal)?;
+                let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
+                resume_terminal(terminal)?;
+                match result {
+                    Ok(item) => app.view.status = format!("{} updated", item.key),
+                    Err(error) => app.view.status = format!("edit: {error}"),
+                }
+                app.reload();
+                app.reload_requested = false;
+            }
             if app.reload_requested {
                 app.reload_requested = false;
                 app.reload();
@@ -76,5 +88,21 @@ fn run_loop(
         }
     }
 
+    Ok(())
+}
+
+fn suspend_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
+    disable_raw_mode().context("failed to disable raw mode")?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)
+        .context("failed to leave alternate screen")?;
+    terminal.show_cursor().context("failed to show cursor")?;
+    Ok(())
+}
+
+fn resume_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
+    enable_raw_mode().context("failed to enable raw mode")?;
+    execute!(terminal.backend_mut(), EnterAlternateScreen)
+        .context("failed to enter alternate screen")?;
+    terminal.clear().context("failed to clear terminal")?;
     Ok(())
 }

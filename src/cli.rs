@@ -34,6 +34,8 @@ pub enum Command {
     Sync(SyncArgs),
     /// Refresh workspace/pane metadata badges
     Badges,
+    /// Export the board as Markdown or JSON
+    Export(ExportArgs),
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
@@ -76,6 +78,8 @@ pub enum ItemCommand {
     Link(ItemLinkArgs),
     /// Clear an item's workspace/pane/agent link
     Unlink(ItemUnlinkArgs),
+    /// Edit item fields, or open $EDITOR when no flags are given
+    Edit(ItemEditArgs),
     /// Mark an item blocked
     Block(ItemBlockArgs),
     /// Move a blocked item back to In Progress
@@ -201,6 +205,48 @@ pub struct ItemUnlinkArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct ItemEditArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub title: Option<String>,
+
+    #[arg(long, value_enum)]
+    pub kind: Option<KindArg>,
+
+    #[arg(long)]
+    pub points: Option<u32>,
+
+    #[arg(long)]
+    pub clear_points: bool,
+
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub priority: Option<u8>,
+
+    #[arg(long, alias = "description")]
+    pub desc: Option<String>,
+
+    #[arg(long)]
+    pub clear_desc: bool,
+
+    #[arg(long, alias = "acceptance")]
+    pub accept: Option<String>,
+
+    #[arg(long)]
+    pub clear_accept: bool,
+
+    #[arg(long = "label")]
+    pub labels: Vec<String>,
+
+    #[arg(long)]
+    pub clear_labels: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct ItemBlockArgs {
     /// Item key, for example S-12
     pub key: String,
@@ -236,6 +282,22 @@ pub struct StandupArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ExportArgs {
+    #[arg(long, value_enum, default_value_t = ExportFormat::Md)]
+    pub format: ExportFormat,
+
+    /// Write the export to this file
+    #[arg(long)]
+    pub out: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ExportFormat {
+    Md,
+    Json,
 }
 
 #[derive(Debug, Args)]

@@ -18,6 +18,12 @@ contexts = ["global", "workspace", "pane"]
 command = ["bash", "open-board.sh"]
 
 [[actions]]
+id = "standup"
+title = "Scrum: daily standup"
+contexts = ["global", "workspace", "pane"]
+command = ["bash", "open-standup.sh"]
+
+[[actions]]
 id = "doctor"
 title = "Scrum: diagnostics"
 contexts = ["global"]
@@ -28,3 +34,11 @@ id = "board"
 title = "Scrum"
 placement = "overlay"
 command = ["./target/release/herdr-scrum", "board"]
+
+[[panes]]
+id = "standup"
+title = "Standup"
+placement = "popup"
+width = "90%"
+height = "80%"
+command = ["bash", "show-standup.sh"]

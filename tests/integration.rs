@@ -761,3 +761,163 @@ fn m3_badges_and_startup_report_metadata() {
     );
     assert!(log_text.contains("pane report-metadata"), "log: {log_text}");
 }
+
+#[test]
+fn m4_item_edit_flags_and_editor() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "original", "--json"],
+    );
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--title",
+            "new title",
+            "--kind",
+            "bug",
+            "--points",
+            "5",
+            "--priority",
+            "1",
+            "--desc",
+            "new desc",
+            "--accept",
+            "new accept",
+            "--label",
+            "a",
+            "--label",
+            "b",
+            "--json",
+        ],
+    );
+    assert_eq!(edited["title"], "new title");
+    assert_eq!(edited["kind"], "bug");
+    assert_eq!(edited["priority"], 1);
+    assert_eq!(edited["points"], 5);
+    assert_eq!(edited["description"], "new desc");
+    assert_eq!(edited["acceptance"], "new accept");
+    assert_eq!(edited["labels"][0], "a");
+    assert_eq!(edited["labels"][1], "b");
+
+    let editor = temp.path().join("editor.sh");
+    fs::write(
+        &editor,
+        r#"#!/bin/sh
+cat > "$1" <<'EOF'
+title: Edited by editor
+kind: spike
+priority: 1
+points: 8
+labels: edited
+
+# Description
+Edited description.
+
+# Acceptance
+Edited acceptance.
+EOF
+"#,
+    )
+    .expect("write editor");
+    let mut permissions = fs::metadata(&editor).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&editor, permissions).expect("chmod");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(["item", "edit", "S-1", "--json"])
+        .current_dir(&project)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+        .env("EDITOR", &editor)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run edit");
+
+    assert!(output.status.success(), "edit failed: {output:?}");
+    let edited: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(edited["title"], "Edited by editor");
+    assert_eq!(edited["kind"], "spike");
+    assert_eq!(edited["priority"], 1);
+    assert_eq!(edited["points"], 8);
+    assert_eq!(edited["labels"][0], "edited");
+    assert_eq!(edited["description"], "Edited description.");
+    assert_eq!(edited["acceptance"], "Edited acceptance.");
+}
+
+#[test]
+fn m4_export_markdown_and_json() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "ready item", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "working item", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress", "--json"],
+    );
+
+    let json = scrum_json(&state, &config, &project, &["export", "--format", "json"]);
+    assert_eq!(json["board"]["slug"], "demo-project");
+    assert_eq!(json["items"].as_array().expect("items").len(), 2);
+
+    let path = temp.path().join("board.md");
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "export",
+            "--format",
+            "md",
+            "--out",
+            path.to_str().expect("path"),
+        ],
+    );
+    assert!(output.status.success(), "export failed: {output:?}");
+
+    let markdown = fs::read_to_string(&path).expect("read export");
+    assert!(markdown.contains("# Board: demo-project"), "{markdown}");
+    assert!(markdown.contains("## Ready (1)"), "{markdown}");
+    assert!(markdown.contains("## In Progress (1)"), "{markdown}");
+}

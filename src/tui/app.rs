@@ -18,6 +18,8 @@ pub struct BoardView {
     pub items: Vec<Item>,
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
+    pub filter: String,
+    pub filter_mode: bool,
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
@@ -30,8 +32,28 @@ impl BoardView {
         let status = Status::BOARD[column];
         self.items
             .iter()
-            .filter(|item| item.status == status)
+            .filter(|item| item.status == status && self.matches_filter(item))
             .collect()
+    }
+
+    pub fn matches_filter(&self, item: &Item) -> bool {
+        if self.filter.is_empty() {
+            return true;
+        }
+
+        let query = self.filter.to_ascii_lowercase();
+        item.key.to_ascii_lowercase().contains(&query)
+            || item.title.to_ascii_lowercase().contains(&query)
+            || item
+                .agent_name
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .contains(&query)
+            || item
+                .labels
+                .iter()
+                .any(|label| label.to_ascii_lowercase().contains(&query))
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
@@ -63,6 +85,7 @@ pub struct App {
     pub board: Board,
     pub should_quit: bool,
     pub reload_requested: bool,
+    edit_requested: Option<String>,
     last_refresh: Instant,
 }
 
@@ -77,6 +100,7 @@ impl App {
             board,
             should_quit: false,
             reload_requested: false,
+            edit_requested: None,
             last_refresh: Instant::now(),
         };
         app.reload();
@@ -85,6 +109,10 @@ impl App {
 
     pub fn refresh_due(&self, interval: Duration) -> bool {
         self.last_refresh.elapsed() >= interval
+    }
+
+    pub fn take_edit_request(&mut self) -> Option<String> {
+        self.edit_requested.take()
     }
 
     pub fn reload(&mut self) {
@@ -191,6 +219,29 @@ impl App {
             return;
         }
 
+        if self.view.filter_mode {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Enter | KeyCode::Esc => self.view.filter_mode = false,
+                KeyCode::Backspace => {
+                    self.view.filter.pop();
+                    self.view.clamp_selection();
+                }
+                KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.view.filter.clear();
+                    self.view.clamp_selection();
+                }
+                KeyCode::Char(character) => {
+                    self.view.filter.push(character);
+                    self.view.clamp_selection();
+                }
+                _ => {}
+            }
+            return;
+        }
+
         match code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -202,6 +253,16 @@ impl App {
             KeyCode::Char('b') => self.block_selected(),
             KeyCode::Char('u') => self.unblock_selected(),
             KeyCode::Char('f') => self.focus_selected_agent(),
+            KeyCode::Char('e') => self.request_edit(),
+            KeyCode::Char('/') => {
+                self.view.filter.clear();
+                self.view.filter_mode = true;
+                self.view.selected_row = 0;
+            }
+            KeyCode::Char('c') => {
+                self.view.filter.clear();
+                self.view.clamp_selection();
+            }
             KeyCode::Left | KeyCode::Char('h') => {
                 self.view.selected_col = self.view.selected_col.saturating_sub(1);
                 self.view.selected_row = 0;
@@ -221,6 +282,14 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn request_edit(&mut self) {
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+        self.edit_requested = Some(key);
     }
 
     fn start_selected(&mut self) {

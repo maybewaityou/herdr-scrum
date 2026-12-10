@@ -2,9 +2,9 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M3**. SQLite store, item/sprint CLI, workspace/agent start,
-> status sync, standup reports and workspace/pane badges are working.
-> M4 polishing (editor, filters, export) is next. See [PLAN.md](PLAN.md).
+> Status: **M4 / MVP**. SQLite store, item/sprint CLI, workspace/agent start,
+> status sync, standup reports, badges, `$EDITOR` editing, TUI filters and
+> export are working. See [PLAN.md](PLAN.md).
 
 ## What it will do
 
@@ -50,6 +50,12 @@ key = "prefix+alt+s"
 type = "plugin_action"
 command = "maybewaityou.scrum.board"
 description = "Scrum board"
+
+[[keys.command]]
+key = "prefix+alt+t"
+type = "plugin_action"
+command = "maybewaityou.scrum.standup"
+description = "Scrum standup"
 ```
 
 `prefix+s` is intentionally avoided because the author's Herdr config uses it
@@ -59,14 +65,14 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-## Commands (M3)
+## Commands (M4)
 
 The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (s start, d done, b block, u unblock, f focus,
-#        h/l columns, j/k items, r reload, q quit)
+# Board (s start, d done, b block, u unblock, e edit, / filter,
+#        f focus, h/l columns, j/k items, r reload, q quit)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -82,6 +88,10 @@ herdr-scrum item move S-1 review
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
+
+# Edit fields, or open $EDITOR with no flags
+herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
 
 # Start a Ready item as workspace + agent (dry-run first)
 herdr-scrum item start S-1 --agent claude --dry-run
@@ -100,10 +110,15 @@ herdr-scrum sprint close
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
 herdr-scrum standup --json
+# The `standup` plugin action opens the same report in a popup.
 
 # Sync agent states and refresh workspace/pane badges
 herdr-scrum sync --json
 herdr-scrum badges
+
+# Export the board
+herdr-scrum export --format md
+herdr-scrum export --format json --out board.json
 
 # Diagnostics
 herdr-scrum boards
@@ -132,9 +147,24 @@ today (In Progress), and blockers. `--out` writes the Markdown report to a file.
 rejects dotted token keys, so the names use underscores. The `startup` hook
 reapplies badges to every board after a server restart.
 
+`item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple
+template. The TUI `e` key does the same with terminal suspend/resume. `/`
+filters by key, title, agent or label; Enter applies, Esc exits and `c` clears.
+
+`export` renders the board as Markdown or JSON; `--out` writes a file.
+
 The state machine is strict: `Ready → In Progress → Review → Done`.
 
 More commands are listed in [PLAN.md](PLAN.md).
+
+## Publishing
+
+This repository is a normal GitHub repo. Add the `herdr-plugin` topic so the
+Herdr marketplace index picks it up, then users can install it with:
+
+```bash
+herdr plugin install owner/herdr-scrum
+```
 
 ## Security
 
@@ -144,9 +174,10 @@ Herdr CLI. Review the manifest and source before installing third-party plugins.
 ## Layout
 
 - `herdr-plugin.toml` — Herdr plugin manifest
-- `open-board.sh` — opens the board through `herdr plugin pane open`
+- `open-board.sh` / `show-standup.sh` — open the board and standup panes
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository
+- `src/service/` — start, edit and metadata-badge workflows
 - `src/herdr/` — typed client for the Herdr CLI
 - `src/tui/` — ratatui board
 - `src/commands/` — CLI subcommands

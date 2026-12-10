@@ -318,6 +318,61 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    pub fn update_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        edit: &ItemEdit,
+    ) -> Result<Item, StoreError> {
+        let title = edit.title.trim();
+        if title.is_empty() {
+            return Err(DomainError::EmptyTitle.into());
+        }
+        if !(1..=5).contains(&edit.priority) {
+            return Err(DomainError::InvalidPriority.into());
+        }
+        if let Some(points) = edit.points
+            && points > 100
+        {
+            return Err(DomainError::InvalidPoints.into());
+        }
+
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let now = now_rfc3339();
+        let labels = serde_json::to_string(&edit.labels)?;
+        let description = clean_text(edit.description.as_deref());
+        let acceptance = clean_text(edit.acceptance.as_deref());
+
+        tx.execute(
+            "UPDATE item
+             SET title = ?1, kind = ?2, priority = ?3, points = ?4,
+                 description = ?5, acceptance = ?6, labels = ?7, updated_at = ?8
+             WHERE id = ?9",
+            params![
+                title,
+                edit.kind.as_str(),
+                edit.priority,
+                edit.points,
+                description,
+                acceptance,
+                labels,
+                now,
+                item.id
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
+            params![item.id, now, item.status.as_str()],
+        )?;
+
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
     pub fn block_item(
         &mut self,
         board_id: i64,
@@ -785,6 +840,23 @@ fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+fn clean_text(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string())
+}
+
+#[derive(Debug, Clone)]
+pub struct ItemEdit {
+    pub title: String,
+    pub kind: ItemKind,
+    pub priority: u8,
+    pub points: Option<u32>,
+    pub description: Option<String>,
+    pub acceptance: Option<String>,
+    pub labels: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentStateUpdate {
     pub pane_id: Option<String>,
@@ -1104,6 +1176,47 @@ mod tests {
         assert!(matches!(
             store.unblock_item(board.id, &ready.key, None),
             Err(StoreError::ItemNotBlocked(_))
+        ));
+    }
+
+    #[test]
+    fn updates_item_fields() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("original", Some(1)), None)
+            .expect("item");
+
+        let edit = ItemEdit {
+            title: "updated title".to_string(),
+            kind: ItemKind::Bug,
+            priority: 1,
+            points: Some(8),
+            description: Some("new description".to_string()),
+            acceptance: Some("new acceptance".to_string()),
+            labels: vec!["a".to_string(), "b".to_string()],
+        };
+        let updated = store
+            .update_item(board.id, &item.key, &edit)
+            .expect("update");
+        assert_eq!(updated.title, "updated title");
+        assert_eq!(updated.kind, ItemKind::Bug);
+        assert_eq!(updated.priority, 1);
+        assert_eq!(updated.points, Some(8));
+        assert_eq!(updated.description.as_deref(), Some("new description"));
+        assert_eq!(updated.acceptance.as_deref(), Some("new acceptance"));
+        assert_eq!(updated.labels, vec!["a".to_string(), "b".to_string()]);
+
+        let events = store.events_for_item(item.id).expect("events");
+        assert_eq!(events.last().expect("event").kind, "edited");
+
+        let invalid = ItemEdit {
+            title: "  ".to_string(),
+            ..edit
+        };
+        assert!(matches!(
+            store.update_item(board.id, &item.key, &invalid),
+            Err(StoreError::Domain(DomainError::EmptyTitle))
         ));
     }
 
