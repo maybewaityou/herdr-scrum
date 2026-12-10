@@ -1,11 +1,12 @@
-use std::path::Path;
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::NaiveDate;
 
-use crate::config::SprintPlannerConfig;
+use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
 use crate::domain::{Board, ItemKind, NewItem};
 use crate::service::skills::SkillWorkflow;
 
@@ -392,7 +393,9 @@ fn clean_text(value: &str, limit: usize, what: &str) -> Result<Option<String>, P
 /// Run one planner turn and return the assistant's stdout.
 ///
 /// The process is polled instead of blocking forever, so a hung agent cannot
-/// leave the TUI stuck in "thinking".
+/// leave the TUI stuck in "thinking". Backends whose session API is not a
+/// single fixed argument list (`claude`, `codex`) keep small state files under
+/// the plugin state directory.
 pub fn run_turn(
     planner: &SprintPlannerConfig,
     session: &str,
@@ -400,10 +403,35 @@ pub fn run_turn(
     cwd: &Path,
     message: &str,
 ) -> Result<String, PlannerError> {
-    let args = planner.expand_args(session, system, cwd);
-    let mut command = Command::new(&planner.command);
+    let planner = planner.resolve();
+    match planner.kind {
+        PlannerKind::Claude => run_claude(&planner, session, system, cwd, message),
+        PlannerKind::Codex => run_codex(&planner, session, system, cwd, message),
+        PlannerKind::Pi | PlannerKind::Omp | PlannerKind::Custom => {
+            let args = planner.expand_args(session, system, cwd);
+            run_process(
+                &planner.program,
+                &args,
+                cwd,
+                message,
+                planner.timeout(),
+                None,
+            )
+        }
+    }
+}
+
+fn run_process(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    message: &str,
+    timeout: Duration,
+    reply_file: Option<&Path>,
+) -> Result<String, PlannerError> {
+    let mut command = Command::new(program);
     command
-        .args(&args)
+        .args(args)
         .arg(message)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -411,11 +439,10 @@ pub fn run_turn(
         .stderr(Stdio::piped());
 
     let mut child = command.spawn().map_err(|source| PlannerError::Spawn {
-        command: planner.command.clone(),
+        command: program.to_string(),
         source,
     })?;
 
-    let timeout = planner.timeout();
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -430,7 +457,7 @@ pub fn run_turn(
             }
             Err(source) => {
                 return Err(PlannerError::Spawn {
-                    command: planner.command.clone(),
+                    command: program.to_string(),
                     source,
                 });
             }
@@ -440,7 +467,7 @@ pub fn run_turn(
     let output = child
         .wait_with_output()
         .map_err(|source| PlannerError::Spawn {
-            command: planner.command.clone(),
+            command: program.to_string(),
             source,
         })?;
 
@@ -451,11 +478,296 @@ pub fn run_turn(
         });
     }
 
+    // Codex writes the final assistant message to `-o <file>`; some versions
+    // also echo it on stdout. Prefer the file when it has content.
+    let file_reply = reply_file
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty());
+    if let Some(text) = file_reply {
+        return Ok(text);
+    }
+
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if text.is_empty() {
         return Err(PlannerError::Empty);
     }
     Ok(text)
+}
+
+fn run_claude(
+    planner: &ResolvedPlanner,
+    session: &str,
+    system: &str,
+    cwd: &Path,
+    message: &str,
+) -> Result<String, PlannerError> {
+    let marker = session_state_file(session, "claude")?;
+    let base = planner.expand_args(session, system, cwd);
+    let resumed = marker.exists();
+
+    match run_claude_turn(planner, &base, session, cwd, message, resumed) {
+        Ok(reply) => {
+            write_marker(&marker);
+            Ok(reply)
+        }
+        Err(PlannerError::Command {
+            message: ref stderr,
+            ..
+        }) if !resumed && claude_session_exists(stderr) => {
+            // An earlier attempt created the session but did not record it
+            // (for example, the turn timed out after the agent replied).
+            let reply = run_claude_turn(planner, &base, session, cwd, message, true)?;
+            write_marker(&marker);
+            Ok(reply)
+        }
+        Err(PlannerError::Command {
+            message: ref stderr,
+            ..
+        }) if resumed && claude_session_missing(stderr) => {
+            // The session was deleted; recreate it.
+            let reply = run_claude_turn(planner, &base, session, cwd, message, false)?;
+            write_marker(&marker);
+            Ok(reply)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn run_claude_turn(
+    planner: &ResolvedPlanner,
+    base: &[String],
+    session: &str,
+    cwd: &Path,
+    message: &str,
+    resume: bool,
+) -> Result<String, PlannerError> {
+    let args = claude_turn_args(base, session, resume);
+    run_process(
+        &planner.program,
+        &args,
+        cwd,
+        message,
+        planner.timeout(),
+        None,
+    )
+}
+
+fn claude_turn_args(base: &[String], session: &str, resume: bool) -> Vec<String> {
+    let mut args = base.to_vec();
+    args.push(if resume { "--resume" } else { "--session-id" }.to_string());
+    args.push(session.to_string());
+    args
+}
+
+fn claude_session_exists(stderr: &str) -> bool {
+    stderr.contains("already in use") || stderr.contains("already exists")
+}
+
+fn claude_session_missing(stderr: &str) -> bool {
+    stderr.contains("No conversation found")
+}
+
+fn run_codex(
+    planner: &ResolvedPlanner,
+    session: &str,
+    system: &str,
+    cwd: &Path,
+    message: &str,
+) -> Result<String, PlannerError> {
+    let id_file = session_state_file(session, "codex-id")?;
+    let out_file = session_state_file(session, "codex-out")?;
+    let _ = std::fs::remove_file(&out_file);
+    let base = planner.expand_args(session, system, cwd);
+
+    if let Some(id) = read_trimmed(&id_file) {
+        let args = codex_resume_args(&base, &id, &out_file);
+        match run_process(
+            &planner.program,
+            &args,
+            cwd,
+            message,
+            planner.timeout(),
+            Some(&out_file),
+        ) {
+            Ok(reply) => return Ok(reply),
+            Err(PlannerError::Command {
+                message: ref stderr,
+                ..
+            }) if stderr.contains("no rollout found") => {
+                // Stale session id; fall through and start a new session.
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
+    let started = SystemTime::now();
+    let args = codex_exec_args(&base, &out_file);
+    let reply = run_process(
+        &planner.program,
+        &args,
+        cwd,
+        message,
+        planner.timeout(),
+        Some(&out_file),
+    )?;
+
+    let id = find_codex_session_id(cwd, started).unwrap_or_else(|| "last".to_string());
+    let _ = std::fs::write(&id_file, id);
+    Ok(reply)
+}
+
+fn codex_exec_args(base: &[String], out: &Path) -> Vec<String> {
+    let mut args = base.to_vec();
+    args.push("-o".to_string());
+    args.push(out.display().to_string());
+    args
+}
+
+/// Turn the first-turn `exec` arguments into `exec resume` arguments.
+///
+/// `codex exec resume` does not expose `--sandbox`, so it stays on `exec`
+/// (which accepts it before the subcommand) and is not repeated after
+/// `resume`.
+fn codex_resume_args(base: &[String], id: &str, out: &Path) -> Vec<String> {
+    let mut args = vec![
+        "exec".to_string(),
+        "--sandbox".to_string(),
+        "read-only".to_string(),
+        "resume".to_string(),
+    ];
+    let mut index = 1;
+    while index < base.len() {
+        match base[index].as_str() {
+            "--skip-git-repo-check" => {
+                args.push(base[index].clone());
+                index += 1;
+            }
+            "-c" | "--config" if index + 1 < base.len() => {
+                args.push(base[index].clone());
+                args.push(base[index + 1].clone());
+                index += 2;
+            }
+            _ => index += 1,
+        }
+    }
+    args.push("-o".to_string());
+    args.push(out.display().to_string());
+    if id == "last" {
+        args.push("--last".to_string());
+    } else {
+        args.push(id.to_string());
+    }
+    args
+}
+
+fn find_codex_session_id(cwd: &Path, since: SystemTime) -> Option<String> {
+    let root = crate::config::codex_home().join("sessions");
+    find_codex_session_id_in(&root, cwd, since)
+}
+
+fn find_codex_session_id_in(root: &Path, cwd: &Path, since: SystemTime) -> Option<String> {
+    let mut newest: Option<(SystemTime, String)> = None;
+    visit_rollouts(root, 0, since, cwd, &mut newest);
+    newest.map(|(_, id)| id)
+}
+
+fn visit_rollouts(
+    dir: &Path,
+    depth: usize,
+    since: SystemTime,
+    cwd: &Path,
+    newest: &mut Option<(SystemTime, String)>,
+) {
+    if depth > 5 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            visit_rollouts(&path, depth + 1, since, cwd, newest);
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("rollout-") || !name.ends_with(".jsonl") {
+            continue;
+        }
+        let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        if modified + Duration::from_secs(5) < since {
+            continue;
+        }
+        let Some(id) = codex_rollout_id(&path, cwd) else {
+            continue;
+        };
+        if newest
+            .as_ref()
+            .is_none_or(|(best_modified, _)| modified > *best_modified)
+        {
+            *newest = Some((modified, id));
+        }
+    }
+}
+
+fn codex_rollout_id(path: &Path, cwd: &Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(file).read_line(&mut line).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&line).ok()?;
+    let payload = value.get("payload")?;
+    let id = payload.get("id")?.as_str()?.to_string();
+    let session_cwd = payload.get("cwd")?.as_str()?;
+    same_path(session_cwd, cwd).then_some(id)
+}
+
+fn same_path(candidate: &str, cwd: &Path) -> bool {
+    let candidate = Path::new(candidate);
+    if candidate == cwd {
+        return true;
+    }
+    match (candidate.canonicalize(), cwd.canonicalize()) {
+        (Ok(candidate), Ok(cwd)) => candidate == cwd,
+        _ => false,
+    }
+}
+
+fn session_state_file(session: &str, suffix: &str) -> Result<PathBuf, PlannerError> {
+    let dir = crate::config::planner_state_dir();
+    std::fs::create_dir_all(&dir).map_err(|source| PlannerError::State {
+        path: dir.display().to_string(),
+        source,
+    })?;
+    let safe: String = session
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    Ok(dir.join(format!("{safe}.{suffix}")))
+}
+
+fn read_trimmed(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn write_marker(path: &Path) {
+    let _ = std::fs::write(path, b"1");
 }
 
 fn truncate(text: &str, limit: usize) -> String {
@@ -484,6 +796,13 @@ pub enum PlannerError {
     #[error("planner returned no output")]
     Empty,
 
+    #[error("failed to prepare planner state in {path}: {source}")]
+    State {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error("invalid sprint plan: {0}")]
     Parse(String),
 
@@ -498,6 +817,7 @@ pub enum PlannerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::PlannerBackend;
     use crate::domain::ItemKind;
 
     fn item(title: &str) -> RawItem {
@@ -595,15 +915,15 @@ mod tests {
     #[test]
     fn run_turn_appends_the_message_and_captures_stdout() {
         let planner = SprintPlannerConfig {
-            command: "sh".to_string(),
+            command: Some("sh".to_string()),
             // `_` is $0, so the appended message becomes $1.
-            args: vec![
+            args: Some(vec![
                 "-c".to_string(),
                 "printf '%s' \"$1\"".to_string(),
                 "_".to_string(),
-            ],
+            ]),
             timeout_secs: 5,
-            skills: crate::config::SkillsMode::Auto,
+            ..SprintPlannerConfig::default()
         };
 
         let reply = run_turn(&planner, "session", "system", Path::new("."), "hello").expect("turn");
@@ -613,10 +933,10 @@ mod tests {
     #[test]
     fn run_turn_reports_a_non_zero_exit() {
         let planner = SprintPlannerConfig {
-            command: "sh".to_string(),
-            args: vec!["-c".to_string(), "echo boom >&2; exit 3".to_string()],
+            command: Some("sh".to_string()),
+            args: Some(vec!["-c".to_string(), "echo boom >&2; exit 3".to_string()]),
             timeout_secs: 5,
-            skills: crate::config::SkillsMode::Auto,
+            ..SprintPlannerConfig::default()
         };
 
         let error = run_turn(&planner, "session", "system", Path::new("."), "hello").unwrap_err();
@@ -700,5 +1020,106 @@ mod tests {
         let repo = tempfile::tempdir().unwrap();
         let path = save_requirements_doc(repo.path(), "../sprint 1/../x", "doc").unwrap();
         assert_eq!(path, repo.path().join("docs/requirements/sprint-1-..-x.md"));
+    }
+
+    #[test]
+    fn claude_turns_switch_from_session_id_to_resume() {
+        let config = SprintPlannerConfig {
+            backend: Some(PlannerBackend::Claude),
+            ..SprintPlannerConfig::default()
+        };
+        let planner = config.resolve();
+        assert_eq!(planner.kind, PlannerKind::Claude);
+
+        let base = planner.expand_args("abc", "system", Path::new("/tmp"));
+        let first = claude_turn_args(&base, "abc", false);
+        let later = claude_turn_args(&base, "abc", true);
+        assert!(
+            first
+                .windows(2)
+                .any(|pair| pair[0] == "--session-id" && pair[1] == "abc")
+        );
+        assert!(
+            later
+                .windows(2)
+                .any(|pair| pair[0] == "--resume" && pair[1] == "abc")
+        );
+    }
+
+    #[test]
+    fn recognizes_claude_session_errors() {
+        assert!(claude_session_exists(
+            "Error: Session ID abc is already in use."
+        ));
+        assert!(claude_session_missing(
+            "No conversation found with session ID: abc"
+        ));
+        assert!(!claude_session_exists("network is down"));
+    }
+
+    #[test]
+    fn codex_resume_args_keep_config_and_move_sandbox_before_resume() {
+        let config = SprintPlannerConfig {
+            backend: Some(PlannerBackend::Codex),
+            ..SprintPlannerConfig::default()
+        };
+        let base = config
+            .resolve()
+            .expand_args("session", "SYSTEM_PROMPT", Path::new("/tmp"));
+        let args = codex_resume_args(&base, "thread-1", Path::new("/tmp/codex-out"));
+
+        assert_eq!(args[0], "exec");
+        assert_eq!(args[1], "--sandbox");
+        assert_eq!(args[2], "read-only");
+        assert_eq!(args[3], "resume");
+        assert!(args.iter().any(|arg| arg == "thread-1"));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-c" && pair[1] == "developer_instructions=SYSTEM_PROMPT")
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-o" && pair[1] == "/tmp/codex-out")
+        );
+        assert!(!args.iter().any(|arg| arg == "--last"));
+    }
+
+    #[test]
+    fn codex_resume_falls_back_to_last() {
+        let base = vec![
+            "exec".to_string(),
+            "--skip-git-repo-check".to_string(),
+            "--sandbox".to_string(),
+            "read-only".to_string(),
+        ];
+        let args = codex_resume_args(&base, "last", Path::new("/tmp/out"));
+        assert!(args.iter().any(|arg| arg == "--last"));
+        assert!(!args.iter().any(|arg| arg == "last"));
+    }
+
+    #[test]
+    fn finds_codex_rollouts_for_the_current_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let day = root.path().join("2026/12/10");
+        std::fs::create_dir_all(&day).unwrap();
+        let cwd = root.path().join("repo");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let write = |name: &str, id: &str, cwd: &Path| {
+            let line = format!(
+                r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":"{}"}}}}"#,
+                cwd.display()
+            );
+            std::fs::write(day.join(name), format!("{line}\n")).unwrap();
+        };
+        write("rollout-a.jsonl", "match", &cwd);
+        write(
+            "rollout-b.jsonl",
+            "other",
+            Path::new("/definitely/not/here"),
+        );
+
+        let found = find_codex_session_id_in(root.path(), &cwd, SystemTime::UNIX_EPOCH);
+        assert_eq!(found.as_deref(), Some("match"));
     }
 }

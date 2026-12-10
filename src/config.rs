@@ -69,46 +69,55 @@ pub enum SkillsMode {
     Superpowers,
 }
 
-/// Headless command that turns a requirements conversation into a sprint plan.
+/// Built-in headless planner backends.
 ///
-/// The default targets `pi` in print mode. `{session}`, `{system}` and `{cwd}`
-/// are expanded in `args`; the user's message is always appended as the last
-/// argument, and stdout is treated as the assistant's reply.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
-pub struct SprintPlannerConfig {
-    pub command: String,
+/// The backend selects both the command-line preset and the multi-turn session
+/// strategy. `command`/`args` are only used in custom mode (when no backend is
+/// configured), so a preset cannot silently inherit another CLI's arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlannerBackend {
+    #[default]
+    Pi,
+    #[serde(
+        alias = "claude-code",
+        alias = "claude_code",
+        alias = "claudecode",
+        alias = "claude code"
+    )]
+    Claude,
+    #[serde(alias = "codex-cli")]
+    Codex,
+    #[serde(
+        alias = "oh-my-pi",
+        alias = "oh_my_pi",
+        alias = "om-my-pi",
+        alias = "oh my pi",
+        alias = "om my pi"
+    )]
+    Omp,
+}
+
+/// The resolved planner kind, including the legacy custom-command mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlannerKind {
+    Pi,
+    Claude,
+    Codex,
+    Omp,
+    Custom,
+}
+
+/// A planner configuration resolved to a concrete program and argument list.
+#[derive(Debug, Clone)]
+pub struct ResolvedPlanner {
+    pub kind: PlannerKind,
+    pub program: String,
     pub args: Vec<String>,
-    pub timeout_secs: u64,
-    /// Adopt `mattpocock/skills` or `superpowers` when installed.
-    pub skills: SkillsMode,
+    timeout_secs: u64,
 }
 
-impl Default for SprintPlannerConfig {
-    fn default() -> Self {
-        Self {
-            command: "pi".to_string(),
-            args: vec![
-                "-p".to_string(),
-                "--no-tools".to_string(),
-                "--no-context-files".to_string(),
-                "--no-extensions".to_string(),
-                "--no-skills".to_string(),
-                "--no-prompt-templates".to_string(),
-                "--no-mcp".to_string(),
-                "--no-approve".to_string(),
-                "--session-id".to_string(),
-                "{session}".to_string(),
-                "--system-prompt".to_string(),
-                "{system}".to_string(),
-            ],
-            timeout_secs: 180,
-            skills: SkillsMode::Auto,
-        }
-    }
-}
-
-impl SprintPlannerConfig {
+impl ResolvedPlanner {
     /// Expand placeholders so the command can point at any headless agent.
     pub fn expand_args(&self, session: &str, system: &str, cwd: &std::path::Path) -> Vec<String> {
         let cwd = cwd.display().to_string();
@@ -125,6 +134,155 @@ impl SprintPlannerConfig {
     pub fn timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.timeout_secs.clamp(1, 3600))
     }
+}
+
+/// Headless command that turns a requirements conversation into a sprint plan.
+///
+/// `backend` selects a built-in preset (`pi`, `claude`, `codex`, `omp`) and
+/// takes precedence over the legacy `command`/`args` pair. Without either, the
+/// planner runs `pi` in print mode. Placeholders `{session}`, `{system}` and
+/// `{cwd}` are expanded in `args`; the user's message is always appended as the
+/// last argument, and stdout is treated as the assistant's reply.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SprintPlannerConfig {
+    /// Built-in preset. Takes precedence over `command`/`args`.
+    pub backend: Option<PlannerBackend>,
+    /// Custom command; only used when `backend` is unset.
+    pub command: Option<String>,
+    /// Custom arguments; only used when `backend` is unset.
+    pub args: Option<Vec<String>>,
+    pub timeout_secs: u64,
+    /// Adopt `mattpocock/skills` or `superpowers` when installed.
+    pub skills: SkillsMode,
+}
+
+impl Default for SprintPlannerConfig {
+    fn default() -> Self {
+        Self {
+            backend: None,
+            command: None,
+            args: None,
+            timeout_secs: 180,
+            skills: SkillsMode::Auto,
+        }
+    }
+}
+
+impl SprintPlannerConfig {
+    /// Resolve the configured backend to a concrete program and arguments.
+    ///
+    /// `backend` wins over `command`/`args`. A bare `command` keeps the
+    /// historical behaviour of using the default `pi` argument list.
+    pub fn resolve(&self) -> ResolvedPlanner {
+        if let Some(backend) = self.backend {
+            let (kind, program, args) = match backend {
+                PlannerBackend::Pi => (PlannerKind::Pi, "pi", default_pi_args()),
+                PlannerBackend::Claude => (PlannerKind::Claude, "claude", claude_args()),
+                PlannerBackend::Codex => (PlannerKind::Codex, "codex", codex_args()),
+                PlannerBackend::Omp => (PlannerKind::Omp, "omp", omp_args()),
+            };
+            ResolvedPlanner {
+                kind,
+                program: program.to_string(),
+                args,
+                timeout_secs: self.timeout_secs,
+            }
+        } else if let Some(command) = &self.command {
+            ResolvedPlanner {
+                kind: PlannerKind::Custom,
+                program: command.clone(),
+                args: self.args.clone().unwrap_or_else(default_pi_args),
+                timeout_secs: self.timeout_secs,
+            }
+        } else if let Some(args) = &self.args {
+            // Historical configs may override only the argument list.
+            ResolvedPlanner {
+                kind: PlannerKind::Custom,
+                program: "pi".to_string(),
+                args: args.clone(),
+                timeout_secs: self.timeout_secs,
+            }
+        } else {
+            ResolvedPlanner {
+                kind: PlannerKind::Pi,
+                program: "pi".to_string(),
+                args: default_pi_args(),
+                timeout_secs: self.timeout_secs,
+            }
+        }
+    }
+}
+
+fn default_pi_args() -> Vec<String> {
+    [
+        "-p",
+        "--no-tools",
+        "--no-context-files",
+        "--no-extensions",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--no-mcp",
+        "--no-approve",
+        "--session-id",
+        "{session}",
+        "--system-prompt",
+        "{system}",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+fn omp_args() -> Vec<String> {
+    [
+        "-p",
+        "--no-tools",
+        "--no-context-files",
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-lsp",
+        "--session-id",
+        "{session}",
+        "--system-prompt",
+        "{system}",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+fn claude_args() -> Vec<String> {
+    [
+        "-p",
+        "--safe-mode",
+        "--tools",
+        "",
+        "--system-prompt",
+        "{system}",
+        "--output-format",
+        "text",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+fn codex_args() -> Vec<String> {
+    [
+        "exec",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-c",
+        "approval_policy=\"never\"",
+        "-c",
+        "developer_instructions={system}",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 
 impl Config {
@@ -191,6 +349,17 @@ pub fn db_path() -> PathBuf {
     plugin_state_dir().join("scrum.db")
 }
 
+/// Small per-conversation markers for planner backends whose session API is
+/// not a single fixed argument list (`claude`, `codex`).
+pub fn planner_state_dir() -> PathBuf {
+    plugin_state_dir().join("planner")
+}
+
+/// Codex's state directory; rollout files live under `sessions/`.
+pub fn codex_home() -> PathBuf {
+    env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex"))
+}
+
 pub fn context_json() -> Option<String> {
     std::env::var("HERDR_PLUGIN_CONTEXT_JSON").ok()
 }
@@ -201,15 +370,73 @@ mod tests {
 
     #[test]
     fn sprint_planner_defaults_to_pi_headless() {
-        let planner = SprintPlannerConfig::default();
-        assert_eq!(planner.command, "pi");
+        let planner = SprintPlannerConfig::default().resolve();
+        assert_eq!(planner.kind, PlannerKind::Pi);
+        assert_eq!(planner.program, "pi");
         assert!(planner.args.iter().any(|arg| arg == "-p"));
         assert!(planner.args.iter().any(|arg| arg == "{session}"));
         assert!(planner.args.iter().any(|arg| arg == "{system}"));
     }
 
     #[test]
-    fn sprint_planner_can_be_overridden() {
+    fn backend_presets_resolve_to_the_right_commands() {
+        let cases = [
+            ("pi", PlannerKind::Pi, "pi", "--no-tools"),
+            ("claude", PlannerKind::Claude, "claude", "--safe-mode"),
+            ("codex", PlannerKind::Codex, "codex", "exec"),
+            ("omp", PlannerKind::Omp, "omp", "--no-tools"),
+        ];
+        for (value, kind, program, marker) in cases {
+            let config: Config =
+                toml::from_str(&format!("[sprint_planner]\nbackend = \"{value}\"\n"))
+                    .expect("config");
+            let planner = config.sprint_planner.resolve();
+            assert_eq!(planner.kind, kind, "backend {value}");
+            assert_eq!(planner.program, program, "backend {value}");
+            assert!(
+                planner.args.iter().any(|arg| arg == marker),
+                "backend {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn backend_aliases_parse() {
+        let cases = [
+            ("claude-code", PlannerKind::Claude),
+            ("claude code", PlannerKind::Claude),
+            ("oh-my-pi", PlannerKind::Omp),
+            ("om my pi", PlannerKind::Omp),
+        ];
+        for (value, expected) in cases {
+            let config: Config =
+                toml::from_str(&format!("[sprint_planner]\nbackend = \"{value}\"\n"))
+                    .expect("config");
+            assert_eq!(config.sprint_planner.resolve().kind, expected);
+        }
+    }
+
+    #[test]
+    fn backend_wins_over_a_legacy_command() {
+        let config: Config = toml::from_str(
+            r#"
+            [sprint_planner]
+            backend = "claude"
+            command = "ignored"
+            args = ["ignored"]
+            "#,
+        )
+        .expect("config");
+
+        let planner = config.sprint_planner.resolve();
+        assert_eq!(planner.kind, PlannerKind::Claude);
+        assert_eq!(planner.program, "claude");
+        assert!(planner.args.iter().any(|arg| arg == "--safe-mode"));
+        assert!(!planner.args.iter().any(|arg| arg == "ignored"));
+    }
+
+    #[test]
+    fn sprint_planner_can_be_overridden_as_a_custom_command() {
         let config: Config = toml::from_str(
             r#"
             [sprint_planner]
@@ -220,12 +447,11 @@ mod tests {
         )
         .expect("config");
 
-        assert_eq!(config.sprint_planner.command, "my-agent");
-        assert_eq!(
-            config.sprint_planner.args,
-            vec!["--print", "--session", "{session}"]
-        );
-        assert_eq!(config.sprint_planner.timeout().as_secs(), 30);
+        let planner = config.sprint_planner.resolve();
+        assert_eq!(planner.kind, PlannerKind::Custom);
+        assert_eq!(planner.program, "my-agent");
+        assert_eq!(planner.args, vec!["--print", "--session", "{session}"]);
+        assert_eq!(planner.timeout().as_secs(), 30);
     }
 
     #[test]
@@ -238,11 +464,26 @@ mod tests {
         )
         .expect("config");
 
-        assert_eq!(config.sprint_planner.command, "claude");
-        assert_eq!(
-            config.sprint_planner.args,
-            SprintPlannerConfig::default().args
-        );
+        let planner = config.sprint_planner.resolve();
+        assert_eq!(planner.kind, PlannerKind::Custom);
+        assert_eq!(planner.program, "claude");
+        assert_eq!(planner.args, default_pi_args());
+    }
+
+    #[test]
+    fn sprint_planner_keeps_custom_args_without_a_command() {
+        let config: Config = toml::from_str(
+            r#"
+            [sprint_planner]
+            args = ["--print", "{system}"]
+            "#,
+        )
+        .expect("config");
+
+        let planner = config.sprint_planner.resolve();
+        assert_eq!(planner.kind, PlannerKind::Custom);
+        assert_eq!(planner.program, "pi");
+        assert_eq!(planner.args, vec!["--print", "{system}"]);
     }
 
     #[test]
@@ -266,16 +507,20 @@ mod tests {
 
     #[test]
     fn expands_planner_placeholders() {
-        let planner = SprintPlannerConfig {
-            args: vec![
+        let config = SprintPlannerConfig {
+            command: Some("echo".to_string()),
+            args: Some(vec![
                 "{session}".to_string(),
                 "{system}".to_string(),
                 "{cwd}".to_string(),
-            ],
+            ]),
             ..SprintPlannerConfig::default()
         };
 
-        let args = planner.expand_args("s1", "be helpful", std::path::Path::new("/tmp/repo"));
+        let args =
+            config
+                .resolve()
+                .expand_args("s1", "be helpful", std::path::Path::new("/tmp/repo"));
         assert_eq!(args, vec!["s1", "be helpful", "/tmp/repo"]);
     }
 }

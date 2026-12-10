@@ -162,9 +162,10 @@ preview opens with the goal, timebox and work items.
 - Esc closes the planner but keeps the conversation; `G` reopens it
 
 The planner refuses to generate while a sprint is already active; close it
-with `X` first. It never starts agents or tools: each turn only sends the
-conversation, the board metadata, and (when installed) the text of the adopted
-workflow skill.
+with `X` first. It does not start Herdr agents: each turn runs the selected
+headless planner with the conversation, the board metadata, and (when
+installed) the text of the adopted workflow skill, with write-capable tools
+disabled.
 
 #### Requirements workflow skills
 
@@ -181,28 +182,45 @@ the complete Markdown requirements document. Accepting the plan writes it to
 `docs/requirements/<sprint-name>.md` in the board's repository (an existing
 file gets a `-2`, `-3`, … suffix). The document is written before the sprint
 transaction; if it cannot be saved, the preview stays open so you can fix the
-problem and retry. The planner itself still runs with `--no-tools` and cannot
-write files — the app writes the document.
+problem and retry. Each backend runs without write-capable tools (`pi`/`omp`
+use `--no-tools`, Claude Code uses `--tools ""`, Codex uses
+`--sandbox read-only`); the app writes the document.
 
 Set `skills` to `"auto"` (default), `"mattpocock"`, `"superpowers"`, or
 `"off"` to override detection:
 
 ```toml
 [sprint_planner]
-command = "pi"
-args = ["-p", "--no-tools", "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "--no-approve", "--session-id", "{session}", "--system-prompt", "{system}"]
+backend = "pi"      # pi | claude | codex | omp
 timeout_secs = 180
 skills = "auto"
 ```
 
+`backend` selects a built-in preset; the default is `pi` in headless print
+mode. The planner keeps multi-turn memory by passing `{session}` (a lowercase
+UUID v4) to the backend, so clearing the chat (`Ctrl+L`) starts a new UUID.
+
+| Backend | Command | Session strategy |
+| --- | --- | --- |
+| `pi` | `pi -p` | `--session-id` (create or open) |
+| `claude` | `claude -p` | `--session-id` on the first turn, `--resume` afterwards |
+| `codex` | `codex exec` | `codex exec` on the first turn, `codex exec resume <id>` afterwards |
+| `omp` | `omp -p` | `--session-id` (create or open) |
+
+Claude Code and Codex need a little state under the plugin state directory to
+remember whether the conversation has started and, for Codex, its thread id.
+Oh My Pi accepts only lowercase UUID session ids, which is why the planner uses
+UUID v4 ids. The selected CLI must be installed and logged in. The presets are
+tested with pi 1.9.0, Claude Code 2.1.341, Codex CLI 0.175.0 and Oh My Pi
+19.4.10.
+
+For another headless command, omit `backend` and set `command`/`args`;
+`{session}`, `{system}` and `{cwd}` are expanded in `args`, and the user's
+message is always appended as the last argument. `backend` takes precedence
+when both are present.
+
 [matt-skills]: https://github.com/mattpocock/skills
 [superpowers]: https://github.com/obra/superpowers
-
-The default backend is `pi` in headless print mode. Its `--session-id` gives
-the planner its multi-turn memory, so clearing the chat is implemented as a new
-session. Configure another headless command in the plugin config; `{session}`,
-`{system}` and `{cwd}` are expanded in `args`, and the user's message is always
-appended as the last argument.
 
 `item start` requires a **Ready** item on a repo-backed board. In the default
 `shared` mode it binds the board to one Herdr workspace named

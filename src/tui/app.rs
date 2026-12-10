@@ -618,14 +618,53 @@ impl PlannerView {
     }
 }
 
+/// Claude Code and Oh My Pi require a lowercase UUID as the session
+/// identifier, so the planner's conversation id is a UUID v4.
 fn new_planner_session() -> String {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    format!("scrum-{}-{nanos}-{sequence}", std::process::id())
+    let mut bytes = [0u8; 16];
+    let random = std::fs::File::open("/dev/urandom").and_then(|mut file| {
+        use std::io::Read;
+        file.read_exact(&mut bytes)
+    });
+    if random.is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut state =
+            nanos ^ ((std::process::id() as u64) << 32) ^ sequence ^ 0x9e37_79b9_7f4a_7c15;
+        for chunk in bytes.chunks_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            chunk.copy_from_slice(&state.to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    // RFC 4122 version 4 (random) and variant 10xx.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -3406,6 +3445,20 @@ mod tests {
         assert_eq!(app.view.planner.messages.len(), 1);
         assert_eq!(app.view.planner.messages[0].role, ChatRole::Assistant);
         assert!(!app.view.planner.session.is_empty());
+    }
+
+    #[test]
+    fn planner_sessions_are_lowercase_uuid_v4() {
+        let first = new_planner_session();
+        let second = new_planner_session();
+
+        assert_ne!(first, second);
+        assert_eq!(first.len(), 36);
+        assert_eq!(first.matches('-').count(), 4);
+        assert_eq!(&first[14..15], "4");
+        assert!(matches!(&first[19..20], "8" | "9" | "a" | "b"));
+        assert!(first.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-'));
+        assert!(!first.chars().any(|ch| ch.is_ascii_uppercase()));
     }
 
     #[test]

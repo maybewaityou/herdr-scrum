@@ -11,6 +11,9 @@ pub fn run() -> anyhow::Result<()> {
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
 
+    let planner = config::Config::load().sprint_planner.resolve();
+    println!("sprint planner: {:?} ({})", planner.kind, planner.program);
+
     match PluginContext::from_env() {
         Some(context) => {
             println!(
