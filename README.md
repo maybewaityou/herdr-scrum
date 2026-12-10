@@ -353,44 +353,27 @@ file and claim items, report blockers, move finished work to Review, and build
 a standup. It follows the same rules as the board — above all, **Done is a
 human decision**.
 
-Install it for one or more agents with:
+Install it with the [`skills` CLI][skills-cli], which indexes public
+repositories containing `skills/<name>/SKILL.md`, detects installed agents, and
+links the skill into their directories:
 
 ```bash
-./scripts/install-skill.sh --target all              # user scope, all agents
-./scripts/install-skill.sh --target claude --link    # follow this checkout
-./scripts/install-skill.sh --target codex --project ~/myrepo
+# user-level, every detected agent
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum -g --agent '*' -y
+
+# or project-level for one agent
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum --agent claude
 ```
 
-The skill is also discoverable by the [`skills` CLI][skills-cli], which indexes
-public repositories containing `skills/<name>/SKILL.md`:
+`skills add` installs to the project by default; add `-g` for user-level
+directories. It links rather than copies by default (`--copy` to copy). The
+supported agents include Claude Code, Codex, pi, oh-my-pi (omp), and
+Antigravity.
 
-```bash
-npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
-```
-
-Targets are `claude`, `codex`, `pi`, `omp`, `antigravity`, and `all`
-(`--target all` by default). The bundle is installed **once** at
-`~/.agents/skills/herdr-scrum`; every agent-specific directory is a relative
-symlink to that single copy, so there is only one place to update. `--copy`
-(default) copies the bundle from this checkout, `--link` makes the canonical
-directory a symlink to this checkout, and `--force` replaces an existing
-installation.
-
-| Agent | Directory | How |
-|---|---|---|
-| Codex CLI | `~/.agents/skills/herdr-scrum` | canonical bundle |
-| Claude Code | `~/.claude/skills/herdr-scrum` | symlink |
-| pi | `~/.pi/agent/skills/herdr-scrum` | symlink |
-| oh-my-pi (omp) | `~/.omp/agent/skills/herdr-scrum` | symlink |
-| Antigravity CLI | `~/.gemini/config/skills/herdr-scrum` | symlink |
-
-`--project DIR` uses `DIR/.agents/skills/herdr-scrum` as the canonical bundle,
-with the same relative symlinks from `.claude/skills`, `.pi/skills`, and
-`.omp/skills`. `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR` are honoured for
-the user-level Claude Code and pi directories. The skill ships a small
-`scripts/scrum.sh` wrapper that finds the binary through `HERDR_SCRUM_BIN`, the
-installed path, `PATH`, the checkout's `target/release/`, or a Herdr plugin
-installation, so agents do not need the binary on `PATH`.
+The skill ships a small `scripts/scrum.sh` wrapper that finds the
+`herdr-scrum` binary through `HERDR_SCRUM_BIN`, `PATH`, the checkout's
+`target/release/`, a Herdr plugin installation, or an optional
+`.herdr-scrum-bin` file, so agents do not need the binary on `PATH`.
 
 [agent-skills]: https://agentskills.io
 [skills-cli]: https://skills.sh
@@ -412,7 +395,7 @@ Herdr CLI. Review the manifest and source before installing third-party plugins.
 ## Layout
 
 - `herdr-plugin.toml` — Herdr plugin manifest
-- `scripts/` — plugin pane entrypoints (`open-board.sh`, `open-standup.sh`, `show-standup.sh`) and `install-skill.sh`
+- `scripts/` — plugin pane entrypoints (`open-board.sh`, `open-standup.sh`, `show-standup.sh`)
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository

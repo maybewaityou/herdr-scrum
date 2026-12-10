@@ -22,9 +22,9 @@ sh scripts/scrum.sh item list --json
 ```
 
 `scripts/scrum.sh` is relative to this `SKILL.md`. It resolves, in order:
-`$HERDR_SCRUM_BIN`, the path recorded when the skill was installed, the repo
-checkout's `target/release/herdr-scrum`, `herdr-scrum` on `PATH`, and Herdr
-plugin installations. If it fails, ask the user to run
+`$HERDR_SCRUM_BIN`, an optional `.herdr-scrum-bin` record, `herdr-scrum` on
+`PATH`, the repo checkout's `target/release/herdr-scrum`, and Herdr plugin
+installations. If it fails, ask the user to run
 `cargo build --release` in the plugin checkout or install the Herdr plugin;
 then set `HERDR_SCRUM_BIN` to the binary path.
 

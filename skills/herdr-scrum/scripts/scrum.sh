@@ -3,7 +3,7 @@
 #
 # Resolution order:
 #   1. $HERDR_SCRUM_BIN (explicit override)
-#   2. the path recorded by scripts/install-skill.sh (.herdr-scrum-bin)
+#   2. the optional path recorded in .herdr-scrum-bin next to this skill
 #   3. herdr-scrum on PATH
 #   4. $HERDR_PLUGIN_ROOT/target/release/herdr-scrum
 #   5. the checkout this skill belongs to (skills/herdr-scrum/scripts/../../..)
