@@ -390,7 +390,8 @@ impl Store {
         tx.execute(
             "UPDATE item
              SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
-                 blocked_by = NULL, awaiting_agent_work = 0, updated_at = ?1
+                 blocked_by = CASE WHEN blocked_by = 'agent' THEN NULL ELSE blocked_by END,
+                 awaiting_agent_work = 0, updated_at = ?1
              WHERE id = ?2",
             params![now, item.id],
         )?;
@@ -915,26 +916,30 @@ impl Store {
             |row| row.get(0),
         )?;
 
-        let carryover: Vec<(i64, String, String)> = {
-            let mut stmt = tx.prepare(
-                "SELECT id, key, status FROM item
-                 WHERE sprint_id = ?1 AND status NOT IN ('done', 'cancelled')",
-            )?;
-            let rows = stmt.query_map([sprint.id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?;
+        let carryover: Vec<Item> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {ITEM_COLUMNS} FROM item
+                 WHERE sprint_id = ?1 AND status NOT IN ('done', 'cancelled')"
+            ))?;
+            let rows = stmt.query_map([sprint.id], map_item)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
         let now = now_rfc3339();
         let mut carryover_keys = Vec::new();
-        for (item_id, key, status) in carryover {
+        let mut released = Vec::with_capacity(carryover.len());
+        for item in carryover {
+            let item_id = item.id;
+            let key = item.key.clone();
+            let status = item.status;
+            released.push(item);
             // Returning work to the backlog also ends its agent run, so the
             // workspace/pane/agent link must not survive into the next sprint.
             tx.execute(
                 "UPDATE item
                  SET sprint_id = NULL, status = 'backlog', blocked_by = NULL,
-                     workspace_id = NULL, pane_id = NULL, agent_name = NULL,
+                     workspace_id = NULL, pane_id = NULL, tab_id = NULL,
+                     agent_name = NULL, awaiting_agent_work = 0,
                      updated_at = ?1
                  WHERE id = ?2",
                 params![now, item_id],
@@ -942,7 +947,7 @@ impl Store {
             tx.execute(
                 "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
                  VALUES (?1, ?2, 'sprint_closed', ?3, 'backlog', ?4)",
-                params![item_id, now, status, sprint.name],
+                params![item_id, now, status.as_str(), sprint.name],
             )?;
             carryover_keys.push(key);
         }
@@ -965,6 +970,7 @@ impl Store {
             done_count: done_count.max(0) as u32,
             carryover_count: carryover_keys.len() as u32,
             carryover_keys,
+            carryover: released,
         })
     }
 
@@ -1263,6 +1269,11 @@ pub struct SprintCloseSummary {
     pub done_count: u32,
     pub carryover_count: u32,
     pub carryover_keys: Vec<String>,
+    /// Items returned to the backlog, captured before their links were
+    /// cleared. Used by callers to close managed tabs and clear badges.
+    /// Not part of the `sprint close --json` contract.
+    #[serde(skip)]
+    pub carryover: Vec<Item>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1608,6 +1619,96 @@ mod tests {
             .expect("exists");
         assert_eq!(last.id, sprint.id);
         assert_eq!(last.velocity_points, Some(3));
+    }
+
+    #[test]
+    fn closing_a_sprint_releases_links_and_tabs() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store.start_sprint(board.id, "s1", 7, None).expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("carry me", Some(2)), Some(sprint.id))
+            .expect("item");
+        store.move_item(board.id, &item.key, Status::Ready).unwrap();
+        store
+            .start_item_link(
+                board.id,
+                &item.key,
+                "w9",
+                "w9:p1",
+                Some("w9:t1"),
+                "scrum-s-1",
+            )
+            .expect("link");
+
+        let summary = store.close_sprint(board.id).expect("close");
+
+        assert_eq!(summary.carryover.len(), 1);
+        assert_eq!(summary.carryover[0].tab_id.as_deref(), Some("w9:t1"));
+
+        let stored = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(stored.status, Status::Backlog);
+        assert_eq!(stored.workspace_id, None);
+        assert_eq!(stored.pane_id, None);
+        assert_eq!(stored.tab_id, None);
+        assert_eq!(stored.agent_name, None);
+        assert!(!stored.awaiting_agent_work);
+    }
+
+    #[test]
+    fn unlink_keeps_a_human_block_but_clears_an_agent_block() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("blocked", Some(2)), None)
+            .expect("item");
+        store.move_item(board.id, &item.key, Status::Ready).unwrap();
+        store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
+            .unwrap();
+        store
+            .move_item(board.id, &item.key, Status::Blocked)
+            .unwrap();
+
+        // Human-owned block survives an unlink.
+        let unlinked = store
+            .unlink_item(board.id, &item.key)
+            .expect("unlink human");
+        assert_eq!(unlinked.status, Status::Blocked);
+        assert_eq!(unlinked.blocked_by, Some(BlockedBy::Human));
+
+        // Agent-owned block: return to In Progress (which clears the human
+        // block), link a pane, and let sync block it.
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .unwrap();
+        store
+            .link_item(
+                board.id,
+                &item.key,
+                Some("w9"),
+                Some("w9:p1"),
+                None,
+                Some("scrum-s-1"),
+            )
+            .unwrap();
+        store
+            .apply_agent_states(
+                board.id,
+                &[AgentStateUpdate {
+                    pane_id: Some("w9:p1".to_string()),
+                    agent_name: Some("scrum-s-1".to_string()),
+                    status: "blocked".to_string(),
+                }],
+            )
+            .unwrap();
+
+        let blocked = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(blocked.status, Status::Blocked);
+        assert_eq!(blocked.blocked_by, Some(BlockedBy::Agent));
+
+        let unlinked = store.unlink_item(board.id, &item.key).unwrap();
+        assert_eq!(unlinked.blocked_by, None);
     }
 
     #[test]

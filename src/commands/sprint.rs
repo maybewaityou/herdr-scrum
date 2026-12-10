@@ -7,6 +7,8 @@ use crate::cli::{SprintArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs, 
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::Status;
+use crate::herdr::Herdr;
+use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::store::{ItemFilter, SprintFilter, Store};
 
 pub fn run(args: SprintArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -132,6 +134,14 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let summary = store.close_sprint(board.id)?;
+
+    let herdr = Herdr::new();
+    for item in &summary.carryover {
+        // Best effort: closing a sprint must succeed even when Herdr is down.
+        clear_item_badges(&herdr, item);
+        release_managed_tab(&herdr, item);
+    }
+    refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);

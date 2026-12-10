@@ -314,6 +314,81 @@ fn m1_item_and_sprint_lifecycle() {
 }
 
 #[test]
+fn closing_a_sprint_closes_the_managed_tab_and_clears_badges() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "tab me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+
+    let closed = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["sprint", "close", "--json"],
+    );
+    assert_eq!(closed["carryover_keys"][0], "S-1");
+
+    let log_text = fs::read_to_string(&log).expect("herdr log");
+    assert!(
+        log_text.contains("tab close w9:t1"),
+        "managed tab was not closed:\n{log_text}"
+    );
+    assert!(
+        log_text.contains("--clear-token scrum_status"),
+        "pane badges were not cleared:\n{log_text}"
+    );
+    assert!(
+        log_text.contains("scrum_items=0"),
+        "workspace summary was not refreshed:\n{log_text}"
+    );
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert!(shown["item"]["tab_id"].is_null());
+}
+
+#[test]
 fn boards_rename_updates_only_the_display_name() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

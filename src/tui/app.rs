@@ -2569,6 +2569,13 @@ impl App {
     fn confirm_close_sprint(&mut self) {
         match self.store.close_sprint(self.board.id) {
             Ok(summary) => {
+                let herdr = Herdr::new();
+                for item in &summary.carryover {
+                    clear_item_badges(&herdr, item);
+                    release_managed_tab(&herdr, item);
+                }
+                refresh_workspace_summary(&herdr, &self.store, &self.board);
+
                 self.view.pending_close_sprint = None;
                 self.view.info(format!(
                     "closed {}: {} done ({} pts), {} to backlog",
