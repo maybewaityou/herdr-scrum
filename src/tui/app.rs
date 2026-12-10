@@ -3021,13 +3021,26 @@ impl App {
                 std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
             });
 
+        // The planner sees the unsprinted product backlog so it can reuse
+        // existing keys instead of duplicating work.
+        let backlog = self
+            .store
+            .list_items(
+                self.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::Backlog,
+                },
+            )
+            .unwrap_or_default();
+
         let result_session = session.clone();
         let tx = self.planner_tx.clone();
         std::thread::spawn(move || {
             // Detection walks the skill directories, so keep it off the UI
             // thread along with the rest of the planner turn.
             let workflow = detect_workflow(planner.skills);
-            let system = system_prompt_with_skills(&board, today, workflow.as_ref());
+            let system = system_prompt_with_skills(&board, today, workflow.as_ref(), &backlog);
             let result = run_turn(&planner, &session, &system, &cwd, &message)
                 .map_err(|error| format!("{error}"));
             let _ = tx.send(PlannerResult {
@@ -3090,32 +3103,53 @@ impl App {
             }
         }
 
-        let items: Vec<NewItem> = preview
+        let new_items: Vec<NewItem> = preview
             .plan
             .items
             .iter()
+            .filter(|item| item.existing_key.is_none())
             .map(|item| item.to_new_item())
             .collect();
-        match self.store.start_sprint_with_items(
+        let reuse_keys: Vec<String> = preview
+            .plan
+            .items
+            .iter()
+            .filter_map(|item| item.existing_key.clone())
+            .collect();
+        match self.store.start_sprint_with_plan(
             self.board.id,
             &name,
             preview.plan.days,
             preview.plan.goal.as_deref(),
-            &items,
+            &new_items,
+            &reuse_keys,
         ) {
-            Ok((sprint, created)) => {
+            Ok((sprint, created, reused)) => {
+                if let Some(path) = document_path.as_deref()
+                    && let Err(error) =
+                        self.store
+                            .set_sprint_requirements(self.board.id, sprint.id, Some(path))
+                {
+                    self.view.error(format!(
+                        "{} created, but linking the requirements document failed: {error}",
+                        sprint.name
+                    ));
+                }
                 self.view.planner_preview = None;
                 self.view.planner_open = false;
                 self.view.sprint_view = SprintView::Sprint(sprint.id);
                 self.view.selected_col = 0;
                 self.view.selected_row = 0;
                 self.view.details_scroll = 0;
-                self.pending_select = created.first().map(|item| item.key.clone());
-                let mut message = format!(
-                    "started {} with {} items from the requirements chat",
-                    sprint.name,
-                    created.len()
-                );
+                self.pending_select = created
+                    .first()
+                    .or_else(|| reused.first())
+                    .map(|item| item.key.clone());
+                let mut message =
+                    format!("started {} with {} new item(s)", sprint.name, created.len());
+                if !reused.is_empty() {
+                    message.push_str(&format!(" and {} reused", reused.len()));
+                }
                 if let Some(document) = document_path {
                     message.push_str(&format!(" · requirements: {document}"));
                 }

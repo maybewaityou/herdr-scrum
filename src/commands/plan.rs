@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use chrono::Local;
 
-use crate::cli::PlanArgs;
+use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::resolve_board;
 use crate::config::Config;
-use crate::domain::Board;
+use crate::domain::{Board, NewItem};
 use crate::service::{
     SprintPlan, parse_plan, requirements_doc_path, save_requirements_doc,
     validate_requirements_document,
@@ -44,31 +44,60 @@ pub fn run(args: PlanArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     }
 
-    let name = args
-        .name
-        .unwrap_or_else(|| format!("sprint-{}", Local::now().format("%Y-%m-%d")));
-
-    if let Some(active) = store.current_sprint(board.id)? {
-        bail!(
-            "{} is active on board {}; close it first",
-            active.name,
-            board.slug
-        );
+    let active = store.current_sprint(board.id)?;
+    match args.mode {
+        PlanMode::New => {
+            if let Some(active) = &active {
+                bail!(
+                    "{} is active on board {}; close it first, or use --mode append",
+                    active.name,
+                    board.slug
+                );
+            }
+        }
+        PlanMode::Append => {
+            if args.name.is_some() || args.days.is_some() {
+                bail!("--name and --days are not valid with --mode append");
+            }
+            if active.is_none() {
+                bail!("no active sprint on board {}; start one first", board.slug);
+            }
+        }
     }
+
+    let name = match args.mode {
+        PlanMode::New => args
+            .name
+            .unwrap_or_else(|| format!("sprint-{}", Local::now().format("%Y-%m-%d"))),
+        PlanMode::Append => active
+            .as_ref()
+            .map(|sprint| sprint.name.clone())
+            .unwrap_or_default(),
+    };
 
     let repo_root = board
         .repo_root
         .as_deref()
         .map(PathBuf::from)
         .filter(|path| path.is_dir());
+    let already_linked = active
+        .as_ref()
+        .and_then(|sprint| sprint.requirements_path.as_deref())
+        .is_some();
 
-    let document_target = match (&plan.requirements, repo_root.as_deref()) {
-        (Some(_), Some(root)) => Some(requirements_doc_path(root, &name)),
-        (Some(_), None) => bail!(
-            "board {} has no repository root, so the requirements document cannot be saved",
-            board.slug
-        ),
-        (None, _) => None,
+    let document_target = if plan.requirements.is_some() {
+        match (args.mode, repo_root.as_deref()) {
+            // Appending to a sprint that already has a document keeps it,
+            // unless the caller explicitly passes a new --doc.
+            (PlanMode::Append, _) if already_linked && args.doc.is_none() => None,
+            (_, Some(root)) => Some(requirements_doc_path(root, &name)),
+            (_, None) => bail!(
+                "board {} has no repository root, so the requirements document cannot be saved",
+                board.slug
+            ),
+        }
+    } else {
+        None
     };
 
     let document_label = document_target
@@ -76,44 +105,86 @@ pub fn run(args: PlanArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .map(|path| display_path(path, repo_root.as_deref()));
 
     if args.dry_run {
-        print_preview(&board, &name, &plan, document_label.as_deref(), args.json)?;
+        print_preview(
+            &board,
+            args.mode,
+            &name,
+            &plan,
+            document_label.as_deref(),
+            args.json,
+        )?;
         return Ok(());
     }
 
-    let document_path = match (plan.requirements.as_deref(), repo_root.as_deref()) {
-        (Some(document), Some(root)) => {
+    let document_path = match (document_target.as_deref(), repo_root.as_deref()) {
+        (Some(_), Some(root)) => {
+            let document = plan
+                .requirements
+                .as_deref()
+                .expect("document target implies a requirements document");
             let path = save_requirements_doc(root, &name, document)?;
             Some(display_path(&path, Some(root)))
         }
-        (None, _) => None,
-        (Some(_), None) => unreachable!("checked above"),
+        _ => None,
     };
 
-    let items: Vec<_> = plan.items.iter().map(|item| item.to_new_item()).collect();
-    let (sprint, created) =
-        store.start_sprint_with_items(board.id, &name, plan.days, plan.goal.as_deref(), &items)?;
+    let new_items: Vec<NewItem> = plan
+        .items
+        .iter()
+        .filter(|item| item.existing_key.is_none())
+        .map(|item| item.to_new_item())
+        .collect();
+    let reuse_keys: Vec<String> = plan
+        .items
+        .iter()
+        .filter_map(|item| item.existing_key.clone())
+        .collect();
+
+    let (sprint, created, reused) = match args.mode {
+        PlanMode::New => store.start_sprint_with_plan(
+            board.id,
+            &name,
+            plan.days,
+            plan.goal.as_deref(),
+            &new_items,
+            &reuse_keys,
+        )?,
+        PlanMode::Append => store.append_items_to_sprint(board.id, &new_items, &reuse_keys)?,
+    };
+    let sprint = match document_path.as_deref() {
+        Some(path) => store.set_sprint_requirements(board.id, sprint.id, Some(path))?,
+        None => sprint,
+    };
 
     if args.json {
         let payload = serde_json::json!({
+            "mode": mode_label(args.mode),
             "sprint": &sprint,
             "items": &created,
+            "reused": &reused,
             "requirements_path": document_path,
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
 
-    println!(
-        "started {}  {} -> {}  ({} days)",
-        sprint.name, sprint.starts_on, sprint.ends_on, plan.days
-    );
+    match args.mode {
+        PlanMode::New => println!(
+            "started {}  {} -> {}  ({} days)",
+            sprint.name, sprint.starts_on, sprint.ends_on, plan.days
+        ),
+        PlanMode::Append => println!(
+            "updated {}  {} -> {}",
+            sprint.name, sprint.starts_on, sprint.ends_on
+        ),
+    }
     if let Some(goal) = &sprint.goal {
         println!("goal: {goal}");
     }
     println!(
         "created {} item(s)  ({} points)",
         created.len(),
-        plan.total_points()
+        created.iter().filter_map(|item| item.points).sum::<u32>()
     );
     for item in &created {
         println!(
@@ -123,6 +194,17 @@ pub fn run(args: PlanArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             item.priority_label(),
             item.points_label(),
             item.title
+        );
+    }
+    if !reused.is_empty() {
+        println!(
+            "reused {} backlog item(s): {}",
+            reused.len(),
+            reused
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     if let Some(path) = document_path {
@@ -144,8 +226,16 @@ fn read_plan(from: &str) -> anyhow::Result<String> {
     std::fs::read_to_string(from).with_context(|| format!("read plan file {from}"))
 }
 
+fn mode_label(mode: PlanMode) -> &'static str {
+    match mode {
+        PlanMode::New => "new",
+        PlanMode::Append => "append",
+    }
+}
+
 fn print_preview(
     board: &Board,
+    mode: PlanMode,
     name: &str,
     plan: &SprintPlan,
     document: Option<&str>,
@@ -164,11 +254,13 @@ fn print_preview(
                     "priority": item.priority,
                     "points": item.points,
                     "labels": item.labels,
+                    "existing_key": item.existing_key,
                 })
             })
             .collect();
         let payload = serde_json::json!({
             "dry_run": true,
+            "mode": mode_label(mode),
             "board": board.slug,
             "sprint": {
                 "name": name,
@@ -185,9 +277,15 @@ fn print_preview(
     }
 
     println!("dry run · board {}", board.slug);
-    match &plan.goal {
-        Some(goal) => println!("sprint {name}  {} days  goal: {goal}", plan.days),
-        None => println!("sprint {name}  {} days", plan.days),
+    match (mode, &plan.goal) {
+        (PlanMode::Append, Some(goal)) => {
+            println!("append to {}  goal: {goal}", name)
+        }
+        (PlanMode::Append, None) => println!("append to {name}"),
+        (PlanMode::New, Some(goal)) => {
+            println!("sprint {name}  {} days  goal: {goal}", plan.days)
+        }
+        (PlanMode::New, None) => println!("sprint {name}  {} days", plan.days),
     }
     println!(
         "items: {}  ({} points)",
@@ -196,15 +294,21 @@ fn print_preview(
     );
     println!("{:<3} {:<8} {:<4} {:<5} TITLE", "#", "KIND", "PRI", "PTS");
     for (index, item) in plan.items.iter().enumerate() {
+        let reuse = item
+            .existing_key
+            .as_deref()
+            .map(|key| format!("  (reuse {key})"))
+            .unwrap_or_default();
         println!(
-            "{:<3} {:<8} {:<4} {:<5} {}",
+            "{:<3} {:<8} {:<4} {:<5} {}{}",
             index + 1,
             item.kind.as_str(),
             item.priority,
             item.points
                 .map(|points| points.to_string())
                 .unwrap_or_else(|| "-".to_string()),
-            item.title
+            item.title,
+            reuse
         );
     }
     if let Some(path) = document {

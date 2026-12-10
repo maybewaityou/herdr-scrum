@@ -870,6 +870,7 @@ impl Store {
     ///
     /// The sprint form's `days` and every item are validated before the
     /// transaction opens, so a bad plan cannot leave an empty sprint behind.
+    #[cfg(test)]
     pub fn start_sprint_with_items(
         &mut self,
         board_id: i64,
@@ -878,7 +879,26 @@ impl Store {
         goal: Option<&str>,
         items: &[NewItem],
     ) -> Result<(Sprint, Vec<Item>), StoreError> {
-        if items.is_empty() {
+        let (sprint, created, _reused) =
+            self.start_sprint_with_plan(board_id, name, days, goal, items, &[])?;
+        Ok((sprint, created))
+    }
+
+    /// Start a sprint, create new items and pull existing backlog items into
+    /// it, all in one transaction.
+    ///
+    /// Reuse keys must exist on the board and must not be Done or Cancelled.
+    /// An unknown key aborts the whole plan.
+    pub fn start_sprint_with_plan(
+        &mut self,
+        board_id: i64,
+        name: &str,
+        days: u32,
+        goal: Option<&str>,
+        items: &[NewItem],
+        reuse_keys: &[String],
+    ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
+        if items.is_empty() && reuse_keys.is_empty() {
             return Err(StoreError::EmptySprintPlan);
         }
         if !(1..=90).contains(&days) {
@@ -914,66 +934,57 @@ impl Store {
         )?;
         let sprint_id = tx.last_insert_rowid();
 
-        let next: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(CAST(SUBSTR(key, 3) AS INTEGER)), 0) + 1
-             FROM item
-             WHERE board_id = ?1 AND key LIKE 'S-%'",
-            [board_id],
-            |row| row.get(0),
-        )?;
-
-        let mut keys = Vec::with_capacity(items.len());
-        for (offset, new) in items.iter().enumerate() {
-            let key = format!("S-{}", next + offset as i64);
-            let labels = serde_json::to_string(&new.labels)?;
-            tx.execute(
-                "INSERT INTO item
-                   (board_id, key, kind, title, description, acceptance, status, priority, points,
-                    sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
-                    external_ref, created_at, updated_at, completed_at)
-                 VALUES
-                   (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
-                    ?9, ?10, ?11, ?12, ?13, NULL, ?14,
-                    ?15, ?16, ?16, NULL)",
-                params![
-                    board_id,
-                    key,
-                    new.kind.as_str(),
-                    new.title.trim(),
-                    new.description.as_deref(),
-                    new.acceptance.as_deref(),
-                    new.priority,
-                    new.points,
-                    sprint_id,
-                    new.workspace_id.as_deref(),
-                    new.pane_id.as_deref(),
-                    new.tab_id.as_deref(),
-                    new.agent_name.as_deref(),
-                    labels,
-                    new.external_ref.as_deref(),
-                    now,
-                ],
-            )?;
-            let id = tx.last_insert_rowid();
-            tx.execute(
-                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-                 VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
-                params![id, now, new.title.trim()],
-            )?;
-            keys.push(key);
-        }
+        let keys = insert_plan_items(&tx, board_id, sprint_id, items, &now)?;
+        assign_reused_items(&tx, board_id, sprint_id, name, reuse_keys, &now)?;
         tx.commit()?;
 
         let sprint = self
             .sprint_by_id(sprint_id)?
             .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
-        let mut created = Vec::with_capacity(keys.len());
+        let created = self.items_by_keys(board_id, &keys)?;
+        let reused = self.items_by_keys(board_id, reuse_keys)?;
+        Ok((sprint, created, reused))
+    }
+
+    /// Add new items and/or reuse existing backlog items in the active sprint.
+    pub fn append_items_to_sprint(
+        &mut self,
+        board_id: i64,
+        items: &[NewItem],
+        reuse_keys: &[String],
+    ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
+        if items.is_empty() && reuse_keys.is_empty() {
+            return Err(StoreError::EmptySprintPlan);
+        }
+        for item in items {
+            item.validate()?;
+        }
+        let sprint = self
+            .current_sprint(board_id)?
+            .ok_or(StoreError::NoActiveSprint(board_id))?;
+
+        let now = now_rfc3339();
+        let tx = self.conn.transaction()?;
+        let keys = insert_plan_items(&tx, board_id, sprint.id, items, &now)?;
+        assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reuse_keys, &now)?;
+        tx.commit()?;
+
+        let sprint = self
+            .sprint_by_id(sprint.id)?
+            .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
+        let created = self.items_by_keys(board_id, &keys)?;
+        let reused = self.items_by_keys(board_id, reuse_keys)?;
+        Ok((sprint, created, reused))
+    }
+
+    fn items_by_keys(&self, board_id: i64, keys: &[String]) -> Result<Vec<Item>, StoreError> {
+        let mut items = Vec::with_capacity(keys.len());
         for key in keys {
-            if let Some(item) = self.get_item(board_id, &key)? {
-                created.push(item);
+            if let Some(item) = self.get_item(board_id, key)? {
+                items.push(item);
             }
         }
-        Ok((sprint, created))
+        Ok(items)
     }
 
     pub fn start_sprint(
@@ -1191,6 +1202,27 @@ impl Store {
         )?;
         self.sprint_by_id(sprint.id)?
             .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))
+    }
+
+    /// Link a sprint to its requirements document (or clear the link).
+    ///
+    /// The path is stored as given; callers normally pass a path relative to
+    /// the board's repository root.
+    pub fn set_sprint_requirements(
+        &mut self,
+        board_id: i64,
+        sprint_id: i64,
+        path: Option<&str>,
+    ) -> Result<Sprint, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE sprint SET requirements_path = ?1 WHERE id = ?2 AND board_id = ?3",
+            params![path, sprint_id, board_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::SprintNotFound(sprint_id.to_string()));
+        }
+        self.sprint_by_id(sprint_id)?
+            .ok_or_else(|| StoreError::SprintNotFound(sprint_id.to_string()))
     }
 
     fn sprint_name_taken(
@@ -1626,6 +1658,103 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         to_status,
         note: row.get("note")?,
     })
+}
+
+fn insert_plan_items(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    sprint_id: i64,
+    items: &[NewItem],
+    now: &str,
+) -> Result<Vec<String>, StoreError> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let next: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(CAST(SUBSTR(key, 3) AS INTEGER)), 0) + 1
+         FROM item
+         WHERE board_id = ?1 AND key LIKE 'S-%'",
+        [board_id],
+        |row| row.get(0),
+    )?;
+
+    let mut keys = Vec::with_capacity(items.len());
+    for (offset, new) in items.iter().enumerate() {
+        let key = format!("S-{}", next + offset as i64);
+        let labels = serde_json::to_string(&new.labels)?;
+        tx.execute(
+            "INSERT INTO item
+               (board_id, key, kind, title, description, acceptance, status, priority, points,
+                sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
+                external_ref, created_at, updated_at, completed_at)
+             VALUES
+               (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
+                ?9, ?10, ?11, ?12, ?13, NULL, ?14,
+                ?15, ?16, ?16, NULL)",
+            params![
+                board_id,
+                key,
+                new.kind.as_str(),
+                new.title.trim(),
+                new.description.as_deref(),
+                new.acceptance.as_deref(),
+                new.priority,
+                new.points,
+                sprint_id,
+                new.workspace_id.as_deref(),
+                new.pane_id.as_deref(),
+                new.tab_id.as_deref(),
+                new.agent_name.as_deref(),
+                labels,
+                new.external_ref.as_deref(),
+                now,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
+            params![id, now, new.title.trim()],
+        )?;
+        keys.push(key);
+    }
+
+    Ok(keys)
+}
+
+fn assign_reused_items(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    sprint_id: i64,
+    sprint_name: &str,
+    reuse_keys: &[String],
+    now: &str,
+) -> Result<(), StoreError> {
+    for key in reuse_keys {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(StoreError::ItemNotFound(key.to_string()));
+        }
+        let item = query_item(tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if matches!(item.status, Status::Done | Status::Cancelled) {
+            return Err(StoreError::ItemNotPlannable(item.status));
+        }
+        if item.sprint_id == Some(sprint_id) {
+            continue;
+        }
+        tx.execute(
+            "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![sprint_id, now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note)
+             VALUES (?1, ?2, 'planned', ?3)",
+            params![item.id, now, format!("added to sprint {sprint_name}")],
+        )?;
+    }
+    Ok(())
 }
 
 fn validated_sprint_name(name: &str) -> Result<&str, StoreError> {
@@ -2417,6 +2546,124 @@ mod tests {
                 },
             )
             .expect("same name is allowed");
+    }
+
+    #[test]
+    fn starts_a_sprint_with_reused_backlog_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let reused = store
+            .create_item(board.id, &new_item("reuse me", Some(2)), None)
+            .expect("backlog item");
+
+        let (sprint, created, reused_items) = store
+            .start_sprint_with_plan(
+                board.id,
+                "next",
+                7,
+                Some("goal"),
+                &[new_item("fresh", Some(1))],
+                std::slice::from_ref(&reused.key),
+            )
+            .expect("start with reuse");
+
+        assert_eq!(created.len(), 1);
+        assert_eq!(reused_items.len(), 1);
+        assert_eq!(reused_items[0].key, reused.key);
+        assert_eq!(reused_items[0].sprint_id, Some(sprint.id));
+        assert_eq!(created[0].sprint_id, Some(sprint.id));
+        let fetched = store
+            .get_item(board.id, &reused.key)
+            .expect("get")
+            .expect("item");
+        assert_eq!(fetched.sprint_id, Some(sprint.id));
+    }
+
+    #[test]
+    fn rejects_unknown_reuse_keys_without_creating_a_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let error = store
+            .start_sprint_with_plan(board.id, "next", 7, None, &[], &["S-99".to_string()])
+            .expect_err("unknown key");
+        assert!(matches!(error, StoreError::ItemNotFound(_)));
+        assert!(store.current_sprint(board.id).expect("current").is_none());
+        assert!(store.list_sprints(board.id).expect("sprints").is_empty());
+    }
+
+    #[test]
+    fn rejects_reusing_a_done_item() {
+        let mut store = store();
+        let board = board(&mut store);
+        let done = store
+            .create_item(board.id, &new_item("finished", Some(2)), None)
+            .expect("item");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, &done.key, status).expect("move");
+        }
+
+        let error = store
+            .start_sprint_with_plan(
+                board.id,
+                "next",
+                7,
+                None,
+                &[],
+                std::slice::from_ref(&done.key),
+            )
+            .expect_err("done item");
+        assert!(matches!(error, StoreError::ItemNotPlannable(Status::Done)));
+        assert!(store.current_sprint(board.id).expect("current").is_none());
+    }
+
+    #[test]
+    fn appends_new_and_reused_items_to_the_active_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "active", 7, None)
+            .expect("sprint");
+        let reused = store
+            .create_item(board.id, &new_item("reuse", Some(2)), None)
+            .expect("item");
+
+        let (same, created, reused_items) = store
+            .append_items_to_sprint(
+                board.id,
+                &[new_item("fresh", Some(1))],
+                std::slice::from_ref(&reused.key),
+            )
+            .expect("append");
+
+        assert_eq!(same.id, sprint.id);
+        assert_eq!(created.len(), 1);
+        assert_eq!(reused_items.len(), 1);
+        assert_eq!(reused_items[0].sprint_id, Some(sprint.id));
+        assert_eq!(
+            store
+                .current_sprint(board.id)
+                .expect("current")
+                .expect("active")
+                .id,
+            sprint.id
+        );
+    }
+
+    #[test]
+    fn append_requires_an_active_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let error = store
+            .append_items_to_sprint(board.id, &[new_item("fresh", Some(1))], &[])
+            .expect_err("no active sprint");
+        assert!(matches!(error, StoreError::NoActiveSprint(_)));
     }
 
     #[test]

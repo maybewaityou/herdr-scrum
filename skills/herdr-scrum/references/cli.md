@@ -168,7 +168,7 @@ in one SQLite transaction.
 
 | Command | Purpose |
 |---|---|
-| `plan --from <FILE\|-> [--doc FILE] [--name N] [--days N] [--dry-run] [--json]` | Preview or create a sprint from a plan |
+| `plan --from <FILE\|-> [--mode new\|append] [--doc FILE] [--name N] [--days N] [--dry-run] [--json]` | Preview or create/append a sprint from a plan |
 
 ### Plan JSON
 
@@ -185,7 +185,8 @@ in one SQLite transaction.
       "points": 3,
       "labels": ["api"],
       "description": "...",
-      "acceptance": "..."
+      "acceptance": "...",
+      "existing_key": null
     }
   ]
 }
@@ -196,8 +197,13 @@ in one SQLite transaction.
   length.
 - `items` is required and must contain 1..=100 entries. `title` is required.
   `kind` defaults to `task`, `priority` to 3, and points may be omitted.
+- `existing_key` is optional. Set it to a backlog item key (for example
+  `"S-3"`) to move that item into the sprint instead of creating a duplicate.
+  Only keys from `item list --sprint backlog` are valid; an unknown key aborts
+  the whole plan. Done/Cancelled items cannot be reused, and a key may appear
+  once.
 - `requirements` is optional; when present it is written to
-  `docs/requirements/<sprint-name>.md`.
+  `docs/requirements/<sprint-name>.md` and the path is stored on the sprint.
 
 ### Flags
 
@@ -205,26 +211,34 @@ in one SQLite transaction.
 - `--doc <FILE>` reads a Markdown document and saves it to
   `docs/requirements/<sprint-name>.md`. It is mutually exclusive with the JSON
   `requirements` field.
-- `--name N` defaults to `sprint-YYYY-MM-DD`.
-- `--days N` overrides the plan's `days` and must be 1..=90.
+- `--name N` defaults to `sprint-YYYY-MM-DD`; not valid with `--mode append`.
+- `--days N` overrides the plan's `days` and must be 1..=90; not valid with
+  `--mode append`.
+- `--mode new` (default) starts a new sprint; `--mode append` adds items to the
+  active sprint without creating another one.
 - `--dry-run` validates and prints the preview; it writes nothing.
 - `--json` prints machine-readable output.
 
 ### Behaviour
 
-- Refuses when a sprint is already active; close it first.
+- New mode refuses when a sprint is already active; append mode requires one.
 - On apply, the document is written before the transaction. If the document
   cannot be saved, nothing is created. If the transaction fails after the
   document is saved (for example a race with another process), the document
   remains.
+- In append mode an existing `requirements_path` is kept unless `--doc` is
+  passed explicitly.
 - An existing document gets a `-2`, `-3`, … suffix.
-- New items are attached to the new sprint in the `backlog` status, matching
-  the TUI planner.
+- New items are attached to the sprint in the `backlog` status, matching the
+  TUI planner. Reused items keep their fields and get `sprint_id` set in the
+  same transaction.
+- Dry-run output includes `mode` and each item's `existing_key`.
 - `--dry-run --json` returns:
 
 ```json
 {
   "dry_run": true,
+  "mode": "new",
   "board": "demo",
   "sprint": { "name": "...", "goal": "...", "days": 14,
               "item_count": 3, "total_points": 8 },
@@ -234,7 +248,8 @@ in one SQLite transaction.
 ```
 
 - Applying with `--json` returns
-  `{ "sprint": ..., "items": [...], "requirements_path": ... }`.
+  `{ "mode": "new|append", "sprint": ..., "items": [...], "reused": [...],
+  "requirements_path": ... }`.
 
 ## Other commands
 

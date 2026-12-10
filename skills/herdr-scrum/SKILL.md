@@ -166,6 +166,14 @@ create the sprint atomically.
    herdr-scrum requirements show sprint-2026-12-10 --json
    ```
 
+   Also list the unsprinted backlog. If the document asks for something that
+   already exists, put its key in `existing_key` instead of creating a
+   duplicate:
+
+   ```bash
+   herdr-scrum item list --sprint backlog --json
+   ```
+
 3. Write a JSON plan to a file. Keep it to the work items one sprint can
    deliver:
 
@@ -213,6 +221,9 @@ Rules for `plan`:
 - It fails when a sprint is already active. Ask the human to close it first.
 - `--from -` reads the plan from stdin. `--name` defaults to
   `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
+- Set an item's `existing_key` to reuse a backlog item (for example `"S-3"`);
+  unknown keys abort the plan. `--mode append` adds the plan to the active
+  sprint instead of creating a new one.
 - The plan's `requirements` field can carry the document inline instead of
   `--doc`; do not pass both.
 - `--dry-run` writes nothing. Use it every time before applying.

@@ -97,6 +97,10 @@ pub struct PlanArgs {
     #[arg(long)]
     pub days: Option<u32>,
 
+    /// Create a new sprint (default) or append to the active sprint
+    #[arg(long, value_enum, default_value_t = PlanMode::New)]
+    pub mode: PlanMode,
+
     /// Validate and print the plan without writing anything
     #[arg(long)]
     pub dry_run: bool,
@@ -395,6 +399,12 @@ pub struct ExportArgs {
 pub enum ExportFormat {
     Md,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PlanMode {
+    New,
+    Append,
 }
 
 #[derive(Debug, Args)]

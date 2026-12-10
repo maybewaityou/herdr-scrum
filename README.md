@@ -127,6 +127,9 @@ herdr-scrum sprint close
 # Preview, then create a sprint from a JSON plan written by an agent
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
+# Append new and reused backlog items to the active sprint
+herdr-scrum plan --from plan.json --mode append --dry-run --json
+herdr-scrum plan --from plan.json --mode append
 
 # List or show requirements documents saved from accepted plans
 herdr-scrum requirements list --json
@@ -182,7 +185,8 @@ file instead of a chat:
       "points": 3,
       "labels": ["api"],
       "description": "What to do",
-      "acceptance": "How to verify it"
+      "acceptance": "How to verify it",
+      "existing_key": null
     }
   ]
 }
@@ -191,10 +195,18 @@ file instead of a chat:
 - `--from <FILE|->` reads the plan; `-` reads stdin.
 - `--doc <FILE>` attaches a Markdown requirements document and saves it to
   `docs/requirements/<sprint-name>.md`. The plan's inline `requirements` field
-  is the alternative; passing both is an error.
-- `--dry-run` validates and prints the preview without writing anything.
+  is the alternative; passing both is an error. The path is stored on the
+  sprint, and `requirements list` marks it `linked`.
+- `--mode new` (default) starts a new sprint; `--mode append` adds the plan to
+  the active sprint instead, without creating another sprint.
+- Set `"existing_key": "S-3"` to pull an existing backlog item into the sprint
+  instead of duplicating it. Unknown keys abort the whole plan; Done and
+  Cancelled items cannot be reused.
+- `--dry-run` validates and prints the preview without writing anything,
+  including which items would be reused.
 - Without `--dry-run`, the document is written first, then the sprint and every
-  item are created in one SQLite transaction. An active sprint is rejected.
+  item are created in one SQLite transaction. New mode rejects an active
+  sprint; append mode requires one.
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
   `days`.
 
@@ -227,9 +239,11 @@ preview opens with the goal, timebox and work items.
 
 The planner refuses to generate while a sprint is already active; close it
 with `X` first. It does not start Herdr agents: each turn runs the selected
-headless planner with the conversation, the board metadata, and (when
-installed) the text of the adopted workflow skill, with write-capable tools
-disabled.
+headless planner with the conversation, the board metadata, the unsprinted
+backlog, and (when installed) the text of the adopted workflow skill, with
+write-capable tools disabled. When the plan sets an item's `existing_key`,
+accepting the preview moves that backlog item into the new sprint instead of
+creating a duplicate.
 
 #### Requirements workflow skills
 

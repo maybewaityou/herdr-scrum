@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::NaiveDate;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
-use crate::domain::{Board, ItemKind, NewItem};
+use crate::domain::{Board, Item, ItemKind, NewItem};
 use crate::service::skills::SkillWorkflow;
 
 /// Sent as the final user message when the board asks for a structured plan.
@@ -39,6 +39,8 @@ pub struct SprintPlanItem {
     pub priority: u8,
     pub points: Option<u32>,
     pub labels: Vec<String>,
+    /// Reuse this backlog item instead of creating a new one.
+    pub existing_key: Option<String>,
 }
 
 impl SprintPlanItem {
@@ -85,6 +87,7 @@ pub fn system_prompt_with_skills(
     board: &Board,
     today: NaiveDate,
     workflow: Option<&SkillWorkflow>,
+    backlog: &[Item],
 ) -> String {
     let repo = board.repo_root.as_deref().unwrap_or("(unknown)");
     let mut prompt = format!(
@@ -103,6 +106,30 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
         repo = repo,
         today = today,
     );
+
+    prompt.push_str("\n## Existing backlog\n");
+    if backlog.is_empty() {
+        prompt.push_str("The product backlog is empty; every item will be new.\n");
+    } else {
+        prompt.push_str(
+            "Reuse an existing item by setting `existing_key` to its key instead of\n\
+             creating a duplicate. Only these keys are valid:\n",
+        );
+        for item in backlog.iter().take(MAX_ITEMS) {
+            let points = item
+                .points
+                .map(|points| points.to_string())
+                .unwrap_or_else(|| "-".to_string());
+            prompt.push_str(&format!(
+                "- {} | {} | P{} | {} | {}\n",
+                item.key,
+                item.kind.as_str(),
+                item.priority,
+                points,
+                item.title
+            ));
+        }
+    }
 
     let requirements_field = match workflow {
         Some(workflow) => {
@@ -146,10 +173,14 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
       "points": 3,
       "labels": ["area"],
       "description": "what to do",
-      "acceptance": "how to verify"
+      "acceptance": "how to verify",
+      "existing_key": null
     }}
   ]
-}}"#
+}}
+
+To pull an existing backlog item into the sprint, set `existing_key` to its key
+(for example `"S-3"`); leave it `null` for new items. Never invent a key."#
     ));
 
     if workflow.is_some() {
@@ -189,6 +220,8 @@ struct RawItem {
     description: Option<String>,
     #[serde(default)]
     acceptance: Option<String>,
+    #[serde(default)]
+    existing_key: Option<String>,
 }
 
 /// Parse the planner's reply into a validated plan.
@@ -290,6 +323,22 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             &format!("item {number} acceptance"),
         )?;
 
+        let existing_key = item
+            .existing_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(|key| key.to_ascii_uppercase());
+        if let Some(key) = &existing_key
+            && items
+                .iter()
+                .any(|seen: &SprintPlanItem| seen.existing_key.as_deref() == Some(key.as_str()))
+        {
+            return Err(PlannerError::Parse(format!(
+                "item {number} reuses {key} more than once"
+            )));
+        }
+
         items.push(SprintPlanItem {
             kind,
             title: title.to_string(),
@@ -298,6 +347,7 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             priority,
             points: item.points,
             labels,
+            existing_key,
         });
     }
 
@@ -888,6 +938,7 @@ mod tests {
     use super::*;
     use crate::config::PlannerBackend;
     use crate::domain::ItemKind;
+    use crate::store::{ItemFilter, SprintFilter, Store};
 
     fn item(title: &str) -> RawItem {
         RawItem {
@@ -898,6 +949,7 @@ mod tests {
             labels: Vec::new(),
             description: None,
             acceptance: None,
+            existing_key: None,
         }
     }
 
@@ -943,6 +995,78 @@ mod tests {
     }
 
     #[test]
+    fn parses_existing_keys_for_reuse() {
+        let plan = parse_plan(
+            r#"{"items":[{"title":"Reuse","existing_key":" s-3 "}]}"#,
+            14,
+        )
+        .expect("plan");
+        assert_eq!(plan.items[0].existing_key.as_deref(), Some("S-3"));
+
+        let plan = parse_plan(r#"{"items":[{"title":"New"}]}"#, 14).expect("plan");
+        assert_eq!(plan.items[0].existing_key, None);
+    }
+
+    #[test]
+    fn rejects_duplicate_existing_keys() {
+        let error = parse_plan(
+            r#"{"items":[{"title":"a","existing_key":"S-1"},{"title":"b","existing_key":"s-1"}]}"#,
+            14,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, PlannerError::Parse(message) if message.contains("more than once"))
+        );
+    }
+
+    #[test]
+    fn system_prompt_lists_the_backlog_and_reuse_contract() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(std::path::Path::new("/tmp/demo")))
+            .expect("board");
+        store
+            .create_item(
+                board.id,
+                &NewItem {
+                    kind: ItemKind::Task,
+                    title: "Old backlog item".to_string(),
+                    description: None,
+                    acceptance: None,
+                    priority: 2,
+                    points: Some(3),
+                    labels: Vec::new(),
+                    external_ref: None,
+                    workspace_id: None,
+                    pane_id: None,
+                    tab_id: None,
+                    agent_name: None,
+                },
+                None,
+            )
+            .expect("item");
+        let backlog = store
+            .list_items(
+                board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::Backlog,
+                },
+            )
+            .expect("backlog");
+
+        let prompt = system_prompt_with_skills(
+            &board,
+            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+            None,
+            &backlog,
+        );
+        assert!(prompt.contains("Existing backlog"));
+        assert!(prompt.contains("S-1 | task | P2 | 3 | Old backlog item"));
+        assert!(prompt.contains("existing_key"));
+    }
+
+    #[test]
     fn rejects_a_plan_without_items() {
         let error = parse_plan(r#"{"goal":"nothing to do"}"#, 14).unwrap_err();
         assert!(matches!(error, PlannerError::Parse(message) if message.contains("no items")));
@@ -974,8 +1098,12 @@ mod tests {
             created_at: "2026-12-10T00:00:00Z".to_string(),
             archived_at: None,
         };
-        let prompt =
-            system_prompt_with_skills(&board, NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(), None);
+        let prompt = system_prompt_with_skills(
+            &board,
+            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+            None,
+            &[],
+        );
         assert!(prompt.contains("Demo"));
         assert!(prompt.contains("/tmp/demo"));
         assert!(prompt.contains("\"items\""));
@@ -1059,6 +1187,7 @@ mod tests {
             &board,
             NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
             Some(&workflow),
+            &[],
         );
 
         assert!(prompt.contains("Matt Pocock skills"));

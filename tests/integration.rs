@@ -2801,3 +2801,249 @@ fn m7_edit_active_and_planned_sprints() {
     let missing = scrum(&state, &config, &project, &["sprint", "edit"]);
     assert!(!missing.status.success(), "no edit flags must fail");
 }
+
+#[test]
+fn m7_plan_links_the_requirements_document_to_the_sprint() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::write(project.join("plan.json"), PLAN_JSON).expect("plan file");
+    fs::write(project.join("spec.md"), "# Spec\n\n- do it\n").expect("spec file");
+
+    let planned = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            "plan.json",
+            "--doc",
+            "spec.md",
+            "--name",
+            "spec-sprint",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        planned["sprint"]["requirements_path"],
+        "docs/requirements/spec-sprint.md"
+    );
+    assert_eq!(
+        planned["requirements_path"],
+        "docs/requirements/spec-sprint.md"
+    );
+    assert!(
+        project.join("docs/requirements/spec-sprint.md").is_file(),
+        "requirements document should be written"
+    );
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert_eq!(
+        current["sprint"]["requirements_path"],
+        "docs/requirements/spec-sprint.md"
+    );
+
+    let listed = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["requirements", "list", "--json"],
+    );
+    let docs = listed["requirements"]
+        .as_array()
+        .expect("requirements array");
+    let linked = docs
+        .iter()
+        .find(|doc| doc["name"] == "spec-sprint")
+        .expect("linked document");
+    assert_eq!(linked["linked"], true);
+    assert_eq!(linked["sprint"], "spec-sprint");
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["requirements", "show", "spec-sprint", "--json"],
+    );
+    assert_eq!(shown["content"], "# Spec\n\n- do it\n");
+    assert_eq!(shown["linked"], true);
+    assert_eq!(shown["sprint"], "spec-sprint");
+}
+
+#[test]
+fn m7_plan_appends_and_reuses_backlog_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "orphan work", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "active", "--days", "7", "--json",
+        ],
+    );
+    fs::write(
+        project.join("append.json"),
+        r#"{"goal":"append","days":7,"items":[
+            {"title":"reuse it","existing_key":"S-1"},
+            {"title":"new work","kind":"task","points":2}
+        ]}"#,
+    )
+    .expect("plan");
+
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            "append.json",
+            "--mode",
+            "append",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(preview["mode"], "append");
+    assert_eq!(preview["items"][0]["existing_key"], "S-1");
+    assert_eq!(preview["sprint"]["name"], "active");
+
+    let result = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            "append.json",
+            "--mode",
+            "append",
+            "--json",
+        ],
+    );
+    assert_eq!(result["mode"], "append");
+    assert_eq!(result["sprint"]["name"], "active");
+    assert_eq!(result["items"].as_array().expect("new items").len(), 1);
+    assert_eq!(result["reused"][0]["key"], "S-1");
+    assert_eq!(result["reused"][0]["sprint_id"], result["sprint"]["id"]);
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert_eq!(current["sprint"]["name"], "active");
+    let keys: Vec<&str> = current["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert!(keys.contains(&"S-1"), "items: {keys:?}");
+    assert_eq!(keys.len(), 2);
+
+    let mixed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            "append.json",
+            "--mode",
+            "append",
+            "--name",
+            "other",
+        ],
+    );
+    assert!(!mixed.status.success(), "append must reject --name");
+}
+
+#[test]
+fn m7_plan_rejects_unknown_reuse_keys() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "active", "--days", "7", "--json",
+        ],
+    );
+    fs::write(
+        project.join("bad.json"),
+        r#"{"items":[{"title":"ghost","existing_key":"S-99"}]}"#,
+    )
+    .expect("plan");
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "bad.json", "--mode", "append", "--json"],
+    );
+    assert!(!output.status.success(), "unknown key must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not found"), "stderr: {stderr}");
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(
+        current["items"].as_array().expect("items").is_empty(),
+        "failed plan must not add items"
+    );
+}
+
+#[test]
+fn m7_plan_new_sprint_reuses_backlog_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "orphan work", "--json"],
+    );
+    fs::write(
+        project.join("plan.json"),
+        r#"{"goal":"reuse","items":[{"title":"reuse it","existing_key":"S-1"}]}"#,
+    )
+    .expect("plan");
+
+    let result = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            "plan.json",
+            "--name",
+            "new-sprint",
+            "--json",
+        ],
+    );
+    assert_eq!(result["mode"], "new");
+    assert_eq!(result["sprint"]["name"], "new-sprint");
+    assert_eq!(result["items"].as_array().expect("new items").len(), 0);
+    assert_eq!(result["reused"][0]["key"], "S-1");
+    assert_eq!(result["reused"][0]["sprint_id"], result["sprint"]["id"]);
+}

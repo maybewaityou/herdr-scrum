@@ -271,6 +271,11 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
             .points
             .map(|points| format!("{points}pt"))
             .unwrap_or_else(|| "-".to_string());
+        let reuse = item
+            .existing_key
+            .as_deref()
+            .map(|key| format!("reuse {key}  "))
+            .unwrap_or_default();
         lines.push(Line::from(vec![
             Span::styled(
                 format!("{:>2}. ", index + 1),
@@ -284,6 +289,7 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
                 format!("P{} {points}  ", item.priority),
                 Style::default().fg(Color::DarkGray),
             ),
+            Span::styled(reuse, Style::default().fg(Color::Yellow)),
             Span::raw(item.title.as_str()),
         ]));
     }
@@ -346,6 +352,28 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         String::new()
     };
 
+    // An active sprint in its last day gets a warning-coloured header.
+    let viewed_sprint = match view.sprint_view {
+        SprintView::Sprint(id) => view.sprints.iter().find(|sprint| sprint.id == id),
+        SprintView::All => view.sprint.as_ref(),
+    };
+    let sprint_ending = viewed_sprint
+        .filter(|sprint| sprint.state == SprintState::Active)
+        .and_then(|sprint| sprint.days_left(Local::now().date_naive()))
+        .is_some_and(|days| days <= 1);
+    let sprint_label = if sprint_ending {
+        format!("⚠ {sprint_label}")
+    } else {
+        sprint_label
+    };
+    let sprint_style = if sprint_ending {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+
     // Errors stand out in red so a failed action is not mistaken for the
     // normal item count.
     let status_style = if view.status_is_error {
@@ -361,10 +389,9 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .bg(ACCENT)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::raw(format!(
-            "  {}  ·  {}{}  ·  ",
-            view.board_name, sprint_label, filter
-        )),
+        Span::raw(format!("  {}  ·  ", view.board_name)),
+        Span::styled(sprint_label, sprint_style),
+        Span::raw(format!("{filter}  ·  ")),
         Span::styled(view.status.as_str(), status_style),
     ]);
 

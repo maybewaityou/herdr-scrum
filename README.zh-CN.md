@@ -120,6 +120,9 @@ herdr-scrum sprint close
 # 预览,然后根据 agent 写好的 JSON 计划创建冲刺
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
+# 把新工作项和复用的 Backlog 项追加到活跃冲刺
+herdr-scrum plan --from plan.json --mode append --dry-run --json
+herdr-scrum plan --from plan.json --mode append
 
 # 列出或查看已接受计划保存的需求文档
 herdr-scrum requirements list --json
@@ -171,17 +174,20 @@ herdr-scrum doctor
       "points": 3,
       "labels": ["api"],
       "description": "要做什么",
-      "acceptance": "如何验证"
+      "acceptance": "如何验证",
+      "existing_key": null
     }
   ]
 }
 ```
 
 - `--from <FILE|->` 读取计划;`-` 表示 stdin。
-- `--doc <FILE>` 附加 Markdown 需求文档,保存到 `docs/requirements/<冲刺名>.md`。也可以改用计划里的 `requirements` 字段;两者同时提供会报错。
-- `--dry-run` 只校验并打印预览,不写入任何内容。
-- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。存在活跃冲刺时会拒绝。
-- `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`。
+- `--doc <FILE>` 附加 Markdown 需求文档,保存到 `docs/requirements/<冲刺名>.md`。也可以改用计划里的 `requirements` 字段;两者同时提供会报错。路径会写入冲刺,`requirements list` 会标记为 `linked`。
+- `--mode new`(默认)创建新冲刺;`--mode append` 把计划追加到活跃冲刺,不会新建冲刺。
+- 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。
+- `--dry-run` 只校验并打印预览,包括哪些项会被复用。
+- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
+- `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
 看板可以不借助 CLI 完成整个冲刺循环:
 
@@ -201,7 +207,7 @@ herdr-scrum doctor
 - `Ctrl+L` 清空整个对话并开始一个全新的无头会话
 - Esc 关闭规划器但保留对话;`G` 可重新打开
 
-当已有活跃冲刺时,规划器会拒绝生成;请先用 `X` 关闭。它不会启动 Herdr Agent:每一轮都会用所选的无头规划器运行对话、看板元数据,以及(在已安装时)所选工作流技能的内容,并禁用具备写入能力的工具。
+当已有活跃冲刺时,规划器会拒绝生成;请先用 `X` 关闭。它不会启动 Herdr Agent:每一轮都会用所选的无头规划器运行对话、看板元数据、未进入冲刺的 Backlog,以及(在已安装时)所选工作流技能的内容,并禁用具备写入能力的工具。若计划中的工作项设置了 `existing_key`,接受预览时会把对应 Backlog 项移入新冲刺,而不是重复创建。
 
 #### 需求工作流技能
 
