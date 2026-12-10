@@ -76,6 +76,8 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
 
     let changes = store.apply_agent_states(board.id, &updates)?;
     let badged = refresh_board_badges(store, board)?;
+    // Best effort: a snapshot failure must not break agent syncing.
+    let _ = store.snapshot_sprint(board.id);
     Ok(SyncOutcome { changes, badged })
 }
 

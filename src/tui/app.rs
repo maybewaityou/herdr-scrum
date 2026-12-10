@@ -1386,6 +1386,8 @@ impl App {
             Ok(dependencies) => self.view.dependencies = dependencies,
             Err(error) => problems.push(format!("dependencies: {error}")),
         }
+        // Best effort: the board stays usable if a snapshot cannot be written.
+        let _ = self.store.snapshot_sprint(self.board.id);
         refresh_workspace_summary(&herdr, &self.store, &self.board);
 
         match self.store.events_for_board(self.board.id) {

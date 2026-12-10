@@ -34,6 +34,8 @@ pub enum Command {
     Boards(BoardsArgs),
     /// Generate a daily standup report
     Standup(StandupArgs),
+    /// Record snapshots and render sprint burndown reports
+    Report(ReportArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
     /// Refresh workspace/pane metadata badges
@@ -544,6 +546,46 @@ pub struct StandupArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportArgs {
+    #[command(subcommand)]
+    pub command: ReportCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReportCommand {
+    /// Record today's remaining/done points for the active sprint
+    Snapshot(ReportSnapshotArgs),
+    /// Render a sprint burndown as Markdown or JSON
+    Burndown(ReportBurndownArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReportSnapshotArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportBurndownArgs {
+    /// Sprint name (default: the active sprint, then the most recently closed)
+    #[arg(long)]
+    pub sprint: Option<String>,
+
+    #[arg(long, value_enum, default_value_t = ReportFormat::Md)]
+    pub format: ReportFormat,
+
+    /// Write the report to a file instead of stdout
+    #[arg(long)]
+    pub out: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReportFormat {
+    Md,
+    Json,
 }
 
 #[derive(Debug, Args)]

@@ -173,6 +173,11 @@ herdr-scrum requirements show sprint-2026-12-10
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
 herdr-scrum standup --json
+
+# Daily point snapshots and burndown
+herdr-scrum report snapshot
+herdr-scrum report burndown --sprint current
+herdr-scrum report burndown --format json --out burndown.json
 # The `standup` plugin action opens the same report in a popup.
 
 # Sync agent states and refresh workspace/pane badges
@@ -483,6 +488,13 @@ recent output after delivery (default 40 lines) as an `agent_output` event,
 capped at 2 KB. `sync --capture` does the same for every item whose status
 changed. Capture failures are warnings; the prompt or sync still succeeds.
 Both event kinds appear in the TUI details overlay and `item show --json`.
+
+`report snapshot` records today's remaining/done points for the active sprint.
+Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
+`sprint close`; repeated writes on the same day update that day's row. `report
+burndown` defaults to the active sprint (then the most recently closed one),
+supports `--sprint NAME` and renders a Markdown table plus ASCII bars, or JSON
+with `--format json`. `--out` writes to a file.
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.

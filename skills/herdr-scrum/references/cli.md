@@ -352,6 +352,8 @@ in one SQLite transaction.
 | Command | Purpose |
 |---|---|
 | `standup [--since 24h] [--out FILE] [--json]` | Daily report |
+| `report snapshot [--json]` | Record today's remaining/done points (active sprint) |
+| `report burndown [--sprint NAME] [--format md\|json] [--out FILE]` | Sprint burndown report |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
@@ -395,6 +397,22 @@ names such as `../secret` fail rather than escaping the directory:
   "content": "# Spec ...\n"
 }
 ```
+
+### `report` shapes
+
+`report snapshot --json` returns the snapshot just written, or `null` when no
+sprint is active:
+
+```json
+{ "sprint_id": 1, "day": "2026-12-11", "remaining_points": 8, "done_points": 5 }
+```
+
+`report burndown --format json` returns
+`{ "sprint": ..., "snapshots": [{ "day": "...", "remaining_points": 8, "done_points": 5 }] }`.
+Without `--sprint`, it uses the active sprint, then the most recently closed
+one. Repeated snapshot writes on the same day update that day's row.
+Snapshots are also written best-effort by `sync`, TUI reloads and
+`sprint close`.
 
 ### `standup --json` shape
 

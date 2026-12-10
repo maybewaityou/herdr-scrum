@@ -54,6 +54,16 @@ pub struct Sprint {
     pub capacity_points: Option<u32>,
 }
 
+/// One day's burndown point for a sprint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SprintSnapshot {
+    pub sprint_id: i64,
+    /// `YYYY-MM-DD`
+    pub day: String,
+    pub remaining_points: u32,
+    pub done_points: u32,
+}
+
 impl Sprint {
     pub fn date_range(&self) -> Option<(NaiveDate, NaiveDate)> {
         let start = NaiveDate::parse_from_str(&self.starts_on, "%Y-%m-%d").ok()?;

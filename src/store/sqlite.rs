@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
-    BlockedBy, Board, DomainError, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintState, Status,
-    TransitionError, can_transition, ensure_transition,
+    BlockedBy, Board, DomainError, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintSnapshot,
+    SprintState, Status, TransitionError, can_transition, ensure_transition,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -2014,6 +2014,67 @@ impl Store {
         Ok(sprints)
     }
 
+    /// Record today's remaining/done points for the active sprint.
+    ///
+    /// The write is an upsert so the latest values for the day win. Returns
+    /// `None` when the board has no active sprint.
+    pub fn snapshot_sprint(&mut self, board_id: i64) -> Result<Option<SprintSnapshot>, StoreError> {
+        let Some(sprint) = self.current_sprint(board_id)? else {
+            return Ok(None);
+        };
+
+        let remaining_points: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(points), 0) FROM item
+             WHERE sprint_id = ?1 AND status NOT IN ('done', 'cancelled')
+               AND archived_at IS NULL",
+            [sprint.id],
+            |row| row.get(0),
+        )?;
+        let done_points: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(points), 0) FROM item
+             WHERE sprint_id = ?1 AND status = 'done'",
+            [sprint.id],
+            |row| row.get(0),
+        )?;
+
+        let snapshot = SprintSnapshot {
+            sprint_id: sprint.id,
+            day: Local::now().date_naive().format("%Y-%m-%d").to_string(),
+            remaining_points: remaining_points.max(0) as u32,
+            done_points: done_points.max(0) as u32,
+        };
+        self.conn.execute(
+            "INSERT INTO sprint_snapshot (sprint_id, day, remaining_points, done_points)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(sprint_id, day) DO UPDATE SET
+               remaining_points = excluded.remaining_points,
+               done_points = excluded.done_points",
+            params![
+                snapshot.sprint_id,
+                snapshot.day,
+                snapshot.remaining_points,
+                snapshot.done_points
+            ],
+        )?;
+        Ok(Some(snapshot))
+    }
+
+    pub fn list_snapshots(&self, sprint_id: i64) -> Result<Vec<SprintSnapshot>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT sprint_id, day, remaining_points, done_points
+             FROM sprint_snapshot WHERE sprint_id = ?1 ORDER BY day ASC",
+        )?;
+        let rows = stmt.query_map([sprint_id], |row| {
+            Ok(SprintSnapshot {
+                sprint_id: row.get(0)?,
+                day: row.get(1)?,
+                remaining_points: row.get::<_, i64>(2)?.max(0) as u32,
+                done_points: row.get::<_, i64>(3)?.max(0) as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn close_sprint(&mut self, board_id: i64) -> Result<SprintCloseSummary, StoreError> {
         let tx = self.conn.transaction()?;
         let sprint = tx
@@ -2052,6 +2113,21 @@ impl Store {
         };
 
         let now = now_rfc3339();
+        let remaining_points: i64 = carryover
+            .iter()
+            .filter_map(|item| item.points)
+            .map(i64::from)
+            .sum();
+        let day = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        tx.execute(
+            "INSERT INTO sprint_snapshot (sprint_id, day, remaining_points, done_points)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(sprint_id, day) DO UPDATE SET
+               remaining_points = excluded.remaining_points,
+               done_points = excluded.done_points",
+            params![sprint.id, day, remaining_points, done_points],
+        )?;
+
         let mut carryover_keys = Vec::new();
         let mut released = Vec::with_capacity(carryover.len());
         for item in carryover {
@@ -4032,6 +4108,57 @@ mod tests {
             store.transfer_item(source_board.id, source_board.id, &item.key, true),
             Err(StoreError::SameBoardTransfer)
         ));
+    }
+
+    #[test]
+    fn snapshots_sprint_points_per_day() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let first = store
+            .create_item(board.id, &new_item("first", Some(5)), Some(sprint.id))
+            .expect("first");
+        store
+            .create_item(board.id, &new_item("second", Some(3)), Some(sprint.id))
+            .expect("second");
+
+        let snapshot = store
+            .snapshot_sprint(board.id)
+            .expect("snapshot")
+            .expect("active sprint");
+        assert_eq!(snapshot.remaining_points, 8);
+        assert_eq!(snapshot.done_points, 0);
+
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store
+                .move_item(board.id, &first.key, status)
+                .expect("finish first");
+        }
+        let snapshot = store
+            .snapshot_sprint(board.id)
+            .expect("snapshot")
+            .expect("active sprint");
+        assert_eq!(snapshot.remaining_points, 3);
+        assert_eq!(snapshot.done_points, 5);
+        assert_eq!(
+            store.list_snapshots(sprint.id).expect("snapshots").len(),
+            1,
+            "a second snapshot on the same day upserts"
+        );
+
+        store.close_sprint(board.id).expect("close");
+        let snapshots = store.list_snapshots(sprint.id).expect("snapshots");
+        assert_eq!(
+            snapshots.last().expect("final snapshot").remaining_points,
+            3
+        );
     }
 
     #[test]

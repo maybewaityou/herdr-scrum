@@ -3906,3 +3906,68 @@ fn m7_transfer_and_copy_items_between_boards() {
     let stderr = String::from_utf8_lossy(&archived_target.stderr);
     assert!(stderr.contains("archived"), "stderr: {stderr}");
 }
+
+#[test]
+fn m7_report_snapshot_and_burndown() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "report", "--days", "7", "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "one", "--points", "5", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "two", "--points", "3", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+
+    let snapshot = scrum_json(&state, &config, &project, &["report", "snapshot", "--json"]);
+    assert_eq!(snapshot["remaining_points"], 3);
+    assert_eq!(snapshot["done_points"], 5);
+    assert!(snapshot["day"].as_str().is_some());
+
+    let burndown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "burndown", "--format", "json"],
+    );
+    assert_eq!(burndown["sprint"]["name"], "report");
+    assert_eq!(burndown["snapshots"][0]["remaining_points"], 3);
+    assert_eq!(burndown["snapshots"][0]["done_points"], 5);
+
+    let markdown = scrum(
+        &state,
+        &config,
+        &project,
+        &["report", "burndown", "--sprint", "report"],
+    );
+    assert!(markdown.status.success(), "burndown failed: {markdown:?}");
+    let stdout = String::from_utf8_lossy(&markdown.stdout);
+    assert!(stdout.contains("# Burndown · report"), "stdout: {stdout}");
+    assert!(stdout.contains("| Day | Remaining | Done |"));
+    assert!(stdout.contains("Remaining:"));
+}

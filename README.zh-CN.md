@@ -166,6 +166,11 @@ herdr-scrum requirements show sprint-2026-12-10
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
 herdr-scrum standup --json
+
+# 每日点数快照与燃尽图
+herdr-scrum report snapshot
+herdr-scrum report burndown --sprint current
+herdr-scrum report burndown --format json --out burndown.json
 # `standup` 插件动作会在弹窗中打开同一份报告。
 
 # 同步 Agent 状态并刷新工作区/窗格徽章
@@ -334,6 +339,8 @@ command = "my-notifier"
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
 
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
+
+`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图,或 `--format json` 输出 JSON。`--out` 写入文件。
 
 `standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。
 
