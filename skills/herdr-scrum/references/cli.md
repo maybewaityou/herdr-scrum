@@ -217,6 +217,8 @@ in one SQLite transaction.
 | Command | Purpose |
 |---|---|
 | `standup [--since 24h] [--out FILE] [--json]` | Daily report |
+| `requirements list [--json]` | List saved requirements documents (read-only) |
+| `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
@@ -227,6 +229,35 @@ in one SQLite transaction.
 | `doctor` | Print Herdr/plugin diagnostics (read-only) |
 | `board` | **Interactive TUI**; agents must not run it |
 | `startup` | Herdr startup hook; agents must not run it |
+
+### `requirements` JSON shapes
+
+`requirements list --json` reads `docs/requirements/` under the current board's
+repository root (the directory does not have to exist; an absent directory
+lists as empty):
+
+```json
+{
+  "repo_root": "/path/to/repo",
+  "requirements": [
+    { "name": "sprint-2026-12-10",
+      "path": "docs/requirements/sprint-2026-12-10.md",
+      "modified": "2026-12-10T09:00:00Z" }
+  ]
+}
+```
+
+`requirements show <name> --json` accepts the file stem or the full file name
+and returns the document verbatim. It never joins a user-supplied path, so
+names such as `../secret` fail rather than escaping the directory:
+
+```json
+{
+  "name": "sprint-2026-12-10",
+  "path": "docs/requirements/sprint-2026-12-10.md",
+  "content": "# Spec ...\n"
+}
+```
 
 ### `standup --json` shape
 

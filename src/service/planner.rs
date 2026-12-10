@@ -24,6 +24,11 @@ const MAX_LABEL_CHARS: usize = 40;
 const MAX_DOC_CHARS: usize = 60_000;
 const REQUIREMENTS_DIR: &str = "docs/requirements";
 
+/// The directory where accepted requirements documents live.
+pub fn requirements_dir(repo_root: &Path) -> PathBuf {
+    repo_root.join(REQUIREMENTS_DIR)
+}
+
 /// One work item proposed by the planner, already validated and normalized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SprintPlanItem {
@@ -351,7 +356,7 @@ pub fn save_requirements_doc(
     sprint_name: &str,
     document: &str,
 ) -> Result<std::path::PathBuf, PlannerError> {
-    let dir = repo_root.join(REQUIREMENTS_DIR);
+    let dir = requirements_dir(repo_root);
     std::fs::create_dir_all(&dir).map_err(|source| PlannerError::SaveDoc {
         path: dir.display().to_string(),
         source,

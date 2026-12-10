@@ -118,6 +118,10 @@ herdr-scrum sprint close
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
 
+# List or show requirements documents saved from accepted plans
+herdr-scrum requirements list --json
+herdr-scrum requirements show sprint-2026-12-10
+
 # Standup report (Markdown, optional file)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md

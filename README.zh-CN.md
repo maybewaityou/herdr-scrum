@@ -112,6 +112,10 @@ herdr-scrum sprint close
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
 
+# 列出或查看已接受计划保存的需求文档
+herdr-scrum requirements list --json
+herdr-scrum requirements show sprint-2026-12-10
+
 # 站会报告(Markdown,可选输出到文件)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md

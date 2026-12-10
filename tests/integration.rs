@@ -2280,3 +2280,50 @@ fn backup_round_trips_through_restore() {
         "unexpected error: {stderr}"
     );
 }
+
+#[test]
+fn requirements_lists_and_shows_saved_documents() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    let requirements = project.join("docs/requirements");
+    fs::create_dir_all(&requirements).expect("requirements dir");
+    fs::write(requirements.join("sprint-2026-12-10.md"), "# Spec A\n").expect("spec a");
+    fs::write(requirements.join("sprint-2026-12-11.md"), "# Spec B\n").expect("spec b");
+    fs::write(requirements.join("notes.txt"), "ignored\n").expect("txt");
+    fs::create_dir_all(requirements.join("subdir")).expect("subdir");
+
+    let listed = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["requirements", "list", "--json"],
+    );
+    let names: Vec<&str> = listed["requirements"]
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|doc| doc["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(names, vec!["sprint-2026-12-10", "sprint-2026-12-11"]);
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["requirements", "show", "sprint-2026-12-10", "--json"],
+    );
+    assert_eq!(shown["content"], "# Spec A\n");
+
+    // Traversal and unknown names fail.
+    let missing = scrum(
+        &state,
+        &config,
+        &project,
+        &["requirements", "show", "../secret"],
+    );
+    assert!(!missing.status.success());
+}

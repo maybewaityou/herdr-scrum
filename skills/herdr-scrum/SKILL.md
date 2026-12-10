@@ -156,7 +156,15 @@ the board. Do not create the items one by one; build a plan and let the CLI
 create the sprint atomically.
 
 1. Read the document and the current board state.
-2. Write a JSON plan to a file. Keep it to the work items one sprint can
+2. Check what was planned before. List saved specs and read a previous one
+   before writing a new plan:
+
+   ```bash
+   herdr-scrum requirements list --json
+   herdr-scrum requirements show sprint-2026-12-10 --json
+   ```
+
+3. Write a JSON plan to a file. Keep it to the work items one sprint can
    deliver:
 
    ```json
@@ -177,7 +185,7 @@ create the sprint atomically.
    }
    ```
 
-3. Preview it. `--doc` attaches the requirements document:
+4. Preview it. `--doc` attaches the requirements document:
 
    ```bash
    herdr-scrum plan --from plan.json \
@@ -185,9 +193,9 @@ create the sprint atomically.
      --dry-run --json
    ```
 
-4. Show the user the sprint goal, timebox, items and total points. Nothing has
+5. Show the user the sprint goal, timebox, items and total points. Nothing has
    been written yet.
-5. Only after the user explicitly approves, run the same command without
+6. Only after the user explicitly approves, run the same command without
    `--dry-run`:
 
    ```bash

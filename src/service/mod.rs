@@ -11,8 +11,8 @@ pub use badges::{
 };
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use planner::{
-    PLAN_REQUEST, SprintPlan, parse_plan, requirements_doc_path, run_turn, save_requirements_doc,
-    system_prompt_with_skills, validate_requirements_document,
+    PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,
+    save_requirements_doc, system_prompt_with_skills, validate_requirements_document,
 };
 pub use skills::detect_workflow;
 pub use standup::{StandupItem, StandupReport, build_standup_report, render_standup_markdown};

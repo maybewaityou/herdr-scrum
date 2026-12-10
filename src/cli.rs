@@ -28,6 +28,8 @@ pub enum Command {
     Sprint(SprintArgs),
     /// Preview or create a sprint and its items from a JSON plan
     Plan(PlanArgs),
+    /// List or show saved requirements documents
+    Requirements(RequirementsArgs),
     /// List known boards
     Boards(BoardsArgs),
     /// Generate a daily standup report
@@ -46,6 +48,35 @@ pub enum Command {
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
     Startup,
+}
+
+#[derive(Debug, Args)]
+pub struct RequirementsArgs {
+    #[command(subcommand)]
+    pub command: RequirementsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RequirementsCommand {
+    /// List saved documents for the current board's repository
+    List(RequirementsListArgs),
+    /// Print one saved document
+    Show(RequirementsShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RequirementsListArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RequirementsShowArgs {
+    /// File stem or file name, for example sprint-2026-12-10
+    pub name: String,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

@@ -7,6 +7,7 @@ pub mod doctor;
 pub mod export;
 pub mod item;
 pub mod plan;
+pub mod requirements;
 pub mod restore;
 pub mod sprint;
 pub mod standup;
