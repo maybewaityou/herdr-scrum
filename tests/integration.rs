@@ -261,6 +261,36 @@ fn m1_item_and_sprint_lifecycle() {
 }
 
 #[test]
+fn boards_rename_updates_only_the_display_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    // The first board-scoped command creates the board from the project dir.
+    scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+
+    let renamed = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "rename", "我的新项目", "--json"],
+    );
+    assert_eq!(renamed["name"], "我的新项目");
+    assert_eq!(renamed["slug"], "demo-project");
+
+    let boards = scrum_json(&state, &config, &project, &["boards", "--json"]);
+    assert!(
+        boards
+            .as_array()
+            .expect("boards array")
+            .iter()
+            .any(|board| board["name"] == "我的新项目")
+    );
+}
+
+#[test]
 fn rejects_skipping_ready() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

@@ -190,6 +190,11 @@ pub struct NoteForm {
     pub text: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct RenameForm {
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkField {
     Workspace,
@@ -443,6 +448,7 @@ pub struct BoardView {
     pub pending_done: Option<String>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
+    pub rename_form: Option<RenameForm>,
     pub move_picker: Option<MovePicker>,
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
@@ -1017,6 +1023,31 @@ impl App {
             return;
         }
 
+        if self.view.rename_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.rename_form = None;
+                    self.view.status = "rename cancelled".to_string();
+                }
+                KeyCode::Enter => self.submit_rename(),
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.rename_form {
+                        form.text.pop();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.rename_form {
+                        form.text.push(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if self.view.dropdown.is_some() {
             match code {
                 KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -1170,6 +1201,7 @@ impl App {
             KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Char('e') => self.request_edit(),
             KeyCode::Char('n') => self.request_new_item(),
+            KeyCode::Char('R') => self.open_rename_form(),
             KeyCode::Char('C') => {
                 self.view.toggle_cancelled();
                 self.view.status = if self.view.show_cancelled {
@@ -1224,6 +1256,34 @@ impl App {
         self.view.dropdown = None;
         self.long_text_request = None;
         self.view.status = "new item: type a title".to_string();
+    }
+
+    fn open_rename_form(&mut self) {
+        self.view.rename_form = Some(RenameForm {
+            text: self.board.name.clone(),
+        });
+        self.view.status = "rename board: type a name (Enter to save)".to_string();
+    }
+
+    fn submit_rename(&mut self) {
+        let Some(form) = self.view.rename_form.clone() else {
+            return;
+        };
+        let name = form.text.trim().to_string();
+        if name.is_empty() {
+            self.view.status = "rename: name is required".to_string();
+            return;
+        }
+
+        match self.store.rename_board(self.board.id, &name) {
+            Ok(board) => {
+                self.board = board.clone();
+                self.view.board_name = board.name.clone();
+                self.view.rename_form = None;
+                self.view.status = format!("board renamed to {}", board.name);
+            }
+            Err(error) => self.view.status = format!("rename: {error}"),
+        }
     }
 
     fn open_dropdown(&mut self) {
@@ -1580,6 +1640,27 @@ mod tests {
     use super::*;
     use crate::domain::{ItemEvent, ItemKind};
 
+    fn test_app() -> App {
+        let mut store = Store::open_in_memory().expect("in-memory store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        App {
+            view: BoardView {
+                board_name: board.name.clone(),
+                ..BoardView::default()
+            },
+            store,
+            board,
+            should_quit: false,
+            reload_requested: false,
+            edit_requested: None,
+            long_text_request: None,
+            pending_select: None,
+            last_refresh: Instant::now(),
+        }
+    }
+
     fn blocked_view() -> BoardView {
         let item = Item {
             id: 7,
@@ -1635,6 +1716,39 @@ mod tests {
             events: events_by_item,
             ..BoardView::default()
         }
+    }
+
+    #[test]
+    fn renaming_the_board_updates_the_header() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Char('R'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.rename_form.as_ref().map(|form| form.text.as_str()),
+            Some("Demo")
+        );
+
+        if let Some(form) = &mut app.view.rename_form {
+            form.text = "  我的新项目  ".to_string();
+        }
+        app.submit_rename();
+
+        assert_eq!(app.view.board_name, "我的新项目");
+        assert_eq!(app.board.name, "我的新项目");
+        assert!(app.view.rename_form.is_none());
+    }
+
+    #[test]
+    fn renaming_rejects_blank_names() {
+        let mut app = test_app();
+        app.view.rename_form = Some(RenameForm {
+            text: "   ".to_string(),
+        });
+
+        app.submit_rename();
+
+        assert_eq!(app.board.name, "Demo");
+        assert!(app.view.rename_form.is_some());
     }
 
     #[test]

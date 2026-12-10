@@ -104,6 +104,23 @@ impl Store {
         self.board_by_slug(value)
     }
 
+    /// Changes the board's display name. The slug is intentionally left alone
+    /// so `--board` lookups and the config `default_board` keep working.
+    pub fn rename_board(&mut self, board_id: i64, name: &str) -> Result<Board, StoreError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(StoreError::EmptyBoardName);
+        }
+
+        self.conn.execute(
+            "UPDATE board SET name = ?1 WHERE id = ?2",
+            params![name, board_id],
+        )?;
+
+        self.board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))
+    }
+
     pub fn list_boards(&self) -> Result<Vec<Board>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, slug, name, repo_root, created_at, archived_at
@@ -915,6 +932,9 @@ pub enum StoreError {
     #[error("board not found: {0}")]
     BoardNotFound(String),
 
+    #[error("board name must not be empty")]
+    EmptyBoardName,
+
     #[error("item not found: {0}")]
     ItemNotFound(String),
 
@@ -1299,5 +1319,34 @@ mod tests {
             .expect("item lookup")
             .expect("item exists");
         assert_eq!(item.title, "persisted");
+    }
+
+    #[test]
+    fn renames_boards_without_changing_the_slug() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let renamed = store
+            .rename_board(board.id, "  我的新项目  ")
+            .expect("rename board");
+        assert_eq!(renamed.name, "我的新项目");
+        assert_eq!(renamed.slug, "demo");
+
+        let found = store
+            .board_by_slug("demo")
+            .expect("lookup")
+            .expect("board exists");
+        assert_eq!(found.name, "我的新项目");
+    }
+
+    #[test]
+    fn rejects_blank_board_names() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        assert!(matches!(
+            store.rename_board(board.id, "   "),
+            Err(StoreError::EmptyBoardName)
+        ));
     }
 }

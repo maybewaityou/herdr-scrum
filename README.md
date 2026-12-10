@@ -72,8 +72,8 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (q quit · hjkl nav · n new · s start · m move · d done ·
-#        b/u block · e edit · L/U link · / filter · f focus ·
-#        J/K details scroll · r reload)
+#        b/u block · e edit · L/U link · C cancelled · R rename ·
+#        / filter · f focus · J/K details scroll · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -121,8 +121,9 @@ herdr-scrum badges
 herdr-scrum export --format md
 herdr-scrum export --format json --out board.json
 
-# Diagnostics
+# Diagnostics and board metadata
 herdr-scrum boards
+herdr-scrum boards rename "我的新项目"          # or --board demo
 herdr-scrum doctor
 ```
 

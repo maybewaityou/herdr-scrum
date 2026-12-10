@@ -10,7 +10,7 @@ use ratatui::widgets::{
 use crate::domain::{ItemEvent, Status};
 use crate::tui::app::{
     BoardView, Dropdown, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
-    NoteForm, StartField, StartForm, visible_event_note,
+    NoteForm, RenameForm, StartField, StartForm, visible_event_note,
 };
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
@@ -51,6 +51,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(form) = &view.note_form {
         draw_note_form(frame, form, frame.area());
+    }
+
+    if let Some(form) = &view.rename_form {
+        draw_rename_form(frame, form, frame.area());
     }
 
     if let Some(form) = &view.new_item {
@@ -311,7 +315,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · C cancelled · / filter · f focus · J/K details · r",
+        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · C cancelled · R rename · / filter · f focus · J/K details · r",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
@@ -654,6 +658,25 @@ fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
     frame.render_widget(text, popup);
 }
 
+fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
+    let popup = centered_rect_fixed(60, 7, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from("Board name:"),
+        Line::from(format!("{}_", form.text)),
+        Line::from(""),
+        Line::from("[Enter] save   [Esc] cancel"),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Rename board "),
+    );
+    frame.render_widget(text, popup);
+}
+
 fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
     let height = picker.options.len() as u16 + 2;
     let popup = centered_rect_fixed(36, height, area);
@@ -959,6 +982,33 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_rename_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.rename_form = Some(RenameForm {
+            text: "我的新项目".to_string(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Rename board"));
+        // Wide CJK glyphs leave an empty cell after each character, so
+        // compare the whitespace-stripped buffer.
+        let compact: String = contents.split_whitespace().collect();
+        assert!(compact.contains("我的新项目"));
     }
 
     #[test]

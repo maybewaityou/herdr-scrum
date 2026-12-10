@@ -355,6 +355,24 @@ pub struct SprintCloseArgs {
 pub struct BoardsArgs {
     #[arg(long)]
     pub json: bool,
+
+    #[command(subcommand)]
+    pub command: Option<BoardsCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardsCommand {
+    /// Rename a board's display name (the slug stays the same)
+    Rename(BoardsRenameArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BoardsRenameArgs {
+    /// New display name
+    pub name: String,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
