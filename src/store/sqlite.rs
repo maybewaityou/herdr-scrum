@@ -15,7 +15,8 @@ use crate::domain::{
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
-                            blocked_by, labels, external_ref, created_at, updated_at, completed_at";
+                            blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
+                            awaiting_agent_work";
 
 pub struct Store {
     conn: Connection,
@@ -292,6 +293,17 @@ impl Store {
             clear_link(&tx, item.id)?;
         }
 
+        let link_present = item.workspace_id.is_some()
+            || item.pane_id.is_some()
+            || item.tab_id.is_some()
+            || item.agent_name.is_some();
+        if !clears_link_on_move(item.status, to) && to == Status::InProgress && link_present {
+            tx.execute(
+                "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
+                params![item.id],
+            )?;
+        }
+
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -319,7 +331,7 @@ impl Store {
             "UPDATE item
              SET workspace_id = ?1, pane_id = ?2, tab_id = ?3, agent_name = ?4,
                  status = 'in_progress', blocked_by = NULL, completed_at = NULL,
-                 updated_at = ?5
+                 awaiting_agent_work = 0, updated_at = ?5
              WHERE id = ?6",
             params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
@@ -378,7 +390,7 @@ impl Store {
         tx.execute(
             "UPDATE item
              SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
-                 blocked_by = NULL, updated_at = ?1
+                 blocked_by = NULL, awaiting_agent_work = 0, updated_at = ?1
              WHERE id = ?2",
             params![now, item.id],
         )?;
@@ -536,6 +548,16 @@ impl Store {
         }
         ensure_transition(item.status, Status::InProgress)?;
         apply_transition(&tx, &item, Status::InProgress, None, "unblocked", note)?;
+        let link_present = item.workspace_id.is_some()
+            || item.pane_id.is_some()
+            || item.tab_id.is_some()
+            || item.agent_name.is_some();
+        if link_present {
+            tx.execute(
+                "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
+                params![item.id],
+            )?;
+        }
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -585,6 +607,16 @@ impl Store {
                 continue;
             };
 
+            // The agent has picked the item up again; the rework wait is over.
+            // `apply_transition` clears the flag on status changes, but
+            // `working` while already In Progress produces no transition.
+            if item.awaiting_agent_work && matches!(update.status.as_str(), "working" | "blocked") {
+                tx.execute(
+                    "UPDATE item SET awaiting_agent_work = 0 WHERE id = ?1",
+                    params![item.id],
+                )?;
+            }
+
             let (target, blocked_by, note): (Option<Status>, Option<BlockedBy>, &str) =
                 match update.status.as_str() {
                     "working" => {
@@ -611,6 +643,7 @@ impl Store {
                     "done" => {
                         if matches!(item.status, Status::InProgress | Status::Blocked)
                             && item.blocked_by != Some(BlockedBy::Human)
+                            && !item.awaiting_agent_work
                         {
                             (Some(Status::Review), None, "agent done")
                         } else {
@@ -622,7 +655,7 @@ impl Store {
                     // only after a short grace period so the immediate reload
                     // after `start`/`link` (agent still idle, prompt not yet
                     // picked up) cannot bounce the item into Review.
-                    "idle" if settled && is_active_work(&item) => {
+                    "idle" if settled && is_active_work(&item) && !item.awaiting_agent_work => {
                         (Some(Status::Review), None, "agent finished")
                     }
                     _ => (None, None, ""),
@@ -1003,7 +1036,8 @@ fn apply_transition(
 
     tx.execute(
         "UPDATE item
-         SET status = ?1, blocked_by = ?2, completed_at = ?3, updated_at = ?4
+         SET status = ?1, blocked_by = ?2, completed_at = ?3, updated_at = ?4,
+             awaiting_agent_work = 0
          WHERE id = ?5",
         params![to.as_str(), blocked_by, completed_at, now, item.id],
     )?;
@@ -1078,7 +1112,8 @@ fn clears_link_on_move(from: Status, to: Status) -> bool {
 fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE item
-         SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL
+         SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
+             awaiting_agent_work = 0
          WHERE id = ?1",
         params![item_id],
     )?;
@@ -1130,6 +1165,7 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         completed_at: row.get("completed_at")?,
+        awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
     })
 }
 
@@ -1345,13 +1381,23 @@ mod tests {
             .expect("v1 schema");
         }
 
-        let mut store = Store::open(&path).expect("migrate v1 to v2");
+        let mut store = Store::open(&path).expect("migrate v1 to v3");
         let board = store.board_by_id(1).expect("board").expect("board row");
         assert_eq!(board.workspace_id, None);
         let item = store.get_item(1, "S-1").expect("item").expect("item row");
         assert_eq!(item.tab_id, None);
+        assert!(
+            !item.awaiting_agent_work,
+            "migrated items must default awaiting_agent_work to 0"
+        );
         assert!(store.claim_board_workspace(1, "w9").expect("claim"));
         assert!(!store.claim_board_workspace(1, "w10").expect("second claim"));
+
+        let conn = Connection::open(&path).expect("open migrated");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, migrations::SCHEMA_VERSION);
     }
 
     fn board(store: &mut Store) -> Board {
@@ -1922,5 +1968,105 @@ mod tests {
             store.rename_board(board.id, "   "),
             Err(StoreError::EmptyBoardName)
         ));
+    }
+
+    #[test]
+    fn rework_move_survives_a_finished_agent() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("rework me", Some(3)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .start_item_link(
+                board.id,
+                &item.key,
+                "w9",
+                "w9:p1",
+                Some("w9:t1"),
+                "scrum-s-1",
+            )
+            .expect("start");
+
+        let update = |status: &str| AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: status.to_string(),
+        };
+
+        // The agent finishes: Review.
+        store
+            .apply_agent_states(board.id, &[update("done")])
+            .expect("done");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+
+        // The human asks for changes.
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("rework");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert!(item.awaiting_agent_work, "rework flag must be set");
+
+        // The old, finished agent must not undo the move.
+        let changes = store
+            .apply_agent_states(board.id, &[update("done")])
+            .expect("done after rework");
+        assert!(changes.is_empty(), "unexpected changes: {changes:?}");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::InProgress);
+
+        // The agent picks it up again; that acknowledges the new run.
+        store
+            .apply_agent_states(board.id, &[update("working")])
+            .expect("working");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert!(!item.awaiting_agent_work);
+
+        // A later completion moves to Review again.
+        store
+            .apply_agent_states(board.id, &[update("done")])
+            .expect("done again");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+    }
+
+    #[test]
+    fn unblocking_waits_for_the_agent_to_acknowledge() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("unblock me", Some(2)), None)
+            .expect("item");
+        store.move_item(board.id, &item.key, Status::Ready).unwrap();
+        store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
+            .unwrap();
+        store
+            .move_item(board.id, &item.key, Status::Blocked)
+            .unwrap();
+        store
+            .unblock_item(board.id, &item.key, Some("resume"))
+            .unwrap();
+
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert!(item.awaiting_agent_work);
+
+        let update = |status: &str| AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: status.to_string(),
+        };
+        let changes = store
+            .apply_agent_states(board.id, &[update("done")])
+            .expect("stale done");
+        assert!(changes.is_empty());
+        assert_eq!(
+            store.get_item(board.id, &item.key).unwrap().unwrap().status,
+            Status::InProgress
+        );
     }
 }

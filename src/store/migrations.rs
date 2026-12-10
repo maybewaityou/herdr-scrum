@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -12,6 +12,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 2 {
         conn.execute_batch(SCHEMA_V2)?;
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+
+    if version < 3 {
+        conn.execute_batch(SCHEMA_V3)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -87,4 +92,10 @@ CREATE INDEX IF NOT EXISTS idx_event_item ON item_event(item_id, id);
 const SCHEMA_V2: &str = r#"
 ALTER TABLE board ADD COLUMN workspace_id TEXT;
 ALTER TABLE item ADD COLUMN tab_id TEXT;
+"#;
+
+/// v3 records that a human asked for rework while the previous agent run is
+/// still linked. The next agent observation (`working`/`blocked`) clears it.
+const SCHEMA_V3: &str = r#"
+ALTER TABLE item ADD COLUMN awaiting_agent_work INTEGER NOT NULL DEFAULT 0;
 "#;

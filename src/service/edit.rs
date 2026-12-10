@@ -219,6 +219,7 @@ mod tests {
             created_at: "2026-12-10T00:00:00Z".to_string(),
             updated_at: "2026-12-10T00:00:00Z".to_string(),
             completed_at: None,
+            awaiting_agent_work: false,
         }
     }
 

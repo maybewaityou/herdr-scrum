@@ -92,6 +92,11 @@ pub struct Item {
     pub created_at: String,
     pub updated_at: String,
     pub completed_at: Option<String>,
+    /// True while a human has asked for rework and the linked agent has not
+    /// yet reported `working`/`blocked` for the new run. Internal state; not
+    /// part of the JSON contract.
+    #[serde(skip)]
+    pub awaiting_agent_work: bool,
 }
 
 impl Item {

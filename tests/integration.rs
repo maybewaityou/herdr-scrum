@@ -1579,3 +1579,103 @@ fn plan_reads_from_stdin_and_rejects_ambiguous_documents() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn rework_is_not_undone_by_the_next_sync() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"per-item\"\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "rework", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    // Start the item through the normal path: InProgress plus a link, with
+    // awaiting_agent_work = 0. (A manual link + move would set the flag and
+    // is exactly the rework state this test is trying to reach later.)
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+
+    // The shared fake agent list reports pane w1:p1; point the item there so
+    // sync can match it. `item link` does not change the status or the flag.
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item", "link", "S-1", "--pane", "w1:p1", "--agent", "reviewer", "--json",
+        ],
+    );
+
+    // Agent finishes once.
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        Some("done"),
+        &["sync", "--json"],
+    );
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "review");
+
+    // Human asks for changes.
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress", "--json"],
+    );
+
+    // The next sync must not bounce it back.
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        Some("done"),
+        &["sync", "--json"],
+    );
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "in_progress");
+}
