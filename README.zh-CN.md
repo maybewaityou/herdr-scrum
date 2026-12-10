@@ -70,10 +70,8 @@ herdr plugin action invoke maybewaityou.scrum.board
 全局参数 `--board <slug|id>` 用于选择看板;省略时,看板由当前工作区所属仓库解析,并在首次使用时自动创建。
 
 ```bash
-# 看板(q 退出 · hjkl 导航 · n 新建 · G 冲刺向导 · s 启动 · m 移动 ·
-#       d 完成 · b/u 阻塞/解除 · e 编辑 · L/U 关联/取消关联 · C 已取消 ·
-#       R 重命名 · S 开始冲刺 · X 关闭冲刺 · P 规划工作项 · V 历史 ·
-#       t 站会 · / 过滤 · f 聚焦 · J/K 详情滚动 · r 重载)
+# 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
+#       n 新建 · s 启动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 

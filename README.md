@@ -76,10 +76,8 @@ The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (q quit · hjkl nav · n new · G sprint wizard · s start · m move ·
-#        d done · b/u block · e edit · L/U link · C cancelled · R rename ·
-#        S start sprint · X close sprint · P plan item · V history ·
-#        t standup · / filter · f focus · J/K details scroll · r reload)
+# Board (press ? for the full key binding reference · q quit · hjkl nav ·
+#        n new · s start · m move · d done · / filter · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 

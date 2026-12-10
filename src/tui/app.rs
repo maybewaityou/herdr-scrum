@@ -721,6 +721,10 @@ pub struct BoardView {
     pub planner_preview: Option<PlannerPreview>,
     /// Daily standup overlay; `None` when it is closed.
     pub standup: Option<StandupView>,
+    /// Full key-binding reference overlay, opened with `?`.
+    pub help_open: bool,
+    /// Vertical offset of the help overlay, in rendered lines.
+    pub help_scroll: u16,
     pub status: String,
     /// Whether `status` is an error, so the header can colour it.
     pub status_is_error: bool,
@@ -1296,6 +1300,35 @@ impl App {
             return;
         }
 
+        // The help reference is modal: it owns every key while open so a
+        // stray shortcut cannot mutate the board behind it.
+        if self.view.help_open {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') => {
+                    self.view.help_open = false;
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.view.help_scroll = self.view.help_scroll.saturating_sub(1);
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.view.help_scroll = self.view.help_scroll.saturating_add(1);
+                }
+                KeyCode::PageUp => {
+                    self.view.help_scroll = self.view.help_scroll.saturating_sub(10);
+                }
+                KeyCode::PageDown => {
+                    self.view.help_scroll = self.view.help_scroll.saturating_add(10);
+                }
+                KeyCode::Home => self.view.help_scroll = 0,
+                KeyCode::End => self.view.help_scroll = u16::MAX,
+                _ => {}
+            }
+            return;
+        }
+
         if self.view.standup.is_some() {
             match code {
                 KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -1838,6 +1871,10 @@ impl App {
                 self.should_quit = true
             }
             KeyCode::Char('r') => self.reload_requested = true,
+            KeyCode::Char('?') => {
+                self.view.help_open = true;
+                self.view.help_scroll = 0;
+            }
             KeyCode::Char('s') => self.open_start_form(),
             KeyCode::Char('m') => self.open_move_picker(),
             KeyCode::Char('d') => self.request_done(),
@@ -2993,6 +3030,25 @@ mod tests {
             events: events_by_item,
             ..BoardView::default()
         }
+    }
+
+    #[test]
+    fn question_mark_toggles_the_help_overlay() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        assert!(app.view.help_open);
+
+        // While open, help owns the keys: `q` closes it instead of quitting.
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(!app.view.help_open);
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('?'), KeyModifiers::NONE);
+        assert!(app.view.help_open);
+        app.handle_key(KeyCode::Char('?'), KeyModifiers::NONE);
+        assert!(!app.view.help_open);
+        assert!(!app.should_quit);
     }
 
     #[test]

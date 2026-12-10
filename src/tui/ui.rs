@@ -106,6 +106,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     if let Some(key) = &view.pending_done {
         draw_done_modal(frame, key, frame.area());
     }
+
+    if view.help_open {
+        draw_help(frame, view.help_scroll, frame.area());
+    }
 }
 
 fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
@@ -564,12 +568,183 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
-    let footer = Line::from(
-        "q quit · hjkl nav · n new · G wizard · s start · m move · d done · b/u block · e edit · L/U link · C cancelled · R rename · S sprint · X close · P plan · V history · t standup · / filter · f focus · J/K details · r",
-    );
+    // Only the most-used keys fit in the footer; the complete, grouped list
+    // lives behind `?`. Narrow panes keep just the way out and the way in.
+    let hints = if area.width >= 84 {
+        "? help · q quit · hjkl nav · n new · s start · m move · d done · / filter · r reload"
+    } else if area.width >= 48 {
+        "? help · q quit · hjkl nav · s start · d done · / filter"
+    } else {
+        "? help · q quit"
+    };
     frame.render_widget(
-        Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
+        Paragraph::new(Line::from(hints)).style(Style::default().fg(Color::DarkGray)),
         area,
+    );
+}
+
+struct HelpSection {
+    title: &'static str,
+    keys: &'static [(&'static str, &'static str)],
+}
+
+const HELP_SECTIONS: &[HelpSection] = &[
+    HelpSection {
+        title: "Navigate",
+        keys: &[
+            ("h / l  ← / →", "previous / next column"),
+            ("j / k  ↓ / ↑", "next / previous item"),
+            ("J / K  PgDn / PgUp", "scroll details"),
+            ("Home / End", "details top / bottom"),
+            ("C", "toggle Cancelled column"),
+            ("/", "filter items"),
+            ("c", "clear filter"),
+        ],
+    },
+    HelpSection {
+        title: "Items",
+        keys: &[
+            ("n", "new item"),
+            ("e", "edit item in $EDITOR"),
+            ("m", "move item"),
+            ("d", "mark Done (human confirm)"),
+            ("b / u", "block (reason) / unblock (note)"),
+            ("R", "rename item"),
+            ("L / U", "link workspace/tab/pane/agent / unlink"),
+            ("f", "focus item's agent pane"),
+            ("P", "plan selected item"),
+        ],
+    },
+    HelpSection {
+        title: "Sprints & reports",
+        keys: &[
+            ("S", "new sprint"),
+            ("X", "close sprint"),
+            ("V", "sprint history / all items"),
+            ("t", "daily standup"),
+            ("G", "requirements → sprint planner"),
+        ],
+    },
+    HelpSection {
+        title: "General",
+        keys: &[
+            ("r", "reload board"),
+            ("?", "toggle this help"),
+            ("q / Esc", "quit"),
+            ("Ctrl-C", "quit"),
+        ],
+    },
+    HelpSection {
+        title: "Planner (G)",
+        keys: &[
+            ("Enter", "send message"),
+            ("Ctrl-G", "generate sprint plan"),
+            ("Ctrl-L", "clear conversation"),
+            ("↑ / ↓  PgUp / PgDn", "scroll transcript"),
+            ("Esc", "close planner"),
+        ],
+    },
+    HelpSection {
+        title: "Planner preview",
+        keys: &[
+            ("y / Enter", "accept plan and create sprint"),
+            ("n / Esc / q", "close preview"),
+            ("j / k  ↑ / ↓", "scroll"),
+        ],
+    },
+    HelpSection {
+        title: "Standup (t)",
+        keys: &[
+            ("j / k  ↑ / ↓", "scroll"),
+            ("r", "refresh"),
+            ("w", "write Markdown"),
+            ("Esc / q / t", "close"),
+        ],
+    },
+    HelpSection {
+        title: "Forms & pickers",
+        keys: &[
+            ("Tab / Shift-Tab", "next / previous field"),
+            ("↑ / ↓  j / k", "choose option"),
+            ("Enter / Space", "open / select / confirm"),
+            ("← / →", "cycle option"),
+            ("Esc", "cancel"),
+        ],
+    },
+    HelpSection {
+        title: "Filter mode (/)",
+        keys: &[
+            ("type", "filter by key, title, agent, label"),
+            ("Backspace / Ctrl-U", "delete character / clear"),
+            ("Enter / Esc", "apply / exit"),
+        ],
+    },
+];
+
+fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
+    const KEY_WIDTH: usize = 18;
+
+    let mut lines = Vec::new();
+    for (index, section) in HELP_SECTIONS.iter().enumerate() {
+        if index > 0 {
+            lines.push(Line::from(""));
+        }
+        lines.push(Line::from(Span::styled(
+            section.title,
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )));
+        for (key, description) in section.keys {
+            let gap = KEY_WIDTH.saturating_sub(key.chars().count()) + 2;
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    (*key).to_string(),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" ".repeat(gap)),
+                Span::raw((*description).to_string()),
+            ]));
+        }
+    }
+    let total = lines.len() as u16;
+
+    let width = (area.width.saturating_mul(84) / 100).clamp(1, 78);
+    let height = total
+        .saturating_add(3) // borders + key hint line
+        .min(area.height.saturating_sub(2))
+        .min(area.height.saturating_mul(80) / 100)
+        .max(6);
+    let popup = centered_rect_fixed(width, height, area);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(" Help · key bindings ");
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .split(inner);
+
+    let max_scroll = total.saturating_sub(chunks[0].height);
+    let offset = scroll.min(max_scroll);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
+
+    let hint = if max_scroll > 0 {
+        "↑/↓, j/k scroll · PgUp/PgDn · ? / Esc close"
+    } else {
+        "? / Esc close"
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            hint,
+            Style::default().fg(Color::DarkGray),
+        )))
+        .alignment(Alignment::Center),
+        chunks[1],
     );
 }
 
@@ -1374,6 +1549,28 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_the_key_binding_help_overlay() {
+        let backend = TestBackend::new(120, 70);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.help_open = true;
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let rendered: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(rendered.contains("Help · key bindings"));
+        assert!(rendered.contains("toggle this help"));
+        assert!(rendered.contains("mark Done"));
     }
 
     #[test]
