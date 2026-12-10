@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::config::Config;
 use crate::domain::{
-    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status, allowed_transitions,
+    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status, allowed_transitions, can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::{
@@ -594,6 +594,8 @@ pub struct BoardView {
     pub new_item: Option<NewItemForm>,
     pub dropdown: Option<Dropdown>,
     pub status: String,
+    /// Whether `status` is an error, so the header can colour it.
+    pub status_is_error: bool,
     pub herdr_version: String,
     /// Vertical offset of the Details panel, in rendered lines.
     pub details_scroll: u16,
@@ -604,6 +606,18 @@ pub struct BoardView {
 impl BoardView {
     /// Details panel is 9 rows tall with a one-row border on each side.
     pub const DETAILS_INNER_ROWS: u16 = 7;
+
+    /// Show an informational status line (default colour).
+    pub fn info(&mut self, message: impl Into<String>) {
+        self.status = message.into();
+        self.status_is_error = false;
+    }
+
+    /// Show an error status line (rendered in a warning colour).
+    pub fn error(&mut self, message: impl Into<String>) {
+        self.status = message.into();
+        self.status_is_error = true;
+    }
 
     /// A closed sprint is shown read-only so history cannot be rewritten.
     pub fn read_only(&self) -> bool {
@@ -802,12 +816,24 @@ pub struct App {
     last_refresh: Instant,
 }
 
+/// Board slice shown on launch: the active sprint when one exists, so the
+/// TUI opens on current work, otherwise every item (`All`).
+fn initial_sprint_view(store: &Store, board_id: i64) -> SprintView {
+    store
+        .current_sprint(board_id)
+        .ok()
+        .flatten()
+        .map(|sprint| SprintView::Sprint(sprint.id))
+        .unwrap_or_default()
+}
+
 impl App {
     pub fn new(store: Store, board: Board) -> Self {
         let (start_tx, start_rx) = mpsc::channel();
         let mut app = Self {
             view: BoardView {
                 board_name: board.name.clone(),
+                sprint_view: initial_sprint_view(&store, board.id),
                 ..BoardView::default()
             },
             store,
@@ -845,7 +871,7 @@ impl App {
                             self.reload_requested = true;
                         }
                         Err(error) => {
-                            self.view.status = format!("start: {error}");
+                            self.view.error(format!("start: {error}"));
                         }
                     }
                 }
@@ -959,9 +985,10 @@ impl App {
             Err(error) => problems.push(format!("events: {error}")),
         }
 
+        let has_problems = !problems.is_empty();
         let mut status = if let Some(status) = self.pending_status.take() {
             status
-        } else if problems.is_empty() {
+        } else if !has_problems {
             format!("{} items", self.view.items.len())
         } else {
             problems.join(" | ")
@@ -971,7 +998,11 @@ impl App {
             keys.sort_unstable();
             status.push_str(&format!(" · starting {}", keys.join(", ")));
         }
-        self.view.status = status;
+        if has_problems {
+            self.view.error(status);
+        } else {
+            self.view.info(status);
+        }
         self.view.clamp_selection();
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
@@ -987,19 +1018,19 @@ impl App {
                     match self.store.move_item(self.board.id, &key, Status::Done) {
                         Ok(item) => {
                             refresh_item_badges(&Herdr::new(), &item);
-                            self.view.status = format!("{} accepted as Done", item.key);
+                            self.view.info(format!("{} accepted as Done", item.key));
                             self.view.pending_done = None;
                             self.reload_requested = true;
                         }
                         Err(error) => {
                             self.view.pending_done = None;
-                            self.view.status = format!("done: {error}");
+                            self.view.error(format!("done: {error}"));
                         }
                     }
                 }
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_done = None;
-                    self.view.status = "done cancelled".to_string();
+                    self.view.info("done cancelled".to_string());
                 }
                 _ => {}
             }
@@ -1009,7 +1040,7 @@ impl App {
         if self.view.prompt_preview.is_some() {
             if matches!(code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
                 self.view.prompt_preview = None;
-                self.view.status = "dry run preview closed".to_string();
+                self.view.info("dry run preview closed".to_string());
             }
             return;
         }
@@ -1032,16 +1063,16 @@ impl App {
                                 release_managed_tab(&herdr, existing);
                             }
                             refresh_workspace_summary(&herdr, &self.store, &self.board);
-                            self.view.status = format!("{} unlinked", item.key);
+                            self.view.info(format!("{} unlinked", item.key));
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
                         }
-                        Err(error) => self.view.status = format!("unlink: {error}"),
+                        Err(error) => self.view.error(format!("unlink: {error}")),
                     }
                 }
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_unlink = None;
-                    self.view.status = "unlink cancelled".to_string();
+                    self.view.info("unlink cancelled".to_string());
                 }
                 _ => {}
             }
@@ -1055,7 +1086,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.move_picker = None;
-                    self.view.status = "move cancelled".to_string();
+                    self.view.info("move cancelled".to_string());
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
                     if let Some(picker) = &mut self.view.move_picker {
@@ -1082,14 +1113,14 @@ impl App {
                             action,
                             text: String::new(),
                         });
-                        self.view.status = match action {
+                        self.view.info(match action {
                             NoteAction::Block => {
                                 "block: type a reason (Enter to submit)".to_string()
                             }
                             NoteAction::Unblock => {
                                 "unblock: type a note (Enter to submit)".to_string()
                             }
-                        };
+                        });
                         return;
                     }
 
@@ -1114,11 +1145,12 @@ impl App {
                                 None => refresh_item_badges(&herdr, &item),
                             }
                             refresh_workspace_summary(&herdr, &self.store, &self.board);
-                            self.view.status = format!("{} -> {}", item.key, item.status.label());
+                            self.view
+                                .info(format!("{} -> {}", item.key, item.status.label()));
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
                         }
-                        Err(error) => self.view.status = format!("move: {error}"),
+                        Err(error) => self.view.error(format!("move: {error}")),
                     }
                 }
                 _ => {}
@@ -1179,7 +1211,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.start_form = None;
-                    self.view.status = "start cancelled".to_string();
+                    self.view.info("start cancelled".to_string());
                 }
                 KeyCode::Tab | KeyCode::Down => {
                     if let Some(form) = &mut self.view.start_form {
@@ -1217,7 +1249,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.link_form = None;
-                    self.view.status = "link cancelled".to_string();
+                    self.view.info("link cancelled".to_string());
                 }
                 KeyCode::Tab | KeyCode::Down => {
                     if let Some(form) = &mut self.view.link_form {
@@ -1267,7 +1299,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.note_form = None;
-                    self.view.status = "note cancelled".to_string();
+                    self.view.info("note cancelled".to_string());
                 }
                 KeyCode::Enter => self.submit_note(),
                 KeyCode::Backspace => {
@@ -1292,7 +1324,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.rename_form = None;
-                    self.view.status = "rename cancelled".to_string();
+                    self.view.info("rename cancelled".to_string());
                 }
                 KeyCode::Enter => self.submit_rename(),
                 KeyCode::Backspace => {
@@ -1318,7 +1350,7 @@ impl App {
                 KeyCode::Esc => {
                     self.view.new_item = None;
                     self.view.dropdown = None;
-                    self.view.status = "new item cancelled".to_string();
+                    self.view.info("new item cancelled".to_string());
                 }
                 KeyCode::Enter => {
                     let Some(field) = self.view.new_item.as_ref().map(|form| form.field) else {
@@ -1388,7 +1420,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.sprint_form = None;
-                    self.view.status = "start sprint cancelled".to_string();
+                    self.view.info("start sprint cancelled".to_string());
                 }
                 KeyCode::Enter => {
                     let Some(field) = self.view.sprint_form.as_ref().map(|form| form.field) else {
@@ -1433,7 +1465,7 @@ impl App {
                 KeyCode::Char('y') | KeyCode::Char('Y') => self.confirm_close_sprint(),
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_close_sprint = None;
-                    self.view.status = "close sprint cancelled".to_string();
+                    self.view.info("close sprint cancelled".to_string());
                 }
                 _ => {}
             }
@@ -1447,7 +1479,7 @@ impl App {
                 }
                 KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('V') => {
                     self.view.sprint_history = None;
-                    self.view.status = "sprint history closed".to_string();
+                    self.view.info("sprint history closed".to_string());
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
                     let len = self.view.sprints.len() + 1;
@@ -1516,11 +1548,11 @@ impl App {
             KeyCode::Char('V') => self.open_sprint_history(),
             KeyCode::Char('C') => {
                 self.view.toggle_cancelled();
-                self.view.status = if self.view.show_cancelled {
+                self.view.info(if self.view.show_cancelled {
                     "cancelled column shown".to_string()
                 } else {
                     "cancelled column hidden".to_string()
-                };
+                });
             }
             KeyCode::Char('/') => {
                 self.view.filter.clear();
@@ -1566,7 +1598,8 @@ impl App {
     /// Block item mutations while a closed sprint is being browsed.
     fn guard_read_only(&mut self) -> bool {
         if self.view.read_only() {
-            self.view.status = "historical sprint is read-only · V → All items to edit".to_string();
+            self.view
+                .error("historical sprint is read-only · V → All items to edit".to_string());
             return true;
         }
         false
@@ -1579,14 +1612,15 @@ impl App {
         self.view.new_item = Some(NewItemForm::default());
         self.view.dropdown = None;
         self.long_text_request = None;
-        self.view.status = "new item: type a title".to_string();
+        self.view.info("new item: type a title".to_string());
     }
 
     fn open_rename_form(&mut self) {
         self.view.rename_form = Some(RenameForm {
             text: self.board.name.clone(),
         });
-        self.view.status = "rename board: type a name (Enter to save)".to_string();
+        self.view
+            .info("rename board: type a name (Enter to save)".to_string());
     }
 
     fn submit_rename(&mut self) {
@@ -1595,7 +1629,7 @@ impl App {
         };
         let name = form.text.trim().to_string();
         if name.is_empty() {
-            self.view.status = "rename: name is required".to_string();
+            self.view.error("rename: name is required".to_string());
             return;
         }
 
@@ -1604,9 +1638,9 @@ impl App {
                 self.board = board.clone();
                 self.view.board_name = board.name.clone();
                 self.view.rename_form = None;
-                self.view.status = format!("board renamed to {}", board.name);
+                self.view.info(format!("board renamed to {}", board.name));
             }
-            Err(error) => self.view.status = format!("rename: {error}"),
+            Err(error) => self.view.error(format!("rename: {error}")),
         }
     }
 
@@ -1632,7 +1666,7 @@ impl App {
         };
         let title = form.title.trim().to_string();
         if title.is_empty() {
-            self.view.status = "new item: title is required".to_string();
+            self.view.error("new item: title is required".to_string());
             return;
         }
 
@@ -1641,7 +1675,8 @@ impl App {
             value => match value.parse::<u32>() {
                 Ok(points) if points <= 100 => Some(points),
                 _ => {
-                    self.view.status = "new item: points must be 0..=100".to_string();
+                    self.view
+                        .error("new item: points must be 0..=100".to_string());
                     return;
                 }
             },
@@ -1660,7 +1695,7 @@ impl App {
             SprintChoice::Current => match current_sprint {
                 Some(sprint) => Some(sprint.id),
                 None => {
-                    self.view.status = "new item: no active sprint".to_string();
+                    self.view.error("new item: no active sprint".to_string());
                     return;
                 }
             },
@@ -1684,11 +1719,12 @@ impl App {
             Ok(item) => {
                 self.view.new_item = None;
                 self.view.filter.clear();
-                self.view.status = format!("created {} {}", item.key, item.title);
+                self.view
+                    .info(format!("created {} {}", item.key, item.title));
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.status = format!("create: {error}"),
+            Err(error) => self.view.error(format!("create: {error}")),
         }
     }
 
@@ -1712,7 +1748,7 @@ impl App {
             return;
         }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.status = "no item selected".to_string();
+            self.view.error("no item selected".to_string());
             return;
         };
         self.edit_requested = Some(key);
@@ -1727,12 +1763,15 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.status = "no item selected".to_string();
+            self.view.error("no item selected".to_string());
             return;
         };
 
         if status != Status::Ready {
-            self.view.status = format!("{key} is {}; move it to Ready first", status.label());
+            self.view.error(format!(
+                "{key} is {}; move it to Ready first",
+                status.label()
+            ));
             return;
         }
 
@@ -1768,7 +1807,7 @@ impl App {
         };
         let agent_kind = form.agent_kind.trim().to_string();
         if agent_kind.is_empty() {
-            self.view.status = "start: agent kind is required".to_string();
+            self.view.error("start: agent kind is required".to_string());
             return;
         }
         let Some(item) = self
@@ -1777,7 +1816,7 @@ impl App {
             .ok()
             .flatten()
         else {
-            self.view.status = "start: item not found".to_string();
+            self.view.error("start: item not found".to_string());
             return;
         };
 
@@ -1795,15 +1834,15 @@ impl App {
             match start_item(&mut self.store, &self.board, &item, &options) {
                 Ok(outcome) => {
                     self.view.prompt_preview = Some(outcome.prompt);
-                    self.view.status = "dry run: prompt preview".to_string();
+                    self.view.info("dry run: prompt preview".to_string());
                 }
-                Err(error) => self.view.status = format!("start: {error}"),
+                Err(error) => self.view.error(format!("start: {error}")),
             }
             return;
         }
 
         if self.starting.contains(&item.key) {
-            self.view.status = format!("{} is already starting", item.key);
+            self.view.error(format!("{} is already starting", item.key));
             return;
         }
 
@@ -1812,10 +1851,10 @@ impl App {
         // second Enter cannot start the same item twice.
         self.view.start_form = None;
         self.starting.insert(item.key.clone());
-        self.view.status = format!(
+        self.view.info(format!(
             "starting {} as {} (waiting for agent)…",
             item.key, options.agent_kind
-        );
+        ));
 
         let tx = self.start_tx.clone();
         let key = item.key.clone();
@@ -1841,12 +1880,13 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.status = "no item selected".to_string();
+            self.view.error("no item selected".to_string());
             return;
         };
         let options = allowed_transitions(from);
         if options.is_empty() {
-            self.view.status = format!("{} has no available transitions", key);
+            self.view
+                .error(format!("{} has no available transitions", key));
             return;
         }
         self.view.move_picker = Some(MovePicker {
@@ -1862,7 +1902,7 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item() else {
-            self.view.status = "no item selected".to_string();
+            self.view.error("no item selected".to_string());
             return;
         };
         self.view.link_form = Some(LinkForm {
@@ -1879,11 +1919,20 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.status = "no item selected".to_string();
+        let Some(item) = self.view.selected_item() else {
+            self.view.error("no item selected".to_string());
             return;
         };
-        self.view.pending_unlink = Some(key);
+        let has_link = item.workspace_id.is_some()
+            || item.tab_id.is_some()
+            || item.pane_id.is_some()
+            || item.agent_name.is_some();
+        if !has_link {
+            self.view
+                .error(format!("{} has no link to clear", item.key));
+            return;
+        }
+        self.view.pending_unlink = Some(item.key.clone());
     }
 
     fn submit_link(&mut self) {
@@ -1895,7 +1944,8 @@ impl App {
         let pane = clean_option(&form.pane);
         let agent = clean_option(&form.agent);
         if workspace.is_none() && tab.is_none() && pane.is_none() && agent.is_none() {
-            self.view.status = "link: provide at least one field".to_string();
+            self.view
+                .error("link: provide at least one field".to_string());
             return;
         }
 
@@ -1909,12 +1959,12 @@ impl App {
         ) {
             Ok(item) => {
                 refresh_item_badges(&Herdr::new(), &item);
-                self.view.status = format!("{} link updated", item.key);
+                self.view.info(format!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.status = format!("link: {error}"),
+            Err(error) => self.view.error(format!("link: {error}")),
         }
     }
 
@@ -1927,18 +1977,18 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.status = "no item selected".to_string();
+            self.view.error("no item selected".to_string());
             return;
         };
 
         if status == Status::Review {
             self.view.pending_done = Some(key);
         } else {
-            self.view.status = format!(
+            self.view.error(format!(
                 "{} is {}; Done can only be accepted from Review",
                 key,
                 status.label()
-            );
+            ));
         }
     }
 
@@ -1946,15 +1996,44 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.status = "no item selected".to_string();
+        let Some((key, status)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.status))
+        else {
+            self.view.error("no item selected".to_string());
             return;
+        };
+
+        // Reject early instead of opening a prompt that can only fail on submit.
+        let prompt = match action {
+            NoteAction::Block => {
+                if !can_transition(status, Status::Blocked) {
+                    self.view.error(format!(
+                        "{key} is {}; only In Progress or Review can be blocked",
+                        status.label()
+                    ));
+                    return;
+                }
+                "block: type a reason (Enter to submit)"
+            }
+            NoteAction::Unblock => {
+                if status != Status::Blocked {
+                    self.view.error(format!(
+                        "{key} is {}; only Blocked items can be unblocked",
+                        status.label()
+                    ));
+                    return;
+                }
+                "unblock: type a note (Enter to submit)"
+            }
         };
         self.view.note_form = Some(NoteForm {
             item_key: key,
             action,
             text: String::new(),
         });
+        self.view.info(prompt);
     }
 
     fn submit_note(&mut self) {
@@ -1976,10 +2055,10 @@ impl App {
         match result {
             Ok(item) => {
                 refresh_item_badges(&Herdr::new(), &item);
-                self.view.status = match form.action {
+                self.view.info(match form.action {
                     NoteAction::Block => format!("{} blocked", item.key),
                     NoteAction::Unblock => format!("{} unblocked", item.key),
-                };
+                });
                 self.view.note_form = None;
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
@@ -1989,7 +2068,7 @@ impl App {
                     NoteAction::Block => "block",
                     NoteAction::Unblock => "unblock",
                 };
-                self.view.status = format!("{action}: {error}");
+                self.view.error(format!("{action}: {error}"));
             }
         }
     }
@@ -2000,25 +2079,28 @@ impl App {
             .selected_item()
             .and_then(|item| item.agent_name.clone())
         else {
-            self.view.status = "selected item has no linked agent".to_string();
+            self.view
+                .error("selected item has no linked agent".to_string());
             return;
         };
 
         match Herdr::new().agent_focus(&name) {
-            Ok(()) => self.view.status = format!("focused agent {name}"),
-            Err(error) => self.view.status = format!("focus: {error}"),
+            Ok(()) => self.view.info(format!("focused agent {name}")),
+            Err(error) => self.view.error(format!("focus: {error}")),
         }
     }
 
     fn open_sprint_form(&mut self) {
         if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
-            self.view.status = format!("{} is active; close it first (X)", active.name);
+            self.view
+                .error(format!("{} is active; close it first (X)", active.name));
             return;
         }
 
         let days = Config::load().sprint_days();
         self.view.sprint_form = Some(SprintForm::new(days));
-        self.view.status = "start sprint: set days and goal · Enter on [ Start ]".to_string();
+        self.view
+            .info("start sprint: set days and goal · Enter on [ Start ]".to_string());
     }
 
     fn submit_sprint_form(&mut self) {
@@ -2028,7 +2110,8 @@ impl App {
         let days = match form.days.trim().parse::<u32>() {
             Ok(days) if (1..=90).contains(&days) => days,
             _ => {
-                self.view.status = "start sprint: days must be 1..=90".to_string();
+                self.view
+                    .error("start sprint: days must be 1..=90".to_string());
                 return;
             }
         };
@@ -2041,18 +2124,23 @@ impl App {
         {
             Ok(sprint) => {
                 self.view.sprint_form = None;
-                // A new sprint means new work: leave any history view behind.
-                self.view.sprint_view = SprintView::All;
-                self.view.status = format!("started {} ({} days)", sprint.name, days);
+                // A new sprint means new work: leave any history view behind
+                // and follow the freshly started sprint.
+                self.view.sprint_view = SprintView::Sprint(sprint.id);
+                self.view.selected_col = 0;
+                self.view.selected_row = 0;
+                self.view.details_scroll = 0;
+                self.view
+                    .info(format!("started {} ({} days)", sprint.name, days));
                 self.reload_requested = true;
             }
-            Err(error) => self.view.status = format!("start sprint: {error}"),
+            Err(error) => self.view.error(format!("start sprint: {error}")),
         }
     }
 
     fn request_close_sprint(&mut self) {
         let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
-            self.view.status = "no active sprint".to_string();
+            self.view.error("no active sprint".to_string());
             return;
         };
 
@@ -2061,7 +2149,7 @@ impl App {
         let items = match self.store.list_items_for_sprint(self.board.id, sprint.id) {
             Ok(items) => items,
             Err(error) => {
-                self.view.status = format!("close sprint: {error}");
+                self.view.error(format!("close sprint: {error}"));
                 return;
             }
         };
@@ -2092,18 +2180,18 @@ impl App {
         match self.store.close_sprint(self.board.id) {
             Ok(summary) => {
                 self.view.pending_close_sprint = None;
-                self.view.status = format!(
+                self.view.info(format!(
                     "closed {}: {} done ({} pts), {} to backlog",
                     summary.sprint.name,
                     summary.done_count,
                     summary.done_points,
                     summary.carryover_count
-                );
+                ));
                 self.reload_requested = true;
             }
             Err(error) => {
                 self.view.pending_close_sprint = None;
-                self.view.status = format!("close sprint: {error}");
+                self.view.error(format!("close sprint: {error}"));
             }
         }
     }
@@ -2117,16 +2205,17 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.sprint_id, item.status))
         else {
-            self.view.status = "no item selected".to_string();
+            self.view.error("no item selected".to_string());
             return;
         };
 
         if matches!(status, Status::Done | Status::Cancelled) {
-            self.view.status = format!("{key} is {}; cannot plan it", status.label());
+            self.view
+                .error(format!("{key} is {}; cannot plan it", status.label()));
             return;
         }
         let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
-            self.view.status = "no active sprint".to_string();
+            self.view.error("no active sprint".to_string());
             return;
         };
 
@@ -2137,15 +2226,15 @@ impl App {
         };
         match self.store.set_item_sprint(self.board.id, &key, target) {
             Ok(item) => {
-                self.view.status = if target.is_some() {
+                self.view.info(if target.is_some() {
                     format!("{} planned into {}", item.key, sprint.name)
                 } else {
                     format!("{} returned to backlog", item.key)
-                };
+                });
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.status = format!("plan: {error}"),
+            Err(error) => self.view.error(format!("plan: {error}")),
         }
     }
 
@@ -2164,10 +2253,10 @@ impl App {
                         .unwrap_or(0),
                 };
                 self.view.sprint_history = Some(SprintHistory { selected });
-                self.view.status =
-                    "sprint history: ↑/↓ select · Enter view · Esc close".to_string();
+                self.view
+                    .info("sprint history: ↑/↓ select · Enter view · Esc close".to_string());
             }
-            Err(error) => self.view.status = format!("sprint history: {error}"),
+            Err(error) => self.view.error(format!("sprint history: {error}")),
         }
     }
 
@@ -2206,8 +2295,8 @@ impl App {
         self.view.selected_row = 0;
         self.view.details_scroll = 0;
         match self.load_items() {
-            Ok(()) => self.view.status = format!("viewing {label}"),
-            Err(error) => self.view.status = format!("view: {error}"),
+            Ok(()) => self.view.info(format!("viewing {label}")),
+            Err(error) => self.view.error(format!("view: {error}")),
         }
     }
 }
@@ -2364,6 +2453,76 @@ mod tests {
     }
 
     #[test]
+    fn unblock_rejects_items_that_are_not_blocked() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+
+        app.open_note_form(NoteAction::Unblock);
+
+        // No prompt to fill in: the error shows up immediately.
+        assert!(app.view.note_form.is_none());
+        assert!(app.view.status_is_error);
+        assert!(app.view.status.contains("only Blocked items"));
+    }
+
+    #[test]
+    fn block_rejects_statuses_that_cannot_be_blocked() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+
+        app.open_note_form(NoteAction::Block);
+        assert!(app.view.note_form.is_none());
+        assert!(app.view.status_is_error);
+        assert!(app.view.status.contains("can be blocked"));
+
+        // In Progress is workable, so the prompt opens as before.
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+        app.open_note_form(NoteAction::Block);
+        assert!(app.view.note_form.is_some());
+        assert!(!app.view.status_is_error);
+    }
+
+    #[test]
+    fn unlink_without_a_link_reports_immediately() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+
+        app.open_unlink();
+
+        assert!(app.view.pending_unlink.is_none());
+        assert!(app.view.status_is_error);
+        assert!(app.view.status.contains("no link"));
+    }
+
+    #[test]
     fn details_count_includes_visible_notes_only() {
         let mut view = blocked_view();
         // 2 header + sprint + description + labels + blocked + 2 events + 1 note + version
@@ -2466,6 +2625,24 @@ mod tests {
         assert_eq!(sprint.goal.as_deref(), Some("ship it"));
         assert_eq!(sprint.total_days(), Some(7));
         assert!(app.view.sprint_form.is_none());
+        // The board follows the sprint that was just started.
+        assert_eq!(app.view.sprint_view, SprintView::Sprint(sprint.id));
+    }
+
+    #[test]
+    fn launch_view_follows_the_active_sprint() {
+        let mut store = Store::open_in_memory().expect("in-memory store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        // No active sprint yet: show everything.
+        assert_eq!(initial_sprint_view(&store, board.id), SprintView::All);
+
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        assert_eq!(
+            initial_sprint_view(&store, board.id),
+            SprintView::Sprint(sprint.id)
+        );
     }
 
     #[test]

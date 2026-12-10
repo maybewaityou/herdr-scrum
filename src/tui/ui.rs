@@ -7,7 +7,7 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, Wrap,
 };
 
-use crate::domain::{ItemEvent, Sprint, Status};
+use crate::domain::{ItemEvent, Sprint, SprintState, Status};
 use crate::tui::app::{
     BoardView, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
     NewItemForm, NoteAction, NoteForm, RenameForm, SprintField, SprintForm, SprintHistory,
@@ -89,22 +89,34 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     }
 }
 
+/// Sprint cycle: its date range, plus days left while it is active.
+fn sprint_schedule(sprint: &Sprint) -> String {
+    let dates = format!("{} → {}", sprint.starts_on, sprint.ends_on);
+    if sprint.state == SprintState::Active {
+        let days = sprint.days_left(Local::now().date_naive()).unwrap_or(0);
+        format!("{dates} · {days}d left")
+    } else {
+        dates
+    }
+}
+
 fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     let sprint_label = match view.sprint_view {
         SprintView::Sprint(id) => view
             .sprints
             .iter()
             .find(|sprint| sprint.id == id)
-            .map(|sprint| format!("viewing {} · {}", sprint.name, sprint.state.as_str()))
+            .map(|sprint| {
+                format!(
+                    "viewing {} · {} · {}",
+                    sprint.name,
+                    sprint.state.as_str(),
+                    sprint_schedule(sprint)
+                )
+            })
             .unwrap_or_else(|| format!("viewing #{id}")),
         SprintView::All => match &view.sprint {
-            Some(sprint) => {
-                let today = Local::now().date_naive();
-                match sprint.days_left(today) {
-                    Some(days) => format!("{} · {days}d left", sprint.name),
-                    None => sprint.name.clone(),
-                }
-            }
+            Some(sprint) => format!("{} · {}", sprint.name, sprint_schedule(sprint)),
             None => "no active sprint".to_string(),
         },
     };
@@ -117,6 +129,13 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         String::new()
     };
 
+    // Errors stand out in red so a failed action is not mistaken for the
+    // normal item count.
+    let status_style = if view.status_is_error {
+        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
     let title = Line::from(vec![
         Span::styled(
             " Scrum ",
@@ -126,9 +145,10 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            "  {}  ·  {}{}  ·  {}",
-            view.board_name, sprint_label, filter, view.status
+            "  {}  ·  {}{}  ·  ",
+            view.board_name, sprint_label, filter
         )),
+        Span::styled(view.status.as_str(), status_style),
     ]);
 
     let header = Paragraph::new(title).block(Block::default().borders(Borders::ALL));

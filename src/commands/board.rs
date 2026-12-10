@@ -83,12 +83,18 @@ fn run_loop(
                 suspend_terminal(terminal)?;
                 let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
                 resume_terminal(terminal)?;
-                match result {
-                    Ok(item) => app.view.status = format!("{} updated", item.key),
-                    Err(error) => app.view.status = format!("edit: {error}"),
-                }
+                let outcome = match result {
+                    Ok(item) => Ok(format!("{} updated", item.key)),
+                    Err(error) => Err(format!("edit: {error}")),
+                };
+                // Reload first so the edit result is not overwritten by the
+                // item-count status line.
                 app.reload();
                 app.reload_requested = false;
+                match outcome {
+                    Ok(message) => app.view.info(message),
+                    Err(message) => app.view.error(message),
+                }
             }
 
             if let Some(request) = app.take_long_text_request() {
@@ -98,9 +104,9 @@ fn run_loop(
                 match result {
                     Ok(text) => {
                         app.apply_long_text(request.field, text);
-                        app.view.status = "long text updated".to_string();
+                        app.view.info("long text updated".to_string());
                     }
-                    Err(error) => app.view.status = format!("text edit: {error}"),
+                    Err(error) => app.view.error(format!("text edit: {error}")),
                 }
             }
             if app.reload_requested {
