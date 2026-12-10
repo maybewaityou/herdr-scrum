@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -52,6 +52,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 10 {
         conn.execute_batch(SCHEMA_V10)?;
+        conn.pragma_update(None, "user_version", 10)?;
+    }
+
+    if version < 11 {
+        conn.execute_batch(SCHEMA_V11)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -190,4 +195,10 @@ CREATE TABLE sprint_snapshot (
   done_points INTEGER NOT NULL,
   PRIMARY KEY (sprint_id, day)
 );
+"#;
+
+/// v11 records how many points were committed when the sprint closed, so
+/// velocity can be compared with what was planned.
+const SCHEMA_V11: &str = r#"
+ALTER TABLE sprint ADD COLUMN committed_points INTEGER;
 "#;

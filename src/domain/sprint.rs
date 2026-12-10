@@ -52,6 +52,9 @@ pub struct Sprint {
     /// Optional capacity in story points.
     #[serde(default)]
     pub capacity_points: Option<u32>,
+    /// Points committed when the sprint closed.
+    #[serde(default)]
+    pub committed_points: Option<u32>,
 }
 
 /// One day's burndown point for a sprint.

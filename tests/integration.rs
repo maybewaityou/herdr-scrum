@@ -3970,4 +3970,32 @@ fn m7_report_snapshot_and_burndown() {
     assert!(stdout.contains("# Burndown · report"), "stdout: {stdout}");
     assert!(stdout.contains("| Day | Remaining | Done |"));
     assert!(stdout.contains("Remaining:"));
+
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+
+    let velocity = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "velocity", "--format", "json"],
+    );
+    assert_eq!(velocity["sprints"][0]["name"], "report");
+    assert_eq!(velocity["sprints"][0]["committed_points"], 8);
+    assert_eq!(velocity["sprints"][0]["velocity_points"], 5);
+
+    let velocity_md = scrum(&state, &config, &project, &["report", "velocity"]);
+    let stdout = String::from_utf8_lossy(&velocity_md.stdout);
+    assert!(stdout.contains("# Velocity"), "stdout: {stdout}");
+    assert!(stdout.contains("| 8 | 5 | 62% |"), "stdout: {stdout}");
+
+    let cycle = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "cycle", "--format", "json"],
+    );
+    assert_eq!(cycle["items"][0]["key"], "S-1");
+    assert!(cycle["items"][0]["lead_minutes"].as_i64().is_some());
+    assert!(cycle["items"][0]["cycle_minutes"].as_i64().is_some());
+    assert_eq!(cycle["summary"]["count"], 1);
 }

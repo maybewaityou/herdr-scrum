@@ -2842,6 +2842,7 @@ mod tests {
             closed_at: Some("2026-12-14T00:00:00Z".to_string()),
             requirements_path: None,
             capacity_points: None,
+            committed_points: None,
         }];
         view.sprint_history = Some(SprintHistory { selected: 1 });
         view.sprint_view = SprintView::Sprint(1);
@@ -2879,6 +2880,7 @@ mod tests {
                 closed_at: Some("2026-12-14T00:00:00Z".to_string()),
                 requirements_path: None,
                 capacity_points: None,
+                committed_points: None,
             })
             .collect();
         // Entry 0 is "All items", so 60 selects the last sprint.

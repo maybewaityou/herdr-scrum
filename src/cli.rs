@@ -560,6 +560,32 @@ pub enum ReportCommand {
     Snapshot(ReportSnapshotArgs),
     /// Render a sprint burndown as Markdown or JSON
     Burndown(ReportBurndownArgs),
+    /// Show velocity for recent closed sprints
+    Velocity(ReportVelocityArgs),
+    /// Show lead and cycle times for Done items
+    Cycle(ReportCycleArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReportVelocityArgs {
+    /// How many closed sprints to include (default 5)
+    #[arg(long, default_value_t = 5)]
+    pub last: usize,
+
+    #[arg(long, value_enum, default_value_t = ReportFormat::Md)]
+    pub format: ReportFormat,
+
+    #[arg(long)]
+    pub out: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportCycleArgs {
+    #[arg(long, value_enum, default_value_t = ReportFormat::Md)]
+    pub format: ReportFormat,
+
+    #[arg(long)]
+    pub out: Option<String>,
 }
 
 #[derive(Debug, Args)]

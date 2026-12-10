@@ -354,6 +354,8 @@ in one SQLite transaction.
 | `standup [--since 24h] [--out FILE] [--json]` | Daily report |
 | `report snapshot [--json]` | Record today's remaining/done points (active sprint) |
 | `report burndown [--sprint NAME] [--format md\|json] [--out FILE]` | Sprint burndown report |
+| `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
+| `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
@@ -413,6 +415,16 @@ Without `--sprint`, it uses the active sprint, then the most recently closed
 one. Repeated snapshot writes on the same day update that day's row.
 Snapshots are also written best-effort by `sync`, TUI reloads and
 `sprint close`.
+
+`report velocity --format json` returns
+`{ "sprints": [{ "name": "...", "committed_points": 8, "velocity_points": 5, ... }] }`
+for closed sprints, newest first. `committed_points` is `null` for sprints
+closed before the column was introduced.
+
+`report cycle --format json` returns
+`{ "items": [{ "key": "S-1", "lead_minutes": 120, "cycle_minutes": 60 }], "summary": { "count": 1, "average_lead_minutes": 120, "median_lead_minutes": 120, "average_cycle_minutes": 60, "median_cycle_minutes": 60 } }`.
+Lead runs from `created_at` to completion; cycle from the first `in_progress`
+event to completion.
 
 ### `standup --json` shape
 

@@ -48,6 +48,14 @@ pub struct RestorePayload {
     pub dependencies: Vec<ItemDependency>,
 }
 
+/// Lead/cycle time for one completed item.
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemTiming {
+    pub key: String,
+    pub lead_minutes: Option<i64>,
+    pub cycle_minutes: Option<i64>,
+}
+
 /// A static blocker -> blocked relationship between two items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemDependency {
@@ -244,8 +252,9 @@ impl Store {
             tx.execute(
                 "INSERT INTO sprint
                    (board_id, name, goal, starts_on, ends_on, state, velocity_points,
-                    created_at, closed_at, requirements_path, capacity_points)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    created_at, closed_at, requirements_path, capacity_points,
+                    committed_points)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     board_id,
                     sprint.name,
@@ -257,7 +266,8 @@ impl Store {
                     sprint.created_at,
                     sprint.closed_at,
                     sprint.requirements_path,
-                    sprint.capacity_points
+                    sprint.capacity_points,
+                    sprint.committed_points
                 ],
             )?;
             sprint_ids.insert(sprint.id, tx.last_insert_rowid());
@@ -1832,7 +1842,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points
+                        requirements_path, capacity_points, committed_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND name = ?2
                  ORDER BY id DESC LIMIT 1",
@@ -1849,7 +1859,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points
+                        requirements_path, capacity_points, committed_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'planned'
                  ORDER BY id ASC LIMIT 1",
@@ -1958,7 +1968,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points
+                        requirements_path, capacity_points, committed_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -1974,7 +1984,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points
+                        requirements_path, capacity_points, committed_points, committed_points
                  FROM sprint WHERE id = ?1",
                 [id],
                 map_sprint,
@@ -1988,7 +1998,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points
+                        requirements_path, capacity_points, committed_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'closed'
                  ORDER BY closed_at DESC, id DESC LIMIT 1",
@@ -2003,7 +2013,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                     velocity_points, created_at, closed_at,
-                    requirements_path, capacity_points
+                    requirements_path, capacity_points, committed_points
              FROM sprint WHERE board_id = ?1 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([board_id], map_sprint)?;
@@ -2059,6 +2069,68 @@ impl Store {
         Ok(Some(snapshot))
     }
 
+    /// Lead and cycle times for Done items on a board.
+    ///
+    /// Lead = `created_at` -> completion; cycle = first `in_progress` event ->
+    /// completion. Items without a completion timestamp are skipped.
+    pub fn item_timings(&self, board_id: i64) -> Result<Vec<ItemTiming>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, key, created_at, completed_at FROM item
+             WHERE board_id = ?1 AND status = 'done'
+             ORDER BY completed_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+
+        let mut timings = Vec::new();
+        for row in rows {
+            let (id, key, created_at, completed_at) = row?;
+            let finished = completed_at.as_deref().and_then(parse_rfc3339).or_else(|| {
+                self.conn
+                    .query_row(
+                        "SELECT at FROM item_event
+                             WHERE item_id = ?1 AND to_status = 'done'
+                             ORDER BY id DESC LIMIT 1",
+                        [id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .and_then(|value| parse_rfc3339(&value))
+            });
+            let Some(finished) = finished else {
+                continue;
+            };
+
+            let created = parse_rfc3339(&created_at);
+            let started = self
+                .conn
+                .query_row(
+                    "SELECT at FROM item_event
+                     WHERE item_id = ?1 AND to_status = 'in_progress'
+                     ORDER BY id ASC LIMIT 1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .and_then(|value| parse_rfc3339(&value));
+
+            timings.push(ItemTiming {
+                key,
+                lead_minutes: created.map(|created| (finished - created).num_minutes().max(0)),
+                cycle_minutes: started.map(|started| (finished - started).num_minutes().max(0)),
+            });
+        }
+        Ok(timings)
+    }
+
     pub fn list_snapshots(&self, sprint_id: i64) -> Result<Vec<SprintSnapshot>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT sprint_id, day, remaining_points, done_points
@@ -2081,7 +2153,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points
+                        requirements_path, capacity_points, committed_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2099,6 +2171,12 @@ impl Store {
         )?;
         let done_count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM item WHERE sprint_id = ?1 AND status = 'done'",
+            [sprint.id],
+            |row| row.get(0),
+        )?;
+        let committed_points: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(points), 0) FROM item
+             WHERE sprint_id = ?1 AND status != 'cancelled'",
             [sprint.id],
             |row| row.get(0),
         )?;
@@ -2156,9 +2234,10 @@ impl Store {
 
         tx.execute(
             "UPDATE sprint
-             SET state = 'closed', velocity_points = ?1, closed_at = ?2
-             WHERE id = ?3",
-            params![done_points, now, sprint.id],
+             SET state = 'closed', velocity_points = ?1, committed_points = ?2,
+                 closed_at = ?3
+             WHERE id = ?4",
+            params![done_points, committed_points, now, sprint.id],
         )?;
         tx.commit()?;
 
@@ -2436,6 +2515,9 @@ fn map_sprint(row: &Row<'_>) -> rusqlite::Result<Sprint> {
         capacity_points: row
             .get::<_, Option<i64>>("capacity_points")?
             .map(|points| points.max(0) as u32),
+        committed_points: row
+            .get::<_, Option<i64>>("committed_points")?
+            .map(|points| points.max(0) as u32),
     })
 }
 
@@ -2623,6 +2705,12 @@ fn dependency_would_cycle(
         }
     }
     Ok(false)
+}
+
+fn parse_rfc3339(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
 }
 
 fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {
@@ -4159,6 +4247,18 @@ mod tests {
             snapshots.last().expect("final snapshot").remaining_points,
             3
         );
+        let closed = store
+            .sprint_by_id(sprint.id)
+            .expect("sprint")
+            .expect("closed");
+        assert_eq!(closed.committed_points, Some(8));
+        assert_eq!(closed.velocity_points, Some(5));
+
+        let timings = store.item_timings(board.id).expect("timings");
+        assert_eq!(timings.len(), 1);
+        assert_eq!(timings[0].key, "S-1");
+        assert!(timings[0].lead_minutes.is_some());
+        assert!(timings[0].cycle_minutes.is_some());
     }
 
     #[test]

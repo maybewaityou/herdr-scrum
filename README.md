@@ -178,6 +178,10 @@ herdr-scrum standup --json
 herdr-scrum report snapshot
 herdr-scrum report burndown --sprint current
 herdr-scrum report burndown --format json --out burndown.json
+
+# Velocity, lead time and cycle time
+herdr-scrum report velocity --last 5
+herdr-scrum report cycle --format json
 # The `standup` plugin action opens the same report in a popup.
 
 # Sync agent states and refresh workspace/pane badges
@@ -495,6 +499,13 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars, or JSON
 with `--format json`. `--out` writes to a file.
+
+`report velocity` lists the most recent closed sprints with committed points
+(sum at close, excluding Cancelled), done points (velocity), completion
+percentage and the average. Sprints closed before this feature show `-` for
+committed. `report cycle` lists Done items with lead time (`created_at` →
+completion) and cycle time (first In Progress → completion), plus average and
+median, as Markdown or JSON.
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
