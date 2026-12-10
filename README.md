@@ -216,6 +216,14 @@ herdr-scrum badges
 # Export the board
 herdr-scrum export --format md
 herdr-scrum export --format json --out board.json
+herdr-scrum export --format csv --out board.csv
+herdr-scrum export --format html --out board.html
+herdr-scrum export --format json --include-events
+
+# Import backlog items
+herdr-scrum import markdown --from checklist.md --dry-run
+herdr-scrum import github --repo owner/name --label scrum --dry-run
+herdr-scrum import github --repo owner/name --label scrum
 
 # Write a versioned full-board backup (includes sprint and event history)
 herdr-scrum backup --out board-backup.json
@@ -620,7 +628,18 @@ Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide
 the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
 
-`export` renders the board as Markdown or JSON; `--out` writes a file.
+`export` renders the board as Markdown, JSON, CSV or HTML; `--out` writes a
+file. `--include-events` adds the event history to JSON exports.
+
+`import markdown` reads unchecked `- [ ]` / `* [ ]` bullets into backlog items.
+`import github` uses `gh issue list` (install `gh` and run `gh auth login`);
+open issues become tasks (labeled `bug` becomes a bug), keep their labels,
+store `github:owner/repo#N` in `external_ref`, and skip issues already
+imported by that ref. Issue bodies are treated as untrusted external text:
+they are stored in the description with a warning header and truncated at
+8000 characters. Both importers support `--dry-run`, `--json`,
+`--sprint auto|current|backlog` and report imported keys, skipped refs and
+truncated bodies.
 `backup` writes the versioned JSON backup format, including every sprint and
 its item events; `--out` writes a file. `restore` inserts a backup into a
 fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`

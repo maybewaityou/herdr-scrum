@@ -359,7 +359,9 @@ in one SQLite transaction.
 | `retro write [--sprint NAME] [--out FILE] [--force] [--edit] [--json]` | Write a retrospective Markdown template |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
-| `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
+| `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
+| `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
+| `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
@@ -400,6 +402,20 @@ names such as `../secret` fail rather than escaping the directory:
   "content": "# Spec ...\n"
 }
 ```
+
+### Importing items
+
+- `import markdown --from FILE|-` reads unchecked `- [ ]` / `* [ ]` bullets.
+  Checked items and plain text are ignored.
+- `import github --repo OWNER/REPO` shells out to `gh issue list`. `gh` must
+  be installed and authenticated. Issues become tasks unless a label named
+  `bug` is present (case-insensitive). `external_ref` is
+  `github:owner/repo#N`; issues already imported with that ref are skipped.
+  Issue bodies are stored in the description under an "untrusted external
+  text" warning and truncated at 8000 characters.
+- Both importers accept `--dry-run`, `--json` and
+  `--sprint auto|current|backlog` (default backlog). The JSON result includes
+  `imported` keys, `titles`, `skipped` refs and `truncated` refs.
 
 ### Retrospectives
 

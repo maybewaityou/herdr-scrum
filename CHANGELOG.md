@@ -30,6 +30,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `report cycle`, `[wip_limits]`, and `retro write`.
 - Prebuilt release workflow, `scripts/install.sh`, CHANGELOG, Dependabot and
   a scheduled `cargo audit`.
+- Mouse navigation and click-to-select, `Ctrl-Z` undo for the last single-item
+  move, and `[ui] refresh_secs` / `mouse` settings.
+- `import markdown` for checklists and `import github` via `gh`, plus CSV and
+  HTML exports and `--include-events` for JSON.
 
 ### Changed
 

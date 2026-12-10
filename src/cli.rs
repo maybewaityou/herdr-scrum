@@ -42,8 +42,10 @@ pub enum Command {
     Sync(SyncArgs),
     /// Refresh workspace/pane metadata badges
     Badges,
-    /// Export the board as Markdown or JSON
+    /// Export the board as Markdown, JSON, CSV or HTML
     Export(ExportArgs),
+    /// Import items from GitHub issues or a Markdown checklist
+    Import(ImportArgs),
     /// Write a complete, versioned board backup as JSON
     Backup(BackupArgs),
     /// Restore a backup into a fresh board
@@ -658,12 +660,85 @@ pub struct ExportArgs {
     /// Write the export to this file
     #[arg(long)]
     pub out: Option<String>,
+
+    /// Include event history (JSON only)
+    #[arg(long)]
+    pub include_events: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ExportFormat {
     Md,
     Json,
+    Csv,
+    Html,
+}
+
+#[derive(Debug, Args)]
+pub struct ImportArgs {
+    #[command(subcommand)]
+    pub command: ImportCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ImportCommand {
+    /// Import open issues from a GitHub repository via `gh`
+    Github(ImportGithubArgs),
+    /// Import unchecked items from a Markdown checklist
+    Markdown(ImportMarkdownArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ImportGithubArgs {
+    /// Repository as owner/name
+    #[arg(long)]
+    pub repo: String,
+
+    /// Only issues with this label
+    #[arg(long)]
+    pub label: Option<String>,
+
+    #[arg(long, value_enum, default_value_t = ImportState::Open)]
+    pub state: ImportState,
+
+    /// Maximum number of issues to fetch
+    #[arg(long, default_value_t = 100)]
+    pub limit: u32,
+
+    /// Sprint assignment for imported items
+    #[arg(long, value_enum, default_value_t = SprintArg::Backlog)]
+    pub sprint: SprintArg,
+
+    /// Validate and print without writing
+    #[arg(long)]
+    pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ImportMarkdownArgs {
+    /// Checklist file, or `-` to read stdin
+    #[arg(long, value_name = "FILE")]
+    pub from: String,
+
+    /// Sprint assignment for imported items
+    #[arg(long, value_enum, default_value_t = SprintArg::Backlog)]
+    pub sprint: SprintArg,
+
+    /// Validate and print without writing
+    #[arg(long)]
+    pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ImportState {
+    Open,
+    All,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

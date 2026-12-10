@@ -1699,6 +1699,27 @@ impl Store {
         Ok((sprint, created, reused))
     }
 
+    /// Insert imported items in one transaction. `sprint_id` may be `None`
+    /// to leave them in the product backlog.
+    pub fn import_items(
+        &mut self,
+        board_id: i64,
+        sprint_id: Option<i64>,
+        items: &[NewItem],
+    ) -> Result<Vec<Item>, StoreError> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        for item in items {
+            item.validate()?;
+        }
+        let now = now_rfc3339();
+        let tx = self.conn.transaction()?;
+        let keys = insert_plan_items(&tx, board_id, sprint_id, items, &now)?;
+        tx.commit()?;
+        self.items_by_keys(board_id, &keys)
+    }
+
     fn items_by_keys(&self, board_id: i64, keys: &[String]) -> Result<Vec<Item>, StoreError> {
         let mut items = Vec::with_capacity(keys.len());
         for key in keys {

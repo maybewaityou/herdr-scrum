@@ -1504,6 +1504,29 @@ fn m4_export_markdown_and_json() {
     assert!(markdown.contains("## In Progress (1)"), "{markdown}");
 }
 
+fn scrum_with_path(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    bin_dir: &Path,
+    args: &[&str],
+) -> Output {
+    let path = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env("PATH", path)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run herdr-scrum")
+}
+
 fn scrum_with_stdin(state: &Path, config: &Path, cwd: &Path, args: &[&str], input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
         .args(args)
@@ -4195,4 +4218,164 @@ fn m7_retro_write_generates_a_template() {
         project.join(custom_path)
     };
     assert!(custom_path.is_file(), "custom retro should exist");
+}
+
+#[test]
+fn m7_import_markdown_checklist() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::write(
+        project.join("checklist.md"),
+        "- [ ] first task\n- [x] already done\n* [ ] second task\n- not a task\n",
+    )
+    .expect("checklist");
+
+    let dry = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "import",
+            "markdown",
+            "--from",
+            "checklist.md",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["titles"].as_array().expect("titles").len(), 2);
+    assert!(dry["imported"].as_array().expect("imported").is_empty());
+
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["import", "markdown", "--from", "checklist.md", "--json"],
+    );
+    assert_eq!(applied["imported"].as_array().expect("imported").len(), 2);
+
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let titles: Vec<&str> = items
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["title"].as_str().expect("title"))
+        .collect();
+    assert_eq!(titles, vec!["first task", "second task"]);
+}
+
+#[test]
+fn m7_import_github_issues_with_a_fake_gh() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&bin_dir).expect("bin dir");
+
+    let gh = bin_dir.join("gh");
+    fs::write(
+        &gh,
+        r#"#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    cat <<'JSON'
+[
+  {"number":7,"title":"Bug report","body":"Line1\nLine2","labels":[{"name":"bug"},{"name":"ui"}],"url":"https://github.com/demo/repo/issues/7","state":"OPEN"},
+  {"number":8,"title":"Feature request","body":"","labels":[],"url":"https://github.com/demo/repo/issues/8","state":"OPEN"}
+]
+JSON
+    ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#,
+    )
+    .expect("write gh");
+    let mut permissions = fs::metadata(&gh).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&gh, permissions).expect("chmod");
+
+    let output = scrum_with_path(
+        &state,
+        &config,
+        &project,
+        &bin_dir,
+        &["import", "github", "--repo", "demo/repo", "--json"],
+    );
+    assert!(
+        output.status.success(),
+        "import failed: {output:?}\nstderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let imported: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(imported["imported"].as_array().expect("imported").len(), 2);
+
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let bug = items
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["title"] == "Bug report")
+        .expect("bug item");
+    assert_eq!(bug["kind"], "bug");
+    assert_eq!(bug["external_ref"], "github:demo/repo#7");
+    assert_eq!(bug["labels"][0], "bug");
+    let description = bug["description"].as_str().expect("description");
+    assert!(description.contains("untrusted external text"));
+    assert!(description.contains("Line1"));
+
+    let output = scrum_with_path(
+        &state,
+        &config,
+        &project,
+        &bin_dir,
+        &["import", "github", "--repo", "demo/repo", "--json"],
+    );
+    let second: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(second["imported"].as_array().expect("imported").len(), 0);
+    assert_eq!(second["skipped"].as_array().expect("skipped").len(), 2);
+}
+
+#[test]
+fn m7_export_csv_html_and_events() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "<tag> & \"quoted\", now", "--json"],
+    );
+
+    let csv = scrum(&state, &config, &project, &["export", "--format", "csv"]);
+    assert!(csv.status.success());
+    let stdout = String::from_utf8_lossy(&csv.stdout);
+    assert!(stdout.contains("key,kind,title,status"), "stdout: {stdout}");
+    assert!(
+        stdout.contains("\"<tag> & \"\"quoted\"\", now\""),
+        "stdout: {stdout}"
+    );
+
+    let html = scrum(&state, &config, &project, &["export", "--format", "html"]);
+    assert!(html.status.success());
+    let stdout = String::from_utf8_lossy(&html.stdout);
+    assert!(stdout.contains("<!doctype html>"));
+    assert!(stdout.contains("&lt;tag&gt; &amp; &quot;quoted&quot;"));
+
+    let json = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["export", "--format", "json", "--include-events"],
+    );
+    assert!(json["events"]["S-1"].as_array().is_some());
 }
