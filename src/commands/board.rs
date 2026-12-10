@@ -12,7 +12,7 @@ use ratatui::backend::CrosstermBackend;
 
 use crate::cli::BoardArgs;
 use crate::commands::context::resolve_board;
-use crate::service::edit_item_interactive;
+use crate::service::{edit_item_interactive, edit_text_interactive};
 use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::ui;
@@ -80,6 +80,19 @@ fn run_loop(
                 }
                 app.reload();
                 app.reload_requested = false;
+            }
+
+            if let Some(request) = app.take_long_text_request() {
+                suspend_terminal(terminal)?;
+                let result = edit_text_interactive(&request.initial);
+                resume_terminal(terminal)?;
+                match result {
+                    Ok(text) => {
+                        app.apply_long_text(request.field, text);
+                        app.view.status = "long text updated".to_string();
+                    }
+                    Err(error) => app.view.status = format!("text edit: {error}"),
+                }
             }
             if app.reload_requested {
                 app.reload_requested = false;

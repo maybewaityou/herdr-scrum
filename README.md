@@ -151,9 +151,19 @@ reapplies badges to every board after a server restart.
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, agent or label; Enter applies, Esc exits and `c` clears.
 
-The TUI `n` key opens a quick-add modal: type a title and press Enter. New
-items use task / P3 / no points and join the active sprint when one exists.
-Press `e` afterwards to fill kind, points, description, acceptance and labels.
+The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
+Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab
+moves between fields.
+
+Kind / Priority / Sprint are dropdowns: Enter or Space opens the list, ↑/↓
+selects and Enter confirms (←/→ also cycles quickly). Description and
+Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
+form. Enter on Create submits and Esc cancels. New items follow the Sprint
+field: `auto` joins the active sprint, `current` requires one, and `backlog`
+keeps the item unassigned.
+
+The modal uses a ratatui `Table` for field alignment, a `List` for each
+dropdown, rounded `Block` borders and a centered `Create` button.
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
 

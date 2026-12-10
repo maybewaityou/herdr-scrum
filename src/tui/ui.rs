@@ -1,12 +1,14 @@
 use chrono::Local;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap,
+};
 
 use crate::domain::{ItemEvent, Status};
-use crate::tui::app::{BoardView, NewItemForm};
+use crate::tui::app::{BoardView, Dropdown, NewItemField, NewItemForm};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     let chunks = Layout::default()
@@ -26,6 +28,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(form) = &view.new_item {
         draw_new_item_modal(frame, form, frame.area());
+    }
+
+    if let Some(dropdown) = &view.dropdown {
+        draw_dropdown(frame, dropdown, frame.area());
     }
 
     if let Some(key) = &view.pending_done {
@@ -254,19 +260,189 @@ fn draw_footer(frame: &mut Frame, area: Rect) {
 }
 
 fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
-    let popup = centered_rect(60, 26, area);
+    let width = area.width.saturating_sub(8).min(100);
+    let height = area.height.saturating_sub(4).min(14);
+    let popup = centered_rect_fixed(width, height, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(" New item ");
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(9), Constraint::Length(3)])
+        .split(inner);
+
+    let rows = vec![
+        form_row(
+            "Title",
+            text_value(form, NewItemField::Title, &form.title),
+            form.field == NewItemField::Title,
+        ),
+        form_row(
+            "Kind",
+            format!("{} ▾", form.kind.as_str()),
+            form.field == NewItemField::Kind,
+        ),
+        form_row(
+            "Priority",
+            format!("{} ▾", form.priority),
+            form.field == NewItemField::Priority,
+        ),
+        form_row(
+            "Sprint",
+            format!("{} ▾", form.sprint.label()),
+            form.field == NewItemField::Sprint,
+        ),
+        form_row(
+            "Points",
+            text_value(form, NewItemField::Points, &form.points),
+            form.field == NewItemField::Points,
+        ),
+        form_row(
+            "Labels",
+            text_value(form, NewItemField::Labels, &form.labels),
+            form.field == NewItemField::Labels,
+        ),
+        form_row(
+            "Description",
+            long_preview(&form.description),
+            form.field == NewItemField::Description,
+        ),
+        form_row(
+            "Acceptance",
+            long_preview(&form.acceptance),
+            form.field == NewItemField::Acceptance,
+        ),
+    ];
+
+    let table = Table::new(rows, [Constraint::Length(13), Constraint::Min(0)])
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .column_spacing(2);
+    frame.render_widget(table, chunks[0]);
+
+    let create_style = if form.field == NewItemField::Create {
+        active_style()
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(Span::styled("[ Create item ]", create_style)),
+        Line::from(Span::styled(
+            "Tab/Shift-Tab field · Enter open/select/edit · Esc cancel",
+            Style::default().fg(Color::DarkGray),
+        )),
+    ])
+    .alignment(Alignment::Center)
+    .block(
+        Block::default()
+            .borders(Borders::TOP)
+            .border_type(BorderType::Rounded),
+    );
+    frame.render_widget(footer, chunks[1]);
+}
+
+fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
+    if form.field == field {
+        format!("{value}_")
+    } else {
+        value.to_string()
+    }
+}
+
+fn form_row(label: &str, value: String, active: bool) -> Row<'static> {
+    let style = if active {
+        active_style()
+    } else {
+        Style::default()
+    };
+    Row::new(vec![Cell::from(label.to_string()), Cell::from(value)]).style(style)
+}
+
+fn active_style() -> Style {
+    Style::default()
+        .fg(Color::Black)
+        .bg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
+}
+
+fn long_preview(text: &str) -> String {
+    if text.trim().is_empty() {
+        return "(empty — Enter to edit)".to_string();
+    }
+
+    let lines = text.lines().count();
+    let first = text.lines().next().unwrap_or("");
+    let mut preview = if first.chars().count() > 46 {
+        format!("{}…", first.chars().take(45).collect::<String>())
+    } else {
+        first.to_string()
+    };
+    if lines > 1 {
+        preview.push_str(&format!("  ({lines} lines)"));
+    }
+    preview
+}
+
+fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) {
+    let Some(options) = dropdown.field.options() else {
+        return;
+    };
+    let title = match dropdown.field {
+        NewItemField::Kind => "Kind",
+        NewItemField::Priority => "Priority",
+        NewItemField::Sprint => "Sprint",
+        _ => "Select",
+    };
+    let height = options.len() as u16 + 2;
+    let popup = centered_rect_fixed(30, height, area);
     frame.render_widget(Clear, popup);
 
-    let text = Paragraph::new(vec![
-        Line::from("Title:"),
-        Line::from(format!("{}_", form.title)),
-        Line::from(""),
-        Line::from("[Enter] create   [Esc] cancel"),
-        Line::from("Defaults: task · P3 · no points; press e after creation to edit"),
-    ])
-    .block(Block::default().borders(Borders::ALL).title(" New item "));
+    let items = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| {
+            let selected = index == dropdown.selected;
+            let style = if selected {
+                active_style()
+            } else {
+                Style::default()
+            };
+            let prefix = if selected { "▸ " } else { "  " };
+            ListItem::new(Line::from(Span::styled(format!("{prefix}{option}"), style)))
+        })
+        .collect::<Vec<_>>();
 
-    frame.render_widget(text, popup);
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" {title} ")),
+    );
+    frame.render_widget(list, popup);
+}
+
+fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(area.height.saturating_sub(height) / 2),
+            Constraint::Length(height),
+            Constraint::Min(0),
+        ])
+        .split(area);
+    let horizontal = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(area.width.saturating_sub(width) / 2),
+            Constraint::Length(width),
+            Constraint::Min(0),
+        ])
+        .split(vertical[1]);
+    horizontal[1]
 }
 
 fn draw_done_modal(frame: &mut Frame, key: &str, area: Rect) {
@@ -387,6 +563,24 @@ mod tests {
         let mut view = sample_view();
         view.new_item = Some(NewItemForm {
             title: "new item".to_string(),
+            field: NewItemField::Title,
+            ..NewItemForm::default()
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_dropdown_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.new_item = Some(NewItemForm::default());
+        view.dropdown = Some(Dropdown {
+            field: NewItemField::Kind,
+            selected: 1,
         });
 
         terminal

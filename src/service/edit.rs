@@ -34,6 +34,23 @@ pub fn edit_item_interactive(store: &mut Store, board: &Board, key: &str) -> any
     Ok(store.update_item(board.id, key, &edit)?)
 }
 
+pub fn edit_text_interactive(initial: &str) -> anyhow::Result<String> {
+    let path = std::env::temp_dir().join(format!("herdr-scrum-text-{}.md", std::process::id()));
+    std::fs::write(&path, initial).with_context(|| format!("write {}", path.display()))?;
+
+    let editor = editor_command();
+    let status = run_editor(&editor, &path)?;
+    let text = std::fs::read_to_string(&path).ok();
+    let _ = std::fs::remove_file(&path);
+
+    if !status.success() {
+        return Err(anyhow!("editor exited with {status}"));
+    }
+
+    let text = text.ok_or_else(|| anyhow!("cannot read the edited file"))?;
+    Ok(text.trim().to_string())
+}
+
 pub fn render_template(item: &Item) -> String {
     let points = item
         .points
