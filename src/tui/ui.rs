@@ -233,7 +233,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit  ·  h/l column  ·  j/k item  ·  s start  ·  d done  ·  f focus  ·  r reload",
+        "q quit · h/l column · j/k item · s start · d done · b block · u unblock · f focus · r reload",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),

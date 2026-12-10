@@ -20,8 +20,22 @@ case "$1" in
       close)
         echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
         ;;
+      report-metadata)
+        echo '{"id":"cli:workspace:report-metadata","result":{"type":"ok"}}'
+        ;;
       *)
         echo '{"error":{"code":"unexpected","message":"unexpected workspace command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  pane)
+    case "$2" in
+      report-metadata)
+        echo '{"id":"cli:pane:report-metadata","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected pane command"}}' >&2
         exit 1
         ;;
     esac
@@ -215,6 +229,11 @@ fn m1_item_and_sprint_lifecycle() {
     assert_eq!(closed["carryover_count"], 1);
     assert_eq!(closed["carryover_keys"][0], "S-2");
     assert_eq!(closed["sprint"]["state"], "closed");
+
+    let after = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(after["sprint"].is_null());
+    assert_eq!(after["last_sprint"]["id"], sprint["id"]);
+    assert_eq!(after["last_sprint"]["velocity_points"], 3);
 
     let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
     let items = items.as_array().expect("items");
@@ -444,10 +463,13 @@ fn m2_sync_applies_agent_status() {
         &project,
         &["item", "move", "S-1", "ready", "--json"],
     );
-    scrum_json(
+    scrum_json_with_fake(
         &state,
         &config,
         &project,
+        &herdr,
+        &log,
+        None,
         &[
             "item",
             "link",
@@ -518,4 +540,224 @@ fn m2_sync_applies_agent_status() {
     );
     assert_eq!(shown["item"]["status"], "review");
     assert!(shown["item"]["blocked_by"].is_null());
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        log_text.contains("workspace report-metadata"),
+        "log: {log_text}"
+    );
+    assert!(log_text.contains("pane report-metadata"), "log: {log_text}");
+}
+
+#[test]
+fn m3_standup_reports_sections() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    // S-1 reached Review (yesterday).
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "reviewed", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "review", "--json"],
+    );
+
+    // S-2 is in progress (today).
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "working", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress", "--json"],
+    );
+
+    // S-3 is blocked.
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "blocked", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-3", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-3", "in-progress", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "block", "S-3", "--reason", "need API key", "--json"],
+    );
+
+    let report = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["standup", "--json"],
+    );
+
+    assert_eq!(report["yesterday"][0]["key"], "S-1");
+    assert_eq!(report["today"][0]["key"], "S-2");
+    assert_eq!(report["blockers"][0]["key"], "S-3");
+    assert_eq!(report["blockers"][0]["note"], "blocked by human");
+
+    let markdown_path = temp.path().join("standup.md");
+    let output = scrum_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["standup", "--out", markdown_path.to_str().expect("path")],
+    );
+    assert!(output.status.success(), "standup failed: {output:?}");
+    let markdown = fs::read_to_string(&markdown_path).expect("read standup");
+    assert!(markdown.contains("# Standup"), "markdown: {markdown}");
+    assert!(markdown.contains("S-1"));
+}
+
+#[test]
+fn m3_block_and_unblock_cli() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "block me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress", "--json"],
+    );
+
+    let blocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "block", "S-1", "--reason", "need API key", "--json"],
+    );
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["blocked_by"], "human");
+
+    let unblocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "unblock", "S-1", "--json"],
+    );
+    assert_eq!(unblocked["status"], "in_progress");
+    assert!(unblocked["blocked_by"].is_null());
+}
+
+#[test]
+fn m3_badges_and_startup_report_metadata() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "badge me", "--json"],
+    );
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item",
+            "link",
+            "S-1",
+            "--workspace",
+            "w1",
+            "--pane",
+            "w1:p1",
+            "--agent",
+            "reviewer",
+            "--json",
+        ],
+    );
+
+    let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &["badges"]);
+    assert!(output.status.success(), "badges failed: {output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("updated badges"),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &["startup"]);
+    assert!(output.status.success(), "startup failed: {output:?}");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        log_text.contains("workspace report-metadata"),
+        "log: {log_text}"
+    );
+    assert!(log_text.contains("pane report-metadata"), "log: {log_text}");
 }

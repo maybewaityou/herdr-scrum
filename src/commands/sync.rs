@@ -3,6 +3,7 @@ use anyhow::Context;
 use crate::cli::SyncArgs;
 use crate::commands::context::resolve_board;
 use crate::herdr::Herdr;
+use crate::service::refresh_board_badges;
 use crate::store::{AgentStateUpdate, Store};
 
 pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -25,6 +26,7 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .collect::<Vec<_>>();
 
     let changes = store.apply_agent_states(board.id, &updates)?;
+    let badged = refresh_board_badges(&store, &board)?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&changes)?);
@@ -44,6 +46,7 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             change.agent_status
         );
     }
+    println!("updated badges on {badged} item(s)");
 
     Ok(())
 }

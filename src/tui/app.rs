@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use crate::config::Config;
 use crate::domain::{Board, Item, ItemEvent, Sprint, Status};
 use crate::herdr::Herdr;
-use crate::service::{StartOptions, start_item};
+use crate::service::{StartOptions, refresh_item_badges, start_item};
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store};
 
 pub const COLUMN_COUNT: usize = 6;
@@ -117,8 +117,16 @@ impl App {
                     })
                     .collect::<Vec<_>>();
                 self.view.agent_status = statuses;
-                if let Err(error) = self.store.apply_agent_states(self.board.id, &updates) {
-                    problems.push(format!("agent sync: {error}"));
+                match self.store.apply_agent_states(self.board.id, &updates) {
+                    Ok(changes) => {
+                        for change in changes {
+                            if let Ok(Some(item)) = self.store.get_item(self.board.id, &change.key)
+                            {
+                                refresh_item_badges(&herdr, &item);
+                            }
+                        }
+                    }
+                    Err(error) => problems.push(format!("agent sync: {error}")),
                 }
             }
             Err(error) => {
@@ -163,6 +171,7 @@ impl App {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
                     match self.store.move_item(self.board.id, &key, Status::Done) {
                         Ok(item) => {
+                            refresh_item_badges(&Herdr::new(), &item);
                             self.view.status = format!("{} accepted as Done", item.key);
                             self.view.pending_done = None;
                             self.reload_requested = true;
@@ -190,6 +199,8 @@ impl App {
             KeyCode::Char('r') => self.reload_requested = true,
             KeyCode::Char('s') => self.start_selected(),
             KeyCode::Char('d') => self.request_done(),
+            KeyCode::Char('b') => self.block_selected(),
+            KeyCode::Char('u') => self.unblock_selected(),
             KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Left | KeyCode::Char('h') => {
                 self.view.selected_col = self.view.selected_col.saturating_sub(1);
@@ -258,6 +269,38 @@ impl App {
                 key,
                 status.label()
             );
+        }
+    }
+
+    fn block_selected(&mut self) {
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+
+        match self.store.block_item(self.board.id, &key, None) {
+            Ok(item) => {
+                refresh_item_badges(&Herdr::new(), &item);
+                self.view.status = format!("{} blocked", item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("block: {error}"),
+        }
+    }
+
+    fn unblock_selected(&mut self) {
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+
+        match self.store.unblock_item(self.board.id, &key, None) {
+            Ok(item) => {
+                refresh_item_badges(&Herdr::new(), &item);
+                self.view.status = format!("{} unblocked", item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("unblock: {error}"),
         }
     }
 

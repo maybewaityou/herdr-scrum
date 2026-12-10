@@ -28,8 +28,12 @@ pub enum Command {
     Sprint(SprintArgs),
     /// List known boards
     Boards(BoardsArgs),
+    /// Generate a daily standup report
+    Standup(StandupArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
+    /// Refresh workspace/pane metadata badges
+    Badges,
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
@@ -72,6 +76,10 @@ pub enum ItemCommand {
     Link(ItemLinkArgs),
     /// Clear an item's workspace/pane/agent link
     Unlink(ItemUnlinkArgs),
+    /// Mark an item blocked
+    Block(ItemBlockArgs),
+    /// Move a blocked item back to In Progress
+    Unblock(ItemUnblockArgs),
 }
 
 #[derive(Debug, Args)]
@@ -187,6 +195,44 @@ pub struct ItemLinkArgs {
 pub struct ItemUnlinkArgs {
     /// Item key, for example S-12
     pub key: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemBlockArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub reason: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemUnblockArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub note: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct StandupArgs {
+    /// Lookback window: 24h, 7d, 90m, or an RFC3339 timestamp (default: 24h)
+    #[arg(long)]
+    pub since: Option<String>,
+
+    /// Also write the Markdown report to this file
+    #[arg(long)]
+    pub out: Option<String>,
 
     #[arg(long)]
     pub json: bool,

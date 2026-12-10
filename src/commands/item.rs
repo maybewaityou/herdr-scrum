@@ -1,14 +1,14 @@
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
-    ItemArgs, ItemCommand, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemShowArgs,
-    ItemStartArgs, ItemUnlinkArgs, SprintArg,
+    ItemArgs, ItemBlockArgs, ItemCommand, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs,
+    ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::{Item, ItemEvent, NewItem};
-use crate::herdr::PluginContext;
-use crate::service::{StartOptions, start_item};
+use crate::herdr::{Herdr, PluginContext};
+use crate::service::{StartOptions, clear_item_badges, refresh_item_badges, start_item};
 use crate::store::{ItemFilter, Store};
 
 pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -20,6 +20,8 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Start(args) => start(args, board_arg),
         ItemCommand::Link(args) => link(args, board_arg),
         ItemCommand::Unlink(args) => unlink(args, board_arg),
+        ItemCommand::Block(args) => block(args, board_arg),
+        ItemCommand::Unblock(args) => unblock(args, board_arg),
     }
 }
 
@@ -155,6 +157,7 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let item = store.move_item(board.id, &args.key, args.status.into())?;
+    refresh_item_badges(&Herdr::new(), &item);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -229,6 +232,7 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         args.pane.as_deref(),
         args.agent.as_deref(),
     )?;
+    refresh_item_badges(&Herdr::new(), &item);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -248,12 +252,53 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
+    let existing = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    clear_item_badges(&Herdr::new(), &existing);
+
     let item = store.unlink_item(board.id, &args.key)?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
     } else {
         println!("{} unlinked", item.key);
+    }
+
+    Ok(())
+}
+
+fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
+    refresh_item_badges(&Herdr::new(), &item);
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        match &args.reason {
+            Some(reason) => println!("{} blocked: {reason}", item.key),
+            None => println!("{} blocked", item.key),
+        }
+    }
+
+    Ok(())
+}
+
+fn unblock(args: ItemUnblockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store.unblock_item(board.id, &args.key, args.note.as_deref())?;
+    refresh_item_badges(&Herdr::new(), &item);
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        match &args.note {
+            Some(note) => println!("{} unblocked: {note}", item.key),
+            None => println!("{} unblocked", item.key),
+        }
     }
 
     Ok(())

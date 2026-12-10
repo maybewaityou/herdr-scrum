@@ -318,6 +318,48 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    pub fn block_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        reason: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        ensure_transition(item.status, Status::Blocked)?;
+        apply_transition(
+            &tx,
+            &item,
+            Status::Blocked,
+            Some(BlockedBy::Human),
+            "blocked",
+            reason,
+        )?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn unblock_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        note: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.status != Status::Blocked {
+            return Err(StoreError::ItemNotBlocked(item.status));
+        }
+        ensure_transition(item.status, Status::InProgress)?;
+        apply_transition(&tx, &item, Status::InProgress, None, "unblocked", note)?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
     pub fn apply_agent_states(
         &mut self,
         board_id: i64,
@@ -460,6 +502,21 @@ impl Store {
                         velocity_points, created_at, closed_at
                  FROM sprint WHERE id = ?1",
                 [id],
+                map_sprint,
+            )
+            .optional()?)
+    }
+
+    pub fn last_closed_sprint(&self, board_id: i64) -> Result<Option<Sprint>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, board_id, name, goal, starts_on, ends_on, state,
+                        velocity_points, created_at, closed_at
+                 FROM sprint
+                 WHERE board_id = ?1 AND state = 'closed'
+                 ORDER BY closed_at DESC, id DESC LIMIT 1",
+                [board_id],
                 map_sprint,
             )
             .optional()?)
@@ -792,6 +849,9 @@ pub enum StoreError {
     #[error("item must be Ready before starting (currently {0})")]
     ItemNotReady(Status),
 
+    #[error("item must be Blocked before unblocking (currently {0})")]
+    ItemNotBlocked(Status),
+
     #[error("no active sprint on board {0}")]
     NoActiveSprint(i64),
 
@@ -934,6 +994,13 @@ mod tests {
             .expect("done exists");
         assert_eq!(done.status, Status::Done);
         assert_eq!(done.sprint_id, Some(sprint.id));
+
+        let last = store
+            .last_closed_sprint(board.id)
+            .expect("last closed sprint")
+            .expect("exists");
+        assert_eq!(last.id, sprint.id);
+        assert_eq!(last.velocity_points, Some(3));
     }
 
     #[test]
@@ -996,6 +1063,48 @@ mod tests {
         assert_eq!(unlinked.workspace_id, None);
         assert_eq!(unlinked.pane_id, None);
         assert_eq!(unlinked.agent_name, None);
+    }
+
+    #[test]
+    fn blocks_and_unblocks_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("block me", Some(2)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("in progress");
+
+        let item = store
+            .block_item(board.id, &item.key, Some("waiting on API key"))
+            .expect("block");
+        assert_eq!(item.status, Status::Blocked);
+        assert_eq!(item.blocked_by, Some(BlockedBy::Human));
+
+        let item = store
+            .unblock_item(board.id, &item.key, Some("key arrived"))
+            .expect("unblock");
+        assert_eq!(item.status, Status::InProgress);
+        assert_eq!(item.blocked_by, None);
+
+        let ready = store
+            .create_item(board.id, &new_item("too early", None), None)
+            .expect("ready item");
+        store
+            .move_item(board.id, &ready.key, Status::Ready)
+            .expect("ready");
+        assert!(matches!(
+            store.block_item(board.id, &ready.key, None),
+            Err(StoreError::Transition(_))
+        ));
+        assert!(matches!(
+            store.unblock_item(board.id, &ready.key, None),
+            Err(StoreError::ItemNotBlocked(_))
+        ));
     }
 
     #[test]

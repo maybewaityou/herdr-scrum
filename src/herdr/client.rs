@@ -85,6 +85,73 @@ impl Herdr {
         self.run_ok(&["agent", "focus", target])
     }
 
+    pub fn workspace_report_metadata(
+        &self,
+        workspace_id: &str,
+        tokens: &[(&str, &str)],
+    ) -> Result<(), HerdrError> {
+        self.report_metadata("workspace", workspace_id, tokens)
+    }
+
+    pub fn pane_report_metadata(
+        &self,
+        pane_id: &str,
+        tokens: &[(&str, &str)],
+    ) -> Result<(), HerdrError> {
+        self.report_metadata("pane", pane_id, tokens)
+    }
+
+    pub fn workspace_clear_metadata(
+        &self,
+        workspace_id: &str,
+        keys: &[&str],
+    ) -> Result<(), HerdrError> {
+        self.clear_metadata("workspace", workspace_id, keys)
+    }
+
+    pub fn pane_clear_metadata(&self, pane_id: &str, keys: &[&str]) -> Result<(), HerdrError> {
+        self.clear_metadata("pane", pane_id, keys)
+    }
+
+    fn report_metadata(
+        &self,
+        kind: &str,
+        id: &str,
+        tokens: &[(&str, &str)],
+    ) -> Result<(), HerdrError> {
+        let mut args = vec![
+            kind.to_string(),
+            "report-metadata".to_string(),
+            id.to_string(),
+            "--source".to_string(),
+            config::PLUGIN_ID.to_string(),
+            "--ttl-ms".to_string(),
+            "600000".to_string(),
+        ];
+        for (name, value) in tokens {
+            args.push("--token".to_string());
+            args.push(format!("{name}={value}"));
+        }
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run_ok(&refs)
+    }
+
+    fn clear_metadata(&self, kind: &str, id: &str, keys: &[&str]) -> Result<(), HerdrError> {
+        for key in keys {
+            let args = [
+                kind,
+                "report-metadata",
+                id,
+                "--source",
+                config::PLUGIN_ID,
+                "--clear-token",
+                key,
+            ];
+            self.run_ok(&args)?;
+        }
+        Ok(())
+    }
+
     fn run_ok(&self, args: &[&str]) -> Result<(), HerdrError> {
         let output = Command::new(&self.bin)
             .args(args)

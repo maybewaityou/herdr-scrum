@@ -7,6 +7,8 @@ use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
+use super::badges::refresh_item_badges;
+
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub agent_kind: String,
@@ -111,12 +113,15 @@ pub fn start_item(
         .err()
         .map(|error| error.to_string());
 
-    if let Err(error) =
-        store.start_item_link(board.id, &item.key, &workspace_id, &pane_id, &agent_name)
-    {
-        let _ = herdr.workspace_close(&workspace_id);
-        return Err(error.into());
-    }
+    let linked =
+        match store.start_item_link(board.id, &item.key, &workspace_id, &pane_id, &agent_name) {
+            Ok(item) => item,
+            Err(error) => {
+                let _ = herdr.workspace_close(&workspace_id);
+                return Err(error.into());
+            }
+        };
+    refresh_item_badges(&herdr, &linked);
 
     Ok(StartOutcome {
         key: item.key.clone(),

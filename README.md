@@ -2,9 +2,9 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M2**. SQLite store, item/sprint CLI, workspace/agent start and
-> status sync are working. Standup and metadata badges land in M3.
-> See [PLAN.md](PLAN.md).
+> Status: **M3**. SQLite store, item/sprint CLI, workspace/agent start,
+> status sync, standup reports and workspace/pane badges are working.
+> M4 polishing (editor, filters, export) is next. See [PLAN.md](PLAN.md).
 
 ## What it will do
 
@@ -59,13 +59,14 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-## Commands (M2)
+## Commands (M3)
 
 The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (s start, d done, f focus, h/l columns, j/k items, r reload, q quit)
+# Board (s start, d done, b block, u unblock, f focus,
+#        h/l columns, j/k items, r reload, q quit)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -79,6 +80,8 @@ herdr-scrum item move S-1 ready
 herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 done
+herdr-scrum item block S-1 --reason "need API key"
+herdr-scrum item unblock S-1
 
 # Start a Ready item as workspace + agent (dry-run first)
 herdr-scrum item start S-1 --agent claude --dry-run
@@ -90,11 +93,17 @@ herdr-scrum item unlink S-1
 
 # Sprints
 herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
-herdr-scrum sprint current
+herdr-scrum sprint current      # also shows last closed sprint velocity
 herdr-scrum sprint close
 
-# Sync linked agent states into item statuses
+# Standup report (Markdown, optional file)
+herdr-scrum standup
+herdr-scrum standup --since 48h --out standup.md
+herdr-scrum standup --json
+
+# Sync agent states and refresh workspace/pane badges
 herdr-scrum sync --json
+herdr-scrum badges
 
 # Diagnostics
 herdr-scrum boards
@@ -114,6 +123,14 @@ workspace label without changing anything.
 `blocked → Blocked (by agent)`, `done → Review`. A human-set block is never
 cleared automatically. **Done must be accepted from Review**; the TUI `d` key
 opens a confirmation dialog.
+
+`standup` reports yesterday (items that reached Review/Done in the window),
+today (In Progress), and blockers. `--out` writes the Markdown report to a file.
+
+`sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,
+`scrum_points` and `scrum_sprint` tokens on linked workspaces/panes. Herdr
+rejects dotted token keys, so the names use underscores. The `startup` hook
+reapplies badges to every board after a server restart.
 
 The state machine is strict: `Ready → In Progress → Review → Done`.
 

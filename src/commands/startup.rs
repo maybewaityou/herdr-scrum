@@ -1,8 +1,13 @@
+use crate::service::refresh_all_badges;
+use crate::store::Store;
+
 /// Startup hook declared in `herdr-plugin.toml`.
 ///
-/// M3 will use this hook to reapply workspace/pane metadata badges after the
-/// Herdr server restores a session. For now it is intentionally a no-op so the
-/// plugin can be linked and tested end to end.
+/// Reapplies workspace/pane metadata badges after the Herdr server restores a
+/// session. Failures are best effort: a missing Herdr server must not stop the
+/// server from starting.
 pub fn run() -> anyhow::Result<()> {
+    let store = Store::open_default()?;
+    let _ = refresh_all_badges(&store);
     Ok(())
 }

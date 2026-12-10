@@ -46,11 +46,22 @@ fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
+    let last_sprint = store.last_closed_sprint(board.id)?;
     let Some(sprint) = store.current_sprint(board.id)? else {
         if args.json {
-            println!("{}", serde_json::json!({ "sprint": null }));
+            println!(
+                "{}",
+                serde_json::json!({ "sprint": null, "last_sprint": last_sprint })
+            );
         } else {
             println!("no active sprint on board {}", board.slug);
+            if let Some(last) = &last_sprint {
+                println!(
+                    "last velocity: {} points ({})",
+                    last.velocity_points.unwrap_or(0),
+                    last.name
+                );
+            }
         }
         return Ok(());
     };
@@ -64,7 +75,11 @@ fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<(
     )?;
 
     if args.json {
-        let payload = serde_json::json!({ "sprint": sprint, "items": items });
+        let payload = serde_json::json!({
+            "sprint": sprint,
+            "items": items,
+            "last_sprint": last_sprint,
+        });
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
@@ -84,6 +99,13 @@ fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<(
     );
     if let Some(goal) = &sprint.goal {
         println!("goal: {goal}");
+    }
+    if let Some(last) = &last_sprint {
+        println!(
+            "last velocity: {} points ({})",
+            last.velocity_points.unwrap_or(0),
+            last.name
+        );
     }
 
     let mut counts: HashMap<Status, usize> = HashMap::new();
