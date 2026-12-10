@@ -1051,6 +1051,7 @@ mod tests {
                 ItemFilter {
                     status: None,
                     sprint: SprintFilter::Backlog,
+                    include_archived: false,
                 },
             )
             .expect("backlog");

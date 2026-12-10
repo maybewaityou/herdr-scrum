@@ -1,9 +1,9 @@
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
-    ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs, ItemLinkArgs, ItemListArgs,
-    ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemShowArgs, ItemStartArgs, ItemUnblockArgs,
-    ItemUnlinkArgs, SprintArg,
+    ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
+    ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemShowArgs,
+    ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
@@ -30,6 +30,8 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Unblock(args) => unblock(args, board_arg),
         ItemCommand::Depend(args) => depend(args, board_arg, true),
         ItemCommand::Undepend(args) => depend(args, board_arg, false),
+        ItemCommand::Archive(args) => archive(args, board_arg, true),
+        ItemCommand::Unarchive(args) => archive(args, board_arg, false),
     }
 }
 
@@ -94,6 +96,7 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         let filter = ItemFilter {
             status: args.status.map(Into::into),
             sprint: args.sprint.into(),
+            include_archived: args.include_archived,
         };
         store.list_items(board.id, filter)?
     };
@@ -161,6 +164,9 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
+    }
+    if item.archived_at.is_some() {
+        println!("  archived:    yes");
     }
     if !blocked_by.is_empty() {
         println!(
@@ -507,6 +513,41 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let mut item = if archive {
+        store.archive_item(board.id, &args.key)?
+    } else {
+        store.unarchive_item(board.id, &args.key)?
+    };
+
+    if archive {
+        // Archive behaves like returning work to the backlog: release the
+        // managed tab/badges so an agent does not keep running unnoticed.
+        let herdr = Herdr::new();
+        clear_item_badges(&herdr, &item);
+        release_managed_tab(&herdr, &item);
+        if item.workspace_id.is_some()
+            || item.tab_id.is_some()
+            || item.pane_id.is_some()
+            || item.agent_name.is_some()
+        {
+            item = store.unlink_item(board.id, &item.key)?;
+        }
+        refresh_workspace_summary(&herdr, &store, &board);
+    }
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else if archive {
+        println!("{} archived", item.key);
+    } else {
+        println!("{} unarchived", item.key);
+    }
     Ok(())
 }
 

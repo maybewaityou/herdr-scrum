@@ -24,6 +24,7 @@ pub fn run(args: StandupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemFilter {
             status: None,
             sprint: SprintFilter::All,
+            include_archived: false,
         },
     )?;
     let events = store.events_for_board(board.id)?;

@@ -17,6 +17,7 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
         ItemFilter {
             status: None,
             sprint: SprintFilter::All,
+            include_archived: false,
         },
     )?;
     let herdr = Herdr::new();
@@ -52,6 +53,7 @@ pub fn refresh_workspace_summary(herdr: &Herdr, store: &Store, board: &Board) {
         ItemFilter {
             status: None,
             sprint: SprintFilter::All,
+            include_archived: false,
         },
     ) else {
         return;

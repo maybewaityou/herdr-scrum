@@ -80,6 +80,7 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
         ItemFilter {
             status: None,
             sprint: SprintFilter::All,
+            include_archived: true,
         },
     )?;
 

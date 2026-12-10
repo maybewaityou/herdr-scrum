@@ -36,6 +36,8 @@ pub fn run(args: BackupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemFilter {
             status: None,
             sprint: SprintFilter::All,
+            // A backup must preserve archived items too.
+            include_archived: true,
         },
     )?;
     let by_id = store.events_for_board(board.id)?;

@@ -94,6 +94,11 @@ herdr-scrum item undepend S-2 --on S-1
 herdr-scrum item list --ready            # 阻塞项都已完成、可开始的 Ready 项
 herdr-scrum item move S-2 in-progress --force   # 绕过依赖检查
 
+# 软归档:隐藏工作项但保留历史
+herdr-scrum item archive S-1
+herdr-scrum item unarchive S-1
+herdr-scrum item list --include-archived
+
 # 编辑字段;不带参数时打开 $EDITOR
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
@@ -158,7 +163,10 @@ herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root
 
 # 诊断与看板元数据
 herdr-scrum boards
+herdr-scrum boards --archived
 herdr-scrum boards rename "我的新项目"          # 或 --board demo
+herdr-scrum boards archive demo                 # 不再参与仓库自动解析
+herdr-scrum boards unarchive demo
 herdr-scrum doctor
 ```
 
@@ -273,6 +281,8 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 ```
 
 可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+
+`item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。
 
 `item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 就会被拒绝;`--force` 可绕过该保护。`item list --ready` 列出阻塞项都已完成、可以开始的 Ready 项。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
 

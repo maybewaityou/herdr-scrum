@@ -173,6 +173,7 @@ fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<(
         ItemFilter {
             status: None,
             sprint: SprintFilter::Current,
+            include_archived: false,
         },
     )?;
 

@@ -44,6 +44,14 @@ pub fn resolve_board(store: &mut Store, board_arg: Option<&str>) -> anyhow::Resu
         .to_string();
     let slug = slugify(&name);
     let board = store.get_or_create_board(&slug, &name, Some(&root))?;
+    if board.archived_at.is_some() {
+        return Err(anyhow!(
+            "board {} is archived; run `herdr-scrum boards unarchive {}` or pass --board {}",
+            board.slug,
+            board.slug,
+            board.slug
+        ));
+    }
 
     Ok(ResolvedBoard { board, cwd: root })
 }

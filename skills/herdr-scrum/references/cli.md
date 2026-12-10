@@ -49,6 +49,8 @@ Consequences for agents:
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
+| `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
+| `item unarchive <key> [--json]` | Make an archived item visible again |
 
 ### `item new` flags
 
@@ -109,11 +111,24 @@ for S-1. It is separate from the runtime `Blocked` status.
 - Backups include `dependencies` as blocker/blocked item keys; restores remap
   the keys to the new board.
 
+### Archiving
+
+`item archive` is a soft delete: the row and its event history stay in the
+database, but the item disappears from `item list` (unless
+`--include-archived`), the TUI, standup and exports. Archiving also releases
+managed tabs/badges and clears the Herdr link. `item show`, `backup` and
+`restore` still keep archived items.
+
+`boards archive [SLUG]` sets `board.archived_at`. An archived board is skipped
+when resolving a board from the current repository; reach it explicitly with
+`--board <slug>` or run `boards unarchive <slug>`.
+
 ### `item list` filters
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
 - `--sprint all|current|backlog` (default `all`)
 - `--ready` only Ready items with no open blockers (overrides the other filters)
+- `--include-archived` include soft-archived items (hidden by default)
 - `--json`
 
 ## Status model
@@ -283,8 +298,10 @@ in one SQLite transaction.
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `badges` | Publish Herdr pane/workspace tokens |
-| `boards [--json]` | List boards (read-only) |
+| `boards [--archived] [--json]` | List active (or archived) boards (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
+| `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
+| `boards unarchive [SLUG] [--json]` | Restore an archived board |
 | `doctor` | Print Herdr/plugin diagnostics (read-only) |
 | `board` | **Interactive TUI**; agents must not run it |
 | `startup` | Herdr startup hook; agents must not run it |

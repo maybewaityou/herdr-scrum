@@ -92,6 +92,9 @@ pub struct Item {
     pub created_at: String,
     pub updated_at: String,
     pub completed_at: Option<String>,
+    /// Set when the item is soft-archived and hidden from normal lists.
+    #[serde(default)]
+    pub archived_at: Option<String>,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.

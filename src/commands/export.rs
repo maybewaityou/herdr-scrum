@@ -14,6 +14,7 @@ pub fn run(args: ExportArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemFilter {
             status: None,
             sprint: SprintFilter::All,
+            include_archived: false,
         },
     )?;
 

@@ -144,6 +144,10 @@ pub enum ItemCommand {
     Depend(ItemDependArgs),
     /// Remove an item dependency
     Undepend(ItemDependArgs),
+    /// Hide an item from normal lists without deleting it
+    Archive(ItemArchiveArgs),
+    /// Restore an archived item
+    Unarchive(ItemArchiveArgs),
 }
 
 #[derive(Debug, Args)]
@@ -202,6 +206,10 @@ pub struct ItemListArgs {
     /// Only Ready items whose blockers are all Done or Cancelled
     #[arg(long)]
     pub ready: bool,
+
+    /// Include soft-archived items
+    #[arg(long)]
+    pub include_archived: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -366,6 +374,15 @@ pub struct ItemBlockArgs {
 
     #[arg(long)]
     pub reason: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemArchiveArgs {
+    /// Item key, for example S-12
+    pub key: String,
 
     #[arg(long)]
     pub json: bool,
@@ -587,6 +604,10 @@ pub struct BoardsArgs {
     #[arg(long)]
     pub json: bool,
 
+    /// List archived boards instead of active ones
+    #[arg(long)]
+    pub archived: bool,
+
     #[command(subcommand)]
     pub command: Option<BoardsCommand>,
 }
@@ -595,6 +616,19 @@ pub struct BoardsArgs {
 pub enum BoardsCommand {
     /// Rename a board's display name (the slug stays the same)
     Rename(BoardsRenameArgs),
+    /// Hide a board from repository auto-resolution
+    Archive(BoardsTargetArgs),
+    /// Restore an archived board
+    Unarchive(BoardsTargetArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BoardsTargetArgs {
+    /// Board slug or id (default: the current board)
+    pub slug: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

@@ -3215,3 +3215,144 @@ fn m7_backup_round_trips_dependencies() {
     );
     assert_eq!(restored["dependencies"]["blocked_by"][0], "S-1");
 }
+
+#[test]
+fn m7_archive_hides_items_until_unarchived() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "old work", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let archived = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "archive", "S-1", "--json"],
+    );
+    assert!(archived["archived_at"].as_str().is_some());
+
+    let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(visible.as_array().expect("items").is_empty());
+    let ready = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--ready", "--json"],
+    );
+    assert!(ready.as_array().expect("ready").is_empty());
+
+    let all = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--include-archived", "--json"],
+    );
+    assert_eq!(all.as_array().expect("items").len(), 1);
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert!(shown["item"]["archived_at"].as_str().is_some());
+
+    let backup = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", "backup.json", "--json"],
+    );
+    assert!(
+        backup["items"][0]["archived_at"].as_str().is_some(),
+        "backups keep archived items"
+    );
+
+    let unarchived = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "unarchive", "S-1", "--json"],
+    );
+    assert!(unarchived["archived_at"].is_null());
+    let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert_eq!(visible.as_array().expect("items").len(), 1);
+}
+
+#[test]
+fn m7_archived_board_is_excluded_from_repo_resolution() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "on a board", "--json"],
+    );
+
+    let archived = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "archive", "demo-project", "--json"],
+    );
+    assert!(archived["archived_at"].as_str().is_some());
+
+    let active = scrum_json(&state, &config, &project, &["boards", "--json"]);
+    assert!(active.as_array().expect("boards").is_empty());
+
+    let archived_list = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "--archived", "--json"],
+    );
+    assert_eq!(
+        archived_list.as_array().expect("boards")[0]["slug"],
+        "demo-project"
+    );
+
+    let denied = scrum(&state, &config, &project, &["item", "list"]);
+    assert!(
+        !denied.status.success(),
+        "repo lookup must skip archived boards"
+    );
+    let stderr = String::from_utf8_lossy(&denied.stderr);
+    assert!(stderr.contains("archived"), "stderr: {stderr}");
+
+    // An explicit --board still reaches the archived board.
+    let explicit = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["--board", "demo-project", "item", "list", "--json"],
+    );
+    assert_eq!(explicit.as_array().expect("items").len(), 1);
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "unarchive", "demo-project", "--json"],
+    );
+    let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert_eq!(visible.as_array().expect("items").len(), 1);
+}

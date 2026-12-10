@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -27,6 +27,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 5 {
         conn.execute_batch(SCHEMA_V5)?;
+        conn.pragma_update(None, "user_version", 5)?;
+    }
+
+    if version < 6 {
+        conn.execute_batch(SCHEMA_V6)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -128,4 +133,10 @@ CREATE TABLE item_dependency (
   CHECK (blocker_id <> blocked_id)
 );
 CREATE INDEX idx_dependency_blocked ON item_dependency(blocked_id);
+"#;
+
+/// v6 adds soft archiving for items. Archived items stay in the database and
+/// are hidden from normal lists; boards already had `archived_at`.
+const SCHEMA_V6: &str = r#"
+ALTER TABLE item ADD COLUMN archived_at TEXT;
 "#;

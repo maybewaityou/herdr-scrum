@@ -16,7 +16,7 @@ use crate::domain::{
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
-                            awaiting_agent_work";
+                            archived_at, awaiting_agent_work";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -26,7 +26,8 @@ const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kin
                                       item.workspace_id, item.pane_id, item.tab_id, \
                                       item.agent_name, item.blocked_by, item.labels, \
                                       item.external_ref, item.created_at, item.updated_at, \
-                                      item.completed_at, item.awaiting_agent_work";
+                                      item.completed_at, item.archived_at, \
+                                      item.awaiting_agent_work";
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
@@ -244,10 +245,10 @@ impl Store {
                    (board_id, key, kind, title, description, acceptance, status, priority,
                     points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
                     labels, external_ref, created_at, updated_at, completed_at,
-                    awaiting_agent_work)
+                    archived_at, awaiting_agent_work)
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, 0)",
+                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0)",
                 params![
                     board_id,
                     item.key,
@@ -264,7 +265,8 @@ impl Store {
                     item.external_ref,
                     item.created_at,
                     item.updated_at,
-                    item.completed_at
+                    item.completed_at,
+                    item.archived_at
                 ],
             )?;
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());
@@ -385,6 +387,38 @@ impl Store {
             .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))
     }
 
+    /// Hide a board from repository auto-resolution. Its data is untouched.
+    pub fn archive_board(&mut self, board_id: i64) -> Result<Board, StoreError> {
+        let board = self
+            .board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))?;
+        if board.archived_at.is_some() {
+            return Ok(board);
+        }
+        let now = now_rfc3339();
+        self.conn.execute(
+            "UPDATE board SET archived_at = ?1 WHERE id = ?2",
+            params![now, board_id],
+        )?;
+        self.board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))
+    }
+
+    pub fn unarchive_board(&mut self, board_id: i64) -> Result<Board, StoreError> {
+        let board = self
+            .board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))?;
+        if board.archived_at.is_none() {
+            return Ok(board);
+        }
+        self.conn.execute(
+            "UPDATE board SET archived_at = NULL WHERE id = ?1",
+            params![board_id],
+        )?;
+        self.board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))
+    }
+
     pub fn list_boards(&self) -> Result<Vec<Board>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
@@ -480,11 +514,18 @@ impl Store {
                AND (?3 = 'all'
                     OR (?3 = 'backlog' AND sprint_id IS NULL)
                     OR (?3 = 'current' AND sprint_id = ?4))
+               AND (?5 = 1 OR archived_at IS NULL)
              ORDER BY priority ASC, id ASC"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(
-            params![board_id, status, sprint_mode, current_sprint_id],
+            params![
+                board_id,
+                status,
+                sprint_mode,
+                current_sprint_id,
+                filter.include_archived
+            ],
             map_item,
         )?;
         let mut items = Vec::new();
@@ -503,7 +544,7 @@ impl Store {
     ) -> Result<Vec<Item>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {ITEM_COLUMNS} FROM item
-             WHERE board_id = ?1 AND sprint_id = ?2
+             WHERE board_id = ?1 AND sprint_id = ?2 AND archived_at IS NULL
              ORDER BY priority ASC, id ASC"
         ))?;
         let rows = stmt.query_map(params![board_id, sprint_id], map_item)?;
@@ -888,6 +929,7 @@ impl Store {
              JOIN item_dependency dep ON dep.blocker_id = item.id
              WHERE item.board_id = ?1 AND dep.blocked_id = ?2
                AND item.status NOT IN ('done', 'cancelled')
+               AND item.archived_at IS NULL
              ORDER BY item.priority ASC, item.id ASC"
         ))?;
         let rows = stmt.query_map(params![board_id, item.id], map_item)?;
@@ -898,12 +940,13 @@ impl Store {
     pub fn list_ready_items(&self, board_id: i64) -> Result<Vec<Item>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {ITEM_COLUMNS} FROM item
-             WHERE board_id = ?1 AND status = 'ready'
+             WHERE board_id = ?1 AND status = 'ready' AND archived_at IS NULL
                AND NOT EXISTS (
                  SELECT 1 FROM item_dependency dep
                  JOIN item blocker ON blocker.id = dep.blocker_id
                  WHERE dep.blocked_id = item.id
                    AND blocker.status NOT IN ('done', 'cancelled')
+                   AND blocker.archived_at IS NULL
                )
              ORDER BY priority ASC, id ASC"
         ))?;
@@ -995,6 +1038,49 @@ impl Store {
         Ok(())
     }
 
+    /// Hide an item from normal lists without deleting its history.
+    pub fn archive_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.archived_at.is_some() {
+            return Ok(item);
+        }
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item SET archived_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind) VALUES (?1, ?2, 'archived')",
+            params![item.id, now],
+        )?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn unarchive_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.archived_at.is_none() {
+            return Ok(item);
+        }
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item SET archived_at = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind) VALUES (?1, ?2, 'unarchived')",
+            params![item.id, now],
+        )?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
     pub fn apply_agent_states(
         &mut self,
         board_id: i64,
@@ -1004,7 +1090,8 @@ impl Store {
         let items: Vec<Item> = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {ITEM_COLUMNS} FROM item
-                 WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)"
+                 WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
+                   AND archived_at IS NULL"
             ))?;
             let rows = stmt.query_map([board_id], map_item)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -1860,6 +1947,7 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         completed_at: row.get("completed_at")?,
+        archived_at: row.get("archived_at")?,
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
     })
 }
@@ -2102,6 +2190,8 @@ pub struct AgentSyncChange {
 pub struct ItemFilter {
     pub status: Option<Status>,
     pub sprint: SprintFilter,
+    /// Include soft-archived items (normally hidden).
+    pub include_archived: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -3092,6 +3182,115 @@ mod tests {
             ready.iter().any(|item| item.key == blocked.key),
             "a finished blocker unblocks the item"
         );
+    }
+
+    #[test]
+    fn archives_and_unarchives_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("archive me", Some(1)), None)
+            .expect("item");
+
+        let filter = |include_archived| ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived,
+        };
+        assert_eq!(store.list_items(board.id, filter(false)).unwrap().len(), 1);
+
+        let archived = store.archive_item(board.id, &item.key).expect("archive");
+        assert!(archived.archived_at.is_some());
+        assert!(
+            store
+                .list_items(board.id, filter(false))
+                .unwrap()
+                .is_empty(),
+            "archived items are hidden by default"
+        );
+        assert_eq!(store.list_items(board.id, filter(true)).unwrap().len(), 1);
+        assert!(
+            store.get_item(board.id, &item.key).unwrap().is_some(),
+            "archived items are still addressable by key"
+        );
+        assert!(
+            store
+                .events_for_item(item.id)
+                .unwrap()
+                .iter()
+                .any(|event| event.kind == "archived")
+        );
+
+        let unarchived = store
+            .unarchive_item(board.id, &item.key)
+            .expect("unarchive");
+        assert!(unarchived.archived_at.is_none());
+        assert_eq!(store.list_items(board.id, filter(false)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn archived_blockers_do_not_block_ready_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let blocker = store
+            .create_item(board.id, &new_item("blocker", None), None)
+            .expect("blocker");
+        let blocked = store
+            .create_item(board.id, &new_item("blocked", None), None)
+            .expect("blocked");
+        for key in [&blocker.key, &blocked.key] {
+            store
+                .move_item(board.id, key, Status::Ready)
+                .expect("ready");
+        }
+        store
+            .add_dependency(board.id, &blocked.key, &blocker.key)
+            .expect("depend");
+
+        assert!(
+            !store
+                .list_ready_items(board.id)
+                .unwrap()
+                .iter()
+                .any(|item| item.key == blocked.key)
+        );
+        store
+            .archive_item(board.id, &blocker.key)
+            .expect("archive blocker");
+        assert!(
+            store
+                .list_ready_items(board.id)
+                .unwrap()
+                .iter()
+                .any(|item| item.key == blocked.key),
+            "an archived blocker no longer blocks"
+        );
+        assert!(
+            store
+                .open_blockers(board.id, &blocked.key)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn archives_and_unarchives_boards() {
+        let mut store = store();
+        let board = board(&mut store);
+        let board_id = board.id;
+
+        let archived = store.archive_board(board_id).expect("archive");
+        assert!(archived.archived_at.is_some());
+        assert!(
+            store
+                .list_boards()
+                .unwrap()
+                .iter()
+                .any(|candidate| candidate.id == board_id && candidate.archived_at.is_some())
+        );
+
+        let unarchived = store.unarchive_board(board.id).expect("unarchive");
+        assert!(unarchived.archived_at.is_none());
     }
 
     #[test]

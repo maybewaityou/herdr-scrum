@@ -101,6 +101,11 @@ herdr-scrum item undepend S-2 --on S-1
 herdr-scrum item list --ready            # Ready items with no open blockers
 herdr-scrum item move S-2 in-progress --force   # override the guard
 
+# Soft archive hides an item without deleting its history
+herdr-scrum item archive S-1
+herdr-scrum item unarchive S-1
+herdr-scrum item list --include-archived
+
 # Edit fields, or open $EDITOR with no flags
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
@@ -165,7 +170,10 @@ herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root
 
 # Diagnostics and board metadata
 herdr-scrum boards
+herdr-scrum boards --archived
 herdr-scrum boards rename "我的新项目"          # or --board demo
+herdr-scrum boards archive demo                 # hide from repo auto-resolution
+herdr-scrum boards unarchive demo
 herdr-scrum doctor
 ```
 
@@ -363,6 +371,15 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
 `{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
 `(none)`. The built-in template is used when neither field is set.
+
+`item archive` soft-archives an item: it stays in the database and its events
+remain, but it is hidden from lists, the board, standup and exports. Archiving
+also releases any managed Herdr tab/badges and clears the link, so an agent
+does not keep running unnoticed. `item unarchive` makes it visible again.
+Archived items are still returned by `item show`, included in `backup`, and
+excluded from `item list --ready`. Boards archive the same way: an archived
+board is skipped by repository auto-resolution (use `--board <slug>` or
+`boards unarchive` to reach it).
 
 `item depend` records a static blocker relationship between two items. Moving
 an item to In Progress is refused while any blocker is not Done or Cancelled;
