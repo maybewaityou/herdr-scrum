@@ -482,7 +482,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`, `focus`,
 `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`, `clear_filter`,
 `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
-`sprint_history`, `standup`, `planner`, `toggle_cancelled`. A character
+`sprint_history`, `standup`, `planner`, `toggle_cancelled`, `burndown`. A character
 already used by another action is ignored; arrows, Enter, Esc, Ctrl-* and the
 detail scroll keys stay fixed.
 
@@ -583,7 +583,8 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 `sprint close`; repeated writes on the same day update that day's row. `report
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars, or JSON
-with `--format json`. `--out` writes to a file.
+with `--format json`. `--out` writes to a file. In the TUI, `B` opens the same
+burndown as a chart over the board; Esc or `q` closes it.
 
 `retro write` generates a Markdown retrospective template at
 `docs/retro/<sprint-name>.md` (or `--out`). It includes dates, goal, capacity,
@@ -662,6 +663,7 @@ TUI item actions mirror the CLI:
 | `item list` | Board + `/` filter |
 | `item list --status cancelled` | `C` toggles the Cancelled column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
+| `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide

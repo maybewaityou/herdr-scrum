@@ -40,6 +40,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `[ui] locale = "zh"` for localized TUI chrome; CLI output stays English.
 - `[ui] columns` for column order/subset and `[keys]` for single-character
   action bindings.
+- TUI burndown chart (`B`) for the active or last closed sprint.
 
 ### Changed
 

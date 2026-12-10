@@ -9,8 +9,8 @@ use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::domain::{
-    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintState, Status, allowed_transitions,
-    can_transition,
+    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintSnapshot, SprintState, Status,
+    allowed_transitions, can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::{
@@ -186,6 +186,7 @@ pub enum KeyAction {
     Standup,
     Planner,
     ToggleCancelled,
+    Burndown,
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +220,7 @@ pub struct Keymap {
     standup: char,
     planner: char,
     toggle_cancelled: char,
+    burndown: char,
 }
 
 impl Default for Keymap {
@@ -253,6 +255,7 @@ impl Default for Keymap {
             standup: 't',
             planner: 'G',
             toggle_cancelled: 'C',
+            burndown: 'B',
         }
     }
 }
@@ -287,6 +290,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("standup", KeyAction::Standup),
     ("planner", KeyAction::Planner),
     ("toggle_cancelled", KeyAction::ToggleCancelled),
+    ("burndown", KeyAction::Burndown),
 ];
 
 impl Keymap {
@@ -350,6 +354,7 @@ impl Keymap {
             KeyAction::Standup => self.standup,
             KeyAction::Planner => self.planner,
             KeyAction::ToggleCancelled => self.toggle_cancelled,
+            KeyAction::Burndown => self.burndown,
         }
     }
 
@@ -384,6 +389,7 @@ impl Keymap {
             KeyAction::Standup => self.standup = character,
             KeyAction::Planner => self.planner = character,
             KeyAction::ToggleCancelled => self.toggle_cancelled = character,
+            KeyAction::Burndown => self.burndown = character,
         }
     }
 }
@@ -1032,6 +1038,13 @@ pub struct StandupView {
     pub message: Option<String>,
 }
 
+/// Burndown overlay for the active (or last closed) sprint.
+#[derive(Debug, Clone)]
+pub struct BurndownView {
+    pub sprint: Sprint,
+    pub snapshots: Vec<SprintSnapshot>,
+}
+
 /// Read-only item detail overlay, opened with Enter on the selected card.
 ///
 /// It holds a snapshot of the item and its events so a background refresh
@@ -1090,6 +1103,8 @@ pub struct BoardView {
     pub planner_preview: Option<PlannerPreview>,
     /// Daily standup overlay; `None` when it is closed.
     pub standup: Option<StandupView>,
+    /// Burndown overlay; `None` when it is closed.
+    pub burndown: Option<BurndownView>,
     /// Full key-binding reference overlay, opened with `?`.
     pub help_open: bool,
     /// Vertical offset of the help overlay, in rendered lines.
@@ -1738,6 +1753,7 @@ impl App {
             || self.view.new_item.is_some()
             || self.view.dropdown.is_some()
             || self.view.standup.is_some()
+            || self.view.burndown.is_some()
             || self.view.help_open
     }
 
@@ -1791,6 +1807,7 @@ impl App {
                     "cancelled column hidden".to_string()
                 });
             }
+            KeyAction::Burndown => self.open_burndown(),
         }
     }
 
@@ -1878,6 +1895,20 @@ impl App {
                 }
                 KeyCode::Home => self.view.help_scroll = 0,
                 KeyCode::End => self.view.help_scroll = u16::MAX,
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.burndown.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    self.view.burndown = None;
+                    self.view.info("burndown closed".to_string());
+                }
                 _ => {}
             }
             return;
@@ -4009,6 +4040,35 @@ impl App {
         }
     }
 
+    fn open_burndown(&mut self) {
+        let sprint = match self.store.current_sprint(self.board.id) {
+            Ok(Some(sprint)) => sprint,
+            Ok(None) => match self.store.last_closed_sprint(self.board.id) {
+                Ok(Some(sprint)) => sprint,
+                Ok(None) => {
+                    self.view.error("no active or closed sprint".to_string());
+                    return;
+                }
+                Err(error) => {
+                    self.view.error(format!("burndown: {error}"));
+                    return;
+                }
+            },
+            Err(error) => {
+                self.view.error(format!("burndown: {error}"));
+                return;
+            }
+        };
+
+        match self.store.list_snapshots(sprint.id) {
+            Ok(snapshots) => {
+                self.view.burndown = Some(BurndownView { sprint, snapshots });
+                self.view.info("burndown: Esc close".to_string());
+            }
+            Err(error) => self.view.error(format!("burndown: {error}")),
+        }
+    }
+
     fn open_standup(&mut self) {
         match self.standup_snapshot() {
             Ok(standup) => {
@@ -4787,6 +4847,25 @@ mod tests {
             .expect("item");
         assert!(item.archived_at.is_some());
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn burndown_opens_for_the_active_sprint() {
+        let mut app = test_app();
+        let sprint = app
+            .store
+            .start_sprint(app.board.id, "demo", 7, None)
+            .expect("sprint");
+        app.store.snapshot_sprint(app.board.id).expect("snapshot");
+
+        app.open_burndown();
+        let burndown = app.view.burndown.as_ref().expect("burndown");
+        assert_eq!(burndown.sprint.id, sprint.id);
+        assert_eq!(burndown.snapshots.len(), 1);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.burndown.is_none());
+        assert!(!app.should_quit);
     }
 
     #[test]

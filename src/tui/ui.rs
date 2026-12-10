@@ -2,18 +2,21 @@ use chrono::{DateTime, Local};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, Wrap,
+    Axis, Block, BorderType, Borders, Cell, Chart, Clear, Dataset, GraphType, List, ListItem,
+    ListState, Paragraph, Row, Table, Wrap,
 };
 
 use crate::domain::{Item, ItemEvent, Sprint, SprintState, Status};
 use crate::service::StandupItem;
 use crate::tui::app::{
-    BatchMovePicker, BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField,
-    LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview,
-    PromptForm, RenameForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
-    SprintHistory, SprintMode, SprintView, StandupView, StartField, StartForm, visible_event_note,
+    BatchMovePicker, BoardView, BurndownView, ChatRole, CloseSprintPreview, Dropdown,
+    ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
+    NoteForm, PlannerPreview, PromptForm, RenameForm, SprintEditField, SprintEditForm, SprintField,
+    SprintForm, SprintHistory, SprintMode, SprintView, StandupView, StartField, StartForm,
+    visible_event_note,
 };
 
 // Colour palette. The default is Tokyo Night (Night variant); `mono` keeps
@@ -170,6 +173,7 @@ fn tr(text: &'static str) -> &'static str {
         "close sprint" => "关闭冲刺",
         "sprint history / all items" => "冲刺历史 / 全部工作项",
         "daily standup" => "每日站会",
+        "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
         "reload board" => "刷新看板",
         "undo the last single-item move" => "撤销上一次单项移动",
@@ -225,6 +229,14 @@ fn tr(text: &'static str) -> &'static str {
         "created" => "创建",
         "updated" => "更新",
         "completed" => "完成时间",
+        // Burndown
+        "Burndown" => "燃尽图",
+        "capacity" => "容量",
+        "remaining" => "剩余",
+        "Remaining" => "剩余",
+        "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
+            "尚无快照。请在冲刺进行时运行 `herdr-scrum report snapshot`。"
+        }
         // Misc
         "yes" => "是",
         "no" => "否",
@@ -337,6 +349,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(standup) = &view.standup {
         draw_standup(frame, standup, frame.area());
+    }
+
+    if let Some(burndown) = &view.burndown {
+        draw_burndown(frame, burndown, frame.area());
     }
 
     if let Some(key) = &view.pending_done {
@@ -1382,6 +1398,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("X", "close sprint"),
             ("V", "sprint history / all items"),
             ("t", "daily standup"),
+            ("B", "burndown for the active/closed sprint"),
             ("G", "requirements → sprint planner"),
         ],
     },
@@ -2217,6 +2234,105 @@ fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     frame.render_widget(text, popup);
 }
 
+fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
+    let popup = centered_rect(90, 80, area);
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} · {} ", tr("Burndown"), burndown.sprint.name));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    if inner.height < 6 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(3)])
+        .split(inner);
+
+    let mut header = vec![Line::from(format!(
+        "{} → {} · {}",
+        burndown.sprint.starts_on, burndown.sprint.ends_on, burndown.sprint.state
+    ))];
+    if let Some(capacity) = burndown.sprint.capacity_points {
+        header.push(Line::from(format!("{} {capacity}", tr("capacity"))));
+    }
+    if let Some(last) = burndown.snapshots.last() {
+        header.push(Line::from(format!(
+            "{} {} · {} {}",
+            tr("remaining"),
+            last.remaining_points,
+            tr("done"),
+            last.done_points
+        )));
+    }
+    frame.render_widget(Paragraph::new(header), chunks[0]);
+
+    if burndown.snapshots.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::from(tr(
+                "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active.",
+            )))
+            .block(Block::default().borders(Borders::ALL))
+            .wrap(Wrap { trim: true }),
+            chunks[1],
+        );
+        return;
+    }
+
+    let data: Vec<(f64, f64)> = burndown
+        .snapshots
+        .iter()
+        .enumerate()
+        .map(|(index, snapshot)| (index as f64, f64::from(snapshot.remaining_points)))
+        .collect();
+    let max_x = (burndown.snapshots.len().saturating_sub(1)).max(1) as f64;
+    let max_y = burndown
+        .snapshots
+        .iter()
+        .map(|snapshot| snapshot.remaining_points)
+        .max()
+        .unwrap_or(0)
+        .max(1) as f64;
+    let x_labels: Vec<Line<'static>> = burndown
+        .snapshots
+        .iter()
+        .map(|snapshot| Line::from(short_day(&snapshot.day).to_string()))
+        .collect();
+
+    let chart = Chart::new(vec![
+        Dataset::default()
+            .name(tr("remaining"))
+            .marker(Marker::Dot)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(accent()))
+            .data(&data),
+        Dataset::default()
+            .marker(Marker::Dot)
+            .graph_type(GraphType::Scatter)
+            .style(Style::default().fg(accent()))
+            .data(&data),
+    ])
+    .x_axis(Axis::default().bounds([0.0, max_x]).labels(x_labels))
+    .y_axis(
+        Axis::default()
+            .bounds([0.0, max_y])
+            .labels(vec![Line::from("0"), Line::from(format!("{max_y:.0}"))]),
+    )
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(tr("Remaining")),
+    );
+    frame.render_widget(chart, chunks[1]);
+}
+
+fn short_day(day: &str) -> &str {
+    if day.len() >= 10 { &day[5..10] } else { day }
+}
+
 fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
     let mut lines = Vec::new();
     standup_section(&mut lines, "Yesterday", &standup.report.yesterday);
@@ -2767,6 +2883,82 @@ mod tests {
         assert_eq!(hit_test(&view, area, 25, 4), Some((1, 0)));
         assert_eq!(hit_test(&view, area, 5, 4), None, "Backlog is empty");
         assert_eq!(hit_test(&view, area, 25, 39), None, "footer is outside");
+    }
+
+    fn burndown_sprint() -> Sprint {
+        Sprint {
+            id: 1,
+            board_id: 1,
+            name: "sprint-1".to_string(),
+            goal: None,
+            starts_on: "2026-12-01".to_string(),
+            ends_on: "2026-12-14".to_string(),
+            state: SprintState::Active,
+            velocity_points: None,
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+            closed_at: None,
+            requirements_path: None,
+            capacity_points: Some(20),
+            committed_points: None,
+        }
+    }
+
+    #[test]
+    fn renders_burndown_chart_and_empty_state() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.burndown = Some(BurndownView {
+            sprint: burndown_sprint(),
+            snapshots: vec![
+                crate::domain::SprintSnapshot {
+                    sprint_id: 1,
+                    day: "2026-12-01".to_string(),
+                    remaining_points: 8,
+                    done_points: 0,
+                },
+                crate::domain::SprintSnapshot {
+                    sprint_id: 1,
+                    day: "2026-12-02".to_string(),
+                    remaining_points: 3,
+                    done_points: 5,
+                },
+            ],
+        });
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            contents.contains("Burndown · sprint-1"),
+            "contents: {contents}"
+        );
+        assert!(contents.contains("12-02"), "contents: {contents}");
+
+        view.burndown = Some(BurndownView {
+            sprint: burndown_sprint(),
+            snapshots: Vec::new(),
+        });
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            contents.contains("No snapshots recorded"),
+            "contents: {contents}"
+        );
     }
 
     #[test]
