@@ -25,6 +25,7 @@ pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
     let board = resolve_board(&mut store, board_arg)?.board;
     let config = crate::config::Config::load();
     crate::tui::ui::set_theme(config.ui.theme());
+    crate::tui::ui::set_locale(config.ui.locale());
     let ui = config.ui;
     let refresh = ui.refresh_interval();
     let mouse = ui.mouse_enabled();

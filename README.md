@@ -478,6 +478,9 @@ Cancelled items are not shown as overdue.
 
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.
+`[ui] locale = "zh"` localizes the TUI chrome (status labels, footer, help,
+form and detail labels); CLI output stays English so agents can parse it.
+Unknown locales fall back to English.
 
 Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set
@@ -528,6 +531,7 @@ review = 5
 refresh_secs = 10   # 1..=300
 mouse = true
 theme = "default"   # or "mono"
+locale = "en"       # or "zh"
 
 [backup]
 dir = "/path/to/backups"   # omit to disable automatic backups

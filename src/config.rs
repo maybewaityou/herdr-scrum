@@ -117,6 +117,8 @@ pub struct UiConfig {
     pub mouse: Option<bool>,
     /// Palette name: `default` (Tokyo Night) or `mono`.
     pub theme: Option<String>,
+    /// TUI language: `en` (default) or `zh`.
+    pub locale: Option<String>,
 }
 
 impl UiConfig {
@@ -132,6 +134,13 @@ impl UiConfig {
         match self.theme.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => name,
             _ => "default",
+        }
+    }
+
+    pub fn locale(&self) -> &str {
+        match self.locale.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name,
+            _ => "en",
         }
     }
 }
@@ -741,6 +750,17 @@ mod tests {
         assert_eq!(config.backup.dir.as_deref(), Some("backups"));
         assert_eq!(config.backup.interval_hours(), 1);
         assert_eq!(config.backup.keep(), 100);
+    }
+
+    #[test]
+    fn ui_locale_defaults_and_parses() {
+        assert_eq!(UiConfig::default().locale(), "en");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\nlocale = \"zh\"\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.ui.locale(), "zh");
     }
 
     #[test]

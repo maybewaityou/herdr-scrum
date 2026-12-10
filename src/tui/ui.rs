@@ -85,6 +85,157 @@ fn hint_text() -> Color {
     theme().hint_text
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Locale {
+    En,
+    Zh,
+}
+
+static LOCALE: std::sync::OnceLock<Locale> = std::sync::OnceLock::new();
+
+/// Select the TUI language once, before the first draw.
+pub fn set_locale(name: &str) {
+    let locale = match name.trim().to_ascii_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh_cn" | "chinese" => Locale::Zh,
+        _ => Locale::En,
+    };
+    let _ = LOCALE.set(locale);
+}
+
+fn locale() -> Locale {
+    *LOCALE.get_or_init(|| Locale::En)
+}
+
+/// Translate a fixed TUI string. Unknown strings fall back to English.
+fn tr(text: &'static str) -> &'static str {
+    if locale() == Locale::En {
+        return text;
+    }
+    match text {
+        // Statuses
+        "Backlog" => "待办",
+        "Ready" => "就绪",
+        "In Progress" => "进行中",
+        "Blocked" => "阻塞",
+        "Review" => "评审",
+        "Done" => "完成",
+        "Cancelled" => "已取消",
+        "backlog" => "待办",
+        // Footer
+        "Navigate" => "导航",
+        "Details" => "详情",
+        "New" => "新建",
+        "Move" => "移动",
+        "Start" => "启动",
+        "Prompt" => "消息",
+        "Filter" => "过滤",
+        "Reload" => "刷新",
+        "Help" => "帮助",
+        "Quit" => "退出",
+        // Help titles
+        "Items" => "工作项",
+        "Sprints & reports" => "冲刺与报告",
+        "General" => "通用",
+        "Planner (G)" => "规划器 (G)",
+        "Planner preview" => "规划预览",
+        "Standup (t)" => "站会 (t)",
+        "Details (Enter)" => "详情 (Enter)",
+        "Forms & pickers" => "表单与选择器",
+        "Filter mode (/)" => "过滤模式 (/)",
+        // Help descriptions
+        "previous / next column" => "上一列 / 下一列",
+        "next / previous item" => "下一项 / 上一项",
+        "full details (read-only)" => "完整详情(只读)",
+        "scroll details" => "滚动详情",
+        "details top / bottom" => "详情顶部 / 底部",
+        "toggle Cancelled column" => "切换已取消列",
+        "filter items" => "过滤工作项",
+        "clear filter" => "清除过滤",
+        "new item" => "新建工作项",
+        "edit item in $EDITOR" => "在 $EDITOR 中编辑",
+        "move item (or marked items)" => "移动工作项(或已标记项)",
+        "mark / unmark for batch actions" => "标记/取消标记以批量操作",
+        "archive marked items" => "归档已标记项",
+        "move within the priority group" => "在同一优先级组内移动",
+        "start Ready item as tab + agent" => "把 Ready 项作为标签页 + Agent 启动",
+        "prompt the item's linked agent" => "向已关联 Agent 发送消息",
+        "mark Done (human confirm)" => "标记完成(需人工确认)",
+        "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
+        "rename item" => "重命名工作项",
+        "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
+        "focus item's agent pane" => "聚焦工作项的 Agent 窗格",
+        "plan selected item" => "把选中项加入冲刺",
+        "start or plan a sprint" => "开始或计划冲刺",
+        "edit the viewed active/planned sprint" => "编辑当前查看的活跃/计划冲刺",
+        "close sprint" => "关闭冲刺",
+        "sprint history / all items" => "冲刺历史 / 全部工作项",
+        "daily standup" => "每日站会",
+        "requirements → sprint planner" => "需求 → 冲刺规划器",
+        "reload board" => "刷新看板",
+        "undo the last single-item move" => "撤销上一次单项移动",
+        "toggle this help" => "显示/隐藏帮助",
+        "quit" => "退出",
+        "send message" => "发送消息",
+        "generate sprint plan" => "生成冲刺计划",
+        "clear conversation" => "清空对话",
+        "scroll transcript" => "滚动对话记录",
+        "close planner" => "关闭规划器",
+        "accept plan and create sprint" => "接受计划并创建冲刺",
+        "close preview" => "关闭预览",
+        "scroll" => "滚动",
+        "refresh" => "刷新",
+        "write Markdown" => "写入 Markdown",
+        "close" => "关闭",
+        "scroll faster" => "快速滚动",
+        "top / bottom" => "顶部 / 底部",
+        "next / previous field" => "下一字段 / 上一字段",
+        "choose option" => "选择选项",
+        "open / select / confirm" => "打开 / 选择 / 确认",
+        "cycle option" => "循环选项",
+        "cancel" => "取消",
+        "filter by key, title, agent, label, description, ref" => {
+            "按键、标题、Agent、标签、描述、外部引用过滤"
+        }
+        "delete character / clear" => "删除字符 / 清空",
+        "apply / exit" => "应用 / 退出",
+        // Form labels
+        "Title" => "标题",
+        "Kind" => "类型",
+        "Priority" => "优先级",
+        "Sprint" => "冲刺",
+        "Points" => "点数",
+        "Labels" => "标签",
+        "Description" => "描述",
+        "Acceptance" => "验收",
+        "Dry run" => "试运行",
+        "Workspace" => "工作区",
+        "Tab" => "标签页",
+        "Pane" => "窗格",
+        "Days" => "天数",
+        "Goal" => "目标",
+        "Mode" => "模式",
+        "Name" => "名称",
+        // Details
+        "Meta" => "元信息",
+        "History" => "历史",
+        "sprint" => "冲刺",
+        "labels" => "标签",
+        "external_ref" => "外部引用",
+        "link" => "关联",
+        "created" => "创建",
+        "updated" => "更新",
+        "completed" => "完成时间",
+        // Misc
+        "yes" => "是",
+        "no" => "否",
+        "empty" => "空",
+        "no active sprint" => "无活跃冲刺",
+        "◀ start now ▶" => "◀ 立即开始 ▶",
+        "◀ plan only ▶" => "◀ 仅计划 ▶",
+        _ => text,
+    }
+}
+
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
 /// gap after it. Both selected and unselected rows reserve it, so changing
 /// the selection never shifts the card text sideways.
@@ -404,7 +555,7 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
             .unwrap_or_else(|| format!("viewing #{id}")),
         SprintView::All => match &view.sprint {
             Some(sprint) => format!("{} · {}", sprint.name, sprint_schedule(sprint)),
-            None => "no active sprint".to_string(),
+            None => tr("no active sprint").to_string(),
         },
     };
 
@@ -589,7 +740,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             .borders(Borders::ALL)
             .border_style(border_style)
             .title(Span::styled(
-                format!(" {} ({}) ", status.label(), items.len()),
+                format!(" {} ({}) ", tr(status.label()), items.len()),
                 if selected_column {
                     Style::default().fg(accent()).add_modifier(Modifier::BOLD)
                 } else {
@@ -613,7 +764,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
         let mut lines: Vec<Line<'static>> = Vec::new();
         if cards.is_empty() {
             lines.push(Line::from(Span::styled(
-                "  empty",
+                format!("  {}", tr("empty")),
                 Style::default().fg(Color::DarkGray),
             )));
         }
@@ -740,7 +891,7 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 format!(
                     "[{}]  {}  ·  {}  ·  {}",
                     item.kind.as_str(),
-                    item.status.label(),
+                    tr(item.status.label()),
                     item.priority_label(),
                     item.points_label()
                 ),
@@ -933,7 +1084,7 @@ fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView
             format!(
                 "[{}]  {}  ·  {}  ·  {}",
                 item.kind.as_str(),
-                item.status.label(),
+                tr(item.status.label()),
                 item.priority_label(),
                 item.points_label()
             ),
@@ -1077,10 +1228,10 @@ fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView
     );
 }
 
-fn detail_section(lines: &mut Vec<Line<'static>>, title: &str) {
+fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        title.to_string(),
+        tr(title).to_string(),
         Style::default().fg(accent()).add_modifier(Modifier::BOLD),
     )));
 }
@@ -1096,9 +1247,12 @@ fn format_timestamp(value: &str) -> String {
         .unwrap_or_else(|_| value.to_string())
 }
 
-fn detail_field(label: &str, value: &str) -> Line<'static> {
+fn detail_field(label: &'static str, value: &str) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("  {label:<12} "), Style::default().fg(Color::Gray)),
+        Span::styled(
+            format!("  {:<12} ", tr(label)),
+            Style::default().fg(Color::Gray),
+        ),
         Span::raw(value.to_string()),
     ])
 }
@@ -1159,7 +1313,7 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
         }
         spans.push(Span::styled(*key, Style::default().fg(hint_key())));
         spans.push(Span::styled(
-            format!(" {description}"),
+            format!(" {}", tr(description)),
             Style::default().fg(hint_text()),
         ));
     }
@@ -1309,7 +1463,7 @@ fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
             lines.push(Line::from(""));
         }
         lines.push(Line::from(Span::styled(
-            section.title,
+            tr(section.title),
             Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         )));
         for (key, description) in section.keys {
@@ -1321,7 +1475,7 @@ fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
                     Style::default().fg(accent()).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(" ".repeat(gap)),
-                Span::raw((*description).to_string()),
+                Span::raw(tr(description).to_string()),
             ]));
         }
     }
@@ -1461,13 +1615,13 @@ fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
     }
 }
 
-fn form_row(label: &str, value: String, active: bool) -> Row<'static> {
+fn form_row(label: &'static str, value: String, active: bool) -> Row<'static> {
     let style = if active {
         active_style()
     } else {
         Style::default()
     };
-    Row::new(vec![Cell::from(label.to_string()), Cell::from(value)]).style(style)
+    Row::new(vec![Cell::from(tr(label).to_string()), Cell::from(value)]).style(style)
 }
 
 fn active_style() -> Style {
@@ -1615,9 +1769,9 @@ fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
         form_row(
             "Dry run",
             if form.dry_run {
-                "yes".to_string()
+                tr("yes").to_string()
             } else {
-                "no".to_string()
+                tr("no").to_string()
             },
             form.field == StartField::DryRun,
         ),
@@ -1783,8 +1937,8 @@ fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
         .split(inner);
 
     let mode = match form.mode {
-        SprintMode::StartNow => "◀ start now ▶",
-        SprintMode::PlanOnly => "◀ plan only ▶",
+        SprintMode::StartNow => tr("◀ start now ▶"),
+        SprintMode::PlanOnly => tr("◀ plan only ▶"),
     };
     let rows = vec![
         form_row(
@@ -1992,7 +2146,7 @@ fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
             };
             let prefix = if selected { "▸ " } else { "  " };
             ListItem::new(Line::from(Span::styled(
-                format!("{prefix}{}", status.label()),
+                format!("{prefix}{}", tr(status.label())),
                 style,
             )))
         })
@@ -2005,7 +2159,7 @@ fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
             .title(format!(
                 " Move {} · from {} ",
                 picker.item_key,
-                picker.from.label()
+                tr(picker.from.label())
             )),
     );
     frame.render_widget(list, popup);
@@ -2029,7 +2183,7 @@ fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rec
             };
             let prefix = if selected { "▸ " } else { "  " };
             ListItem::new(Line::from(Span::styled(
-                format!("{prefix}{}", status.label()),
+                format!("{prefix}{}", tr(status.label())),
                 style,
             )))
         })
@@ -2146,7 +2300,7 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
                 ),
                 Span::raw(item.title.clone()),
                 Span::styled(
-                    format!("  — {}", item.status.label()),
+                    format!("  — {}", tr(item.status.label())),
                     Style::default().fg(Color::Gray),
                 ),
             ];

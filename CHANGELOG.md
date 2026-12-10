@@ -37,6 +37,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Optional automatic backups from `sync` and TUI startup via `[backup]`
   (`dir`, `interval_hours`, `keep`).
 - `[ui] theme = "mono"` for terminal-default colours.
+- `[ui] locale = "zh"` for localized TUI chrome; CLI output stays English.
 
 ### Changed
 
