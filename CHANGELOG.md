@@ -44,6 +44,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   action bindings.
 - TUI burndown chart (`B`) for the active or last closed sprint.
 - Localized common TUI status messages when `[ui] locale = "zh"`.
+- Near-real-time TUI refresh by watching the SQLite database/WAL mtime.
 
 ### Changed
 

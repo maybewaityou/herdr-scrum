@@ -1399,6 +1399,8 @@ pub struct App {
     /// Status to show after the next reload (e.g. "started S-1 as claude").
     pending_status: Option<String>,
     last_refresh: Instant,
+    /// Last mtime observed for the SQLite database and its WAL file.
+    db_mtime: Option<std::time::SystemTime>,
 }
 
 /// Board slice shown on launch: the active sprint when one exists, so the
@@ -1438,6 +1440,7 @@ impl App {
             planner_rx,
             pending_status: None,
             last_refresh: Instant::now(),
+            db_mtime: None,
         };
         app.reload();
         app
@@ -1550,6 +1553,37 @@ impl App {
 
     pub fn refresh_due(&self, interval: Duration) -> bool {
         self.last_refresh.elapsed() >= interval
+    }
+
+    /// True when another process changed the SQLite database or its WAL.
+    pub fn db_changed(&mut self) -> bool {
+        let stamp = self.db_stamp();
+        let Some(stamp) = stamp else {
+            return false;
+        };
+        if self.db_mtime != Some(stamp) {
+            self.db_mtime = Some(stamp);
+            return true;
+        }
+        false
+    }
+
+    fn db_stamp(&self) -> Option<std::time::SystemTime> {
+        let path = self.store.path()?;
+        let wal = {
+            let mut value = path.as_os_str().to_os_string();
+            value.push("-wal");
+            std::path::PathBuf::from(value)
+        };
+        let mut stamp = None;
+        for candidate in [path.to_path_buf(), wal] {
+            if let Ok(modified) = std::fs::metadata(&candidate).and_then(|meta| meta.modified()) {
+                stamp = Some(stamp.map_or(modified, |current: std::time::SystemTime| {
+                    current.max(modified)
+                }));
+            }
+        }
+        stamp
     }
 
     pub fn take_edit_request(&mut self) -> Option<String> {
@@ -1708,6 +1742,7 @@ impl App {
         }
         self.view.clamp_details_scroll();
         self.last_refresh = Instant::now();
+        self.db_mtime = self.db_stamp();
     }
 
     /// Wheel navigation and click-to-select while no modal is open.
@@ -4251,6 +4286,7 @@ mod tests {
             planner_rx,
             pending_status: None,
             last_refresh: Instant::now(),
+            db_mtime: None,
         }
     }
 
@@ -4877,6 +4913,47 @@ mod tests {
             .expect("item");
         assert!(item.archived_at.is_some());
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn db_changes_from_another_connection_are_detected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let (start_tx, start_rx) = mpsc::channel();
+        let (planner_tx, planner_rx) = mpsc::channel();
+        let mut app = App {
+            view: BoardView::default(),
+            store,
+            board: board.clone(),
+            keymap: Keymap::default(),
+            should_quit: false,
+            reload_requested: false,
+            edit_requested: None,
+            long_text_request: None,
+            pending_select: None,
+            last_move: None,
+            starting: HashSet::new(),
+            start_tx,
+            start_rx,
+            planner_tx,
+            planner_rx,
+            pending_status: None,
+            last_refresh: Instant::now(),
+            db_mtime: None,
+        };
+        app.db_mtime = app.db_stamp();
+
+        let mut other = Store::open(&path).expect("second store");
+        other
+            .create_item(board.id, &sample_new_item("external write"), None)
+            .expect("item");
+
+        assert!(app.db_changed(), "a write from another connection is seen");
+        assert!(!app.db_changed(), "the stamp is updated after detection");
     }
 
     #[test]

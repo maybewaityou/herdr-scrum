@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -73,6 +73,7 @@ pub enum ReorderTarget {
 
 pub struct Store {
     conn: Connection,
+    path: Option<PathBuf>,
 }
 
 impl Store {
@@ -81,26 +82,31 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
-        Self::from_conn(conn)
+        Self::from_conn(conn, Some(path.to_path_buf()))
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
-        Self::from_conn(conn)
+        Self::from_conn(conn, None)
     }
 
     pub fn open_default() -> Result<Self, StoreError> {
         Self::open(&crate::config::db_path())
     }
 
-    fn from_conn(conn: Connection) -> Result<Self, StoreError> {
+    fn from_conn(conn: Connection, path: Option<PathBuf>) -> Result<Self, StoreError> {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // WAL is a best effort: in-memory databases do not support it.
         let _ = conn.execute_batch("PRAGMA journal_mode = WAL;");
         migrations::migrate(&conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn, path })
+    }
+
+    /// Path of the on-disk database, or `None` for in-memory stores.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     pub fn get_or_create_board(
@@ -2074,6 +2080,27 @@ impl Store {
             remaining_points: remaining_points.max(0) as u32,
             done_points: done_points.max(0) as u32,
         };
+
+        // Avoid touching the database (and the WAL mtime watched by the TUI)
+        // when today's snapshot already matches.
+        let existing: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT remaining_points, done_points FROM sprint_snapshot
+                 WHERE sprint_id = ?1 AND day = ?2",
+                params![snapshot.sprint_id, &snapshot.day],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if existing
+            == Some((
+                i64::from(snapshot.remaining_points),
+                i64::from(snapshot.done_points),
+            ))
+        {
+            return Ok(Some(snapshot));
+        }
+
         self.conn.execute(
             "INSERT INTO sprint_snapshot (sprint_id, day, remaining_points, done_points)
              VALUES (?1, ?2, ?3, ?4)
