@@ -55,7 +55,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   agent sync; `backup` still includes them.
 - Sprint lists now order by `priority, rank, id`.
 - CI now uses `--locked`, builds the release binary and checks the declared
-  Rust 1.88 MSRV.
+  Rust 1.89 MSRV.
 - Replaced `chrono` with the maintained `jiff` 1.1 for all date and time
   handling, so `cargo audit` is completely clean.
 

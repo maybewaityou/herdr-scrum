@@ -27,7 +27,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 ## Requirements
 
 - Herdr `>= 0.9.5`
-- Rust `1.88+` (for a local build)
+- Rust `1.89+` (for a local build)
 - macOS or Linux
 
 ## Install
