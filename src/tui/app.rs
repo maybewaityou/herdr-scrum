@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use chrono::Local;
+use chrono::{Duration as ChronoDuration, Local, Utc};
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::config::Config;
@@ -12,9 +12,10 @@ use crate::domain::{
 };
 use crate::herdr::Herdr;
 use crate::service::{
-    PLAN_REQUEST, SprintPlan, StartOptions, StartOutcome, clear_item_badges, detect_workflow,
-    parse_plan, refresh_after_link_change, refresh_item_badges, refresh_workspace_summary,
-    release_managed_tab, run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
+    PLAN_REQUEST, SprintPlan, StandupReport, StartOptions, StartOutcome, build_standup_report,
+    clear_item_badges, detect_workflow, parse_plan, refresh_after_link_change, refresh_item_badges,
+    refresh_workspace_summary, release_managed_tab, render_standup_markdown, run_turn,
+    save_requirements_doc, start_item, system_prompt_with_skills,
 };
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
@@ -633,6 +634,18 @@ pub struct PlannerPreview {
     pub scroll: u16,
 }
 
+/// Daily standup snapshot shown as a scrollable overlay.
+///
+/// It stays a snapshot while open so the report does not reshuffle under the
+/// cursor; `r` rebuilds it from the latest board state.
+#[derive(Debug, Clone)]
+pub struct StandupView {
+    pub report: StandupReport,
+    pub scroll: u16,
+    /// Feedback from `w` (or a failed refresh), shown in the overlay footer.
+    pub message: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
@@ -667,6 +680,8 @@ pub struct BoardView {
     pub planner: PlannerView,
     pub planner_open: bool,
     pub planner_preview: Option<PlannerPreview>,
+    /// Daily standup overlay; `None` when it is closed.
+    pub standup: Option<StandupView>,
     pub status: String,
     /// Whether `status` is an error, so the header can colour it.
     pub status_is_error: bool,
@@ -1242,6 +1257,29 @@ impl App {
             return;
         }
 
+        if self.view.standup.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t') => {
+                    self.view.standup = None;
+                    self.view.info("standup closed".to_string());
+                }
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => self.scroll_standup(-3),
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => self.scroll_standup(3),
+                KeyCode::Home => {
+                    if let Some(standup) = &mut self.view.standup {
+                        standup.scroll = 0;
+                    }
+                }
+                KeyCode::Char('r') => self.refresh_standup(),
+                KeyCode::Char('w') => self.write_standup(),
+                _ => {}
+            }
+            return;
+        }
+
         if let Some(key) = self.view.pending_done.clone() {
             match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -1777,6 +1815,7 @@ impl App {
             KeyCode::Char('X') => self.request_close_sprint(),
             KeyCode::Char('P') => self.plan_selected_item(),
             KeyCode::Char('V') => self.open_sprint_history(),
+            KeyCode::Char('t') => self.open_standup(),
             KeyCode::Char('C') => {
                 self.view.toggle_cancelled();
                 self.view.info(if self.view.show_cancelled {
@@ -2730,6 +2769,90 @@ impl App {
             Err(error) => self.view.error(format!("view: {error}")),
         }
     }
+
+    fn open_standup(&mut self) {
+        match self.standup_snapshot() {
+            Ok(standup) => {
+                self.view.standup = Some(standup);
+                self.view
+                    .info("standup: ↑/↓ scroll · r refresh · w write · Esc close".to_string());
+            }
+            Err(error) => self.view.error(format!("standup: {error}")),
+        }
+    }
+
+    /// The report covers the whole board, not just the sprint slice currently
+    /// on screen, so it matches `herdr-scrum standup`.
+    fn standup_snapshot(&self) -> Result<StandupView, StoreError> {
+        let items = self.store.list_items(
+            self.board.id,
+            ItemFilter {
+                status: None,
+                sprint: SprintFilter::All,
+            },
+        )?;
+        let events = self.store.events_for_board(self.board.id)?;
+        let now = Utc::now();
+        let report = build_standup_report(
+            &items,
+            &events,
+            &self.view.agent_status,
+            now,
+            now - ChronoDuration::hours(24),
+        );
+        Ok(StandupView {
+            report,
+            scroll: 0,
+            message: None,
+        })
+    }
+
+    fn refresh_standup(&mut self) {
+        match self.standup_snapshot() {
+            Ok(mut standup) => {
+                standup.message = Some("standup refreshed".to_string());
+                self.view.standup = Some(standup);
+            }
+            Err(error) => {
+                if let Some(standup) = &mut self.view.standup {
+                    standup.message = Some(format!("refresh: {error}"));
+                }
+            }
+        }
+    }
+
+    fn scroll_standup(&mut self, delta: i32) {
+        if let Some(standup) = &mut self.view.standup {
+            let next = i32::from(standup.scroll) + delta;
+            standup.scroll = next.clamp(0, i32::from(u16::MAX)) as u16;
+        }
+    }
+
+    /// Write the Markdown report next to the repository (or in the current
+    /// directory when the board has no repo root).
+    fn write_standup(&mut self) {
+        let Some(standup) = &self.view.standup else {
+            return;
+        };
+        let markdown = render_standup_markdown(&standup.report);
+        let dir = self
+            .board
+            .repo_root
+            .as_deref()
+            .filter(|path| std::path::Path::new(path).is_dir())
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let path = dir.join(format!("standup-{}.md", Local::now().format("%Y-%m-%d")));
+
+        let message = match std::fs::write(&path, markdown) {
+            Ok(()) => format!("wrote {}", path.display()),
+            Err(error) => format!("write: {error}"),
+        };
+        if let Some(standup) = &mut self.view.standup {
+            standup.message = Some(message);
+        }
+    }
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -3547,5 +3670,150 @@ mod tests {
             app.view.start_form.as_ref().expect("form").agent_kind,
             "codex"
         );
+    }
+
+    #[test]
+    fn t_opens_a_standup_covering_review_work_and_blockers() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+
+        let reviewed = app
+            .store
+            .create_item(
+                app.board.id,
+                &sample_new_item("reviewed yesterday"),
+                Some(sprint.id),
+            )
+            .unwrap();
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store
+                .move_item(app.board.id, &reviewed.key, status)
+                .unwrap();
+        }
+
+        let working = app
+            .store
+            .create_item(
+                app.board.id,
+                &sample_new_item("working now"),
+                Some(sprint.id),
+            )
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &working.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &working.key, Status::InProgress)
+            .unwrap();
+
+        let blocked = app
+            .store
+            .create_item(app.board.id, &sample_new_item("stuck"), Some(sprint.id))
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &blocked.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &blocked.key, Status::InProgress)
+            .unwrap();
+        app.store
+            .block_item(app.board.id, &blocked.key, Some("need API key"))
+            .unwrap();
+
+        app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+
+        let standup = app.view.standup.as_ref().expect("standup open");
+        assert_eq!(standup.report.yesterday[0].key, reviewed.key);
+        assert_eq!(standup.report.today[0].key, working.key);
+        assert_eq!(standup.report.blockers[0].key, blocked.key);
+        assert_eq!(
+            standup.report.blockers[0].note.as_deref(),
+            Some("blocked by human")
+        );
+        assert!(!app.view.status_is_error);
+    }
+
+    #[test]
+    fn standup_scrolls_and_closes() {
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+        assert!(app.view.standup.is_some());
+
+        app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('j'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(9));
+
+        app.handle_key(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(6));
+
+        app.handle_key(KeyCode::Home, KeyModifiers::NONE);
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(0));
+
+        // Scrolling up cannot go negative.
+        app.handle_key(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(0));
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.standup.is_none());
+        assert_eq!(app.view.status, "standup closed");
+    }
+
+    #[test]
+    fn standup_refresh_rebuilds_the_snapshot() {
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+        assert!(app.view.standup.as_ref().unwrap().report.today.is_empty());
+
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("new work"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+
+        app.handle_key(KeyCode::Char('r'), KeyModifiers::NONE);
+
+        let standup = app.view.standup.as_ref().expect("standup open");
+        assert_eq!(standup.report.today[0].key, item.key);
+        assert_eq!(standup.message.as_deref(), Some("standup refreshed"));
+    }
+
+    #[test]
+    fn standup_writes_markdown_to_the_repository() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.board.repo_root = Some(repo.path().display().to_string());
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("ship it"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+
+        app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+
+        let name = format!("standup-{}.md", Local::now().format("%Y-%m-%d"));
+        let path = repo.path().join(name);
+        let markdown = std::fs::read_to_string(&path).expect("standup markdown written");
+        assert!(markdown.contains("# Standup"));
+        assert!(markdown.contains("ship it"));
+        let message = app
+            .view
+            .standup
+            .as_ref()
+            .and_then(|standup| standup.message.as_deref())
+            .expect("write feedback");
+        assert!(message.starts_with("wrote "), "message: {message}");
+        assert!(message.contains("standup-"), "message: {message}");
     }
 }

@@ -78,7 +78,7 @@ resolved from the current workspace's repo, then created on first use.
 # Board (q quit · hjkl nav · n new · G sprint wizard · s start · m move ·
 #        d done · b/u block · e edit · L/U link · C cancelled · R rename ·
 #        S start sprint · X close sprint · P plan item · V history ·
-#        / filter · f focus · J/K details scroll · r reload)
+#        t standup · / filter · f focus · J/K details scroll · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -261,6 +261,12 @@ never cleared automatically. **Done must be accepted from Review**; the TUI
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
 
+In the TUI, `t` opens the same report as a scrollable overlay over the whole
+board (not just the sprint currently in view). `↑`/`↓`, `j`/`k` and PageUp/
+PageDown scroll; `r` rebuilds the snapshot from the latest board state and
+`w` writes `standup-YYYY-MM-DD.md` next to the repository root (or in the
+working directory when the board has no repo). Esc or `t` closes it.
+
 `sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,
 `scrum_points` and `scrum_sprint` tokens on each linked tab's pane. In shared
 mode the workspace itself carries a summary instead: `scrum_items`,
@@ -302,6 +308,7 @@ TUI item actions mirror the CLI:
 | `item show` | Details panel |
 | `item list` | Board + `/` filter |
 | `item list --status cancelled` | `C` toggles the Cancelled column |
+| `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
 
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide

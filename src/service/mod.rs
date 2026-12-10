@@ -2,6 +2,7 @@ pub mod badges;
 pub mod edit;
 pub mod planner;
 pub mod skills;
+pub mod standup;
 pub mod start;
 
 pub use badges::{
@@ -14,4 +15,5 @@ pub use planner::{
     system_prompt_with_skills,
 };
 pub use skills::detect_workflow;
+pub use standup::{StandupItem, StandupReport, build_standup_report, render_standup_markdown};
 pub use start::{StartOptions, StartOutcome, release_managed_tab, start_item};

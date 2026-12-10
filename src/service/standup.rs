@@ -1,0 +1,288 @@
+//! Daily standup report shared by `herdr-scrum standup` and the TUI.
+//!
+//! The report is computed from plain domain data (items, events and the
+//! current agent status map) so both front ends agree on what "yesterday",
+//! "today" and "blockers" mean.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::Serialize;
+
+use crate::domain::{BlockedBy, Item, ItemEvent, Status};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StandupItem {
+    pub key: String,
+    pub title: String,
+    pub status: Status,
+    pub points: Option<u32>,
+    pub agent: Option<String>,
+    pub agent_status: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StandupReport {
+    pub generated_at: String,
+    pub since: String,
+    pub yesterday: Vec<StandupItem>,
+    pub today: Vec<StandupItem>,
+    pub blockers: Vec<StandupItem>,
+}
+
+/// Build the report from a board snapshot.
+///
+/// `yesterday` holds items that reached Review or Done inside the window,
+/// `today` the items currently In Progress, and `blockers` every Blocked item
+/// together with who owns the block.
+pub fn build_standup_report(
+    items: &[Item],
+    events: &HashMap<i64, Vec<ItemEvent>>,
+    agent_status: &HashMap<String, String>,
+    now: DateTime<Utc>,
+    cutoff: DateTime<Utc>,
+) -> StandupReport {
+    let item_by_id: HashMap<i64, &Item> = items.iter().map(|item| (item.id, item)).collect();
+
+    let mut yesterday_ids = HashSet::new();
+    for item_events in events.values() {
+        for event in item_events {
+            if !in_window(&event.at, cutoff) {
+                continue;
+            }
+            if matches!(event.to_status, Some(Status::Review | Status::Done)) {
+                yesterday_ids.insert(event.item_id);
+            }
+        }
+    }
+
+    let mut yesterday = yesterday_ids
+        .iter()
+        .filter_map(|id| {
+            item_by_id
+                .get(id)
+                .map(|item| standup_item(item, agent_status, None))
+        })
+        .collect::<Vec<_>>();
+    yesterday.sort_by(|a, b| a.key.cmp(&b.key));
+
+    let mut today = items
+        .iter()
+        .filter(|item| item.status == Status::InProgress)
+        .map(|item| standup_item(item, agent_status, None))
+        .collect::<Vec<_>>();
+    today.sort_by(|a, b| a.key.cmp(&b.key));
+
+    let mut blockers = items
+        .iter()
+        .filter(|item| item.status == Status::Blocked)
+        .map(|item| {
+            let note = match item.blocked_by {
+                Some(BlockedBy::Human) => Some("blocked by human".to_string()),
+                Some(BlockedBy::Agent) => Some("blocked by agent".to_string()),
+                None => None,
+            };
+            standup_item(item, agent_status, note)
+        })
+        .collect::<Vec<_>>();
+    blockers.sort_by(|a, b| a.key.cmp(&b.key));
+
+    StandupReport {
+        generated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+        since: cutoff.to_rfc3339_opts(SecondsFormat::Secs, true),
+        yesterday,
+        today,
+        blockers,
+    }
+}
+
+/// Render the report as the Markdown printed by the CLI and written by the
+/// TUI's `w` key.
+pub fn render_standup_markdown(report: &StandupReport) -> String {
+    let mut out = String::new();
+    let date = report
+        .generated_at
+        .get(..10)
+        .unwrap_or(&report.generated_at);
+    out.push_str(&format!("# Standup — {date}\n\n"));
+    out.push_str(&format!("Since: {}\n\n", report.since));
+
+    section(&mut out, "Yesterday", &report.yesterday);
+    section(&mut out, "Today", &report.today);
+    section(&mut out, "Blockers", &report.blockers);
+
+    out
+}
+
+fn section(out: &mut String, title: &str, items: &[StandupItem]) {
+    out.push_str(&format!("## {title}\n\n"));
+    if items.is_empty() {
+        out.push_str("_None._\n\n");
+        return;
+    }
+
+    for item in items {
+        let points = item
+            .points
+            .map(|points| format!(" · {points}pt"))
+            .unwrap_or_default();
+        let agent = match (&item.agent, &item.agent_status) {
+            (Some(agent), Some(status)) => format!(" · {agent}:{status}"),
+            (Some(agent), None) => format!(" · {agent}"),
+            _ => String::new(),
+        };
+        let note = item
+            .note
+            .as_ref()
+            .map(|note| format!(" — {note}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "- **{}** {} — {}{}{}{}\n",
+            item.key,
+            item.title,
+            item.status.label(),
+            points,
+            agent,
+            note
+        ));
+    }
+    out.push('\n');
+}
+
+fn in_window(at: &str, cutoff: DateTime<Utc>) -> bool {
+    DateTime::parse_from_rfc3339(at)
+        .map(|timestamp| timestamp.with_timezone(&Utc) >= cutoff)
+        .unwrap_or(false)
+}
+
+fn standup_item(
+    item: &Item,
+    agent_status: &HashMap<String, String>,
+    note: Option<String>,
+) -> StandupItem {
+    StandupItem {
+        key: item.key.clone(),
+        title: item.title.clone(),
+        status: item.status,
+        points: item.points,
+        agent: item.agent_name.clone(),
+        agent_status: item
+            .pane_id
+            .as_ref()
+            .and_then(|pane_id| agent_status.get(pane_id))
+            .cloned(),
+        note,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_split_review_in_progress_and_blocked_items() {
+        let now = Utc::now();
+        let cutoff = now - chrono::Duration::hours(24);
+        let mut items = Vec::new();
+        for (id, key, status) in [
+            (1, "S-1", Status::Review),
+            (2, "S-2", Status::InProgress),
+            (3, "S-3", Status::Blocked),
+            (4, "S-4", Status::Backlog),
+        ] {
+            items.push(test_item(id, key, status));
+        }
+        items[2].blocked_by = Some(BlockedBy::Human);
+        let events = HashMap::from([(
+            1,
+            vec![ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: now.to_rfc3339(),
+                kind: "moved".to_string(),
+                from_status: Some(Status::InProgress),
+                to_status: Some(Status::Review),
+                note: None,
+            }],
+        )]);
+
+        let report = build_standup_report(&items, &events, &HashMap::new(), now, cutoff);
+
+        assert_eq!(report.yesterday.len(), 1);
+        assert_eq!(report.yesterday[0].key, "S-1");
+        assert_eq!(report.today.len(), 1);
+        assert_eq!(report.today[0].key, "S-2");
+        assert_eq!(report.blockers.len(), 1);
+        assert_eq!(report.blockers[0].note.as_deref(), Some("blocked by human"));
+    }
+
+    #[test]
+    fn events_outside_the_window_are_ignored() {
+        let now = Utc::now();
+        let cutoff = now - chrono::Duration::hours(24);
+        let items = vec![test_item(1, "S-1", Status::Review)];
+        let events = HashMap::from([(
+            1,
+            vec![ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: (now - chrono::Duration::hours(48)).to_rfc3339(),
+                kind: "moved".to_string(),
+                from_status: Some(Status::InProgress),
+                to_status: Some(Status::Review),
+                note: None,
+            }],
+        )]);
+
+        let report = build_standup_report(&items, &events, &HashMap::new(), now, cutoff);
+
+        assert!(report.yesterday.is_empty());
+    }
+
+    #[test]
+    fn markdown_lists_every_section() {
+        let now = Utc::now();
+        let report = build_standup_report(
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+            now,
+            now - chrono::Duration::hours(24),
+        );
+
+        let markdown = render_standup_markdown(&report);
+
+        assert!(markdown.contains("# Standup"));
+        assert!(markdown.contains("## Yesterday"));
+        assert!(markdown.contains("## Today"));
+        assert!(markdown.contains("## Blockers"));
+        assert_eq!(markdown.matches("_None._").count(), 3);
+    }
+
+    fn test_item(id: i64, key: &str, status: Status) -> Item {
+        Item {
+            id,
+            board_id: 1,
+            key: key.to_string(),
+            kind: crate::domain::ItemKind::Task,
+            title: format!("item {key}"),
+            description: None,
+            acceptance: None,
+            status,
+            priority: 3,
+            points: Some(2),
+            sprint_id: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            blocked_by: None,
+            labels: Vec::new(),
+            external_ref: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            updated_at: "2026-12-10T00:00:00Z".to_string(),
+            completed_at: None,
+        }
+    }
+}
