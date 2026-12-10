@@ -3762,3 +3762,147 @@ fn m7_due_dates_and_time_tracking() {
     );
     assert!(backup["items"][0].get("due_on").is_some());
 }
+
+#[test]
+fn m7_transfer_and_copy_items_between_boards() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project_a = temp.path().join("project-a");
+    let project_b = temp.path().join("project-b");
+    fs::create_dir_all(&project_a).expect("project a");
+    fs::create_dir_all(&project_b).expect("project b");
+
+    // Create the target board first.
+    scrum_json(
+        &state,
+        &config,
+        &project_b,
+        &["item", "new", "seed", "--json"],
+    );
+
+    let created = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &[
+            "item",
+            "new",
+            "moved work",
+            "--desc",
+            "details",
+            "--points",
+            "3",
+            "--label",
+            "api",
+            "--due",
+            "2099-01-01",
+            "--estimate",
+            "90",
+            "--json",
+        ],
+    );
+    assert_eq!(created["key"], "S-1");
+
+    let moved = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &[
+            "item",
+            "transfer",
+            "S-1",
+            "--to-board",
+            "project-b",
+            "--json",
+        ],
+    );
+    assert_eq!(moved["copy"], false);
+    assert_eq!(moved["target_board"], "project-b");
+    assert_eq!(moved["item"]["title"], "moved work");
+
+    let source = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert!(
+        source["item"]["archived_at"].as_str().is_some(),
+        "moving archives the source item"
+    );
+
+    let target_items = scrum_json(&state, &config, &project_b, &["item", "list", "--json"]);
+    let transferred = target_items
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["title"] == "moved work")
+        .expect("transferred item");
+    assert_eq!(transferred["points"], 3);
+    assert_eq!(transferred["labels"][0], "api");
+    assert_eq!(transferred["due_on"], "2099-01-01");
+    assert_eq!(transferred["estimate_minutes"], 90);
+    assert!(transferred["sprint_id"].is_null());
+
+    scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["item", "new", "keep me", "--json"],
+    );
+    let copied = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &[
+            "item",
+            "transfer",
+            "S-2",
+            "--to-board",
+            "project-b",
+            "--copy",
+            "--json",
+        ],
+    );
+    assert_eq!(copied["copy"], true);
+    let source = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert!(
+        source["item"]["archived_at"].is_null(),
+        "a copy leaves the source visible"
+    );
+
+    let same = scrum(
+        &state,
+        &config,
+        &project_a,
+        &["item", "transfer", "S-2", "--to-board", "project-a"],
+    );
+    assert!(!same.status.success(), "same-board transfer must fail");
+    let stderr = String::from_utf8_lossy(&same.stderr);
+    assert!(stderr.contains("same"), "stderr: {stderr}");
+
+    scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["boards", "archive", "project-b", "--json"],
+    );
+    let archived_target = scrum(
+        &state,
+        &config,
+        &project_a,
+        &["item", "transfer", "S-2", "--to-board", "project-b"],
+    );
+    assert!(
+        !archived_target.status.success(),
+        "archived target must fail"
+    );
+    let stderr = String::from_utf8_lossy(&archived_target.stderr);
+    assert!(stderr.contains("archived"), "stderr: {stderr}");
+}

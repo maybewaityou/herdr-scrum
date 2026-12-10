@@ -115,6 +115,10 @@ herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
 herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
 herdr-scrum item edit S-1 --clear-due --clear-estimate --clear-spent
 
+# Copy or move an item to another board
+herdr-scrum item transfer S-1 --to-board other-project --copy
+herdr-scrum item transfer S-1 --to-board other-project
+
 # Soft archive hides an item without deleting its history
 herdr-scrum item archive S-1
 herdr-scrum item unarchive S-1
@@ -416,6 +420,14 @@ a planning relationship, not an agent or human block. `item show` reports
 `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
 directions in the details panel, and refuses the `m` move to In Progress while
 a blocker is open.
+
+`item transfer` copies or moves an item to another board. The new item starts
+in the target board's product backlog and keeps kind, title, description,
+acceptance, priority, points, labels, external ref, due date, estimate and
+time spent. Links, events, dependencies, hierarchy and sprint membership are
+**not** copied. `--copy` leaves the source visible; without it the source is
+archived (its history stays) and records a `moved_to_board` event. The target
+board must exist and must not be archived.
 
 `--due` accepts `YYYY-MM-DD` and is rejected when it does not parse.
 `--estimate` / `--spent` are minutes; clear them with `--clear-due`,

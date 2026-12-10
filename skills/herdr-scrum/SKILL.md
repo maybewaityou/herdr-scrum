@@ -102,7 +102,9 @@ to see each board's `slug` and `repo_root`.
     unless the user explicitly asks.
 11. **Keep the hierarchy sane.** Use `--parent` / `--clear-parent` only when
     the user asks; the CLI rejects self-parenting and cycles.
-12. **Archiving is a human decision.** Do not run `item archive`,
+12. **Cross-board transfers are human decisions.** Do not run
+    `item transfer` unless the user asks; a move archives the source item.
+13. **Archiving is a human decision.** Do not run `item archive`,
     `item unarchive`, `boards archive`, or `boards unarchive` unless the user
     asks. Archiving hides work, releases managed tabs, and clears the link.
 

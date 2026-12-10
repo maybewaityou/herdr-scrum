@@ -51,6 +51,7 @@ Consequences for agents:
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
+| `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
 
@@ -99,6 +100,16 @@ reads stdin; passing both a message and `--from-file` is an error.
   warning, not a prompt failure.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
+
+### Cross-board transfer
+
+`item transfer S-1 --to-board other --copy` creates a copy in the target
+board's product backlog; without `--copy` the source is archived instead
+(history stays) and records `moved_to_board`. Copied fields: kind, title,
+description, acceptance, priority, points, labels, external ref, due date,
+estimate and time spent. Links, events, dependencies, hierarchy and sprint
+membership are not copied. The target board must exist and must not be
+archived; same-board transfers are rejected.
 
 ### Due dates and time tracking
 

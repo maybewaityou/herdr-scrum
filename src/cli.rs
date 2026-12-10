@@ -150,6 +150,8 @@ pub enum ItemCommand {
     Unarchive(ItemArchiveArgs),
     /// Move an item to the top or next to another item in its group
     Rank(ItemRankArgs),
+    /// Copy or move an item to another board
+    Transfer(ItemTransferArgs),
 }
 
 #[derive(Debug, Args)]
@@ -457,6 +459,23 @@ pub struct ItemBlockArgs {
 
     #[arg(long)]
     pub reason: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemTransferArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Target board slug or id
+    #[arg(long = "to-board", value_name = "BOARD")]
+    pub to_board: String,
+
+    /// Copy instead of moving (the source item stays visible)
+    #[arg(long)]
+    pub copy: bool,
 
     #[arg(long)]
     pub json: bool,

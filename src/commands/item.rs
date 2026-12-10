@@ -4,7 +4,7 @@ use chrono::Local;
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
     ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemRankArgs,
-    ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemShowArgs, ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
@@ -34,6 +34,7 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Archive(args) => archive(args, board_arg, true),
         ItemCommand::Unarchive(args) => archive(args, board_arg, false),
         ItemCommand::Rank(args) => rank(args, board_arg),
+        ItemCommand::Transfer(args) => transfer(args, board_arg),
     }
 }
 
@@ -703,6 +704,49 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn transfer(args: ItemTransferArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let source_board = resolve_board(&mut store, board_arg)?.board;
+    let target = store
+        .board_by_slug_or_id(&args.to_board)?
+        .ok_or_else(|| anyhow!("board not found: {}", args.to_board))?;
+    let source_item = store
+        .get_item(source_board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+
+    let target_item = store.transfer_item(source_board.id, target.id, &args.key, args.copy)?;
+
+    if !args.copy {
+        let herdr = Herdr::new();
+        clear_item_badges(&herdr, &source_item);
+        release_managed_tab(&herdr, &source_item);
+        refresh_workspace_summary(&herdr, &store, &source_board);
+    }
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "copy": args.copy,
+                "source_board": source_board.slug,
+                "target_board": target.slug,
+                "item": target_item,
+            }))?
+        );
+    } else if args.copy {
+        println!(
+            "copied {} to board {} as {}",
+            args.key, target.slug, target_item.key
+        );
+    } else {
+        println!(
+            "moved {} to board {} as {}",
+            args.key, target.slug, target_item.key
+        );
+    }
     Ok(())
 }
 

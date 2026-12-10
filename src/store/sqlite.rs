@@ -871,6 +871,85 @@ impl Store {
             .optional()?)
     }
 
+    /// Copy or move an item into another board.
+    ///
+    /// Links, events, dependencies and hierarchy are not copied. A move
+    /// archives the source item and records `moved_to_board`, keeping its
+    /// history on the source board.
+    pub fn transfer_item(
+        &mut self,
+        source_board_id: i64,
+        target_board_id: i64,
+        key: &str,
+        copy: bool,
+    ) -> Result<Item, StoreError> {
+        if source_board_id == target_board_id {
+            return Err(StoreError::SameBoardTransfer);
+        }
+        let target_board = self
+            .board_by_id(target_board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(target_board_id.to_string()))?;
+        if target_board.archived_at.is_some() {
+            return Err(StoreError::BoardArchived(target_board.slug));
+        }
+
+        let tx = self.conn.transaction()?;
+        let source = query_item(&tx, source_board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if source.archived_at.is_some() {
+            return Err(StoreError::ItemArchived(source.key));
+        }
+
+        let new = NewItem {
+            kind: source.kind,
+            title: source.title.clone(),
+            description: source.description.clone(),
+            acceptance: source.acceptance.clone(),
+            priority: source.priority,
+            points: source.points,
+            labels: source.labels.clone(),
+            external_ref: source.external_ref.clone(),
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: source.due_on.clone(),
+            estimate_minutes: source.estimate_minutes,
+            spent_minutes: source.spent_minutes,
+        };
+        new.validate()?;
+
+        let now = now_rfc3339();
+        let keys = insert_plan_items(&tx, target_board_id, None, std::slice::from_ref(&new), &now)?;
+        let target_key = keys
+            .into_iter()
+            .next()
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+        if !copy {
+            tx.execute(
+                "UPDATE item
+                 SET archived_at = ?1, updated_at = ?1,
+                     workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL
+                 WHERE id = ?2",
+                params![now, source.id],
+            )?;
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, note)
+                 VALUES (?1, ?2, 'moved_to_board', ?3)",
+                params![
+                    source.id,
+                    now,
+                    format!("moved to board {}", target_board.slug)
+                ],
+            )?;
+        }
+        tx.commit()?;
+
+        self.get_item(target_board_id, &target_key)?
+            .ok_or_else(|| StoreError::ItemNotFound(target_key))
+    }
+
     pub fn start_item_link(
         &mut self,
         board_id: i64,
@@ -1567,7 +1646,7 @@ impl Store {
         )?;
         let sprint_id = tx.last_insert_rowid();
 
-        let keys = insert_plan_items(&tx, board_id, sprint_id, items, &now)?;
+        let keys = insert_plan_items(&tx, board_id, Some(sprint_id), items, &now)?;
         assign_reused_items(&tx, board_id, sprint_id, name, reuse_keys, &now)?;
         tx.commit()?;
 
@@ -1598,7 +1677,7 @@ impl Store {
 
         let now = now_rfc3339();
         let tx = self.conn.transaction()?;
-        let keys = insert_plan_items(&tx, board_id, sprint.id, items, &now)?;
+        let keys = insert_plan_items(&tx, board_id, Some(sprint.id), items, &now)?;
         assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reuse_keys, &now)?;
         tx.commit()?;
 
@@ -2306,7 +2385,7 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
 fn insert_plan_items(
     tx: &rusqlite::Transaction<'_>,
     board_id: i64,
-    sprint_id: i64,
+    sprint_id: Option<i64>,
     items: &[NewItem],
     now: &str,
 ) -> Result<Vec<String>, StoreError> {
@@ -2651,6 +2730,15 @@ pub enum StoreError {
 
     #[error("due date must be YYYY-MM-DD: {0}")]
     InvalidDueDate(String),
+
+    #[error("source and target boards are the same")]
+    SameBoardTransfer,
+
+    #[error("target board {0} is archived; unarchive it first")]
+    BoardArchived(String),
+
+    #[error("item {0} is archived; unarchive it first")]
+    ItemArchived(String),
 
     #[error("item {0} cannot depend on itself")]
     DependencySelf(String),
@@ -3899,6 +3987,50 @@ mod tests {
         assert!(matches!(
             store.create_item(board.id, &invalid, None),
             Err(StoreError::InvalidDueDate(_))
+        ));
+    }
+
+    #[test]
+    fn transfers_items_between_boards() {
+        let mut store = store();
+        let source_board = store
+            .get_or_create_board("source", "Source", None)
+            .expect("source board");
+        let target_board = store
+            .get_or_create_board("target", "Target", None)
+            .expect("target board");
+        let item = store
+            .create_item(source_board.id, &new_item("transfer me", Some(3)), None)
+            .expect("item");
+
+        let copied = store
+            .transfer_item(source_board.id, target_board.id, &item.key, true)
+            .expect("copy");
+        assert_eq!(copied.title, item.title);
+        assert_eq!(copied.points, Some(3));
+        assert_eq!(copied.sprint_id, None);
+        assert!(
+            store
+                .get_item(source_board.id, &item.key)
+                .expect("source")
+                .expect("item")
+                .archived_at
+                .is_none(),
+            "a copy leaves the source visible"
+        );
+
+        let moved = store
+            .transfer_item(source_board.id, target_board.id, &item.key, false)
+            .expect("move");
+        assert_eq!(moved.title, item.title);
+        let source = store
+            .get_item(source_board.id, &item.key)
+            .expect("source")
+            .expect("item");
+        assert!(source.archived_at.is_some(), "a move archives the source");
+        assert!(matches!(
+            store.transfer_item(source_board.id, source_board.id, &item.key, true),
+            Err(StoreError::SameBoardTransfer)
         ));
     }
 
