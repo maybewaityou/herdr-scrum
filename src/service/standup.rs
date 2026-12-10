@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::domain::{BlockedBy, Item, ItemEvent, Status};
@@ -40,8 +40,8 @@ pub fn build_standup_report(
     items: &[Item],
     events: &HashMap<i64, Vec<ItemEvent>>,
     agent_status: &HashMap<String, String>,
-    now: DateTime<Utc>,
-    cutoff: DateTime<Utc>,
+    now: Timestamp,
+    cutoff: Timestamp,
 ) -> StandupReport {
     let item_by_id: HashMap<i64, &Item> = items.iter().map(|item| (item.id, item)).collect();
 
@@ -89,8 +89,8 @@ pub fn build_standup_report(
     blockers.sort_by(|a, b| a.key.cmp(&b.key));
 
     StandupReport {
-        generated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
-        since: cutoff.to_rfc3339_opts(SecondsFormat::Secs, true),
+        generated_at: now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        since: cutoff.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
         yesterday,
         today,
         blockers,
@@ -150,9 +150,9 @@ fn section(out: &mut String, title: &str, items: &[StandupItem]) {
     out.push('\n');
 }
 
-fn in_window(at: &str, cutoff: DateTime<Utc>) -> bool {
-    DateTime::parse_from_rfc3339(at)
-        .map(|timestamp| timestamp.with_timezone(&Utc) >= cutoff)
+fn in_window(at: &str, cutoff: Timestamp) -> bool {
+    at.parse::<Timestamp>()
+        .map(|timestamp| timestamp >= cutoff)
         .unwrap_or(false)
 }
 
@@ -182,8 +182,10 @@ mod tests {
 
     #[test]
     fn sections_split_review_in_progress_and_blocked_items() {
-        let now = Utc::now();
-        let cutoff = now - chrono::Duration::hours(24);
+        let now = Timestamp::now();
+        let cutoff = now
+            .checked_sub(jiff::SignedDuration::from_hours(24))
+            .unwrap();
         let mut items = Vec::new();
         for (id, key, status) in [
             (1, "S-1", Status::Review),
@@ -199,7 +201,7 @@ mod tests {
             vec![ItemEvent {
                 id: 1,
                 item_id: 1,
-                at: now.to_rfc3339(),
+                at: now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
                 kind: "moved".to_string(),
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Review),
@@ -219,15 +221,21 @@ mod tests {
 
     #[test]
     fn events_outside_the_window_are_ignored() {
-        let now = Utc::now();
-        let cutoff = now - chrono::Duration::hours(24);
+        let now = Timestamp::now();
+        let cutoff = now
+            .checked_sub(jiff::SignedDuration::from_hours(24))
+            .unwrap();
         let items = vec![test_item(1, "S-1", Status::Review)];
         let events = HashMap::from([(
             1,
             vec![ItemEvent {
                 id: 1,
                 item_id: 1,
-                at: (now - chrono::Duration::hours(48)).to_rfc3339(),
+                at: now
+                    .checked_sub(jiff::SignedDuration::from_hours(48))
+                    .unwrap()
+                    .strftime("%Y-%m-%dT%H:%M:%SZ")
+                    .to_string(),
                 kind: "moved".to_string(),
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Review),
@@ -242,13 +250,14 @@ mod tests {
 
     #[test]
     fn markdown_lists_every_section() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let report = build_standup_report(
             &[],
             &HashMap::new(),
             &HashMap::new(),
             now,
-            now - chrono::Duration::hours(24),
+            now.checked_sub(jiff::SignedDuration::from_hours(24))
+                .unwrap(),
         );
 
         let markdown = render_standup_markdown(&report);

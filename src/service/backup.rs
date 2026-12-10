@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::config::BackupConfig;
@@ -52,7 +52,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
 
     let payload = Backup {
         backup_version: 1,
-        exported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        exported_at: Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
         board: BoardHeader {
             slug: &board.slug,
             name: &board.name,
@@ -100,7 +100,7 @@ pub fn auto_backup(
         }
     }
 
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S");
     let path = dir.join(format!("{prefix}{stamp}.json"));
     write_backup(store, board, &path)?;
     prune_backups(&dir, &prefix, config.keep())?;

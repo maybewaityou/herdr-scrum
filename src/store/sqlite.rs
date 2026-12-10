@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{DateTime, Days, Local, NaiveDate, SecondsFormat, TimeDelta, Utc};
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -1493,7 +1493,7 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut changes = Vec::new();
         for item in items {
             let settled = !link_is_fresh(&item, now);
@@ -1639,10 +1639,10 @@ impl Store {
             return Err(StoreError::ActiveSprintExists(active.name));
         }
 
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let ends = today
-            .checked_add_days(Days::new(u64::from(days - 1)))
-            .ok_or(StoreError::InvalidSprintDays(days))?;
+            .checked_add(i64::from(days - 1).days())
+            .map_err(|_| StoreError::InvalidSprintDays(days))?;
         let now = now_rfc3339();
 
         let tx = self.conn.transaction()?;
@@ -1655,8 +1655,8 @@ impl Store {
                 board_id,
                 name,
                 goal,
-                today.format("%Y-%m-%d").to_string(),
-                ends.format("%Y-%m-%d").to_string(),
+                today.strftime("%Y-%m-%d").to_string(),
+                ends.strftime("%Y-%m-%d").to_string(),
                 now,
             ],
         )?;
@@ -1750,10 +1750,10 @@ impl Store {
             return Err(StoreError::ActiveSprintExists(active.name));
         }
 
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let ends = today
-            .checked_add_days(Days::new(u64::from(days - 1)))
-            .ok_or(StoreError::InvalidSprintDays(days))?;
+            .checked_add(i64::from(days - 1).days())
+            .map_err(|_| StoreError::InvalidSprintDays(days))?;
         let now = now_rfc3339();
 
         let tx = self.conn.transaction()?;
@@ -1766,8 +1766,8 @@ impl Store {
                 board_id,
                 name,
                 goal,
-                today.format("%Y-%m-%d").to_string(),
-                ends.format("%Y-%m-%d").to_string(),
+                today.strftime("%Y-%m-%d").to_string(),
+                ends.strftime("%Y-%m-%d").to_string(),
                 now,
             ],
         )?;
@@ -1795,10 +1795,10 @@ impl Store {
             return Err(StoreError::SprintNameExists(name.to_string()));
         }
 
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let ends = today
-            .checked_add_days(Days::new(u64::from(days - 1)))
-            .ok_or(StoreError::InvalidSprintDays(days))?;
+            .checked_add(i64::from(days - 1).days())
+            .map_err(|_| StoreError::InvalidSprintDays(days))?;
         let now = now_rfc3339();
 
         self.conn.execute(
@@ -1810,8 +1810,8 @@ impl Store {
                 board_id,
                 name,
                 goal,
-                today.format("%Y-%m-%d").to_string(),
-                ends.format("%Y-%m-%d").to_string(),
+                today.strftime("%Y-%m-%d").to_string(),
+                ends.strftime("%Y-%m-%d").to_string(),
                 now,
             ],
         )?;
@@ -1843,18 +1843,18 @@ impl Store {
             .and_then(|days| u32::try_from(days).ok())
             .filter(|days| (1..=90).contains(days))
             .ok_or_else(|| StoreError::InvalidSprintDates(sprint.name.clone()))?;
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let ends = today
-            .checked_add_days(Days::new(u64::from(days - 1)))
-            .ok_or(StoreError::InvalidSprintDays(days))?;
+            .checked_add(i64::from(days - 1).days())
+            .map_err(|_| StoreError::InvalidSprintDays(days))?;
 
         self.conn.execute(
             "UPDATE sprint
              SET state = 'active', starts_on = ?1, ends_on = ?2, closed_at = NULL
              WHERE id = ?3",
             params![
-                today.format("%Y-%m-%d").to_string(),
-                ends.format("%Y-%m-%d").to_string(),
+                today.strftime("%Y-%m-%d").to_string(),
+                ends.strftime("%Y-%m-%d").to_string(),
                 sprint.id
             ],
         )?;
@@ -1869,7 +1869,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points, committed_points
+                        requirements_path, capacity_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND name = ?2
                  ORDER BY id DESC LIMIT 1",
@@ -1886,7 +1886,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points, committed_points
+                        requirements_path, capacity_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'planned'
                  ORDER BY id ASC LIMIT 1",
@@ -1930,11 +1930,13 @@ impl Store {
                 .filter(|days| (1..=90).contains(days))
                 .ok_or_else(|| StoreError::InvalidSprintDates(sprint.name.clone()))?,
         };
-        let starts = NaiveDate::parse_from_str(&sprint.starts_on, "%Y-%m-%d")
+        let starts = sprint
+            .starts_on
+            .parse::<Date>()
             .map_err(|_| StoreError::InvalidSprintDates(sprint.name.clone()))?;
         let ends = starts
-            .checked_add_days(Days::new(u64::from(days - 1)))
-            .ok_or(StoreError::InvalidSprintDays(days))?;
+            .checked_add(i64::from(days - 1).days())
+            .map_err(|_| StoreError::InvalidSprintDays(days))?;
 
         let goal = match &edit.goal {
             Some(value) => value
@@ -1947,7 +1949,7 @@ impl Store {
 
         self.conn.execute(
             "UPDATE sprint SET name = ?1, goal = ?2, ends_on = ?3 WHERE id = ?4",
-            params![name, goal, ends.format("%Y-%m-%d").to_string(), sprint.id],
+            params![name, goal, ends.strftime("%Y-%m-%d").to_string(), sprint.id],
         )?;
         self.sprint_by_id(sprint.id)?
             .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))
@@ -1995,7 +1997,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points, committed_points
+                        requirements_path, capacity_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2011,7 +2013,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points, committed_points
+                        requirements_path, capacity_points, committed_points
                  FROM sprint WHERE id = ?1",
                 [id],
                 map_sprint,
@@ -2025,7 +2027,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points, committed_points
+                        requirements_path, capacity_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'closed'
                  ORDER BY closed_at DESC, id DESC LIMIT 1",
@@ -2076,7 +2078,7 @@ impl Store {
 
         let snapshot = SprintSnapshot {
             sprint_id: sprint.id,
-            day: Local::now().date_naive().format("%Y-%m-%d").to_string(),
+            day: ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string(),
             remaining_points: remaining_points.max(0) as u32,
             done_points: done_points.max(0) as u32,
         };
@@ -2172,8 +2174,8 @@ impl Store {
 
             timings.push(ItemTiming {
                 key,
-                lead_minutes: created.map(|created| (finished - created).num_minutes().max(0)),
-                cycle_minutes: started.map(|started| (finished - started).num_minutes().max(0)),
+                lead_minutes: created.map(|created| (finished - created).as_mins().max(0)),
+                cycle_minutes: started.map(|started| (finished - started).as_mins().max(0)),
             });
         }
         Ok(timings)
@@ -2230,7 +2232,7 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points, committed_points
+                        requirements_path, capacity_points, committed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2273,7 +2275,7 @@ impl Store {
             .filter_map(|item| item.points)
             .map(i64::from)
             .sum();
-        let day = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let day = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
         tx.execute(
             "INSERT INTO sprint_snapshot (sprint_id, day, remaining_points, done_points)
              VALUES (?1, ?2, ?3, ?4)
@@ -2481,12 +2483,12 @@ const AGENT_SETTLE_GRACE_SECS: i64 = 20;
 
 /// True while the link is younger than the settle grace. An unreadable
 /// timestamp counts as fresh so we never make a transition we cannot justify.
-fn link_is_fresh(item: &Item, now: DateTime<Utc>) -> bool {
-    let Ok(updated_at) = DateTime::parse_from_rfc3339(&item.updated_at) else {
+fn link_is_fresh(item: &Item, now: Timestamp) -> bool {
+    let Ok(updated_at) = item.updated_at.parse::<Timestamp>() else {
         return true;
     };
-    let age = now.signed_duration_since(updated_at.with_timezone(&Utc));
-    age < TimeDelta::seconds(AGENT_SETTLE_GRACE_SECS)
+    let age = now.duration_since(updated_at);
+    age < jiff::SignedDuration::from_secs(AGENT_SETTLE_GRACE_SECS)
 }
 
 /// The item is in a state where an agent is (or should be) actively working.
@@ -2784,17 +2786,16 @@ fn dependency_would_cycle(
     Ok(false)
 }
 
-fn parse_rfc3339(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
+fn parse_rfc3339(value: &str) -> Option<Timestamp> {
+    value.parse::<Timestamp>().ok()
 }
 
 fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+    value
+        .parse::<Date>()
         .map_err(|_| StoreError::InvalidDueDate(value.to_string()))?;
     Ok(Some(value.to_string()))
 }
@@ -2809,7 +2810,7 @@ fn validated_sprint_name(name: &str) -> Result<&str, StoreError> {
 }
 
 fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+    Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 fn clean_text(text: Option<&str>) -> Option<String> {

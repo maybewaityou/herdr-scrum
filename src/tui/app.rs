@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use chrono::{Duration as ChronoDuration, Local, Utc};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::layout::Rect;
 
 use crate::config::Config;
@@ -3590,7 +3590,7 @@ impl App {
             }
         };
 
-        let name = format!("sprint-{}", Local::now().format("%Y-%m-%d"));
+        let name = format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"));
         let goal = clean_option(&form.goal);
         let result = match form.mode {
             SprintMode::StartNow => self
@@ -3839,7 +3839,7 @@ impl App {
         let planner = config.sprint_planner.clone();
         let session = self.view.planner.session.clone();
         let board = self.board.clone();
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let cwd = self
             .board
             .repo_root
@@ -3898,7 +3898,7 @@ impl App {
             return;
         }
 
-        let name = format!("sprint-{}", Local::now().format("%Y-%m-%d"));
+        let name = format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"));
 
         // Persist the requirements document before touching SQLite. If the
         // write fails the preview stays open, so the user can fix the path and
@@ -4156,13 +4156,14 @@ impl App {
             },
         )?;
         let events = self.store.events_for_board(self.board.id)?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let report = build_standup_report(
             &items,
             &events,
             &self.view.agent_status,
             now,
-            now - ChronoDuration::hours(24),
+            now.checked_sub(SignedDuration::from_hours(24))
+                .expect("24 hours before now is in range"),
         );
         Ok(StandupView {
             report,
@@ -4232,7 +4233,10 @@ impl App {
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let path = dir.join(format!("standup-{}.md", Local::now().format("%Y-%m-%d")));
+        let path = dir.join(format!(
+            "standup-{}.md",
+            ZonedDateTime::now().strftime("%Y-%m-%d")
+        ));
 
         let message = match std::fs::write(&path, markdown) {
             Ok(()) => format!("wrote {}", path.display()),
@@ -5435,7 +5439,7 @@ mod tests {
 
         app.accept_planner_plan();
 
-        let name = format!("sprint-{}.md", Local::now().format("%Y-%m-%d"));
+        let name = format!("sprint-{}.md", ZonedDateTime::now().strftime("%Y-%m-%d"));
         let doc = repo.path().join("docs/requirements").join(name);
         assert_eq!(std::fs::read_to_string(doc).unwrap(), "# Spec\n\nBody\n");
         assert!(app.view.status.contains("requirements: docs/requirements/"));
@@ -5656,7 +5660,7 @@ mod tests {
         app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
         app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
 
-        let name = format!("standup-{}.md", Local::now().format("%Y-%m-%d"));
+        let name = format!("standup-{}.md", ZonedDateTime::now().strftime("%Y-%m-%d"));
         let path = repo.path().join(name);
         let markdown = std::fs::read_to_string(&path).expect("standup markdown written");
         assert!(markdown.contains("# Standup"));

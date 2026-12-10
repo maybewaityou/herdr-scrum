@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,19 +68,19 @@ pub struct SprintSnapshot {
 }
 
 impl Sprint {
-    pub fn date_range(&self) -> Option<(NaiveDate, NaiveDate)> {
-        let start = NaiveDate::parse_from_str(&self.starts_on, "%Y-%m-%d").ok()?;
-        let end = NaiveDate::parse_from_str(&self.ends_on, "%Y-%m-%d").ok()?;
+    pub fn date_range(&self) -> Option<(Date, Date)> {
+        let start: Date = self.starts_on.parse().ok()?;
+        let end: Date = self.ends_on.parse().ok()?;
         Some((start, end))
     }
 
     pub fn total_days(&self) -> Option<i64> {
         let (start, end) = self.date_range()?;
-        Some((end - start).num_days() + 1)
+        Some(i64::from((end - start).get_days()) + 1)
     }
 
-    pub fn days_left(&self, today: NaiveDate) -> Option<i64> {
+    pub fn days_left(&self, today: Date) -> Option<i64> {
         let (_, end) = self.date_range()?;
-        Some(((end - today).num_days() + 1).max(0))
+        Some((i64::from((end - today).get_days()) + 1).max(0))
     }
 }

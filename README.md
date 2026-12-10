@@ -754,11 +754,10 @@ dependencies, publishes prebuilt macOS/Linux tarballs plus `.sha256` files;
 A Herdr plugin is ordinary code that runs as your user and can call the full
 Herdr CLI. Review the manifest and source before installing third-party plugins.
 
-`cargo audit` reports no vulnerabilities. It reports one allowed warning:
-`RUSTSEC-2026-0543` marks `chrono 0.4.45` as unmaintained, with no fixed
-upgrade available. The crate is used for local date/time formatting and
-arithmetic only; replacing it with a maintained date library is tracked as a
-follow-up.
+`cargo audit` reports no vulnerabilities or warnings. Date and time handling
+uses [`jiff`](https://github.com/BurntSushi/jiff) 1.1, which is actively
+maintained; the previous `chrono` dependency (flagged by `RUSTSEC-2026-0543`
+as unmaintained) has been removed.
 
 ## License
 

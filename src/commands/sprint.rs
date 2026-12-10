@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, anyhow};
-use chrono::Local;
+use jiff::ZonedDateTime;
 
 use crate::cli::{
     SprintArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs, SprintEditArgs,
@@ -25,7 +25,7 @@ pub fn run(args: SprintArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 }
 
 fn default_sprint_name() -> String {
-    format!("sprint-{}", Local::now().format("%Y-%m-%d"))
+    format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"))
 }
 
 fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -209,7 +209,7 @@ fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<(
         return Ok(());
     }
 
-    let today = Local::now().date_naive();
+    let today = ZonedDateTime::now().date();
     let days_left = sprint
         .days_left(today)
         .map(|days| format!("{days} days left"))

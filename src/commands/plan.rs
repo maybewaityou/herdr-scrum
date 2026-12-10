@@ -2,7 +2,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use chrono::Local;
+use jiff::ZonedDateTime;
 
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::resolve_board;
@@ -68,7 +68,7 @@ pub fn run(args: PlanArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let name = match args.mode {
         PlanMode::New => args
             .name
-            .unwrap_or_else(|| format!("sprint-{}", Local::now().format("%Y-%m-%d"))),
+            .unwrap_or_else(|| format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"))),
         PlanMode::Append => active
             .as_ref()
             .map(|sprint| sprint.name.clone())

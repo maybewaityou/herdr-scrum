@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -656,7 +656,7 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
 fn sprint_schedule(sprint: &Sprint) -> String {
     let dates = format!("{} → {}", sprint.starts_on, sprint.ends_on);
     if sprint.state == SprintState::Active {
-        let days = sprint.days_left(Local::now().date_naive()).unwrap_or(0);
+        let days = sprint.days_left(ZonedDateTime::now().date()).unwrap_or(0);
         format!("{dates} · {days}d left")
     } else {
         dates
@@ -699,7 +699,7 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     };
     let sprint_ending = viewed_sprint
         .filter(|sprint| sprint.state == SprintState::Active)
-        .and_then(|sprint| sprint.days_left(Local::now().date_naive()))
+        .and_then(|sprint| sprint.days_left(ZonedDateTime::now().date()))
         .is_some_and(|days| days <= 1);
     let sprint_label = if sprint_ending {
         format!("⚠ {sprint_label}")
@@ -798,7 +798,7 @@ fn card_lines(
         Line::from(Span::styled(meta, style.fg(Color::Gray))),
     ];
     if let Some(due) = &item.due_on {
-        let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
         let overdue = due.as_str() < today.as_str()
             && !matches!(item.status, Status::Done | Status::Cancelled);
         lines.push(Line::from(Span::styled(
@@ -1108,7 +1108,7 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             )));
         }
         if let Some(due) = &item.due_on {
-            let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+            let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
             let overdue = due.as_str() < today.as_str()
                 && !matches!(item.status, Status::Done | Status::Cancelled);
             lines.push(Line::from(Span::styled(
@@ -1369,10 +1369,11 @@ fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
 
 /// Show stored RFC 3339 timestamps in the reader's local time zone.
 fn format_timestamp(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
+    value
+        .parse::<Timestamp>()
         .map(|at| {
-            at.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
+            at.to_zoned_datetime(TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_else(|_| value.to_string())
@@ -2484,10 +2485,13 @@ fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
     let popup = centered_rect_fixed(width, height, area);
     frame.render_widget(Clear, popup);
 
-    let generated = DateTime::parse_from_rfc3339(&standup.report.generated_at)
+    let generated = standup
+        .report
+        .generated_at
+        .parse::<Timestamp>()
         .map(|at| {
-            at.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
+            at.to_zoned_datetime(TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_else(|_| standup.report.generated_at.clone());

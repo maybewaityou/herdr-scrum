@@ -1,5 +1,5 @@
 use anyhow::{Context, anyhow};
-use chrono::Local;
+use jiff::ZonedDateTime;
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
@@ -151,7 +151,7 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         });
     }
     if args.overdue {
-        let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let today = ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         items.retain(|item| {
             item.due_on
                 .as_deref()

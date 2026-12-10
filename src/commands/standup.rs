@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, anyhow};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::cli::StandupArgs;
 use crate::commands::context::resolve_board;
@@ -13,10 +13,10 @@ pub fn run(args: StandupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let cutoff = match args.since.as_deref() {
         Some(value) => parse_cutoff(value, now)?,
-        None => now - Duration::hours(24),
+        None => now.checked_sub(SignedDuration::from_hours(24))?,
     };
 
     let items = store.list_items(
@@ -47,10 +47,10 @@ pub fn run(args: StandupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn parse_cutoff(value: &str, now: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
+fn parse_cutoff(value: &str, now: Timestamp) -> anyhow::Result<Timestamp> {
     let value = value.trim();
-    if let Ok(timestamp) = DateTime::parse_from_rfc3339(value) {
-        return Ok(timestamp.with_timezone(&Utc));
+    if let Ok(timestamp) = value.parse::<Timestamp>() {
+        return Ok(timestamp);
     }
 
     let (number, unit) = value.split_at(value.len().saturating_sub(1));
@@ -58,9 +58,14 @@ fn parse_cutoff(value: &str, now: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>
         .parse()
         .map_err(|_| anyhow!("invalid --since: {value} (use 24h, 7d, 90m or RFC3339)"))?;
     let duration = match unit {
-        "m" => Duration::minutes(amount),
-        "h" => Duration::hours(amount),
-        "d" => Duration::days(amount),
+        "m" => SignedDuration::from_mins(amount),
+        "h" => SignedDuration::from_hours(amount),
+        "d" => {
+            let hours = amount
+                .checked_mul(24)
+                .ok_or_else(|| anyhow!("invalid --since: {value}"))?;
+            SignedDuration::from_hours(hours)
+        }
         _ => {
             return Err(anyhow!(
                 "invalid --since: {value} (use 24h, 7d, 90m or RFC3339)"
@@ -68,7 +73,7 @@ fn parse_cutoff(value: &str, now: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>
         }
     };
 
-    Ok(now - duration)
+    Ok(now.checked_sub(duration)?)
 }
 
 fn agent_status_by_pane() -> HashMap<String, String> {

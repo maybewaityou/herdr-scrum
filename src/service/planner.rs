@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::time::{Duration, Instant, SystemTime};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
 use crate::domain::{Board, Item, ItemKind, NewItem};
@@ -88,7 +88,7 @@ impl SprintPlan {
 /// instructions are embedded and the contract asks for `requirements`.
 pub fn system_prompt_with_skills(
     board: &Board,
-    today: NaiveDate,
+    today: Date,
     workflow: Option<&SkillWorkflow>,
     backlog: &[Item],
 ) -> String {
@@ -1062,12 +1062,8 @@ mod tests {
             )
             .expect("backlog");
 
-        let prompt = system_prompt_with_skills(
-            &board,
-            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
-            None,
-            &backlog,
-        );
+        let prompt =
+            system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &backlog);
         assert!(prompt.contains("Existing backlog"));
         assert!(prompt.contains("S-1 | task | P2 | 3 | Old backlog item"));
         assert!(prompt.contains("existing_key"));
@@ -1105,12 +1101,7 @@ mod tests {
             created_at: "2026-12-10T00:00:00Z".to_string(),
             archived_at: None,
         };
-        let prompt = system_prompt_with_skills(
-            &board,
-            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
-            None,
-            &[],
-        );
+        let prompt = system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &[]);
         assert!(prompt.contains("Demo"));
         assert!(prompt.contains("/tmp/demo"));
         assert!(prompt.contains("\"items\""));
@@ -1192,7 +1183,7 @@ mod tests {
         };
         let prompt = system_prompt_with_skills(
             &board,
-            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+            jiff::civil::date(2026, 12, 10),
             Some(&workflow),
             &[],
         );

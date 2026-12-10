@@ -94,8 +94,8 @@ fn docs(store: &Store, board: &Board, root: &Path) -> anyhow::Result<Vec<Doc>> {
         let modified = std::fs::metadata(&path)
             .ok()
             .and_then(|meta| meta.modified().ok())
-            .map(chrono::DateTime::<chrono::Utc>::from)
-            .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+            .and_then(|at| jiff::Timestamp::try_from(at).ok())
+            .map(|at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
         docs.insert(
             path.display().to_string(),
             Doc {
@@ -118,8 +118,8 @@ fn modified_at(entry: &std::fs::DirEntry) -> Option<String> {
         .metadata()
         .ok()
         .and_then(|meta| meta.modified().ok())
-        .map(chrono::DateTime::<chrono::Utc>::from)
-        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .and_then(|at| jiff::Timestamp::try_from(at).ok())
+        .map(|at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 fn list(json: bool, board_arg: Option<&str>) -> anyhow::Result<()> {
