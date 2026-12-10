@@ -6,11 +6,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-
-- Replaced `chrono` with the maintained `jiff` 1.1 for all date and time
-  handling. `cargo audit` is now completely clean.
-
 ## [0.2.0] - 2026-12-11
 
 ### Added
@@ -61,6 +56,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Sprint lists now order by `priority, rank, id`.
 - CI now uses `--locked`, builds the release binary and checks the declared
   Rust 1.88 MSRV.
+- Replaced `chrono` with the maintained `jiff` 1.1 for all date and time
+  handling, so `cargo audit` is completely clean.
 
 ## [0.1.0] - 2026-12-10
 
