@@ -219,6 +219,7 @@ in one SQLite transaction.
 | `standup [--since 24h] [--out FILE] [--json]` | Daily report |
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
+| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--json]` | Map Herdr agent states onto linked items |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--json]` | List boards (read-only) |

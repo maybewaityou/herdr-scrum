@@ -129,6 +129,9 @@ herdr-scrum export --format json --out board.json
 # 写入带版本号的完整看板备份(包含冲刺与事件历史)
 herdr-scrum backup --out board-backup.json
 
+# 恢复到全新的看板(slug 必须尚不存在)
+herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root "$PWD"
+
 # 诊断与看板元数据
 herdr-scrum boards
 herdr-scrum boards rename "我的新项目"          # 或 --board demo
@@ -268,7 +271,7 @@ TUI 的工作项操作与 CLI 对应:
 已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。
 
 `export` 将看板渲染为 Markdown 或 JSON;`--out` 写入文件。
-`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件;`--out` 写入文件。
+`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
 
 详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,Esc / Enter 关闭。
 

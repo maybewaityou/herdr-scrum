@@ -135,6 +135,9 @@ herdr-scrum export --format json --out board.json
 # Write a versioned full-board backup (includes sprint and event history)
 herdr-scrum backup --out board-backup.json
 
+# Restore into a brand-new board (slug must not exist yet)
+herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root "$PWD"
+
 # Diagnostics and board metadata
 herdr-scrum boards
 herdr-scrum boards rename "我的新项目"          # or --board demo
@@ -375,7 +378,11 @@ the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
 `backup` writes the versioned JSON backup format, including every sprint and
-its item events; `--out` writes a file.
+its item events; `--out` writes a file. `restore` inserts a backup into a
+fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`
+overrides the saved repository path, and `--dry-run` validates and prints counts
+without writing. Herdr workspace/pane/tab/agent links are **not** restored — run
+`item start` again after restoring.
 
 The Details panel shows the last ten events and any event notes (block reasons,
 unblock notes). `J` / `K` (or PageDown / PageUp) scroll it when the content is

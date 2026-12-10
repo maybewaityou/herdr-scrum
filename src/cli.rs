@@ -40,6 +40,8 @@ pub enum Command {
     Export(ExportArgs),
     /// Write a complete, versioned board backup as JSON
     Backup(BackupArgs),
+    /// Restore a backup into a fresh board
+    Restore(RestoreArgs),
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
@@ -342,6 +344,28 @@ pub struct BackupArgs {
     /// Write the backup to this file (stdout when omitted)
     #[arg(long)]
     pub out: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RestoreArgs {
+    /// Backup JSON file, or `-` to read from stdin
+    #[arg(long, value_name = "FILE")]
+    pub from: String,
+
+    /// Slug for the new board (must not already exist)
+    #[arg(long, value_name = "SLUG")]
+    pub as_slug: String,
+
+    /// Override the backup's repo_root
+    #[arg(long, value_name = "PATH")]
+    pub repo_root: Option<String>,
+
+    /// Validate the backup and print counts without writing
+    #[arg(long)]
+    pub dry_run: bool,
 
     #[arg(long)]
     pub json: bool,

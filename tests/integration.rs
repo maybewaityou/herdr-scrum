@@ -1924,3 +1924,292 @@ fn backup_includes_sprint_history_items_and_events() {
         "sprint close was not recorded: {carried_events:?}"
     );
 }
+
+#[test]
+fn backup_round_trips_through_restore() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state_a = temp.path().join("state-a");
+    let config_a = temp.path().join("config-a");
+    let state_b = temp.path().join("state-b");
+    let config_b = temp.path().join("config-b");
+    let state_c = temp.path().join("state-c");
+    let config_c = temp.path().join("config-c");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let project_path = project.to_str().expect("utf8 project path");
+    let backup_path = temp.path().join("a.json");
+    let backup_str = backup_path.to_str().expect("utf8 backup path");
+
+    // DB A: a closed sprint with a done item (linked + external_ref) and a
+    // carried item, plus the events generated along the way.
+    scrum_json(
+        &state_a,
+        &config_a,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "14", "--json"],
+    );
+    scrum_json(
+        &state_a,
+        &config_a,
+        &project,
+        &[
+            "item",
+            "new",
+            "done task",
+            "--points",
+            "3",
+            "--external-ref",
+            "linear:ABC-1",
+            "--json",
+        ],
+    );
+
+    scrum_json(
+        &state_a,
+        &config_a,
+        &project,
+        &["item", "new", "carried task", "--points", "5", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state_a,
+            &config_a,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+    // Link the done item after the moves, since moving into Ready clears links.
+    scrum_json(
+        &state_a,
+        &config_a,
+        &project,
+        &[
+            "item",
+            "link",
+            "S-1",
+            "--workspace",
+            "w1",
+            "--pane",
+            "p1",
+            "--agent",
+            "claude",
+            "--json",
+        ],
+    );
+    scrum_json(
+        &state_a,
+        &config_a,
+        &project,
+        &["sprint", "close", "--json"],
+    );
+
+    let before_items = scrum_json(&state_a, &config_a, &project, &["item", "list", "--json"]);
+    let before_show = scrum_json(
+        &state_a,
+        &config_a,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(before_show["item"]["workspace_id"], "w1");
+    assert_eq!(before_show["item"]["pane_id"], "p1");
+    assert_eq!(before_show["item"]["agent_name"], "claude");
+
+    let output = scrum(
+        &state_a,
+        &config_a,
+        &project,
+        &["backup", "--out", backup_str],
+    );
+    assert!(output.status.success(), "backup failed: {output:?}");
+
+    // DB B: restore into a fresh board under a new slug and a new repo root.
+    let restored = scrum_json(
+        &state_b,
+        &config_b,
+        &project,
+        &[
+            "restore",
+            "--from",
+            backup_str,
+            "--as-slug",
+            "restored",
+            "--repo-root",
+            project_path,
+            "--json",
+        ],
+    );
+    assert_eq!(restored["board"]["slug"], "restored");
+    assert_eq!(restored["board"]["repo_root"], project_path);
+    assert_eq!(restored["sprints"].as_array().expect("sprints").len(), 1);
+    let restored_sprint_id = restored["sprints"][0]["id"].clone();
+
+    let after_items = scrum_json(
+        &state_b,
+        &config_b,
+        &project,
+        &["--board", "restored", "item", "list", "--json"],
+    );
+    let item_by_key = |items: &Value, key: &str| -> Value {
+        items
+            .as_array()
+            .expect("items array")
+            .iter()
+            .find(|item| item["key"] == key)
+            .cloned()
+            .unwrap_or_else(|| panic!("missing item {key}"))
+    };
+    let before_array = before_items.as_array().expect("items");
+    let after_array = after_items.as_array().expect("items");
+    assert_eq!(after_array.len(), before_array.len());
+
+    let after_done = item_by_key(&after_items, "S-1");
+    assert_eq!(after_done["status"], "done");
+    assert_eq!(after_done["points"], 3);
+    assert_eq!(after_done["external_ref"], "linear:ABC-1");
+    assert_eq!(after_done["sprint_id"], restored_sprint_id);
+    for field in ["workspace_id", "pane_id", "tab_id", "agent_name"] {
+        assert!(
+            after_done[field].is_null(),
+            "{field} should not be restored: {after_done:?}"
+        );
+    }
+
+    let after_carried = item_by_key(&after_items, "S-2");
+    assert_eq!(after_carried["status"], "backlog");
+    assert_eq!(after_carried["points"], 5);
+    assert!(after_carried["sprint_id"].is_null());
+
+    let current = scrum_json(
+        &state_b,
+        &config_b,
+        &project,
+        &["--board", "restored", "sprint", "current", "--json"],
+    );
+    assert!(current["sprint"].is_null());
+
+    let after_show = scrum_json(
+        &state_b,
+        &config_b,
+        &project,
+        &["--board", "restored", "item", "show", "S-1", "--json"],
+    );
+    let event_signature = |events: &Value| -> Vec<(String, String, Value, Value, Value)> {
+        events
+            .as_array()
+            .expect("events array")
+            .iter()
+            .map(|event| {
+                (
+                    event["kind"].as_str().expect("kind").to_string(),
+                    event["at"].as_str().expect("at").to_string(),
+                    event["from_status"].clone(),
+                    event["to_status"].clone(),
+                    event["note"].clone(),
+                )
+            })
+            .collect()
+    };
+    let before_events = event_signature(&before_show["events"]);
+    let after_events = event_signature(&after_show["events"]);
+    assert_eq!(after_events, before_events);
+    assert!(
+        after_events
+            .iter()
+            .any(|(kind, _, _, to_status, _)| kind == "moved" && to_status == "done")
+    );
+
+    // A dry run against a fresh DB validates and writes no board.
+    let dry = scrum_json(
+        &state_c,
+        &config_c,
+        &project,
+        &[
+            "restore",
+            "--from",
+            backup_str,
+            "--as-slug",
+            "dry",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["board_slug"], "dry");
+    assert_eq!(dry["sprints"], 1);
+    assert_eq!(dry["items"], 2);
+    assert!(dry["events"].as_u64().expect("event count") > 0);
+    let boards = scrum_json(&state_c, &config_c, &project, &["boards", "--json"]);
+    assert!(
+        boards.as_array().expect("boards").is_empty(),
+        "dry run wrote a board: {boards}"
+    );
+
+    // Restoring onto an existing slug is rejected.
+    let output = scrum(
+        &state_b,
+        &config_b,
+        &project,
+        &["restore", "--from", backup_str, "--as-slug", "restored"],
+    );
+    assert!(!output.status.success(), "duplicate slug was accepted");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("already exists"),
+        "unexpected error: {stderr}"
+    );
+
+    // An item that points at a sprint missing from the backup is rejected.
+    let broken_path = temp.path().join("broken.json");
+    let fixture = serde_json::json!({
+        "backup_version": 1,
+        "board": { "slug": "source", "name": "Source", "repo_root": null },
+        "sprints": [],
+        "items": [{
+            "id": 1,
+            "board_id": 1,
+            "key": "S-1",
+            "kind": "task",
+            "title": "broken",
+            "description": null,
+            "acceptance": null,
+            "status": "backlog",
+            "priority": 3,
+            "points": null,
+            "sprint_id": 99,
+            "workspace_id": null,
+            "pane_id": null,
+            "tab_id": null,
+            "agent_name": null,
+            "blocked_by": null,
+            "labels": [],
+            "external_ref": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "completed_at": null
+        }],
+        "events": {}
+    });
+    fs::write(
+        &broken_path,
+        serde_json::to_string_pretty(&fixture).expect("serialize fixture"),
+    )
+    .expect("write fixture");
+    let output = scrum(
+        &state_c,
+        &config_c,
+        &project,
+        &[
+            "restore",
+            "--from",
+            broken_path.to_str().expect("utf8 broken path"),
+            "--as-slug",
+            "broken",
+        ],
+    );
+    assert!(!output.status.success(), "missing sprint was accepted");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("sprint id 99"),
+        "unexpected error: {stderr}"
+    );
+}

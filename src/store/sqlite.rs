@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
@@ -17,6 +17,21 @@ const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, accepta
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             awaiting_agent_work";
+
+/// A backup payload prepared for insertion into a fresh board.
+///
+/// A backup file carries database ids only so it is self-describing; restore
+/// ignores them and remaps every reference to the ids SQLite assigns.
+#[derive(Debug, Clone)]
+pub struct RestorePayload {
+    pub board_slug: String,
+    pub board_name: String,
+    pub board_repo_root: Option<String>,
+    pub sprints: Vec<Sprint>,
+    pub items: Vec<Item>,
+    /// Events keyed by item key.
+    pub events: BTreeMap<String, Vec<ItemEvent>>,
+}
 
 pub struct Store {
     conn: Connection,
@@ -70,6 +85,167 @@ impl Store {
 
         self.board_by_slug(slug)?
             .ok_or_else(|| StoreError::BoardNotFound(slug.to_string()))
+    }
+
+    /// Validate a backup payload without writing anything.
+    ///
+    /// `restore` runs this for `--dry-run` and again before opening its
+    /// transaction, so an invalid file never leaves a partial board behind.
+    pub fn validate_restore(&self, payload: &RestorePayload) -> Result<(), StoreError> {
+        if payload.items.is_empty() {
+            return Err(StoreError::EmptyBackup);
+        }
+        if self.board_by_slug(&payload.board_slug)?.is_some() {
+            return Err(StoreError::BoardSlugExists(payload.board_slug.clone()));
+        }
+
+        let sprint_ids: HashSet<i64> = payload.sprints.iter().map(|sprint| sprint.id).collect();
+        let active_sprints = payload
+            .sprints
+            .iter()
+            .filter(|sprint| sprint.state == SprintState::Active)
+            .count();
+        if active_sprints > 1 {
+            return Err(StoreError::MultipleActiveSprints);
+        }
+
+        let mut item_keys = HashSet::with_capacity(payload.items.len());
+        for item in &payload.items {
+            if !item_keys.insert(item.key.clone()) {
+                return Err(StoreError::DuplicateItemKey(item.key.clone()));
+            }
+            if let Some(sprint_id) = item.sprint_id
+                && !sprint_ids.contains(&sprint_id)
+            {
+                return Err(StoreError::UnknownSprintReference {
+                    key: item.key.clone(),
+                    sprint_id,
+                });
+            }
+        }
+
+        for key in payload.events.keys() {
+            if !item_keys.contains(key) {
+                return Err(StoreError::UnknownEventItem(key.clone()));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Insert a validated payload into a brand-new board in one transaction.
+    ///
+    /// Sprints, items and events are inserted in their recorded order. Old ids
+    /// are ignored except as keys while building the remap tables.
+    pub fn restore_board(&mut self, payload: &RestorePayload) -> Result<Board, StoreError> {
+        self.validate_restore(payload)?;
+
+        let now = now_rfc3339();
+        let tx = self.conn.transaction()?;
+
+        tx.execute(
+            "INSERT INTO board (slug, name, repo_root, workspace_id, created_at, archived_at)
+             VALUES (?1, ?2, ?3, NULL, ?4, NULL)",
+            params![
+                payload.board_slug,
+                payload.board_name,
+                payload.board_repo_root,
+                now
+            ],
+        )?;
+        let board_id = tx.last_insert_rowid();
+
+        let mut sprint_ids = HashMap::with_capacity(payload.sprints.len());
+        for sprint in &payload.sprints {
+            tx.execute(
+                "INSERT INTO sprint
+                   (board_id, name, goal, starts_on, ends_on, state, velocity_points,
+                    created_at, closed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    board_id,
+                    sprint.name,
+                    sprint.goal,
+                    sprint.starts_on,
+                    sprint.ends_on,
+                    sprint.state.as_str(),
+                    sprint.velocity_points,
+                    sprint.created_at,
+                    sprint.closed_at
+                ],
+            )?;
+            sprint_ids.insert(sprint.id, tx.last_insert_rowid());
+        }
+
+        let mut item_ids = HashMap::with_capacity(payload.items.len());
+        for item in &payload.items {
+            let sprint_id = item
+                .sprint_id
+                .map(|old_id| {
+                    sprint_ids.get(&old_id).copied().ok_or_else(|| {
+                        StoreError::UnknownSprintReference {
+                            key: item.key.clone(),
+                            sprint_id: old_id,
+                        }
+                    })
+                })
+                .transpose()?;
+            let labels = serde_json::to_string(&item.labels)?;
+
+            tx.execute(
+                "INSERT INTO item
+                   (board_id, key, kind, title, description, acceptance, status, priority,
+                    points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
+                    labels, external_ref, created_at, updated_at, completed_at,
+                    awaiting_agent_work)
+                 VALUES
+                   (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, 0)",
+                params![
+                    board_id,
+                    item.key,
+                    item.kind.as_str(),
+                    item.title,
+                    item.description,
+                    item.acceptance,
+                    item.status.as_str(),
+                    item.priority,
+                    item.points,
+                    sprint_id,
+                    item.blocked_by.map(BlockedBy::as_str),
+                    labels,
+                    item.external_ref,
+                    item.created_at,
+                    item.updated_at,
+                    item.completed_at
+                ],
+            )?;
+            item_ids.insert(item.key.clone(), tx.last_insert_rowid());
+        }
+
+        for item in &payload.items {
+            let item_id = item_ids[&item.key];
+            if let Some(events) = payload.events.get(&item.key) {
+                for event in events {
+                    tx.execute(
+                        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            item_id,
+                            event.at,
+                            event.kind,
+                            event.from_status.map(Status::as_str),
+                            event.to_status.map(Status::as_str),
+                            event.note
+                        ],
+                    )?;
+                }
+            }
+        }
+
+        tx.commit()?;
+        self.board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(payload.board_slug.clone()))
     }
 
     pub fn board_by_slug(&self, slug: &str) -> Result<Option<Board>, StoreError> {
@@ -1300,6 +1476,27 @@ pub enum StoreError {
 
     #[error("board not found: {0}")]
     BoardNotFound(String),
+
+    #[error("board slug already exists: {0}")]
+    BoardSlugExists(String),
+
+    #[error("backup version {0} is not supported (expected 1)")]
+    UnsupportedBackupVersion(u32),
+
+    #[error("backup contains no items")]
+    EmptyBackup,
+
+    #[error("duplicate item key in backup: {0}")]
+    DuplicateItemKey(String),
+
+    #[error("item {key} references sprint id {sprint_id} that is not in the backup")]
+    UnknownSprintReference { key: String, sprint_id: i64 },
+
+    #[error("backup events reference an unknown item key: {0}")]
+    UnknownEventItem(String),
+
+    #[error("backup has more than one active sprint")]
+    MultipleActiveSprints,
 
     #[error("board name must not be empty")]
     EmptyBoardName,
