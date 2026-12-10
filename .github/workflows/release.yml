@@ -31,9 +31,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
-          - os: macos-13
+          - os: macos-15
             target: x86_64-apple-darwin
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
@@ -43,8 +43,11 @@ jobs:
       - name: Update Rust
         run: rustup update stable && rustup default stable
 
+      - name: Add target
+        run: rustup target add ${{ matrix.target }}
+
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
@@ -52,7 +55,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           asset="herdr-scrum-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$asset" -C target/release herdr-scrum
+          tar -czf "dist/$asset" -C "target/${{ matrix.target }}/release" herdr-scrum
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum "dist/$asset" > "dist/$asset.sha256"
           else
