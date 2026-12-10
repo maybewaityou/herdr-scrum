@@ -96,6 +96,7 @@ herdr-scrum item unblock S-1
 
 # Edit fields, or open $EDITOR with no flags
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1 --external-ref github:owner/repo#123
 herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
 
 # Start a Ready item as a tab + agent (dry-run first)

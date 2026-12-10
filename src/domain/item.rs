@@ -120,6 +120,7 @@ pub struct NewItem {
     pub priority: u8,
     pub points: Option<u32>,
     pub labels: Vec<String>,
+    pub external_ref: Option<String>,
     pub workspace_id: Option<String>,
     pub pane_id: Option<String>,
     pub tab_id: Option<String>,

@@ -1796,3 +1796,51 @@ fn rework_is_not_undone_by_the_next_sync() {
     );
     assert_eq!(shown["item"]["status"], "in_progress");
 }
+
+#[test]
+fn external_ref_round_trips_through_new_and_edit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+
+    let created = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "linked",
+            "--external-ref",
+            "github:o/r#7",
+            "--json",
+        ],
+    );
+    assert_eq!(created["external_ref"], "github:o/r#7");
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--external-ref",
+            "linear:ABC-1",
+            "--json",
+        ],
+    );
+    assert_eq!(edited["external_ref"], "linear:ABC-1");
+
+    let cleared = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--clear-external-ref", "--json"],
+    );
+    assert!(cleared["external_ref"].is_null());
+}

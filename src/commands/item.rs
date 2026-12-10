@@ -63,6 +63,7 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         priority: args.priority,
         points: args.points,
         labels: args.labels,
+        external_ref: args.external_ref,
         workspace_id,
         pane_id,
         tab_id: context.as_ref().and_then(|context| context.tab_id.clone()),
@@ -322,7 +323,9 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         || args.clear_points
         || args.clear_desc
         || args.clear_accept
-        || args.clear_labels;
+        || args.clear_labels
+        || args.external_ref.is_some()
+        || args.clear_external_ref;
 
     let updated = if has_flags {
         let points = if args.clear_points {
@@ -347,6 +350,13 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         } else {
             args.labels
         };
+        let external_ref = if args.clear_external_ref {
+            None
+        } else {
+            args.external_ref
+                .clone()
+                .or_else(|| item.external_ref.clone())
+        };
         let edit = ItemEdit {
             title: args.title.unwrap_or(item.title),
             kind: args.kind.map(Into::into).unwrap_or(item.kind),
@@ -355,6 +365,7 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             description,
             acceptance,
             labels,
+            external_ref,
         };
         store.update_item(board.id, &args.key, &edit)?
     } else {

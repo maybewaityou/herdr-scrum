@@ -46,6 +46,7 @@ impl SprintPlanItem {
             priority: self.priority,
             points: self.points,
             labels: self.labels.clone(),
+            external_ref: None,
             workspace_id: None,
             pane_id: None,
             tab_id: None,

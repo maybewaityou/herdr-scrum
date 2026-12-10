@@ -129,6 +129,10 @@ pub struct ItemNewArgs {
     #[arg(long = "label")]
     pub labels: Vec<String>,
 
+    /// External reference, for example github:owner/repo#123
+    #[arg(long = "external-ref")]
+    pub external_ref: Option<String>,
+
     /// Assign the item to the active sprint (default: auto)
     #[arg(long, value_enum, default_value_t = SprintArg::Auto)]
     pub sprint: SprintArg,
@@ -264,6 +268,14 @@ pub struct ItemEditArgs {
 
     #[arg(long)]
     pub clear_labels: bool,
+
+    /// External reference, for example github:owner/repo#123
+    #[arg(long = "external-ref")]
+    pub external_ref: Option<String>,
+
+    /// Clear the external reference
+    #[arg(long)]
+    pub clear_external_ref: bool,
 
     #[arg(long)]
     pub json: bool,

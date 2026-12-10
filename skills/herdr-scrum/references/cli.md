@@ -55,6 +55,7 @@ Consequences for agents:
 - `--desc TEXT` (alias `--description`)
 - `--accept TEXT` (alias `--acceptance`)
 - `--label TEXT` (repeatable)
+- `--external-ref TEXT`
 - `--sprint auto|current|backlog` (default `auto`)
 - `--json`
 
@@ -66,7 +67,7 @@ the item out of the sprint.
 
 `--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
 `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
-`--clear-labels`, `--json`.
+`--clear-labels`, `--external-ref`, `--clear-external-ref`, `--json`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.

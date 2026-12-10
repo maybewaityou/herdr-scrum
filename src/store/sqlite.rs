@@ -190,8 +190,8 @@ impl Store {
                 external_ref, created_at, updated_at, completed_at)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
-                ?9, ?10, ?11, ?12, ?13, NULL, ?14, NULL,
-                ?15, ?15, NULL)",
+                ?9, ?10, ?11, ?12, ?13, NULL, ?14, ?15,
+                ?16, ?16, NULL)",
             params![
                 board_id,
                 key,
@@ -207,6 +207,7 @@ impl Store {
                 new.tab_id.as_deref(),
                 new.agent_name.as_deref(),
                 labels,
+                new.external_ref.as_deref(),
                 now,
             ],
         )?;
@@ -436,8 +437,9 @@ impl Store {
         tx.execute(
             "UPDATE item
              SET title = ?1, kind = ?2, priority = ?3, points = ?4,
-                 description = ?5, acceptance = ?6, labels = ?7, updated_at = ?8
-             WHERE id = ?9",
+                 description = ?5, acceptance = ?6, labels = ?7,
+                 external_ref = ?8, updated_at = ?9
+             WHERE id = ?10",
             params![
                 title,
                 edit.kind.as_str(),
@@ -446,6 +448,7 @@ impl Store {
                 description,
                 acceptance,
                 labels,
+                edit.external_ref.as_deref(),
                 now,
                 item.id
             ],
@@ -748,7 +751,7 @@ impl Store {
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, NULL, ?14,
-                    NULL, ?15, ?15, NULL)",
+                    ?15, ?16, ?16, NULL)",
                 params![
                     board_id,
                     key,
@@ -764,6 +767,7 @@ impl Store {
                     new.tab_id.as_deref(),
                     new.agent_name.as_deref(),
                     labels,
+                    new.external_ref.as_deref(),
                     now,
                 ],
             )?;
@@ -1231,6 +1235,7 @@ pub struct ItemEdit {
     pub description: Option<String>,
     pub acceptance: Option<String>,
     pub labels: Vec<String>,
+    pub external_ref: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1502,6 +1507,7 @@ mod tests {
             priority: 3,
             points,
             labels: vec!["test".to_string()],
+            external_ref: None,
             workspace_id: None,
             pane_id: None,
             tab_id: None,
@@ -2011,6 +2017,7 @@ mod tests {
             description: Some("new description".to_string()),
             acceptance: Some("new acceptance".to_string()),
             labels: vec!["a".to_string(), "b".to_string()],
+            external_ref: None,
         };
         let updated = store
             .update_item(board.id, &item.key, &edit)

@@ -90,6 +90,7 @@ herdr-scrum item unblock S-1
 
 # 编辑字段;不带参数时打开 $EDITOR
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1 --external-ref github:owner/repo#123
 herdr-scrum item edit S-1          # 打开 $VISUAL / $EDITOR / vi
 
 # 将 Ready 工作项作为标签页 + Agent 启动(先试运行)

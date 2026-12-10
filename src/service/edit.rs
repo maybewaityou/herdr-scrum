@@ -65,6 +65,7 @@ pub fn render_template(item: &Item) -> String {
          priority: {priority}\n\
          points: {points}\n\
          labels: {labels}\n\
+         external_ref: {external_ref}\n\
          \n\
          # Description\n\
          {description}\n\
@@ -76,6 +77,7 @@ pub fn render_template(item: &Item) -> String {
         priority = item.priority,
         points = points,
         labels = item.labels.join(", "),
+        external_ref = item.external_ref.as_deref().unwrap_or(""),
         description = description,
         acceptance = acceptance,
     )
@@ -87,6 +89,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     let mut priority = None;
     let mut points = None;
     let mut labels = Vec::new();
+    let mut external_ref = None;
     let mut section = Section::Header;
     let mut description = Vec::new();
     let mut acceptance = Vec::new();
@@ -145,6 +148,13 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                             .map(str::to_string)
                             .collect();
                     }
+                    "external_ref" => {
+                        external_ref = if value.is_empty() {
+                            None
+                        } else {
+                            Some(value.to_string())
+                        };
+                    }
                     _ => {}
                 }
             }
@@ -161,6 +171,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         description: section_text(&description),
         acceptance: section_text(&acceptance),
         labels,
+        external_ref,
     })
 }
 
@@ -254,5 +265,15 @@ mod tests {
         let text = "title: t\npoints:\n";
         let edit = parse_template(text).expect("parse");
         assert_eq!(edit.points, None);
+    }
+
+    #[test]
+    fn external_ref_round_trips_through_the_template() {
+        let mut value = item();
+        value.external_ref = Some("github:o/r#7".to_string());
+        let rendered = render_template(&value);
+        assert!(rendered.contains("external_ref: github:o/r#7"));
+        let edit = parse_template(&rendered).expect("parse");
+        assert_eq!(edit.external_ref.as_deref(), Some("github:o/r#7"));
     }
 }
