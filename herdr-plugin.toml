@@ -1,0 +1,30 @@
+id = "maybewaityou.scrum"
+name = "Scrum"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "A lightweight Scrum board for agent work."
+platforms = ["macos", "linux"]
+
+[[build]]
+command = ["cargo", "build", "--release"]
+
+[[startup]]
+command = ["./target/release/herdr-scrum", "startup"]
+
+[[actions]]
+id = "board"
+title = "Scrum: open board"
+contexts = ["global", "workspace", "pane"]
+command = ["bash", "open-board.sh"]
+
+[[actions]]
+id = "doctor"
+title = "Scrum: diagnostics"
+contexts = ["global"]
+command = ["./target/release/herdr-scrum", "doctor"]
+
+[[panes]]
+id = "board"
+title = "Scrum"
+placement = "overlay"
+command = ["./target/release/herdr-scrum", "board"]

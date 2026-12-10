@@ -1,0 +1,96 @@
+//! Typed mirrors of Herdr's JSON responses.
+//!
+//! Not every field is consumed yet; the DTOs intentionally keep the full shape
+//! so later milestones can use it without another round of API discovery.
+#![allow(dead_code)]
+
+use serde::Deserialize;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorkspaceList {
+    pub r#type: String,
+    pub workspaces: Vec<Workspace>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Workspace {
+    pub workspace_id: String,
+    pub label: Option<String>,
+    pub number: Option<u64>,
+    pub agent_status: Option<String>,
+    pub focused: bool,
+    pub pane_count: Option<u64>,
+    pub tab_count: Option<u64>,
+    pub active_tab_id: Option<String>,
+    pub worktree: Option<Worktree>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Worktree {
+    pub checkout_path: Option<String>,
+    pub is_linked_worktree: bool,
+    pub repo_key: Option<String>,
+    pub repo_name: Option<String>,
+    pub repo_root: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct AgentList {
+    pub r#type: String,
+    pub agents: Vec<Agent>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Agent {
+    pub agent: Option<String>,
+    pub display_agent: Option<String>,
+    pub agent_status: Option<String>,
+    pub pane_id: Option<String>,
+    pub tab_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub cwd: Option<String>,
+    pub foreground_cwd: Option<String>,
+    pub terminal_title: Option<String>,
+    pub terminal_title_stripped: Option<String>,
+    pub focused: bool,
+    pub tokens: HashMap<String, String>,
+    pub agent_session: Option<AgentSession>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct AgentSession {
+    pub agent: Option<String>,
+    pub kind: Option<String>,
+    pub source: Option<String>,
+    pub value: Option<String>,
+}
+
+/// The JSON Herdr injects into plugin actions and panes.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginContext {
+    pub workspace_id: Option<String>,
+    pub workspace_label: Option<String>,
+    pub workspace_cwd: Option<String>,
+    pub tab_id: Option<String>,
+    pub tab_label: Option<String>,
+    pub focused_pane_id: Option<String>,
+    pub focused_pane_cwd: Option<String>,
+    pub focused_pane_agent: Option<String>,
+    pub focused_pane_status: Option<String>,
+    pub invocation_source: Option<String>,
+}
+
+impl PluginContext {
+    pub fn from_env() -> Option<Self> {
+        let raw = crate::config::context_json()?;
+        serde_json::from_str(&raw).ok()
+    }
+}

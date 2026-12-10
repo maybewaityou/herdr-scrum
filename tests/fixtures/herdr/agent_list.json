@@ -1,0 +1,20 @@
+{
+  "id": "cli:agent:list",
+  "result": {
+    "type": "agent_list",
+    "agents": [
+      {
+        "agent": "claude",
+        "agent_status": "working",
+        "cwd": "/tmp/demo",
+        "display_agent": "Claude Code",
+        "focused": true,
+        "pane_id": "w1:p1",
+        "tab_id": "w1:t1",
+        "terminal_title": "demo",
+        "tokens": {},
+        "workspace_id": "w1"
+      }
+    ]
+  }
+}
