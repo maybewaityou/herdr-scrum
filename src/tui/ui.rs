@@ -10,7 +10,7 @@ use ratatui::widgets::{
 use crate::domain::{ItemEvent, Status};
 use crate::tui::app::{
     BoardView, Dropdown, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
-    NoteForm, StartField, StartForm,
+    NoteForm, StartField, StartForm, visible_event_note,
 };
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
@@ -234,6 +234,13 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 item.labels.join(", ")
             )));
         }
+        if item.status == Status::Blocked {
+            let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
+            lines.push(Line::from(Span::styled(
+                format!("blocked:     by {by}"),
+                Style::default().fg(Color::Yellow),
+            )));
+        }
 
         let events = view.events_for_selected();
         if events.is_empty() {
@@ -242,8 +249,16 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Style::default().fg(Color::DarkGray),
             )));
         } else {
-            for event in events.iter().rev().take(3).rev() {
+            for event in events.iter().rev().take(10).rev() {
                 lines.push(event_line(event));
+                if let Some(note) = visible_event_note(event) {
+                    for note_line in note.lines() {
+                        lines.push(Line::from(Span::styled(
+                            format!("    {note_line}"),
+                            Style::default().fg(Color::Yellow),
+                        )));
+                    }
+                }
             }
         }
     } else {
@@ -258,9 +273,20 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         Style::default().fg(Color::DarkGray),
     )));
 
+    let title = if view.details_scroll > 0 {
+        format!(
+            " Details · {}/{} ",
+            view.details_scroll,
+            view.max_details_scroll()
+        )
+    } else {
+        " Details ".to_string()
+    };
+
     let paragraph = Paragraph::new(lines)
-        .block(Block::default().borders(Borders::ALL).title(" Details "))
-        .wrap(Wrap { trim: true });
+        .block(Block::default().borders(Borders::ALL).title(title))
+        .wrap(Wrap { trim: true })
+        .scroll((view.details_scroll, 0));
 
     frame.render_widget(paragraph, area);
 }
@@ -278,7 +304,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · / filter · f focus · r",
+        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · / filter · f focus · J/K details · r",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
@@ -721,7 +747,7 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Item, ItemKind, Status};
+    use crate::domain::{Item, ItemEvent, ItemKind, Status};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -778,6 +804,39 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn details_show_event_notes() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.events.insert(
+            1,
+            vec![ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: "2026-12-10T00:01:00Z".to_string(),
+                kind: "blocked".to_string(),
+                from_status: Some(Status::InProgress),
+                to_status: Some(Status::Blocked),
+                note: Some("need API key".to_string()),
+            }],
+        );
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("need API key"));
     }
 
     #[test]

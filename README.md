@@ -72,7 +72,8 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (q quit · hjkl nav · n new · s start · m move · d done ·
-#        b/u block · e edit · L/U link · / filter · f focus · r reload)
+#        b/u block · e edit · L/U link · / filter · f focus ·
+#        J/K details scroll · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -180,6 +181,14 @@ TUI item actions mirror the CLI:
 | `item list` | Board + `/` filter |
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
+
+The Details panel shows the last ten events and any event notes (block reasons,
+unblock notes). `J` / `K` (or PageDown / PageUp) scroll it when the content is
+taller than the panel.
+
+Moving through the `m` picker keeps the blocking semantics: choosing Blocked
+opens the same reason prompt as `b` and records `blocked_by=human`; moving a
+blocked item back to In Progress opens the same note prompt as `u`.
 
 The state machine is strict: `Ready → In Progress → Review → Done`.
 

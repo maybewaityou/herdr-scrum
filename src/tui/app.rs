@@ -451,9 +451,75 @@ pub struct BoardView {
     pub dropdown: Option<Dropdown>,
     pub status: String,
     pub herdr_version: String,
+    /// Vertical offset of the Details panel, in rendered lines.
+    pub details_scroll: u16,
+    /// Item whose details the scroll offset belongs to; resets scroll on change.
+    pub details_key: Option<String>,
 }
 
 impl BoardView {
+    /// Details panel is 9 rows tall with a one-row border on each side.
+    pub const DETAILS_INNER_ROWS: u16 = 7;
+
+    pub fn details_line_count(&self) -> usize {
+        let Some(item) = self.selected_item() else {
+            return 2; // "No item selected" + version
+        };
+
+        let mut lines = 2; // meta line + title
+        if item.description.is_some() {
+            lines += 1;
+        }
+        if item.acceptance.is_some() {
+            lines += 1;
+        }
+        if item.workspace_id.is_some() || item.pane_id.is_some() || item.agent_name.is_some() {
+            lines += 1;
+        }
+        if item.status == Status::Blocked {
+            lines += 1;
+        }
+        if !item.labels.is_empty() {
+            lines += 1;
+        }
+
+        let events = self.events_for_selected();
+        if events.is_empty() {
+            lines += 1;
+        } else {
+            for event in events.iter().rev().take(10).rev() {
+                lines += 1;
+                if let Some(note) = visible_event_note(event) {
+                    lines += note.lines().count().max(1);
+                }
+            }
+        }
+
+        lines + 1 // herdr version
+    }
+
+    pub fn max_details_scroll(&self) -> u16 {
+        self.details_line_count()
+            .saturating_sub(usize::from(Self::DETAILS_INNER_ROWS))
+            .min(usize::from(u16::MAX)) as u16
+    }
+
+    pub fn clamp_details_scroll(&mut self) {
+        let key = self.selected_item().map(|item| item.key.clone());
+        if self.details_key != key {
+            self.details_key = key;
+            self.details_scroll = 0;
+        }
+        self.details_scroll = self.details_scroll.min(self.max_details_scroll());
+    }
+
+    pub fn scroll_details(&mut self, delta: i32) {
+        self.clamp_details_scroll();
+        let max = i32::from(self.max_details_scroll());
+        let next = (i32::from(self.details_scroll) + delta).clamp(0, max);
+        self.details_scroll = next as u16;
+    }
+
     pub fn items_in_column(&self, column: usize) -> Vec<&Item> {
         let status = Status::BOARD[column];
         self.items
@@ -502,6 +568,36 @@ impl BoardView {
         } else if self.selected_row >= len {
             self.selected_row = len - 1;
         }
+    }
+}
+
+/// Notes worth showing under an event in the Details panel.
+///
+/// Only events where the note carries information are shown: `created` stores
+/// the title (duplicates the title line) and `edited` stores a generic
+/// "fields updated" marker.
+pub fn visible_event_note(event: &ItemEvent) -> Option<&str> {
+    if !matches!(
+        event.kind.as_str(),
+        "blocked" | "unblocked" | "agent_sync" | "sprint_closed"
+    ) {
+        return None;
+    }
+    event
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+}
+
+/// Moves with blocking semantics reuse the block/unblock note prompts, so a
+/// `m` into Blocked asks for a reason and `m` back to In Progress asks for a
+/// note, matching the `b` / `u` keys.
+fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
+    match (from, to) {
+        (_, Status::Blocked) => Some(NoteAction::Block),
+        (Status::Blocked, Status::InProgress) => Some(NoteAction::Unblock),
+        _ => None,
     }
 }
 
@@ -633,6 +729,7 @@ impl App {
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
         }
+        self.view.clamp_details_scroll();
         self.last_refresh = Instant::now();
     }
 
@@ -722,20 +819,39 @@ impl App {
                 KeyCode::Enter | KeyCode::Char(' ') => {
                     let target = picker.options.get(picker.selected).copied();
                     self.view.move_picker = None;
-                    if let Some(target) = target {
-                        match self
-                            .store
-                            .move_item(self.board.id, &picker.item_key, target)
-                        {
-                            Ok(item) => {
-                                refresh_item_badges(&Herdr::new(), &item);
-                                self.view.status =
-                                    format!("{} -> {}", item.key, item.status.label());
-                                self.pending_select = Some(item.key);
-                                self.reload_requested = true;
+                    let Some(target) = target else {
+                        return;
+                    };
+
+                    if let Some(action) = note_action_for_move(picker.from, target) {
+                        self.view.note_form = Some(NoteForm {
+                            item_key: picker.item_key.clone(),
+                            action,
+                            text: String::new(),
+                        });
+                        self.view.status = match action {
+                            NoteAction::Block => {
+                                "block: type a reason (Enter to submit)".to_string()
                             }
-                            Err(error) => self.view.status = format!("move: {error}"),
+                            NoteAction::Unblock => {
+                                "unblock: type a note (Enter to submit)".to_string()
+                            }
+                        };
+                        return;
+                    }
+
+                    match self
+                        .store
+                        .move_item(self.board.id, &picker.item_key, target)
+                    {
+                        Ok(item) => {
+                            refresh_item_badges(&Herdr::new(), &item);
+                            self.view.status =
+                                format!("{} -> {}", item.key, item.status.label());
+                            self.pending_select = Some(item.key);
+                            self.reload_requested = true;
                         }
+                        Err(error) => self.view.status = format!("move: {error}"),
                     }
                 }
                 _ => {}
@@ -1000,14 +1116,17 @@ impl App {
                 KeyCode::Backspace => {
                     self.view.filter.pop();
                     self.view.clamp_selection();
+                    self.view.clamp_details_scroll();
                 }
                 KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
                     self.view.filter.clear();
                     self.view.clamp_selection();
+                    self.view.clamp_details_scroll();
                 }
                 KeyCode::Char(character) => {
                     self.view.filter.push(character);
                     self.view.clamp_selection();
+                    self.view.clamp_details_scroll();
                 }
                 _ => {}
             }
@@ -1034,27 +1153,37 @@ impl App {
                 self.view.filter.clear();
                 self.view.filter_mode = true;
                 self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
             }
             KeyCode::Char('c') => {
                 self.view.filter.clear();
                 self.view.clamp_selection();
+                self.view.clamp_details_scroll();
             }
+            KeyCode::Char('J') | KeyCode::PageDown => self.view.scroll_details(3),
+            KeyCode::Char('K') | KeyCode::PageUp => self.view.scroll_details(-3),
+            KeyCode::Home => self.view.details_scroll = 0,
+            KeyCode::End => self.view.details_scroll = self.view.max_details_scroll(),
             KeyCode::Left | KeyCode::Char('h') => {
                 self.view.selected_col = self.view.selected_col.saturating_sub(1);
                 self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
             }
             KeyCode::Right | KeyCode::Char('l') => {
                 self.view.selected_col = (self.view.selected_col + 1).min(COLUMN_COUNT - 1);
                 self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.view.selected_row = self.view.selected_row.saturating_sub(1);
+                self.view.clamp_details_scroll();
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 let len = self.view.items_in_column(self.view.selected_col).len();
                 if len > 0 {
                     self.view.selected_row = (self.view.selected_row + 1).min(len - 1);
                 }
+                self.view.clamp_details_scroll();
             }
             _ => {}
         }
@@ -1413,5 +1542,113 @@ fn clean_option(value: &str) -> Option<String> {
         None
     } else {
         Some(value.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ItemEvent, ItemKind};
+
+    fn blocked_view() -> BoardView {
+        let item = Item {
+            id: 7,
+            board_id: 1,
+            key: "S-7".to_string(),
+            kind: ItemKind::Task,
+            title: "block me".to_string(),
+            description: Some("a description".to_string()),
+            acceptance: None,
+            status: Status::Blocked,
+            priority: 2,
+            points: Some(3),
+            sprint_id: None,
+            workspace_id: None,
+            pane_id: None,
+            agent_name: None,
+            blocked_by: Some(crate::domain::BlockedBy::Human),
+            labels: vec!["tui".to_string()],
+            external_ref: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            updated_at: "2026-12-10T00:00:00Z".to_string(),
+            completed_at: None,
+        };
+
+        let events = vec![
+            ItemEvent {
+                id: 1,
+                item_id: 7,
+                at: "2026-12-10T00:00:00Z".to_string(),
+                kind: "created".to_string(),
+                from_status: None,
+                to_status: Some(Status::Backlog),
+                // Created events duplicate the title, so they are hidden.
+                note: Some("block me".to_string()),
+            },
+            ItemEvent {
+                id: 2,
+                item_id: 7,
+                at: "2026-12-10T00:01:00Z".to_string(),
+                kind: "blocked".to_string(),
+                from_status: Some(Status::InProgress),
+                to_status: Some(Status::Blocked),
+                note: Some("need API key".to_string()),
+            },
+        ];
+
+        let mut events_by_item = HashMap::new();
+        events_by_item.insert(7, events);
+
+        BoardView {
+            selected_col: 3, // Blocked
+            items: vec![item],
+            events: events_by_item,
+            ..BoardView::default()
+        }
+    }
+
+    #[test]
+    fn blocking_moves_use_the_block_and_unblock_prompts() {
+        assert_eq!(
+            note_action_for_move(Status::InProgress, Status::Blocked),
+            Some(NoteAction::Block)
+        );
+        assert_eq!(
+            note_action_for_move(Status::Review, Status::Blocked),
+            Some(NoteAction::Block)
+        );
+        assert_eq!(
+            note_action_for_move(Status::Blocked, Status::InProgress),
+            Some(NoteAction::Unblock)
+        );
+        assert_eq!(
+            note_action_for_move(Status::InProgress, Status::Review),
+            None
+        );
+    }
+
+    #[test]
+    fn details_count_includes_visible_notes_only() {
+        let mut view = blocked_view();
+        // 2 header + description + labels + blocked + 2 events + 1 note + version
+        assert_eq!(view.details_line_count(), 9);
+        assert_eq!(view.max_details_scroll(), 2);
+
+        view.scroll_details(10);
+        assert_eq!(view.details_scroll, 2);
+        view.scroll_details(-10);
+        assert_eq!(view.details_scroll, 0);
+    }
+
+    #[test]
+    fn changing_selection_resets_details_scroll() {
+        let mut view = blocked_view();
+        view.scroll_details(2);
+        assert_eq!(view.details_scroll, 2);
+
+        view.selected_col = 0;
+        view.clamp_details_scroll();
+        assert_eq!(view.details_scroll, 0);
+        assert_eq!(view.details_key.as_deref(), None);
     }
 }
