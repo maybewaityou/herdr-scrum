@@ -26,6 +26,7 @@ impl Status {
     ];
 
     /// Board layout with the hidden-by-default Cancelled column appended.
+    #[cfg(test)]
     pub const BOARD_WITH_CANCELLED: [Status; 7] = Status::ALL;
 
     pub const ALL: [Status; 7] = [

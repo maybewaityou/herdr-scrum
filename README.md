@@ -476,6 +476,16 @@ items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
 details panel; `item list --overdue` filters them on the CLI. Done and
 Cancelled items are not shown as overdue.
 
+`[ui] columns` sets the column subset and order; unknown or duplicate names
+are ignored and an empty list restores the standard six. `[keys]` overrides
+single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
+`prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`, `focus`,
+`plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`, `clear_filter`,
+`reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
+`sprint_history`, `standup`, `planner`, `toggle_cancelled`. A character
+already used by another action is ignored; arrows, Enter, Esc, Ctrl-* and the
+detail scroll keys stay fixed.
+
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.
 `[ui] locale = "zh"` localizes the TUI chrome (status labels, footer, help,
@@ -532,6 +542,17 @@ refresh_secs = 10   # 1..=300
 mouse = true
 theme = "default"   # or "mono"
 locale = "en"       # or "zh"
+columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+
+[keys]
+new_item = "n"
+move = "m"
+start = "s"
+done = "d"
+filter = "/"
+reload = "r"
+help = "?"
+quit = "q"
 
 [backup]
 dir = "/path/to/backups"   # omit to disable automatic backups

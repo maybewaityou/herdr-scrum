@@ -85,6 +85,8 @@ pub struct Config {
     pub ui: UiConfig,
     /// Automatic full-board backups.
     pub backup: BackupConfig,
+    /// TUI single-character key bindings, keyed by action name.
+    pub keys: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -119,6 +121,8 @@ pub struct UiConfig {
     pub theme: Option<String>,
     /// TUI language: `en` (default) or `zh`.
     pub locale: Option<String>,
+    /// Column order/subset, for example `["backlog", "ready", "in-progress"]`.
+    pub columns: Option<Vec<String>>,
 }
 
 impl UiConfig {
@@ -141,6 +145,28 @@ impl UiConfig {
         match self.locale.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => name,
             _ => "en",
+        }
+    }
+
+    /// Configured board columns, falling back to the standard six.
+    pub fn columns(&self) -> Vec<crate::domain::Status> {
+        use std::str::FromStr;
+
+        let Some(values) = &self.columns else {
+            return crate::domain::Status::BOARD.to_vec();
+        };
+        let mut columns = Vec::new();
+        for value in values {
+            if let Ok(status) = crate::domain::Status::from_str(value)
+                && !columns.contains(&status)
+            {
+                columns.push(status);
+            }
+        }
+        if columns.is_empty() {
+            crate::domain::Status::BOARD.to_vec()
+        } else {
+            columns
         }
     }
 }
@@ -750,6 +776,23 @@ mod tests {
         assert_eq!(config.backup.dir.as_deref(), Some("backups"));
         assert_eq!(config.backup.interval_hours(), 1);
         assert_eq!(config.backup.keep(), 100);
+    }
+
+    #[test]
+    fn custom_columns_are_parsed_and_deduplicated() {
+        let mut ui = UiConfig::default();
+        assert_eq!(ui.columns(), crate::domain::Status::BOARD.to_vec());
+
+        ui.columns = Some(vec![
+            "done".to_string(),
+            "ready".to_string(),
+            "bogus".to_string(),
+            "done".to_string(),
+        ]);
+        assert_eq!(
+            ui.columns(),
+            vec![crate::domain::Status::Done, crate::domain::Status::Ready]
+        );
     }
 
     #[test]

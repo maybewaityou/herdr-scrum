@@ -38,6 +38,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   (`dir`, `interval_hours`, `keep`).
 - `[ui] theme = "mono"` for terminal-default colours.
 - `[ui] locale = "zh"` for localized TUI chrome; CLI output stays English.
+- `[ui] columns` for column order/subset and `[keys]` for single-character
+  action bindings.
 
 ### Changed
 

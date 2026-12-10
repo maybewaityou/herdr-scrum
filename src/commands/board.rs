@@ -13,7 +13,7 @@ use ratatui::backend::CrosstermBackend;
 use crate::commands::context::resolve_board;
 use crate::service::{edit_item_interactive, edit_text_interactive};
 use crate::store::Store;
-use crate::tui::app::App;
+use crate::tui::app::{App, Keymap};
 use crate::tui::ui;
 
 pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -33,6 +33,8 @@ pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
         eprintln!("backup: {error}");
     }
     let mut app = App::new(store, board);
+    app.view.columns = ui.columns();
+    app.keymap = Keymap::from_config(&config.keys);
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();

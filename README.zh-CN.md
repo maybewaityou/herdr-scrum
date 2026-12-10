@@ -349,6 +349,8 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`standup`、`planner`、`toggle_cancelled`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面(状态标签、页脚、帮助、表单与详情标签);CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
 TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板默认每 10 秒轮询一次;`[ui] refresh_secs` 可在 1–300 秒之间调整。
@@ -373,6 +375,17 @@ refresh_secs = 10   # 1..=300
 mouse = true
 theme = "default"   # 或 "mono"
 locale = "en"       # 或 "zh"
+columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+
+[keys]
+new_item = "n"
+move = "m"
+start = "s"
+done = "d"
+filter = "/"
+reload = "r"
+help = "?"
+quit = "q"
 
 [backup]
 dir = "/path/to/backups"   # 省略则关闭自动备份

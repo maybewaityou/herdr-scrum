@@ -154,6 +154,240 @@ pub struct MovePicker {
     pub selected: usize,
 }
 
+/// Configurable single-character board actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    NewItem,
+    Edit,
+    Move,
+    Start,
+    Prompt,
+    Done,
+    Block,
+    Unblock,
+    Rename,
+    Link,
+    Unlink,
+    Focus,
+    Plan,
+    Archive,
+    RankUp,
+    RankDown,
+    Mark,
+    Filter,
+    ClearFilter,
+    Reload,
+    Help,
+    Quit,
+    SprintStart,
+    SprintEdit,
+    SprintClose,
+    SprintHistory,
+    Standup,
+    Planner,
+    ToggleCancelled,
+}
+
+#[derive(Debug, Clone)]
+pub struct Keymap {
+    new_item: char,
+    edit: char,
+    move_item: char,
+    start: char,
+    prompt: char,
+    done: char,
+    block: char,
+    unblock: char,
+    rename: char,
+    link: char,
+    unlink: char,
+    focus: char,
+    plan: char,
+    archive: char,
+    rank_up: char,
+    rank_down: char,
+    mark: char,
+    filter: char,
+    clear_filter: char,
+    reload: char,
+    help: char,
+    quit: char,
+    sprint_start: char,
+    sprint_edit: char,
+    sprint_close: char,
+    sprint_history: char,
+    standup: char,
+    planner: char,
+    toggle_cancelled: char,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self {
+            new_item: 'n',
+            edit: 'e',
+            move_item: 'm',
+            start: 's',
+            prompt: 'p',
+            done: 'd',
+            block: 'b',
+            unblock: 'u',
+            rename: 'R',
+            link: 'L',
+            unlink: 'U',
+            focus: 'f',
+            plan: 'P',
+            archive: 'A',
+            rank_up: '[',
+            rank_down: ']',
+            mark: ' ',
+            filter: '/',
+            clear_filter: 'c',
+            reload: 'r',
+            help: '?',
+            quit: 'q',
+            sprint_start: 'S',
+            sprint_edit: 'E',
+            sprint_close: 'X',
+            sprint_history: 'V',
+            standup: 't',
+            planner: 'G',
+            toggle_cancelled: 'C',
+        }
+    }
+}
+
+const KEY_NAMES: &[(&str, KeyAction)] = &[
+    ("new_item", KeyAction::NewItem),
+    ("edit", KeyAction::Edit),
+    ("move", KeyAction::Move),
+    ("start", KeyAction::Start),
+    ("prompt", KeyAction::Prompt),
+    ("done", KeyAction::Done),
+    ("block", KeyAction::Block),
+    ("unblock", KeyAction::Unblock),
+    ("rename", KeyAction::Rename),
+    ("link", KeyAction::Link),
+    ("unlink", KeyAction::Unlink),
+    ("focus", KeyAction::Focus),
+    ("plan", KeyAction::Plan),
+    ("archive", KeyAction::Archive),
+    ("rank_up", KeyAction::RankUp),
+    ("rank_down", KeyAction::RankDown),
+    ("mark", KeyAction::Mark),
+    ("filter", KeyAction::Filter),
+    ("clear_filter", KeyAction::ClearFilter),
+    ("reload", KeyAction::Reload),
+    ("help", KeyAction::Help),
+    ("quit", KeyAction::Quit),
+    ("sprint_start", KeyAction::SprintStart),
+    ("sprint_edit", KeyAction::SprintEdit),
+    ("sprint_close", KeyAction::SprintClose),
+    ("sprint_history", KeyAction::SprintHistory),
+    ("standup", KeyAction::Standup),
+    ("planner", KeyAction::Planner),
+    ("toggle_cancelled", KeyAction::ToggleCancelled),
+];
+
+impl Keymap {
+    /// Apply valid single-character overrides from `[keys]`. A character
+    /// already used by another action is ignored, so defaults stay reachable.
+    pub fn from_config(keys: &std::collections::HashMap<String, String>) -> Self {
+        let mut keymap = Self::default();
+        for (name, action) in KEY_NAMES {
+            let Some(value) = keys.get(*name) else {
+                continue;
+            };
+            let mut chars = value.chars();
+            let (Some(character), None) = (chars.next(), chars.next()) else {
+                continue;
+            };
+            if keymap
+                .action_for(character)
+                .is_none_or(|current| current == *action)
+            {
+                keymap.set(*action, character);
+            }
+        }
+        keymap
+    }
+
+    pub fn action_for(&self, character: char) -> Option<KeyAction> {
+        KEY_NAMES
+            .iter()
+            .find(|(_, action)| self.get(*action) == character)
+            .map(|(_, action)| *action)
+    }
+
+    fn get(&self, action: KeyAction) -> char {
+        match action {
+            KeyAction::NewItem => self.new_item,
+            KeyAction::Edit => self.edit,
+            KeyAction::Move => self.move_item,
+            KeyAction::Start => self.start,
+            KeyAction::Prompt => self.prompt,
+            KeyAction::Done => self.done,
+            KeyAction::Block => self.block,
+            KeyAction::Unblock => self.unblock,
+            KeyAction::Rename => self.rename,
+            KeyAction::Link => self.link,
+            KeyAction::Unlink => self.unlink,
+            KeyAction::Focus => self.focus,
+            KeyAction::Plan => self.plan,
+            KeyAction::Archive => self.archive,
+            KeyAction::RankUp => self.rank_up,
+            KeyAction::RankDown => self.rank_down,
+            KeyAction::Mark => self.mark,
+            KeyAction::Filter => self.filter,
+            KeyAction::ClearFilter => self.clear_filter,
+            KeyAction::Reload => self.reload,
+            KeyAction::Help => self.help,
+            KeyAction::Quit => self.quit,
+            KeyAction::SprintStart => self.sprint_start,
+            KeyAction::SprintEdit => self.sprint_edit,
+            KeyAction::SprintClose => self.sprint_close,
+            KeyAction::SprintHistory => self.sprint_history,
+            KeyAction::Standup => self.standup,
+            KeyAction::Planner => self.planner,
+            KeyAction::ToggleCancelled => self.toggle_cancelled,
+        }
+    }
+
+    fn set(&mut self, action: KeyAction, character: char) {
+        match action {
+            KeyAction::NewItem => self.new_item = character,
+            KeyAction::Edit => self.edit = character,
+            KeyAction::Move => self.move_item = character,
+            KeyAction::Start => self.start = character,
+            KeyAction::Prompt => self.prompt = character,
+            KeyAction::Done => self.done = character,
+            KeyAction::Block => self.block = character,
+            KeyAction::Unblock => self.unblock = character,
+            KeyAction::Rename => self.rename = character,
+            KeyAction::Link => self.link = character,
+            KeyAction::Unlink => self.unlink = character,
+            KeyAction::Focus => self.focus = character,
+            KeyAction::Plan => self.plan = character,
+            KeyAction::Archive => self.archive = character,
+            KeyAction::RankUp => self.rank_up = character,
+            KeyAction::RankDown => self.rank_down = character,
+            KeyAction::Mark => self.mark = character,
+            KeyAction::Filter => self.filter = character,
+            KeyAction::ClearFilter => self.clear_filter = character,
+            KeyAction::Reload => self.reload = character,
+            KeyAction::Help => self.help = character,
+            KeyAction::Quit => self.quit = character,
+            KeyAction::SprintStart => self.sprint_start = character,
+            KeyAction::SprintEdit => self.sprint_edit = character,
+            KeyAction::SprintClose => self.sprint_close = character,
+            KeyAction::SprintHistory => self.sprint_history = character,
+            KeyAction::Standup => self.standup = character,
+            KeyAction::Planner => self.planner = character,
+            KeyAction::ToggleCancelled => self.toggle_cancelled = character,
+        }
+    }
+}
+
 /// Last single-item move, used by Ctrl-Z.
 #[derive(Debug, Clone)]
 pub struct UndoMove {
@@ -822,6 +1056,8 @@ pub struct BoardView {
     pub filter_mode: bool,
     /// Show the Cancelled column (hidden by default).
     pub show_cancelled: bool,
+    /// Configured column order; empty means the standard six.
+    pub columns: Vec<Status>,
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
@@ -992,12 +1228,16 @@ impl BoardView {
     }
 
     /// Statuses currently rendered as columns, left to right.
-    pub fn columns(&self) -> &'static [Status] {
-        if self.show_cancelled {
-            &Status::BOARD_WITH_CANCELLED
+    pub fn columns(&self) -> Vec<Status> {
+        let mut columns = if self.columns.is_empty() {
+            Status::BOARD.to_vec()
         } else {
-            &Status::BOARD
+            self.columns.clone()
+        };
+        if self.show_cancelled && !columns.contains(&Status::Cancelled) {
+            columns.push(Status::Cancelled);
         }
+        columns
     }
 
     /// Toggle the Cancelled column and keep the selection inside the board.
@@ -1127,6 +1367,7 @@ pub struct App {
     pub view: BoardView,
     pub store: Store,
     pub board: Board,
+    pub keymap: Keymap,
     pub should_quit: bool,
     pub reload_requested: bool,
     edit_requested: Option<String>,
@@ -1168,6 +1409,7 @@ impl App {
             },
             store,
             board,
+            keymap: Keymap::default(),
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
@@ -1497,6 +1739,59 @@ impl App {
             || self.view.dropdown.is_some()
             || self.view.standup.is_some()
             || self.view.help_open
+    }
+
+    fn run_key_action(&mut self, action: KeyAction) {
+        match action {
+            KeyAction::NewItem => self.request_new_item(),
+            KeyAction::Edit => self.request_edit(),
+            KeyAction::Move => self.open_move_picker(),
+            KeyAction::Start => self.open_start_form(),
+            KeyAction::Prompt => self.open_prompt_form(),
+            KeyAction::Done => self.request_done(),
+            KeyAction::Block => self.open_note_form(NoteAction::Block),
+            KeyAction::Unblock => self.open_note_form(NoteAction::Unblock),
+            KeyAction::Rename => self.open_rename_form(),
+            KeyAction::Link => self.open_link_form(),
+            KeyAction::Unlink => self.open_unlink(),
+            KeyAction::Focus => self.focus_selected_agent(),
+            KeyAction::Plan => self.plan_selected_item(),
+            KeyAction::Archive => self.archive_marked(),
+            KeyAction::RankUp => self.rank_selected(false),
+            KeyAction::RankDown => self.rank_selected(true),
+            KeyAction::Mark => self.toggle_mark(),
+            KeyAction::Filter => {
+                self.view.filter.clear();
+                self.view.filter_mode = true;
+                self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
+            }
+            KeyAction::ClearFilter => {
+                self.view.filter.clear();
+                self.view.clamp_selection();
+                self.view.clamp_details_scroll();
+            }
+            KeyAction::Reload => self.reload_requested = true,
+            KeyAction::Help => {
+                self.view.help_open = true;
+                self.view.help_scroll = 0;
+            }
+            KeyAction::Quit => self.should_quit = true,
+            KeyAction::SprintStart => self.open_sprint_form(),
+            KeyAction::SprintEdit => self.open_sprint_edit_form(),
+            KeyAction::SprintClose => self.request_close_sprint(),
+            KeyAction::SprintHistory => self.open_sprint_history(),
+            KeyAction::Standup => self.open_standup(),
+            KeyAction::Planner => self.open_planner(),
+            KeyAction::ToggleCancelled => {
+                self.view.toggle_cancelled();
+                self.view.info(if self.view.show_cancelled {
+                    "cancelled column shown".to_string()
+                } else {
+                    "cancelled column hidden".to_string()
+                });
+            }
+        }
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
@@ -2304,66 +2599,28 @@ impl App {
             return;
         }
 
+        if let KeyCode::Char(character) = code
+            && !modifiers.contains(KeyModifiers::CONTROL)
+            && !modifiers.contains(KeyModifiers::ALT)
+            && let Some(action) = self.keymap.action_for(character)
+        {
+            self.run_key_action(action);
+            return;
+        }
+
         match code {
             KeyCode::Esc if !self.view.marked.is_empty() => {
                 self.view.marked.clear();
                 self.view.info("selection cleared".to_string());
             }
-            KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
+            KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.should_quit = true
             }
             KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.undo_last_move()
             }
-            KeyCode::Char('r') => self.reload_requested = true,
             KeyCode::Enter => self.open_item_detail(),
-            KeyCode::Char('?') => {
-                self.view.help_open = true;
-                self.view.help_scroll = 0;
-            }
-            KeyCode::Char('s') => self.open_start_form(),
-            KeyCode::Char('p') => self.open_prompt_form(),
-            KeyCode::Char('m') => self.open_move_picker(),
-            KeyCode::Char(' ') => self.toggle_mark(),
-            KeyCode::Char('A') => self.archive_marked(),
-            KeyCode::Char('d') => self.request_done(),
-            KeyCode::Char('[') => self.rank_selected(false),
-            KeyCode::Char(']') => self.rank_selected(true),
-            KeyCode::Char('b') => self.open_note_form(NoteAction::Block),
-            KeyCode::Char('u') => self.open_note_form(NoteAction::Unblock),
-            KeyCode::Char('L') => self.open_link_form(),
-            KeyCode::Char('U') => self.open_unlink(),
-            KeyCode::Char('f') => self.focus_selected_agent(),
-            KeyCode::Char('e') => self.request_edit(),
-            KeyCode::Char('n') => self.request_new_item(),
-            KeyCode::Char('G') => self.open_planner(),
-            KeyCode::Char('R') => self.open_rename_form(),
-            KeyCode::Char('S') => self.open_sprint_form(),
-            KeyCode::Char('E') => self.open_sprint_edit_form(),
-            KeyCode::Char('X') => self.request_close_sprint(),
-            KeyCode::Char('P') => self.plan_selected_item(),
-            KeyCode::Char('V') => self.open_sprint_history(),
-            KeyCode::Char('t') => self.open_standup(),
-            KeyCode::Char('C') => {
-                self.view.toggle_cancelled();
-                self.view.info(if self.view.show_cancelled {
-                    "cancelled column shown".to_string()
-                } else {
-                    "cancelled column hidden".to_string()
-                });
-            }
-            KeyCode::Char('/') => {
-                self.view.filter.clear();
-                self.view.filter_mode = true;
-                self.view.selected_row = 0;
-                self.view.clamp_details_scroll();
-            }
-            KeyCode::Char('c') => {
-                self.view.filter.clear();
-                self.view.clamp_selection();
-                self.view.clamp_details_scroll();
-            }
             KeyCode::Char('J') | KeyCode::PageDown => self.view.scroll_details(3),
             KeyCode::Char('K') | KeyCode::PageUp => self.view.scroll_details(-3),
             KeyCode::Home => self.view.details_scroll = 0,
@@ -3890,6 +4147,7 @@ mod tests {
             },
             store,
             board,
+            keymap: Keymap::default(),
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
@@ -4196,17 +4454,17 @@ mod tests {
     #[test]
     fn toggling_cancelled_expands_the_board_and_clamps_selection() {
         let mut view = blocked_view();
-        assert_eq!(view.columns(), Status::BOARD.as_slice());
+        assert_eq!(view.columns(), Status::BOARD.to_vec());
         // The hidden column is safely out of range.
         assert!(view.items_in_column(6).is_empty());
 
         view.toggle_cancelled();
-        assert_eq!(view.columns(), Status::BOARD_WITH_CANCELLED.as_slice());
+        assert_eq!(view.columns(), Status::BOARD_WITH_CANCELLED.to_vec());
         assert_eq!(view.columns()[6], Status::Cancelled);
 
         view.selected_col = 6;
         view.toggle_cancelled();
-        assert_eq!(view.columns(), Status::BOARD.as_slice());
+        assert_eq!(view.columns(), Status::BOARD.to_vec());
         assert_eq!(view.selected_col, 5);
         assert_eq!(view.selected_row, 0);
         assert!(view.items_in_column(6).is_empty());
@@ -4529,6 +4787,33 @@ mod tests {
             .expect("item");
         assert!(item.archived_at.is_some());
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn custom_keybindings_replace_defaults() {
+        let mut app = test_app();
+        let mut keys = std::collections::HashMap::new();
+        keys.insert("new_item".to_string(), "N".to_string());
+        app.keymap = Keymap::from_config(&keys);
+
+        app.handle_key(KeyCode::Char('N'), KeyModifiers::NONE);
+        assert!(app.view.new_item.is_some(), "the override opens the form");
+
+        app.view.new_item = None;
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert!(
+            app.view.new_item.is_none(),
+            "the old default no longer opens the form"
+        );
+    }
+
+    #[test]
+    fn conflicting_keybindings_keep_the_default() {
+        let mut keys = std::collections::HashMap::new();
+        keys.insert("new_item".to_string(), "e".to_string());
+        let keymap = Keymap::from_config(&keys);
+        assert_eq!(keymap.action_for('e'), Some(KeyAction::Edit));
+        assert_eq!(keymap.action_for('n'), Some(KeyAction::NewItem));
     }
 
     #[test]
