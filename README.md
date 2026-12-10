@@ -360,11 +360,7 @@ repositories containing `skills/<name>/SKILL.md`, detects installed agents, and
 links the skill into their directories:
 
 ```bash
-# user-level, every detected agent
-npx skills add maybewaityou/herdr-scrum --skill herdr-scrum -g --agent '*' -y
-
-# or project-level for one agent
-npx skills add maybewaityou/herdr-scrum --skill herdr-scrum --agent claude
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 ```
 
 `skills add` installs to the project by default; add `-g` for user-level

@@ -250,11 +250,7 @@ TUI 的工作项操作与 CLI 对应:
 用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
 
 ```bash
-# 用户级,应用到所有检测到的 Agent
-npx skills add maybewaityou/herdr-scrum --skill herdr-scrum -g --agent '*' -y
-
-# 或项目级,仅适用于某个 Agent
-npx skills add maybewaityou/herdr-scrum --skill herdr-scrum --agent claude
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 ```
 
 `skills add` 默认安装到项目中;加 `-g` 用于用户级目录。它默认建立链接而非复制(`--copy` 可复制)。支持的 Agent 包括 Claude Code、Codex、pi、oh-my-pi(omp)和 Antigravity。
