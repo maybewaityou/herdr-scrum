@@ -7,7 +7,7 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, Wrap,
 };
 
-use crate::domain::{ItemEvent, Sprint, SprintState, Status};
+use crate::domain::{Item, ItemEvent, Sprint, SprintState, Status};
 use crate::service::StandupItem;
 use crate::tui::app::{
     BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField, LinkForm,
@@ -364,6 +364,76 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(header, area);
 }
 
+fn card_lines(
+    item: &Item,
+    agent_status: Option<&str>,
+    selected: bool,
+    dim: bool,
+) -> Vec<Line<'static>> {
+    let style = if selected {
+        Style::default()
+            .bg(SELECTION_BG)
+            .add_modifier(Modifier::BOLD)
+    } else if dim {
+        Style::default().add_modifier(Modifier::DIM)
+    } else {
+        Style::default()
+    };
+    // The arrow occupies the gutter only; the text run always starts at the
+    // same column, so switching rows cannot shift the card.
+    let arrow = if selected { "▸" } else { " " };
+    let agent = item.agent_name.as_deref().unwrap_or("-");
+    let meta = match agent_status {
+        Some(status) => format!(
+            "{CARD_GUTTER}{} · {} · {}:{}",
+            item.points_label(),
+            item.priority_label(),
+            agent,
+            status
+        ),
+        None => format!(
+            "{CARD_GUTTER}{} · {} · {}",
+            item.points_label(),
+            item.priority_label(),
+            agent
+        ),
+    };
+
+    vec![
+        Line::from(vec![
+            Span::styled(format!("{arrow} "), style.fg(ACCENT)),
+            Span::styled(format!("{} ", item.key), style.fg(ACCENT)),
+            Span::styled(item.title.clone(), style),
+        ]),
+        Line::from(Span::styled(meta, style.fg(Color::Gray))),
+    ]
+}
+
+fn card_height(lines: &[Line<'_>], width: u16) -> u16 {
+    let count = Paragraph::new(lines.to_vec())
+        .wrap(Wrap { trim: false })
+        .line_count(width.max(1));
+    u16::try_from(count).unwrap_or(u16::MAX)
+}
+
+/// Line offset that keeps `selected` inside a `viewport`-row window.
+///
+/// Cards are rendered in order; when the selected card does not fit, anchor
+/// its bottom edge to the bottom of the viewport. Returns 0 when everything
+/// fits or the column is empty.
+fn selected_offset(cards: &[Vec<Line<'_>>], selected: usize, viewport: u16, width: u16) -> u16 {
+    if cards.is_empty() || viewport == 0 {
+        return 0;
+    }
+    let selected = selected.min(cards.len() - 1);
+    let mut top = 0u16;
+    for card in &cards[..selected] {
+        top = top.saturating_add(card_height(card, width));
+    }
+    let selected_height = card_height(&cards[selected], width);
+    top.saturating_add(selected_height).saturating_sub(viewport)
+}
+
 fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
     let statuses = view.columns();
     let columns = Layout::default()
@@ -395,62 +465,45 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
                     Style::default().fg(Color::Gray)
                 },
             ));
+        let inner = block.inner(*column_area);
 
-        let mut lines = Vec::new();
-        if items.is_empty() {
+        let cards: Vec<Vec<Line<'static>>> = items
+            .iter()
+            .enumerate()
+            .map(|(row, item)| {
+                let selected = selected_column && row == view.selected_row;
+                let agent_status = item
+                    .pane_id
+                    .as_ref()
+                    .and_then(|pane_id| view.agent_status.get(pane_id))
+                    .map(String::as_str);
+                card_lines(item, agent_status, selected, status == Status::Cancelled)
+            })
+            .collect();
+
+        let offset = if selected_column {
+            selected_offset(&cards, view.selected_row, inner.height, inner.width)
+        } else {
+            0
+        };
+
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if cards.is_empty() {
             lines.push(Line::from(Span::styled(
                 "  empty",
                 Style::default().fg(Color::DarkGray),
             )));
         }
-
-        for (row, item) in items.iter().enumerate() {
-            let selected = selected_column && row == view.selected_row;
-            let style = if selected {
-                Style::default()
-                    .bg(SELECTION_BG)
-                    .add_modifier(Modifier::BOLD)
-            } else if status == Status::Cancelled {
-                Style::default().add_modifier(Modifier::DIM)
-            } else {
-                Style::default()
-            };
-            // The arrow occupies the gutter only; the text run always starts
-            // at the same column, so switching rows cannot shift the card.
-            let arrow = if selected { "▸" } else { " " };
-            lines.push(Line::from(vec![
-                Span::styled(format!("{arrow} "), style.fg(ACCENT)),
-                Span::styled(format!("{} ", item.key), style.fg(ACCENT)),
-                Span::styled(item.title.clone(), style),
-            ]));
-            let agent = item.agent_name.as_deref().unwrap_or("-");
-            let agent_status = item
-                .pane_id
-                .as_ref()
-                .and_then(|pane_id| view.agent_status.get(pane_id));
-            let meta = match agent_status {
-                Some(status) => format!(
-                    "{CARD_GUTTER}{} · {} · {}:{}",
-                    item.points_label(),
-                    item.priority_label(),
-                    agent,
-                    status
-                ),
-                None => format!(
-                    "{CARD_GUTTER}{} · {} · {}",
-                    item.points_label(),
-                    item.priority_label(),
-                    agent
-                ),
-            };
-            lines.push(Line::from(Span::styled(meta, style.fg(Color::Gray))));
+        for card in cards {
+            lines.extend(card);
         }
 
         // `trim: false` keeps the reserved gutter: trimming would delete the
         // two leading spaces on unselected rows and reintroduce the jitter.
         let paragraph = Paragraph::new(lines)
             .block(block)
-            .wrap(Wrap { trim: false });
+            .wrap(Wrap { trim: false })
+            .scroll((offset, 0));
         frame.render_widget(paragraph, *column_area);
     }
 }
@@ -1859,6 +1912,55 @@ mod tests {
             .expect("draw should succeed");
         assert_eq!(text_x(&terminal, "S-1"), first_x);
         assert_eq!(text_x(&terminal, "S-2"), second_x);
+    }
+
+    #[test]
+    fn selected_offset_keeps_the_last_card_visible() {
+        let cards: Vec<Vec<Line<'static>>> = (0..30)
+            .map(|i| vec![Line::from(format!("item {i}")), Line::from("meta")])
+            .collect();
+
+        // 30 cards * 2 lines = 60 lines; the selected card is row 25 (lines 50-51).
+        // A 20-row viewport must start at line 32 so the card's bottom is visible.
+        assert_eq!(selected_offset(&cards, 25, 20, 80), 32);
+        assert_eq!(selected_offset(&cards, 29, 20, 80), 40);
+    }
+
+    #[test]
+    fn selected_offset_is_zero_when_everything_fits() {
+        let cards: Vec<Vec<Line<'static>>> = (0..3)
+            .map(|i| vec![Line::from(format!("item {i}")), Line::from("meta")])
+            .collect();
+        assert_eq!(selected_offset(&cards, 2, 20, 80), 0);
+        assert_eq!(selected_offset(&[], 0, 20, 80), 0);
+        assert_eq!(selected_offset(&cards, 1, 0, 80), 0);
+    }
+
+    #[test]
+    fn long_columns_scroll_to_the_selected_card() {
+        let mut view = sample_view();
+        let template = view.items[0].clone();
+        view.items = (1..=30)
+            .map(|n| {
+                let mut item = template.clone();
+                item.id = n;
+                item.key = format!("S-{n}");
+                item.title = format!("item {n}");
+                item.status = Status::Ready;
+                item
+            })
+            .collect();
+        view.selected_col = 1; // Ready is the second column
+        view.selected_row = 25;
+
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        // The 26th ready item must be on screen even though the column overflows.
+        let _ = text_x(&terminal, "S-26");
     }
 
     #[test]
