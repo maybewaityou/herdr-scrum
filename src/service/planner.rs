@@ -1,4 +1,4 @@
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
@@ -459,6 +459,20 @@ fn run_process(
         source,
     })?;
 
+    let stdout = child.stdout.take().ok_or_else(|| PlannerError::Spawn {
+        command: program.to_string(),
+        source: std::io::Error::other("planner stdout pipe was not captured"),
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| PlannerError::Spawn {
+        command: program.to_string(),
+        source: std::io::Error::other("planner stderr pipe was not captured"),
+    })?;
+
+    // Drain both pipes concurrently. A child that writes more than the OS pipe
+    // buffer must never block on write while we are waiting for it to exit.
+    let stdout_reader = std::thread::spawn(move || read_all(stdout));
+    let stderr_reader = std::thread::spawn(move || read_all(stderr));
+
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -467,11 +481,20 @@ fn run_process(
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    // Do not join here: a grandchild could still hold the write
+                    // end. Dropping the handles detaches the readers; they exit
+                    // when the pipes close, and the timeout still returns.
+                    drop(stdout_reader);
+                    drop(stderr_reader);
                     return Err(PlannerError::Timeout(timeout.as_secs()));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
             Err(source) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                drop(stdout_reader);
+                drop(stderr_reader);
                 return Err(PlannerError::Spawn {
                     command: program.to_string(),
                     source,
@@ -480,12 +503,13 @@ fn run_process(
         }
     };
 
-    let output = child
-        .wait_with_output()
-        .map_err(|source| PlannerError::Spawn {
-            command: program.to_string(),
-            source,
-        })?;
+    let stdout = join_reader(stdout_reader, program)?;
+    let stderr = join_reader(stderr_reader, program)?;
+    let output = std::process::Output {
+        status,
+        stdout,
+        stderr,
+    };
 
     if !status.success() {
         return Err(PlannerError::Command {
@@ -509,6 +533,29 @@ fn run_process(
         return Err(PlannerError::Empty);
     }
     Ok(text)
+}
+
+fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut buffer = Vec::new();
+    pipe.read_to_end(&mut buffer)?;
+    Ok(buffer)
+}
+
+fn join_reader(
+    handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>,
+    program: &str,
+) -> Result<Vec<u8>, PlannerError> {
+    match handle.join() {
+        Ok(Ok(buffer)) => Ok(buffer),
+        Ok(Err(source)) => Err(PlannerError::Spawn {
+            command: program.to_string(),
+            source,
+        }),
+        Err(_) => Err(PlannerError::Spawn {
+            command: program.to_string(),
+            source: std::io::Error::other("planner output reader thread panicked"),
+        }),
+    }
 }
 
 fn run_claude(
@@ -1151,5 +1198,63 @@ mod tests {
 
         let found = find_codex_session_id_in(root.path(), &cwd, SystemTime::UNIX_EPOCH);
         assert_eq!(found.as_deref(), Some("match"));
+    }
+
+    #[test]
+    fn run_process_reads_stdout_larger_than_a_pipe_buffer() {
+        // 200 KB would deadlock the old implementation on any platform.
+        let reply = run_process(
+            "sh",
+            &[
+                "-c".to_string(),
+                "head -c 200000 /dev/zero | tr '\\0' x".to_string(),
+            ],
+            Path::new("."),
+            "ignored-arg",
+            Duration::from_secs(10),
+            None,
+        )
+        .expect("large stdout");
+
+        assert_eq!(reply.len(), 200_000);
+    }
+
+    #[test]
+    fn run_process_drains_large_stderr_and_still_returns_stdout() {
+        let reply = run_process(
+            "sh",
+            &[
+                "-c".to_string(),
+                "head -c 200000 /dev/zero >&2; printf ok".to_string(),
+            ],
+            Path::new("."),
+            "ignored-arg",
+            Duration::from_secs(10),
+            None,
+        )
+        .expect("large stderr");
+
+        assert_eq!(reply, "ok");
+    }
+
+    #[test]
+    fn run_process_times_out_a_hung_child() {
+        let started = Instant::now();
+        let error = run_process(
+            "sh",
+            &["-c".to_string(), "sleep 30".to_string()],
+            Path::new("."),
+            "ignored-arg",
+            Duration::from_millis(200),
+            None,
+        )
+        .expect_err("must time out");
+
+        assert!(matches!(error, PlannerError::Timeout(_)));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
     }
 }
