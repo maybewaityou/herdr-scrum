@@ -26,6 +26,8 @@ pub enum Command {
     Item(ItemArgs),
     /// Start, inspect and close sprints
     Sprint(SprintArgs),
+    /// Preview or create a sprint and its items from a JSON plan
+    Plan(PlanArgs),
     /// List known boards
     Boards(BoardsArgs),
     /// Generate a daily standup report
@@ -40,6 +42,33 @@ pub enum Command {
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
     Startup,
+}
+
+#[derive(Debug, Args)]
+pub struct PlanArgs {
+    /// JSON plan file, or `-` to read from stdin
+    #[arg(long, value_name = "FILE")]
+    pub from: String,
+
+    /// Markdown requirements document to save under docs/requirements/
+    #[arg(long, value_name = "FILE")]
+    pub doc: Option<String>,
+
+    /// Sprint name (default: sprint-YYYY-MM-DD)
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// Sprint length in days (overrides the plan's `days`)
+    #[arg(long)]
+    pub days: Option<u32>,
+
+    /// Validate and print the plan without writing anything
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Print machine-readable output
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

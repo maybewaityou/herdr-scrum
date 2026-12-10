@@ -1,7 +1,8 @@
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -1381,4 +1382,200 @@ fn m4_export_markdown_and_json() {
     assert!(markdown.contains("# Board: demo-project"), "{markdown}");
     assert!(markdown.contains("## Ready (1)"), "{markdown}");
     assert!(markdown.contains("## In Progress (1)"), "{markdown}");
+}
+
+fn scrum_with_stdin(state: &Path, config: &Path, cwd: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn herdr-scrum");
+
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(input.as_bytes()).expect("write stdin");
+    }
+
+    child.wait_with_output().expect("wait for herdr-scrum")
+}
+
+const PLAN_JSON: &str = r#"{
+  "goal": "ship the plan command",
+  "days": 7,
+  "items": [
+    {
+      "title": "add plan command",
+      "kind": "story",
+      "priority": 1,
+      "points": 3,
+      "labels": ["cli"],
+      "description": "agent-friendly planning",
+      "acceptance": "herdr-scrum plan --from works"
+    },
+    {
+      "title": "document the workflow",
+      "kind": "task",
+      "priority": 2,
+      "points": 2
+    }
+  ]
+}"#;
+
+#[test]
+fn plan_previews_then_creates_a_sprint_with_items_and_requirements() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("plan-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let plan_path = project.join("plan.json");
+    fs::write(&plan_path, PLAN_JSON).expect("write plan");
+    let doc_path = project.join("requirements.md");
+    fs::write(&doc_path, "# Requirements\n\nAgents can plan sprints.\n").expect("write doc");
+    let plan_arg = plan_path.to_str().expect("path");
+    let doc_arg = doc_path.to_str().expect("path");
+
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            plan_arg,
+            "--doc",
+            doc_arg,
+            "--name",
+            "sprint-plan",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["sprint"]["name"], "sprint-plan");
+    assert_eq!(preview["sprint"]["days"], 7);
+    assert_eq!(preview["sprint"]["item_count"], 2);
+    assert_eq!(preview["sprint"]["total_points"], 5);
+    assert_eq!(
+        preview["requirements_path"],
+        "docs/requirements/sprint-plan.md"
+    );
+    assert!(!project.join("docs/requirements/sprint-plan.md").exists());
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null());
+
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            plan_arg,
+            "--doc",
+            doc_arg,
+            "--name",
+            "sprint-plan",
+            "--json",
+        ],
+    );
+    assert_eq!(applied["sprint"]["name"], "sprint-plan");
+    assert_eq!(applied["items"].as_array().expect("items").len(), 2);
+    assert_eq!(applied["items"][0]["key"], "S-1");
+    assert_eq!(applied["items"][1]["key"], "S-2");
+    assert_eq!(
+        applied["requirements_path"],
+        "docs/requirements/sprint-plan.md"
+    );
+
+    let document =
+        fs::read_to_string(project.join("docs/requirements/sprint-plan.md")).expect("read doc");
+    assert!(document.contains("Agents can plan sprints."), "{document}");
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert_eq!(current["sprint"]["name"], "sprint-plan");
+    assert_eq!(current["items"].as_array().expect("items").len(), 2);
+
+    let again = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            plan_arg,
+            "--name",
+            "sprint-second",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert!(!again.status.success(), "active sprint should be rejected");
+    assert!(
+        String::from_utf8_lossy(&again.stderr).contains("is active"),
+        "stderr={}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+}
+
+#[test]
+fn plan_reads_from_stdin_and_rejects_ambiguous_documents() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("stdin-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let output = scrum_with_stdin(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "-", "--dry-run", "--json"],
+        r#"{"items":[{"title":"stdin item","points":1}]}"#,
+    );
+    assert!(
+        output.status.success(),
+        "stdin plan failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let preview: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["items"][0]["title"], "stdin item");
+
+    let plan_with_doc = project.join("inline.json");
+    fs::write(
+        &plan_with_doc,
+        r##"{"requirements":"# Inline","items":[{"title":"one"}]}"##,
+    )
+    .expect("write plan");
+    let doc_path = project.join("extra.md");
+    fs::write(&doc_path, "# Extra\n").expect("write doc");
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            plan_with_doc.to_str().expect("path"),
+            "--doc",
+            doc_path.to_str().expect("path"),
+            "--dry-run",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("already contains"),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

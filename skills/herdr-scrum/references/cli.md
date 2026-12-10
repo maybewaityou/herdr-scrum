@@ -135,6 +135,82 @@ and `items` is omitted.
 `sprint close --json` returns the closed sprint plus `done_points`,
 `done_count`, `carryover_count`, and `carryover_keys`.
 
+## Plan command
+
+`plan` is the agent-facing counterpart of the TUI sprint planner (`G`). It
+validates a JSON plan with the same rules and creates the sprint and every item
+in one SQLite transaction.
+
+| Command | Purpose |
+|---|---|
+| `plan --from <FILE\|-> [--doc FILE] [--name N] [--days N] [--dry-run] [--json]` | Preview or create a sprint from a plan |
+
+### Plan JSON
+
+```json
+{
+  "goal": "ship the feature",
+  "days": 14,
+  "requirements": "optional inline Markdown document",
+  "items": [
+    {
+      "title": "Implement the API",
+      "kind": "story|task|bug|spike",
+      "priority": 1,
+      "points": 3,
+      "labels": ["api"],
+      "description": "...",
+      "acceptance": "..."
+    }
+  ]
+}
+```
+
+- `goal` is optional and limited to 500 characters.
+- `days` is optional, 1..=90, and defaults to the board's configured sprint
+  length.
+- `items` is required and must contain 1..=100 entries. `title` is required.
+  `kind` defaults to `task`, `priority` to 3, and points may be omitted.
+- `requirements` is optional; when present it is written to
+  `docs/requirements/<sprint-name>.md`.
+
+### Flags
+
+- `--from <FILE|->` is required; `-` reads the plan from stdin.
+- `--doc <FILE>` reads a Markdown document and saves it to
+  `docs/requirements/<sprint-name>.md`. It is mutually exclusive with the JSON
+  `requirements` field.
+- `--name N` defaults to `sprint-YYYY-MM-DD`.
+- `--days N` overrides the plan's `days` and must be 1..=90.
+- `--dry-run` validates and prints the preview; it writes nothing.
+- `--json` prints machine-readable output.
+
+### Behaviour
+
+- Refuses when a sprint is already active; close it first.
+- On apply, the document is written before the transaction. If the document
+  cannot be saved, nothing is created. If the transaction fails after the
+  document is saved (for example a race with another process), the document
+  remains.
+- An existing document gets a `-2`, `-3`, … suffix.
+- New items are attached to the new sprint in the `backlog` status, matching
+  the TUI planner.
+- `--dry-run --json` returns:
+
+```json
+{
+  "dry_run": true,
+  "board": "demo",
+  "sprint": { "name": "...", "goal": "...", "days": 14,
+              "item_count": 3, "total_points": 8 },
+  "items": [ ... ],
+  "requirements_path": "docs/requirements/sprint-2026-12-10.md"
+}
+```
+
+- Applying with `--json` returns
+  `{ "sprint": ..., "items": [...], "requirements_path": ... }`.
+
 ## Other commands
 
 | Command | Purpose |
@@ -198,6 +274,7 @@ claude = ["--dangerously-skip-permissions"]
 | `board not found: X` | Run `boards --json` and use an existing `slug` or `id`. |
 | `transition error: cannot move ...` | Use the legal path; a backlog item needs `ready` before `in-progress`. |
 | `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
+| `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

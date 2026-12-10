@@ -17,6 +17,7 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Board(args) => commands::board::run(args, board),
         cli::Command::Item(args) => commands::item::run(args, board),
         cli::Command::Sprint(args) => commands::sprint::run(args, board),
+        cli::Command::Plan(args) => commands::plan::run(args, board),
         cli::Command::Boards(args) => commands::boards::run(args, board),
         cli::Command::Standup(args) => commands::standup::run(args, board),
         cli::Command::Sync(args) => commands::sync::run(args, board),

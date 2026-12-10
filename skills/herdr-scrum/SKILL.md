@@ -1,6 +1,6 @@
 ---
 name: herdr-scrum
-description: Drive a herdr-scrum board through its CLI. Inspect the active sprint, create or claim work items, move them from Ready to In Progress to Review, report blockers, and generate standup reports. Use when the user mentions the Scrum board, sprint, backlog, standup, or asks to file, claim, block, review, or update a work item (Scrum 看板、冲刺、站会、工作项).
+description: Drive a herdr-scrum board through its CLI. Inspect the active sprint, preview and create a sprint from a plan or requirements document, create or claim work items, move them from Ready to In Progress to Review, report blockers, and generate standup reports. Use when the user mentions the Scrum board, sprint, backlog, standup, requirements-to-sprint, or asks to file, claim, block, review, or update a work item (Scrum 看板、冲刺、站会、工作项、需求文档转冲刺).
 ---
 
 # herdr-scrum
@@ -84,8 +84,9 @@ to see each board's `slug` and `repo_root`.
    event history. Clear it with `item unblock --note`. Do not use
    `item move ... blocked`, which records no reason.
 5. **Never start or close a sprint on your own.** Starting and closing are
-   human decisions. Read the active sprint freely; run `sprint start` or
-   `sprint close` only when the user explicitly asks.
+   human decisions. Read the active sprint freely; run `sprint start`,
+   `sprint close`, or `plan` without `--dry-run` only when the user explicitly
+   asks. Always show a `plan --dry-run` preview before creating anything.
 6. **Search before creating.** List items and compare titles; do not file
    duplicates.
 7. **Stay non-interactive.** Never run the `board` TUI, `item start`, or an
@@ -147,6 +148,65 @@ herdr-scrum item new "Fix login timeout" \
 Write a concrete description (how to reproduce or why it matters) and testable
 acceptance criteria; both show up in the board and in exports.
 
+### Create a sprint from a requirements document
+
+Use this when the user already has a spec or requirements document (for
+example one produced with `mattpocock/skills` or `superpowers`) and wants it on
+the board. Do not create the items one by one; build a plan and let the CLI
+create the sprint atomically.
+
+1. Read the document and the current board state.
+2. Write a JSON plan to a file. Keep it to the work items one sprint can
+   deliver:
+
+   ```json
+   {
+     "goal": "one sentence sprint goal",
+     "days": 14,
+     "items": [
+       {
+         "title": "short imperative title",
+         "kind": "story",
+         "priority": 1,
+         "points": 3,
+         "labels": ["area"],
+         "description": "what to do",
+         "acceptance": "how to verify"
+       }
+     ]
+   }
+   ```
+
+3. Preview it. `--doc` attaches the requirements document:
+
+   ```bash
+   herdr-scrum plan --from plan.json \
+     --doc docs/requirements/my-feature.md \
+     --dry-run --json
+   ```
+
+4. Show the user the sprint goal, timebox, items and total points. Nothing has
+   been written yet.
+5. Only after the user explicitly approves, run the same command without
+   `--dry-run`:
+
+   ```bash
+   herdr-scrum plan --from plan.json \
+     --doc docs/requirements/my-feature.md --json
+   ```
+
+Rules for `plan`:
+
+- It starts the sprint and creates every item in one SQLite transaction. The
+  requirements document is written to `docs/requirements/<sprint-name>.md`
+  before the transaction.
+- It fails when a sprint is already active. Ask the human to close it first.
+- `--from -` reads the plan from stdin. `--name` defaults to
+  `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
+- The plan's `requirements` field can carry the document inline instead of
+  `--doc`; do not pass both.
+- `--dry-run` writes nothing. Use it every time before applying.
+
 ### Report and clear a blocker
 
 ```bash
@@ -198,6 +258,8 @@ machine-readable view.
 | All items | `item list --json` |
 | One item + history | `item show S-12 --json` |
 | Create | `item new "title" --kind task --points 3 --json` |
+| Preview a sprint plan | `plan --from plan.json --dry-run --json` |
+| Create sprint + items | `plan --from plan.json --doc doc.md --json` |
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --json` |

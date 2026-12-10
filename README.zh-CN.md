@@ -109,6 +109,10 @@ herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
 herdr-scrum sprint current      # 同时显示上一个已关闭冲刺的速率
 herdr-scrum sprint close
 
+# 预览,然后根据 agent 写好的 JSON 计划创建冲刺
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
+
 # 站会报告(Markdown,可选输出到文件)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
@@ -130,6 +134,34 @@ herdr-scrum doctor
 ```
 
 `item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。
+
+### 根据文件规划冲刺
+
+`plan` 是 TUI 规划器面向 agent 的对应物。它复用同一套校验和同一个单事务创建逻辑,但计划来自 JSON 文件而不是对话:
+
+```json
+{
+  "goal": "交付该功能",
+  "days": 14,
+  "items": [
+    {
+      "title": "实现 API",
+      "kind": "story",
+      "priority": 1,
+      "points": 3,
+      "labels": ["api"],
+      "description": "要做什么",
+      "acceptance": "如何验证"
+    }
+  ]
+}
+```
+
+- `--from <FILE|->` 读取计划;`-` 表示 stdin。
+- `--doc <FILE>` 附加 Markdown 需求文档,保存到 `docs/requirements/<冲刺名>.md`。也可以改用计划里的 `requirements` 字段;两者同时提供会报错。
+- `--dry-run` 只校验并打印预览,不写入任何内容。
+- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。存在活跃冲刺时会拒绝。
+- `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`。
 
 看板可以不借助 CLI 完成整个冲刺循环:
 

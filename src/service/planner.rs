@@ -318,6 +318,28 @@ fn clean_document(value: &str) -> Result<Option<String>, PlannerError> {
     Ok(Some(value.to_string()))
 }
 
+/// Validate a requirements document supplied by an agent.
+pub fn validate_requirements_document(value: &str) -> Result<Option<String>, PlannerError> {
+    clean_document(value)
+}
+
+/// The path a requirements document for `sprint_name` would use.
+///
+/// Mirrors [`save_requirements_doc`]'s suffix rule without writing anything,
+/// so a dry run can show the exact target.
+pub fn requirements_doc_path(repo_root: &Path, sprint_name: &str) -> PathBuf {
+    let stem = sanitize_file_stem(sprint_name);
+    let mut path = repo_root.join(REQUIREMENTS_DIR).join(format!("{stem}.md"));
+    let mut suffix = 2;
+    while path.exists() {
+        path = repo_root
+            .join(REQUIREMENTS_DIR)
+            .join(format!("{stem}-{suffix}.md"));
+        suffix += 1;
+    }
+    path
+}
+
 /// Write an accepted requirements document under `<repo>/docs/requirements/`.
 ///
 /// The sprint name becomes the file stem. If a document with that name already
@@ -334,13 +356,7 @@ pub fn save_requirements_doc(
         source,
     })?;
 
-    let stem = sanitize_file_stem(sprint_name);
-    let mut path = dir.join(format!("{stem}.md"));
-    let mut suffix = 2;
-    while path.exists() {
-        path = dir.join(format!("{stem}-{suffix}.md"));
-        suffix += 1;
-    }
+    let path = requirements_doc_path(repo_root, sprint_name);
 
     let mut contents = document.trim().to_string();
     contents.push('\n');
@@ -1012,6 +1028,20 @@ mod tests {
         assert_eq!(
             second,
             repo.path().join("docs/requirements/sprint-2026-12-10-2.md")
+        );
+    }
+
+    #[test]
+    fn predicts_the_document_path_without_writing() {
+        let repo = tempfile::tempdir().unwrap();
+        let path = requirements_doc_path(repo.path(), "sprint-1");
+        assert_eq!(path, repo.path().join("docs/requirements/sprint-1.md"));
+        assert!(!path.exists());
+
+        save_requirements_doc(repo.path(), "sprint-1", "doc").unwrap();
+        assert_eq!(
+            requirements_doc_path(repo.path(), "sprint-1"),
+            repo.path().join("docs/requirements/sprint-1-2.md")
         );
     }
 

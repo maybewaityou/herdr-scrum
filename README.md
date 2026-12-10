@@ -115,6 +115,10 @@ herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
 herdr-scrum sprint current      # also shows last closed sprint velocity
 herdr-scrum sprint close
 
+# Preview, then create a sprint from a JSON plan written by an agent
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
+
 # Standup report (Markdown, optional file)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
@@ -138,6 +142,40 @@ herdr-scrum doctor
 `item new` joins the active sprint by default (`--sprint auto`); use
 `--sprint backlog` to keep an item in the product backlog. `sprint close`
 returns unfinished sprint items to the backlog and records velocity.
+
+### Plan a sprint from a file
+
+`plan` is the agent-facing counterpart of the TUI planner. It reuses the same
+validation and the same single-transaction creation, but the plan is a JSON
+file instead of a chat:
+
+```json
+{
+  "goal": "ship the feature",
+  "days": 14,
+  "items": [
+    {
+      "title": "Implement the API",
+      "kind": "story",
+      "priority": 1,
+      "points": 3,
+      "labels": ["api"],
+      "description": "What to do",
+      "acceptance": "How to verify it"
+    }
+  ]
+}
+```
+
+- `--from <FILE|->` reads the plan; `-` reads stdin.
+- `--doc <FILE>` attaches a Markdown requirements document and saves it to
+  `docs/requirements/<sprint-name>.md`. The plan's inline `requirements` field
+  is the alternative; passing both is an error.
+- `--dry-run` validates and prints the preview without writing anything.
+- Without `--dry-run`, the document is written first, then the sprint and every
+  item are created in one SQLite transaction. An active sprint is rejected.
+- `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
+  `days`.
 
 The board can run the whole sprint loop without the CLI:
 
