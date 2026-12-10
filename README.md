@@ -151,10 +151,10 @@ herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent review
 herdr-scrum item unlink S-1
 
 # Sprints
-herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
-herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "next up"
+herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1" --capacity 20
+herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "next up" --capacity 20
 herdr-scrum sprint start --from-planned sprint-2
-herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "new goal"
+herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "new goal" --capacity 16
 herdr-scrum sprint current      # also shows last velocity and the next planned sprint
 herdr-scrum sprint close
 
@@ -474,6 +474,10 @@ never stop the watcher. The default interval is 10s (`--interval 5s`, `1m`,
 `1h`).
 
 ```toml
+[wip_limits]
+in_progress = 3
+review = 5
+
 [notifications]
 enabled = true
 # Optional: invoked as `<command> <title> <body>`.
@@ -499,6 +503,12 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars, or JSON
 with `--format json`. `--out` writes to a file.
+
+`sprint start`, `sprint schedule` and `sprint edit` accept `--capacity N`
+(story points); `sprint edit --clear-capacity` removes it. Capacity is shown
+by `sprint current` but does not block anything. WIP limits are configured in
+`[wip_limits]`; exceeding them prints a warning on `item move` and in the TUI
+status line, but never blocks the move. Archived items do not count.
 
 `report velocity` lists the most recent closed sprints with committed points
 (sum at close, excluding Cancelled), done points (velocity), completion

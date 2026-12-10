@@ -2131,6 +2131,35 @@ impl Store {
         Ok(timings)
     }
 
+    /// Set or clear a sprint's capacity without touching its timebox.
+    pub fn set_sprint_capacity(
+        &mut self,
+        board_id: i64,
+        sprint_id: i64,
+        capacity: Option<u32>,
+    ) -> Result<Sprint, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE sprint SET capacity_points = ?1 WHERE id = ?2 AND board_id = ?3",
+            params![capacity, sprint_id, board_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::SprintNotFound(sprint_id.to_string()));
+        }
+        self.sprint_by_id(sprint_id)?
+            .ok_or_else(|| StoreError::SprintNotFound(sprint_id.to_string()))
+    }
+
+    /// Count non-archived items in one status (used for WIP warnings).
+    pub fn count_items_in_status(&self, board_id: i64, status: Status) -> Result<u32, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM item
+             WHERE board_id = ?1 AND status = ?2 AND archived_at IS NULL",
+            params![board_id, status.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as u32)
+    }
+
     pub fn list_snapshots(&self, sprint_id: i64) -> Result<Vec<SprintSnapshot>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT sprint_id, day, remaining_points, done_points
@@ -4259,6 +4288,45 @@ mod tests {
         assert_eq!(timings[0].key, "S-1");
         assert!(timings[0].lead_minutes.is_some());
         assert!(timings[0].cycle_minutes.is_some());
+    }
+
+    #[test]
+    fn sets_capacity_and_counts_non_archived_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "capacity", 7, None)
+            .expect("sprint");
+        let updated = store
+            .set_sprint_capacity(board.id, sprint.id, Some(20))
+            .expect("capacity");
+        assert_eq!(updated.capacity_points, Some(20));
+
+        for title in ["first", "second"] {
+            let item = store
+                .create_item(board.id, &new_item(title, None), None)
+                .expect("item");
+            store
+                .move_item(board.id, &item.key, Status::Ready)
+                .expect("ready");
+            store
+                .move_item(board.id, &item.key, Status::InProgress)
+                .expect("in progress");
+        }
+        assert_eq!(
+            store
+                .count_items_in_status(board.id, Status::InProgress)
+                .expect("count"),
+            2
+        );
+        store.archive_item(board.id, "S-1").expect("archive");
+        assert_eq!(
+            store
+                .count_items_in_status(board.id, Status::InProgress)
+                .expect("count"),
+            1,
+            "archived items do not count toward WIP"
+        );
     }
 
     #[test]

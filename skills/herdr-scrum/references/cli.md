@@ -227,10 +227,10 @@ and note are recorded as events.
 | Command | Purpose |
 |---|---|
 | `sprint current [--json]` | Active sprint, its items, the last closed sprint, and the next planned sprint |
-| `sprint start [--name N] [--days N] [--goal G] [--json]` | Start a sprint |
-| `sprint start --from-planned NAME [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |
-| `sprint schedule [--name N] [--days N] [--goal G] [--json]` | Create a planned sprint without activating it |
-| `sprint edit [--sprint NAME] [--name N] [--days N] [--goal G\|--clear-goal] [--json]` | Edit the active (or a named planned) sprint |
+| `sprint start [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Start a sprint |
+| `sprint start --from-planned NAME [--capacity P] [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |
+| `sprint schedule [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Create a planned sprint without activating it |
+| `sprint edit [--sprint NAME] [--name N] [--days N] [--goal G\|--clear-goal] [--capacity P\|--clear-capacity] [--json]` | Edit the active (or a named planned) sprint |
 | `sprint close [--json]` | Close the sprint; unfinished items return to Backlog |
 
 Starting, scheduling, editing or closing a sprint is a human decision. Read
@@ -400,6 +400,16 @@ names such as `../secret` fail rather than escaping the directory:
 }
 ```
 
+### Capacity and WIP warnings
+
+- `sprint start` / `sprint schedule` / `sprint edit` accept `--capacity N`
+  (story points); `--clear-capacity` removes it. Capacity is reported by
+  `sprint current` and never blocks a move.
+- `[wip_limits] in_progress` and `[wip_limits] review` set soft limits.
+  `item move` prints a warning on stderr when the target column exceeds its
+  limit; the move still succeeds. The TUI shows `WIP over: ...` in its status
+  line. Archived items are not counted.
+
 ### `report` shapes
 
 `report snapshot --json` returns the snapshot just written, or `null` when no
@@ -471,6 +481,10 @@ workspace_mode = "shared"     # or "per-item"
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
+
+[wip_limits]
+in_progress = 3
+review = 5
 
 [notifications]
 enabled = true

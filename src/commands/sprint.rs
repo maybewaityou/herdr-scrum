@@ -45,6 +45,10 @@ fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         let name = args.name.unwrap_or_else(default_sprint_name);
         store.start_sprint(board.id, &name, days, args.goal.as_deref())?
     };
+    let sprint = match args.capacity {
+        Some(capacity) => store.set_sprint_capacity(board.id, sprint.id, Some(capacity))?,
+        None => sprint,
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&sprint)?);
@@ -70,6 +74,10 @@ fn schedule(args: SprintScheduleArgs, board_arg: Option<&str>) -> anyhow::Result
     let name = args.name.unwrap_or_else(default_sprint_name);
 
     let sprint = store.schedule_sprint(board.id, &name, days, args.goal.as_deref())?;
+    let sprint = match args.capacity {
+        Some(capacity) => store.set_sprint_capacity(board.id, sprint.id, Some(capacity))?,
+        None => sprint,
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&sprint)?);
@@ -88,9 +96,15 @@ fn schedule(args: SprintScheduleArgs, board_arg: Option<&str>) -> anyhow::Result
 }
 
 fn edit(args: SprintEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
-    if args.name.is_none() && args.days.is_none() && args.goal.is_none() && !args.clear_goal {
+    if args.name.is_none()
+        && args.days.is_none()
+        && args.goal.is_none()
+        && !args.clear_goal
+        && args.capacity.is_none()
+        && !args.clear_capacity
+    {
         return Err(anyhow!(
-            "nothing to edit; pass --name, --days, --goal or --clear-goal"
+            "nothing to edit; pass --name, --days, --goal, --capacity or a --clear-* flag"
         ));
     }
 
@@ -119,6 +133,13 @@ fn edit(args: SprintEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             goal,
         },
     )?;
+    let updated = if args.clear_capacity {
+        store.set_sprint_capacity(board.id, updated.id, None)?
+    } else if let Some(capacity) = args.capacity {
+        store.set_sprint_capacity(board.id, updated.id, Some(capacity))?
+    } else {
+        updated
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&updated)?);
@@ -203,6 +224,9 @@ fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<(
     );
     if let Some(goal) = &sprint.goal {
         println!("goal: {goal}");
+    }
+    if let Some(capacity) = sprint.capacity_points {
+        println!("capacity: {capacity} points");
     }
     if let Some(last) = &last_sprint {
         println!(

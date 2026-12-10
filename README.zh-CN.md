@@ -144,10 +144,10 @@ herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent review
 herdr-scrum item unlink S-1
 
 # 冲刺
-herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
-herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "下一轮"
+herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1" --capacity 20
+herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "下一轮" --capacity 20
 herdr-scrum sprint start --from-planned sprint-2
-herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "新目标"
+herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "新目标" --capacity 16
 herdr-scrum sprint current      # 同时显示上次速率与下一个计划冲刺
 herdr-scrum sprint close
 
@@ -333,6 +333,10 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
 
 ```toml
+[wip_limits]
+in_progress = 3
+review = 5
+
 [notifications]
 enabled = true
 # 可选:以 `<command> <title> <body>` 调用。
@@ -345,6 +349,8 @@ command = "my-notifier"
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 `report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图,或 `--format json` 输出 JSON。`--out` 写入文件。
+
+`sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。
 
 `report velocity` 列出最近关闭的冲刺:承诺点数(关闭时统计,不含 Cancelled)、完成点数(速率)、完成百分比与平均值。在该功能之前关闭的冲刺,承诺点数显示为 `-`。`report cycle` 列出 Done 工作项的前置时间(`created_at` → 完成)与周期时间(首次 In Progress → 完成),并给出平均值与中位数,可输出 Markdown 或 JSON。
 

@@ -3999,3 +3999,96 @@ fn m7_report_snapshot_and_burndown() {
     assert!(cycle["items"][0]["cycle_minutes"].as_i64().is_some());
     assert_eq!(cycle["summary"]["count"], 1);
 }
+
+#[test]
+fn m7_sprint_capacity_and_wip_warnings() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::write(
+        config.join("config.toml"),
+        "[wip_limits]\nin_progress = 1\n",
+    )
+    .expect("config");
+
+    let started = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "start",
+            "--name",
+            "cap",
+            "--days",
+            "7",
+            "--capacity",
+            "20",
+            "--json",
+        ],
+    );
+    assert_eq!(started["capacity_points"], 20);
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert_eq!(current["sprint"]["capacity_points"], 20);
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "edit", "--capacity", "12", "--json"],
+    );
+    assert_eq!(edited["capacity_points"], 12);
+    let cleared = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "edit", "--clear-capacity", "--json"],
+    );
+    assert!(cleared["capacity_points"].is_null());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "first", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "second", "--json"],
+    );
+    for key in ["S-1", "S-2"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", key, "ready", "--json"],
+        );
+    }
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress", "--json"],
+    );
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress", "--json"],
+    );
+    assert!(
+        output.status.success(),
+        "move must still succeed: {output:?}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("WIP limit") && stderr.contains("2 item(s)"),
+        "stderr: {stderr}"
+    );
+}

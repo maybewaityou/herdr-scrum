@@ -723,6 +723,10 @@ pub struct SprintStartArgs {
     #[arg(long)]
     pub goal: Option<String>,
 
+    /// Capacity in story points
+    #[arg(long)]
+    pub capacity: Option<u32>,
+
     /// Activate this planned sprint instead of creating a new one
     #[arg(long, value_name = "NAME")]
     pub from_planned: Option<String>,
@@ -743,6 +747,10 @@ pub struct SprintScheduleArgs {
 
     #[arg(long)]
     pub goal: Option<String>,
+
+    /// Capacity in story points
+    #[arg(long)]
+    pub capacity: Option<u32>,
 
     #[arg(long)]
     pub json: bool,
@@ -769,6 +777,14 @@ pub struct SprintEditArgs {
     /// Remove the goal
     #[arg(long)]
     pub clear_goal: bool,
+
+    /// Capacity in story points
+    #[arg(long, conflicts_with = "clear_capacity")]
+    pub capacity: Option<u32>,
+
+    /// Remove the capacity
+    #[arg(long)]
+    pub clear_capacity: bool,
 
     #[arg(long)]
     pub json: bool,

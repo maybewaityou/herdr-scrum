@@ -79,6 +79,25 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     /// Task brief template used by `item start`.
     pub start: StartConfig,
+    /// Soft WIP limits shown as warnings; they never block a move.
+    pub wip_limits: WipLimitsConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct WipLimitsConfig {
+    pub in_progress: Option<u32>,
+    pub review: Option<u32>,
+}
+
+impl WipLimitsConfig {
+    pub fn limit_for(&self, status: crate::domain::Status) -> Option<u32> {
+        match status {
+            crate::domain::Status::InProgress => self.in_progress,
+            crate::domain::Status::Review => self.review,
+            _ => None,
+        }
+    }
 }
 
 /// Controls the brief sent to a newly started agent.
@@ -649,6 +668,28 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
         assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn parses_wip_limits_for_known_statuses() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[wip_limits]\nin_progress = 2\nreview = 4\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(
+            config
+                .wip_limits
+                .limit_for(crate::domain::Status::InProgress),
+            Some(2)
+        );
+        assert_eq!(
+            config.wip_limits.limit_for(crate::domain::Status::Review),
+            Some(4)
+        );
+        assert_eq!(
+            config.wip_limits.limit_for(crate::domain::Status::Ready),
+            None
+        );
     }
 
     #[test]

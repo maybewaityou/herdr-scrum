@@ -302,6 +302,7 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
             guard_move(&store, board.id, key, target, args.force)?;
             let item = store.move_item(board.id, key, target)?;
             refresh_move(&store, &board, &existing, &item);
+            warn_wip(&store, board.id, target);
 
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&item)?);
@@ -341,6 +342,7 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
                 }
             }
             refresh_workspace_summary(&herdr, &store, &board);
+            warn_wip(&store, board.id, target);
 
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&moved)?);
@@ -358,6 +360,20 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     }
 
     Ok(())
+}
+
+fn warn_wip(store: &Store, board_id: i64, status: Status) {
+    let limits = Config::load().wip_limits;
+    let Some(limit) = limits.limit_for(status) else {
+        return;
+    };
+    match store.count_items_in_status(board_id, status) {
+        Ok(count) if count > limit => eprintln!(
+            "warning: {} has {count} item(s); the WIP limit is {limit}",
+            status.label()
+        ),
+        _ => {}
+    }
 }
 
 fn guard_move(

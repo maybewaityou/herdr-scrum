@@ -1408,6 +1408,23 @@ impl App {
             keys.sort_unstable();
             status.push_str(&format!(" · starting {}", keys.join(", ")));
         }
+        if !has_problems {
+            let limits = Config::load().wip_limits;
+            let mut over = Vec::new();
+            for column_status in [Status::InProgress, Status::Review] {
+                if let Some(limit) = limits.limit_for(column_status)
+                    && let Ok(count) = self
+                        .store
+                        .count_items_in_status(self.board.id, column_status)
+                    && count > limit
+                {
+                    over.push(format!("{} {count}/{limit}", column_status.label()));
+                }
+            }
+            if !over.is_empty() {
+                status.push_str(&format!(" · WIP over: {}", over.join(", ")));
+            }
+        }
         if has_problems {
             self.view.error(status);
         } else {
