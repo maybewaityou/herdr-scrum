@@ -1,0 +1,289 @@
+# herdr-scrum
+
+一个面向 Agent 工作的轻量级个人 Scrum 看板,以 [Herdr](https://herdr.dev) 插件形式构建。
+
+> 本文件是 [README.md](README.md) 的简体中文翻译。两者如有出入,以英文版为准。
+
+> 状态:**M6 / MVP**。SQLite 存储、工作项/冲刺 CLI、共享工作区标签页启动、状态同步、站会报告、徽章、`$EDITOR` 编辑、TUI 过滤器、需求到冲刺的规划器以及导出均已可用。
+
+## 功能规划
+
+- 六列看板:Backlog(待办)/ Ready(就绪)/ In Progress(进行中)/ Blocked(阻塞)/ Review(评审)/ Done(完成)
+- 冲刺时间盒、速率、每日站会、冲刺关闭(未完成工作项返回 Backlog)
+- 将工作项关联到 Herdr 工作区 / 标签页 / 窗格 / Agent
+- 将工作项作为标签页启动到看板的共享 Herdr 工作区 + 编码 Agent
+  (默认每个看板一个工作区;`per-item` 模式仍为每个工作项创建独立工作区)
+- Agent 状态会回传到看板,但 **Done 必须由人工确认**
+- 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
+  Herdr 侧边栏中可见
+- 带 `--json` 的 CLI,Agent 也可以通过它创建和移动工作项
+
+## 环境要求
+
+- Herdr `>= 0.9.5`
+- Rust 工具链(用于本地构建)
+- macOS 或 Linux
+
+## 本地开发
+
+```bash
+cargo build --release
+./target/release/herdr-scrum doctor
+herdr plugin link ~/Projects/herdr-scrum
+herdr plugin action list --plugin maybewaityou.scrum
+```
+
+`herdr plugin link` 不会执行构建命令;请先自行构建二进制文件。
+
+从 Herdr 打开看板,或运行:
+
+```bash
+./target/release/herdr-scrum board
+```
+
+## 键位绑定
+
+Herdr 0.9.5 把键位绑定放在用户配置中,而不是插件清单里。把下面内容加入 `~/.config/herdr/config.toml`:
+
+```toml
+[[keys.command]]
+key = "prefix+alt+s"
+type = "plugin_action"
+command = "maybewaityou.scrum.board"
+description = "Scrum board"
+
+[[keys.command]]
+key = "prefix+alt+t"
+type = "plugin_action"
+command = "maybewaityou.scrum.standup"
+description = "Scrum standup"
+```
+
+这里刻意避开了 `prefix+s`,因为作者的 Herdr 配置用它来打开 `settings`。你也可以随时用下面的命令打开看板:
+
+```bash
+herdr plugin action invoke maybewaityou.scrum.board
+```
+
+## 命令(M4)
+
+全局参数 `--board <slug|id>` 用于选择看板;省略时,看板由当前工作区所属仓库解析,并在首次使用时自动创建。
+
+```bash
+# 看板(q 退出 · hjkl 导航 · n 新建 · G 冲刺向导 · s 启动 · m 移动 ·
+#       d 完成 · b/u 阻塞/解除 · e 编辑 · L/U 关联/取消关联 · C 已取消 ·
+#       R 重命名 · S 开始冲刺 · X 关闭冲刺 · P 规划工作项 · V 历史 ·
+#       t 站会 · / 过滤 · f 聚焦 · J/K 详情滚动 · r 重载)
+herdr-scrum board
+herdr-scrum --board demo board
+
+# 工作项
+herdr-scrum item new "Fix login timeout" --points 3
+herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
+herdr-scrum item list
+herdr-scrum item list --status review --json
+herdr-scrum item show S-1
+herdr-scrum item move S-1 ready
+herdr-scrum item move S-1 in-progress
+herdr-scrum item move S-1 review
+herdr-scrum item move S-1 done
+herdr-scrum item block S-1 --reason "need API key"
+herdr-scrum item unblock S-1
+
+# 编辑字段;不带参数时打开 $EDITOR
+herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1          # 打开 $VISUAL / $EDITOR / vi
+
+# 将 Ready 工作项作为标签页 + Agent 启动(先试运行)
+herdr-scrum item start S-1 --agent claude --dry-run
+herdr-scrum item start S-1 --agent claude
+# 原生的 Agent 参数放在 `--` 之后;多个参数请重复 --agent-arg
+herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
+
+# 手动关联 / 取消关联
+herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
+herdr-scrum item unlink S-1
+
+# 冲刺
+herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
+herdr-scrum sprint current      # 同时显示上一个已关闭冲刺的速率
+herdr-scrum sprint close
+
+# 站会报告(Markdown,可选输出到文件)
+herdr-scrum standup
+herdr-scrum standup --since 48h --out standup.md
+herdr-scrum standup --json
+# `standup` 插件动作会在弹窗中打开同一份报告。
+
+# 同步 Agent 状态并刷新工作区/窗格徽章
+herdr-scrum sync --json
+herdr-scrum badges
+
+# 导出看板
+herdr-scrum export --format md
+herdr-scrum export --format json --out board.json
+
+# 诊断与看板元数据
+herdr-scrum boards
+herdr-scrum boards rename "我的新项目"          # 或 --board demo
+herdr-scrum doctor
+```
+
+`item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。
+
+看板可以不借助 CLI 完成整个冲刺循环:
+
+- `S` 打开开始冲刺表单(天数与目标,在 `[ Start sprint ]` 上按 Enter)
+- `X` 请求确认后关闭冲刺(显示已完成点数以及有多少未完成工作项返回 Backlog)
+- `P` 在活跃冲刺与 Backlog 之间切换所选工作项
+- `V` 打开冲刺历史(最新的在前);↑/↓ 选择,Enter 将看板切换到该冲刺(或 **All items**),Esc 关闭。已关闭的冲刺是只读的;选择 **All items** 即可重新编辑
+- `G` 打开冲刺规划器(见下文)
+
+### 冲刺规划器
+
+`G` 打开一个全屏、多轮的需求对话。输入该冲刺要达成的目标;助手会提出澄清问题。当需求足够清晰时,按 `Ctrl+G`:助手会被要求输出一份严格的 JSON 计划,随后打开一个包含目标、时间盒和工作项的预览。
+
+- `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中创建所有工作项,因此坏计划不会留下空冲刺
+- `n` / Esc 返回对话继续完善
+- `Ctrl+L` 清空整个对话并开始一个全新的无头会话
+- Esc 关闭规划器但保留对话;`G` 可重新打开
+
+当已有活跃冲刺时,规划器会拒绝生成;请先用 `X` 关闭。它不会启动 Herdr Agent:每一轮都会用所选的无头规划器运行对话、看板元数据,以及(在已安装时)所选工作流技能的内容,并禁用具备写入能力的工具。
+
+#### 需求工作流技能
+
+规划器在一轮开始时,会检查是否安装了 [`mattpocock/skills`][matt-skills] 或 [`superpowers`][superpowers];若已安装,就把该技能集的需求工作流嵌入系统提示词中(`grilling` 中的访谈者、`to-spec` 中的规格模板,或 `brainstorming` 的设计对话)。两者都安装时,**Matt Pocock 的技能优先**。检测会查看 `~/.claude/skills`、`~/.agents/skills`,以及 `~/.claude/plugins/installed_plugins.json` 中列出的每个插件(遵循 `CLAUDE_CONFIG_DIR`)。
+
+启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,预览会保持打开,以便修复问题后重试。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
+
+将 `skills` 设为 `"auto"`(默认)、`"mattpocock"`、`"superpowers"` 或 `"off"` 可覆盖检测:
+
+```toml
+[sprint_planner]
+backend = "pi"      # pi | claude | codex | omp
+timeout_secs = 180
+skills = "auto"
+```
+
+`backend` 选择内置预设;默认是 `pi` 的无头打印模式。规划器通过传入 `{session}`(小写 UUID v4)让后端保持多轮记忆,因此清空对话(`Ctrl+L`)会开始一个新的 UUID。
+
+| 后端 | 命令 | 会话策略 |
+| --- | --- | --- |
+| `pi` | `pi -p` | `--session-id`(创建或打开) |
+| `claude` | `claude -p` | 首轮使用 `--session-id`,之后使用 `--resume` |
+| `codex` | `codex exec` | 首轮使用 `codex exec`,之后使用 `codex exec resume <id>` |
+| `omp` | `omp -p` | `--session-id`(创建或打开) |
+
+Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住对话是否已开始;Codex 还需记住其线程 id。Oh My Pi 只接受小写 UUID 会话 id,因此规划器使用 UUID v4。所选 CLI 必须已安装并登录。这些预设分别用 pi 1.9.0、Claude Code 2.1.341、Codex CLI 0.175.0 和 Oh My Pi 19.4.10 测试过。
+
+若要使用其他无头命令,请省略 `backend`,改为设置 `command`/`args`;`{session}`、`{system}` 和 `{cwd}` 会在 `args` 中展开,用户消息始终作为最后一个参数追加。两者同时存在时,`backend` 优先。
+
+[matt-skills]: https://github.com/mattpocock/skills
+[superpowers]: https://github.com/obra/superpowers
+
+`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。在默认的 `shared` 模式下,它会把看板绑定到一个名为 `<board name> · scrum` 的 Herdr 工作区,为工作项打开一个标签页(标签为 `[S-12] title`),在该标签页中启动 Agent,发送生成的任务简介,并把工作项关联到工作区/标签页/窗格/Agent。之后的启动会复用同一工作区并再开一个标签页,于是项目的所有 Agent 都在一起。工作区创建后,其根标签页会被重命名并用于第一个工作项,避免留下空标签页。如果共享工作区已被关闭,下次启动会重新创建它;并发的首次启动会通过 SQLite 原子化解决(竞争失败的一方会关闭自己重复创建的工作区)。
+
+在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
+
+TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立即关闭,Agent 启动期间看板保持响应,页脚显示 `starting S-1 …` 直到关联落地。对已在启动中的工作项再次按 Start 会被忽略,SQLite 的关联步骤也会拒绝第二次启动,作为最后一道防线。
+
+Herdr 支持按类型设置原生 Agent 参数。在插件配置(`$HERDR_PLUGIN_CONFIG_DIR/config.toml`,通常为 `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`)中按类型配置,即可让它们对每次启动生效,包括 TUI 的 `s` 流程:
+
+```toml
+default_agent_kind = "claude"
+workspace_mode = "shared"   # 或 "per-item"
+
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+```
+
+CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `cc () { claude "$@" --dangerously-skip-permissions; }` 这样的 shell 函数并不是可执行文件,herdr 无法按名称启动它;`agent_args` 的等价配置才能让 `cc` 这类启动方式生效。
+
+`sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
+
+`standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。
+
+在 TUI 中,`t` 会把同一份报告作为可滚动浮层打开,覆盖整个看板(而不只是当前视图中的冲刺)。`↑`/`↓`、`j`/`k` 和 PageUp/PageDown 滚动;`r` 根据最新看板状态重建快照,`w` 把 `standup-YYYY-MM-DD.md` 写到仓库根目录旁(若看板没有仓库,则写到当前工作目录)。Esc 或 `t` 关闭。
+
+`sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
+
+`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、Agent 或标签过滤;Enter 应用,Esc 退出,`c` 清空。
+
+TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
+
+Kind / Priority / Sprint 是下拉框:Enter 或 Space 打开列表,↑/↓ 选择,Enter 确认(←/→ 也可快速循环)。Description 和 Acceptance 会打开 `$EDITOR` 编辑多行文本,并在表单中显示预览。在 Create 上按 Enter 提交,Esc 取消。新工作项遵循 Sprint 字段:`auto` 加入活跃冲刺,`current` 要求存在活跃冲刺,`backlog` 则让工作项保持未分配。
+
+该模态框使用 ratatui 的 `Table` 对齐字段、每个下拉框使用 `List`、圆角 `Block` 边框以及居中的 `Create` 按钮。
+
+TUI 的工作项操作与 CLI 对应:
+
+| CLI | TUI |
+|---|---|
+| `item new` | `n` |
+| `item edit` | `e` |
+| `item move` | `m`(只列出合法流转) |
+| `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
+| `item link` | `L` |
+| `item unlink` | `U`(需确认) |
+| `item block` / `item unblock` | `b` / `u`(原因/备注提示) |
+| `item show` | 详情面板 |
+| `item list` | 看板 + `/` 过滤 |
+| `item list --status cancelled` | `C` 切换 Cancelled 列 |
+| `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
+
+已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。
+
+`export` 将看板渲染为 Markdown 或 JSON;`--out` 写入文件。
+
+详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。
+
+在 `m` 选择器中移动时仍保持阻塞语义:选择 Blocked 会打开与 `b` 相同的原因为提示框,并记录 `blocked_by=human`;把被阻塞的工作项移回 In Progress 会打开与 `u` 相同的备注提示框。
+
+状态机是严格的:`Ready → In Progress → Review → Done`。
+
+运行 `herdr-scrum --help` 查看完整命令列表。
+
+## Agent 技能
+
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 是人的决定**。
+
+用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
+
+```bash
+# 用户级,应用到所有检测到的 Agent
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum -g --agent '*' -y
+
+# 或项目级,仅适用于某个 Agent
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum --agent claude
+```
+
+`skills add` 默认安装到项目中;加 `-g` 用于用户级目录。它默认建立链接而非复制(`--copy` 可复制)。支持的 Agent 包括 Claude Code、Codex、pi、oh-my-pi(omp)和 Antigravity。
+
+该技能附带一个小型 `scripts/scrum.sh` 包装脚本。它会依次通过 `HERDR_SCRUM_BIN`、`PATH`、检出目录的 `target/release/`、Herdr 插件安装位置,或可选的 `.herdr-scrum-bin` 文件来查找 `herdr-scrum` 二进制,因此 Agent 无需把二进制放在 `PATH` 上。
+
+[agent-skills]: https://agentskills.io
+[skills-cli]: https://skills.sh
+
+## 发布
+
+本仓库是一个普通的 GitHub 仓库。添加 `herdr-plugin` topic,让 Herdr 市场索引能收录它,然后用户就可以这样安装:
+
+```bash
+herdr plugin install maybewaityou/herdr-scrum
+```
+
+## 安全
+
+Herdr 插件是以你的用户身份运行的普通代码,可以调用完整的 Herdr CLI。安装第三方插件前请审查其清单和源码。
+
+## 目录结构
+
+- `herdr-plugin.toml` — Herdr 插件清单
+- `scripts/` — 插件窗格入口(`open-board.sh`、`open-standup.sh`、`show-standup.sh`)
+- `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
+- `src/domain/` — 看板/工作项/冲刺类型以及状态机
+- `src/store/` — SQLite schema、迁移与仓储层
+- `src/service/` — 启动、编辑和元数据徽章工作流
+- `src/herdr/` — Herdr CLI 的类型化客户端
+- `src/tui/` — ratatui 看板
+- `src/commands/` — CLI 子命令

@@ -1,5 +1,7 @@
 # herdr-scrum
 
+**English** | [简体中文](README.zh-CN.md)
+
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
 > Status: **M6 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
