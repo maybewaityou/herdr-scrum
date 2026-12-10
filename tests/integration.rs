@@ -895,6 +895,19 @@ fn m5_shared_workspace_opens_one_workspace_with_many_tabs() {
         log_text.contains("scrum_items=2"),
         "summary counts both tabs: {log_text}"
     );
+
+    // Each pane is written exactly once for its own start. The old code ran a
+    // full-board refresh after every start, which rewrote the other panes.
+    assert_eq!(
+        log_text.matches("pane report-metadata w9:p1").count(),
+        1,
+        "S-1's pane badge should be written once:\n{log_text}"
+    );
+    assert_eq!(
+        log_text.matches("pane report-metadata w9:p2").count(),
+        1,
+        "S-2's pane badge should be written once:\n{log_text}"
+    );
 }
 
 #[test]

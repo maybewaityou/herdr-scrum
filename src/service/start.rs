@@ -8,7 +8,7 @@ use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
-use super::badges::{clear_item_badges, refresh_board_badges, refresh_item_badges};
+use super::badges::{clear_item_badges, refresh_item_badges, refresh_workspace_summary};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -206,8 +206,9 @@ pub fn start_item(
     };
     refresh_item_badges(&herdr, &linked);
     if options.workspace_mode == WorkspaceMode::Shared {
-        // The shared workspace badge is a board-level summary.
-        let _ = refresh_board_badges(store, board);
+        // The shared workspace badge is a board-level summary. The other
+        // items' pane tokens did not change.
+        refresh_workspace_summary(&herdr, store, board);
     }
 
     Ok(StartOutcome {
