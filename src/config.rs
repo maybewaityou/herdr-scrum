@@ -81,6 +81,27 @@ pub struct Config {
     pub start: StartConfig,
     /// Soft WIP limits shown as warnings; they never block a move.
     pub wip_limits: WipLimitsConfig,
+    /// TUI behaviour: polling interval and mouse capture.
+    pub ui: UiConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    /// Board refresh interval in seconds (1..=300, default 10).
+    pub refresh_secs: Option<u64>,
+    /// Enable mouse capture (default true).
+    pub mouse: Option<bool>,
+}
+
+impl UiConfig {
+    pub fn refresh_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.refresh_secs.unwrap_or(10).clamp(1, 300))
+    }
+
+    pub fn mouse_enabled(&self) -> bool {
+        self.mouse.unwrap_or(true)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -668,6 +689,34 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
         assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn ui_defaults_to_ten_seconds_and_mouse_on() {
+        let ui = UiConfig::default();
+        assert_eq!(ui.refresh_interval(), std::time::Duration::from_secs(10));
+        assert!(ui.mouse_enabled());
+    }
+
+    #[test]
+    fn ui_config_parses_and_clamps() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\nrefresh_secs = 0\nmouse = false\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(
+            config.ui.refresh_interval(),
+            std::time::Duration::from_secs(1)
+        );
+        assert!(!config.ui.mouse_enabled());
+
+        std::fs::write(&path, "[ui]\nrefresh_secs = 9999\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(
+            config.ui.refresh_interval(),
+            std::time::Duration::from_secs(300)
+        );
+        assert!(config.ui.mouse_enabled());
     }
 
     #[test]

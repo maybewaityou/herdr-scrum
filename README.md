@@ -468,6 +468,13 @@ items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
 details panel; `item list --overdue` filters them on the CLI. Done and
 Cancelled items are not shown as overdue.
 
+Mouse capture is enabled by default: the wheel moves the selection (or scrolls
+a modal), and a left click selects the card under the cursor. Set
+`[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
+last single-item move while its state has not changed (batch moves are not
+undone). The board polls every 10 seconds; `[ui] refresh_secs` changes that
+between 1 and 300.
+
 In the TUI, `Space` marks or unmarks the selected card (`✓`); the footer status
 shows how many are marked. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
@@ -500,6 +507,10 @@ never stop the watcher. The default interval is 10s (`--interval 5s`, `1m`,
 [wip_limits]
 in_progress = 3
 review = 5
+
+[ui]
+refresh_secs = 10   # 1..=300
+mouse = true
 
 [notifications]
 enabled = true
@@ -594,6 +605,7 @@ TUI item actions mirror the CLI:
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
 | `item rank` | `[` / `]` (within the same priority group) |
+| undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item link` | `L` |

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local};
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
@@ -541,32 +541,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
         let cards: Vec<Vec<Line<'static>>> = items
             .iter()
             .enumerate()
-            .map(|(row, item)| {
-                let selected = selected_column && row == view.selected_row;
-                let agent_status = item
-                    .pane_id
-                    .as_ref()
-                    .and_then(|pane_id| view.agent_status.get(pane_id))
-                    .map(String::as_str);
-                let open_blockers = view.dependencies.get(&item.id).is_some_and(|blockers| {
-                    blockers.iter().any(|id| {
-                        view.items
-                            .iter()
-                            .find(|item| item.id == *id)
-                            .is_some_and(|blocker| {
-                                !matches!(blocker.status, Status::Done | Status::Cancelled)
-                            })
-                    })
-                });
-                card_lines(
-                    item,
-                    agent_status,
-                    selected,
-                    status == Status::Cancelled,
-                    open_blockers,
-                    view.marked.contains(&item.key),
-                )
-            })
+            .map(|(row, item)| card_lines_for(view, index, row, item))
             .collect();
 
         let offset = if selected_column {
@@ -594,6 +569,102 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             .scroll((offset, 0));
         frame.render_widget(paragraph, *column_area);
     }
+}
+
+fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> Vec<Line<'static>> {
+    let selected = column == view.selected_col && row == view.selected_row;
+    let agent_status = item
+        .pane_id
+        .as_ref()
+        .and_then(|pane_id| view.agent_status.get(pane_id))
+        .map(String::as_str);
+    let open_blockers = view.dependencies.get(&item.id).is_some_and(|blockers| {
+        blockers.iter().any(|id| {
+            view.items
+                .iter()
+                .find(|item| item.id == *id)
+                .is_some_and(|blocker| !matches!(blocker.status, Status::Done | Status::Cancelled))
+        })
+    });
+    card_lines(
+        item,
+        agent_status,
+        selected,
+        view.columns()[column] == Status::Cancelled,
+        open_blockers,
+        view.marked.contains(&item.key),
+    )
+}
+
+/// Map a terminal cell to a (column, card row), or `None` outside the board.
+///
+/// The layout mirrors `draw_columns`: 3 header rows, a flexible column area,
+/// 9 detail rows and a 1-row footer, with equal-width columns.
+pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(6),
+            Constraint::Length(9),
+            Constraint::Length(1),
+        ])
+        .split(area);
+    let columns_area = chunks[1];
+    if !contains(columns_area, x, y) {
+        return None;
+    }
+
+    let statuses = view.columns();
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(vec![
+            Constraint::Ratio(1, statuses.len() as u32);
+            statuses.len()
+        ])
+        .split(columns_area);
+    let column = columns.iter().position(|rect| contains(*rect, x, y))?;
+
+    let column_area = columns[column];
+    let inner = Rect::new(
+        column_area.x + 1,
+        column_area.y + 1,
+        column_area.width.saturating_sub(2),
+        column_area.height.saturating_sub(2),
+    );
+    if !contains(inner, x, y) {
+        return None;
+    }
+
+    let items = view.items_in_column(column);
+    if items.is_empty() {
+        return None;
+    }
+    let cards: Vec<Vec<Line<'static>>> = items
+        .iter()
+        .enumerate()
+        .map(|(row, item)| card_lines_for(view, column, row, item))
+        .collect();
+    let offset = if column == view.selected_col {
+        selected_offset(&cards, view.selected_row, inner.height, inner.width)
+    } else {
+        0
+    };
+
+    let target = (y - inner.y).saturating_add(offset);
+    let mut cursor = 0u16;
+    for (row, card) in cards.iter().enumerate() {
+        let height = card_height(card, inner.width);
+        if target >= cursor && target < cursor.saturating_add(height) {
+            return Some((column, row));
+        }
+        cursor = cursor.saturating_add(height);
+    }
+    None
+}
+
+fn contains(rect: Rect, x: u16, y: u16) -> bool {
+    rect.contains(Position { x, y })
 }
 
 fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
@@ -1104,6 +1175,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
         title: "General",
         keys: &[
             ("r", "reload board"),
+            ("Ctrl-Z", "undo the last single-item move"),
             ("?", "toggle this help"),
             ("q / Esc", "quit"),
             ("Ctrl-C", "quit"),
@@ -2472,6 +2544,15 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn hit_test_maps_a_click_to_a_card() {
+        let view = sample_view();
+        let area = Rect::new(0, 0, 120, 40);
+        assert_eq!(hit_test(&view, area, 25, 4), Some((1, 0)));
+        assert_eq!(hit_test(&view, area, 5, 4), None, "Backlog is empty");
+        assert_eq!(hit_test(&view, area, 25, 39), None, "footer is outside");
     }
 
     #[test]

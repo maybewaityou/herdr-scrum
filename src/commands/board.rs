@@ -2,7 +2,7 @@ use std::io::{IsTerminal, Stdout};
 use std::time::Duration;
 
 use anyhow::Context;
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -24,25 +24,35 @@ pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let mut app = App::new(store, board);
+    let ui = crate::config::Config::load().ui;
+    let refresh = ui.refresh_interval();
+    let mouse = ui.mouse_enabled();
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen).context("failed to enter alternate screen")?;
+    if mouse {
+        execute!(stdout, EnableMouseCapture).context("failed to enable mouse capture")?;
+    }
 
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        let _ = execute!(std::io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(std::io::stdout(), LeaveAlternateScreen, DisableMouseCapture);
         original_hook(info);
     }));
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
-    let result = run_loop(&mut terminal, &mut app);
+    let result = run_loop(&mut terminal, &mut app, refresh, mouse);
 
     disable_raw_mode().context("failed to disable raw mode")?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)
-        .context("failed to leave alternate screen")?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )
+    .context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
 
     result
@@ -51,6 +61,8 @@ pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut App,
+    refresh: Duration,
+    mouse: bool,
 ) -> anyhow::Result<()> {
     loop {
         // Fold in any background start results before drawing: the form was
@@ -65,53 +77,58 @@ fn run_loop(
 
         terminal.draw(|frame| ui::draw(frame, &app.view))?;
 
-        if app.refresh_due(Duration::from_secs(10)) {
+        if app.refresh_due(refresh) {
             app.reload();
         }
 
-        if event::poll(Duration::from_millis(250))?
-            && let Event::Key(key) = event::read()?
-        {
-            if key.kind != KeyEventKind::Press {
+        if event::poll(Duration::from_millis(250))? {
+            let event = event::read()?;
+            if let Event::Mouse(mouse) = event {
+                app.handle_mouse(mouse);
                 continue;
             }
-            app.handle_key(key.code, key.modifiers);
-            if app.should_quit {
-                break;
-            }
-            if let Some(item_key) = app.take_edit_request() {
-                suspend_terminal(terminal)?;
-                let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
-                resume_terminal(terminal)?;
-                let outcome = match result {
-                    Ok(item) => Ok(format!("{} updated", item.key)),
-                    Err(error) => Err(format!("edit: {error}")),
-                };
-                // Reload first so the edit result is not overwritten by the
-                // item-count status line.
-                app.reload();
-                app.reload_requested = false;
-                match outcome {
-                    Ok(message) => app.view.info(message),
-                    Err(message) => app.view.error(message),
+            if let Event::Key(key) = event {
+                if key.kind != KeyEventKind::Press {
+                    continue;
                 }
-            }
-
-            if let Some(request) = app.take_long_text_request() {
-                suspend_terminal(terminal)?;
-                let result = edit_text_interactive(&request.initial);
-                resume_terminal(terminal)?;
-                match result {
-                    Ok(text) => {
-                        app.apply_long_text(request.field, text);
-                        app.view.info("long text updated".to_string());
+                app.handle_key(key.code, key.modifiers);
+                if app.should_quit {
+                    break;
+                }
+                if let Some(item_key) = app.take_edit_request() {
+                    suspend_terminal(terminal, mouse)?;
+                    let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
+                    resume_terminal(terminal, mouse)?;
+                    let outcome = match result {
+                        Ok(item) => Ok(format!("{} updated", item.key)),
+                        Err(error) => Err(format!("edit: {error}")),
+                    };
+                    // Reload first so the edit result is not overwritten by the
+                    // item-count status line.
+                    app.reload();
+                    app.reload_requested = false;
+                    match outcome {
+                        Ok(message) => app.view.info(message),
+                        Err(message) => app.view.error(message),
                     }
-                    Err(error) => app.view.error(format!("text edit: {error}")),
                 }
-            }
-            if app.reload_requested {
-                app.reload_requested = false;
-                app.reload();
+
+                if let Some(request) = app.take_long_text_request() {
+                    suspend_terminal(terminal, mouse)?;
+                    let result = edit_text_interactive(&request.initial);
+                    resume_terminal(terminal, mouse)?;
+                    match result {
+                        Ok(text) => {
+                            app.apply_long_text(request.field, text);
+                            app.view.info("long text updated".to_string());
+                        }
+                        Err(error) => app.view.error(format!("text edit: {error}")),
+                    }
+                }
+                if app.reload_requested {
+                    app.reload_requested = false;
+                    app.reload();
+                }
             }
         }
     }
@@ -119,18 +136,32 @@ fn run_loop(
     Ok(())
 }
 
-fn suspend_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
+fn suspend_terminal(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    mouse: bool,
+) -> anyhow::Result<()> {
     disable_raw_mode().context("failed to disable raw mode")?;
+    if mouse {
+        execute!(terminal.backend_mut(), DisableMouseCapture)
+            .context("failed to disable mouse capture")?;
+    }
     execute!(terminal.backend_mut(), LeaveAlternateScreen)
         .context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
     Ok(())
 }
 
-fn resume_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
+fn resume_terminal(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    mouse: bool,
+) -> anyhow::Result<()> {
     enable_raw_mode().context("failed to enable raw mode")?;
     execute!(terminal.backend_mut(), EnterAlternateScreen)
         .context("failed to enter alternate screen")?;
+    if mouse {
+        execute!(terminal.backend_mut(), EnableMouseCapture)
+            .context("failed to enable mouse capture")?;
+    }
     terminal.clear().context("failed to clear terminal")?;
     Ok(())
 }

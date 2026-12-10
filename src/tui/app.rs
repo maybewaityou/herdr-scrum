@@ -4,7 +4,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use chrono::{Duration as ChronoDuration, Local, Utc};
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::domain::{
@@ -151,6 +152,14 @@ pub struct MovePicker {
     pub from: Status,
     pub options: Vec<Status>,
     pub selected: usize,
+}
+
+/// Last single-item move, used by Ctrl-Z.
+#[derive(Debug, Clone)]
+pub struct UndoMove {
+    pub key: String,
+    pub from: Status,
+    pub to: Status,
 }
 
 /// Batch move picker for Space-marked items.
@@ -1123,6 +1132,8 @@ pub struct App {
     edit_requested: Option<String>,
     long_text_request: Option<TextEditRequest>,
     pending_select: Option<String>,
+    /// Last successful single-item move, for Ctrl-Z.
+    last_move: Option<UndoMove>,
     /// Item keys whose start is running on a worker thread.
     starting: HashSet<String>,
     start_tx: Sender<StartResult>,
@@ -1162,6 +1173,7 @@ impl App {
             edit_requested: None,
             long_text_request: None,
             pending_select: None,
+            last_move: None,
             starting: HashSet::new(),
             start_tx,
             start_rx,
@@ -1436,6 +1448,55 @@ impl App {
         }
         self.view.clamp_details_scroll();
         self.last_refresh = Instant::now();
+    }
+
+    /// Wheel navigation and click-to-select while no modal is open.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.handle_key(KeyCode::Up, KeyModifiers::NONE),
+            MouseEventKind::ScrollDown => self.handle_key(KeyCode::Down, KeyModifiers::NONE),
+            MouseEventKind::ScrollLeft => self.handle_key(KeyCode::Left, KeyModifiers::NONE),
+            MouseEventKind::ScrollRight => self.handle_key(KeyCode::Right, KeyModifiers::NONE),
+            MouseEventKind::Down(MouseButton::Left) if !self.has_modal() => {
+                let Ok((width, height)) = crossterm::terminal::size() else {
+                    return;
+                };
+                let area = Rect::new(0, 0, width, height);
+                if let Some((column, row)) =
+                    super::ui::hit_test(&self.view, area, mouse.column, mouse.row)
+                {
+                    self.view.selected_col = column;
+                    self.view.selected_row = row;
+                    self.view.clamp_selection();
+                    self.view.clamp_details_scroll();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn has_modal(&self) -> bool {
+        self.view.planner_open
+            || self.view.planner_preview.is_some()
+            || self.view.item_detail.is_some()
+            || self.view.prompt_preview.is_some()
+            || self.view.pending_unlink.is_some()
+            || self.view.pending_done.is_some()
+            || self.view.pending_close_sprint.is_some()
+            || self.view.move_picker.is_some()
+            || self.view.batch_move.is_some()
+            || self.view.start_form.is_some()
+            || self.view.link_form.is_some()
+            || self.view.note_form.is_some()
+            || self.view.prompt_form.is_some()
+            || self.view.rename_form.is_some()
+            || self.view.sprint_form.is_some()
+            || self.view.sprint_edit_form.is_some()
+            || self.view.sprint_history.is_some()
+            || self.view.new_item.is_some()
+            || self.view.dropdown.is_some()
+            || self.view.standup.is_some()
+            || self.view.help_open
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
@@ -1768,6 +1829,11 @@ impl App {
                                 None => refresh_item_badges(&herdr, &item),
                             }
                             refresh_workspace_summary(&herdr, &self.store, &self.board);
+                            self.last_move = Some(UndoMove {
+                                key: item.key.clone(),
+                                from: picker.from,
+                                to: item.status,
+                            });
                             self.view
                                 .info(format!("{} -> {}", item.key, item.status.label()));
                             self.pending_select = Some(item.key);
@@ -2246,6 +2312,9 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.should_quit = true
+            }
+            KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.undo_last_move()
             }
             KeyCode::Char('r') => self.reload_requested = true,
             KeyCode::Enter => self.open_item_detail(),
@@ -2786,6 +2855,7 @@ impl App {
                     }
                 }
                 refresh_workspace_summary(&herdr, &self.store, &self.board);
+                self.last_move = None;
                 self.view.marked.clear();
                 self.pending_select = items.first().map(|item| item.key.clone());
                 self.view.info(format!(
@@ -2840,6 +2910,36 @@ impl App {
         self.view.marked.clear();
         self.view.info(format!("archived {archived} item(s)"));
         self.reload_requested = true;
+    }
+
+    fn undo_last_move(&mut self) {
+        let Some(undo) = self.last_move.clone() else {
+            self.view.info("nothing to undo".to_string());
+            return;
+        };
+        match self.store.get_item(self.board.id, &undo.key) {
+            Ok(Some(item)) if item.status == undo.to => {
+                match self.store.move_item(self.board.id, &undo.key, undo.from) {
+                    Ok(item) => {
+                        self.last_move = None;
+                        self.pending_select = Some(item.key.clone());
+                        self.view
+                            .info(format!("undid {} -> {}", item.key, item.status.label()));
+                        self.reload_requested = true;
+                    }
+                    Err(error) => self.view.error(format!("undo: {error}")),
+                }
+            }
+            Ok(Some(item)) => self.view.info(format!(
+                "cannot undo: {} is now {}",
+                item.key,
+                item.status.label()
+            )),
+            Ok(None) => self
+                .view
+                .error(format!("cannot undo: {} no longer exists", undo.key)),
+            Err(error) => self.view.error(format!("undo: {error}")),
+        }
     }
 
     fn open_move_picker(&mut self) {
@@ -3795,6 +3895,7 @@ mod tests {
             edit_requested: None,
             long_text_request: None,
             pending_select: None,
+            last_move: None,
             starting: HashSet::new(),
             start_tx,
             start_rx,
@@ -4428,6 +4529,60 @@ mod tests {
             .expect("item");
         assert!(item.archived_at.is_some());
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn ctrl_z_undoes_the_last_single_move() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("undo me"), None)
+            .expect("item");
+        app.view.items = app
+            .store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: false,
+                },
+            )
+            .expect("items");
+        app.view.sprint_view = SprintView::All;
+        app.view.selected_col = 0;
+        app.view.selected_row = 0;
+
+        app.open_move_picker();
+        let picker = app.view.move_picker.as_ref().expect("picker");
+        let index = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::Ready)
+            .expect("ready option");
+        app.view.move_picker.as_mut().expect("picker").selected = index;
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert_eq!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .expect("get")
+                .expect("item")
+                .status,
+            Status::Ready
+        );
+        assert!(app.last_move.is_some());
+
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+
+        assert_eq!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .expect("get")
+                .expect("item")
+                .status,
+            Status::Backlog
+        );
+        assert!(app.last_move.is_none());
     }
 
     #[test]
