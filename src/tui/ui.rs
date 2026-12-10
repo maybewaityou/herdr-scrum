@@ -1886,6 +1886,29 @@ mod tests {
         panic!("{needle} was not rendered");
     }
 
+    /// Whether `needle` appears in any buffer row in `[start_row, end_row)`.
+    fn text_in_rows(
+        terminal: &Terminal<TestBackend>,
+        needle: &str,
+        start_row: u16,
+        end_row: u16,
+    ) -> bool {
+        let buffer = terminal.backend().buffer();
+        let width = buffer.area.width as usize;
+        buffer
+            .content()
+            .chunks(width)
+            .enumerate()
+            .filter(|(row, _)| {
+                let row = *row as u16;
+                (start_row..end_row).contains(&row)
+            })
+            .any(|(_, cells)| {
+                let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+                text.contains(needle)
+            })
+    }
+
     #[test]
     fn selection_arrow_keeps_card_text_aligned() {
         let backend = TestBackend::new(120, 40);
@@ -1959,8 +1982,13 @@ mod tests {
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
 
-        // The 26th ready item must be on screen even though the column overflows.
-        let _ = text_x(&terminal, "S-26");
+        // Layout: header 3 rows, columns 17 rows, details 9 rows, footer 1 row.
+        // The Details panel starts at row 20 and also shows "S-26", so restrict
+        // the scan to rows 3..20 to prove the card itself is visible.
+        assert!(
+            text_in_rows(&terminal, "S-26", 3, 20),
+            "selected card must be visible inside the columns area"
+        );
     }
 
     #[test]
