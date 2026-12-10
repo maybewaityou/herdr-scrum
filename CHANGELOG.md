@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+intends to follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `item prompt` (CLI and TUI `p`) with `prompted` events, plus `--capture`
+  for recording recent agent output as `agent_output`.
+- `sync --watch/--interval/--notify/--capture`, desktop notifications for
+  Review/Blocked transitions, and a `[notifications]` config section.
+- `[start] prompt_template` / `prompt_template_file` with placeholders and a
+  `doctor` check for unknown placeholders.
+- `sprint edit`, `sprint schedule`, `sprint start --from-planned`, planned
+  sprint hints, capacity, and a start-now/plan-only mode in the TUI.
+- `plan --mode append`, backlog-aware planning and `existing_key` reuse.
+- Requirements-document paths stored on sprints; `requirements list/show`
+  merge linked documents with the directory scan.
+- Item dependencies (`item depend/undepend`, `item list --ready`, move guard
+  with `--force`), backed up and restored.
+- Parent/subtask hierarchy (`--parent`, `--clear-parent`, cycle checks),
+  soft archiving for items and boards, bulk moves, manual ranking and
+  extended filters.
+- Due dates, estimates and time spent, with `--overdue` and TUI rendering.
+- Cross-board `item transfer` with copy/move semantics.
+- Sprint snapshots, `report snapshot`, `report burndown`, `report velocity`,
+  `report cycle`, `[wip_limits]`, and `retro write`.
+- Prebuilt release workflow, `scripts/install.sh`, CHANGELOG, Dependabot and
+  a scheduled `cargo audit`.
+
+### Changed
+
+- TUI multi-select: Space marks items, `m` moves the marked set and `A`
+  archives it.
+- Archived items are excluded from lists, standup, exports, WIP counts and
+  agent sync; `backup` still includes them.
+- Sprint lists now order by `priority, rank, id`.
+
+## [0.1.0] - 2026-12-10
+
+### Added
+
+- Initial MVP: SQLite store, six-column TUI board, item/sprint CLI, Herdr
+  workspace/tab/agent start with status sync, standup reports, badges,
+  `$EDITOR` editing, filters, requirements-to-sprint planning, export,
+  backup and restore.

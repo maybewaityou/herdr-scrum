@@ -28,6 +28,25 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 - Rust `1.88+` (for a local build)
 - macOS or Linux
 
+## Install
+
+`herdr plugin install maybewaityou/herdr-scrum` builds from source with the
+manifest's `[[build]]`; Herdr has no skip-build option. To use a prebuilt
+binary instead, clone the repository and download the matching release asset
+into its `target/release/`:
+
+```bash
+git clone https://github.com/maybewaityou/herdr-scrum
+cd herdr-scrum
+./scripts/install.sh
+herdr plugin link "$PWD"
+```
+
+The script verifies the asset's SHA-256 and refuses to overwrite an existing
+binary unless `--force` is passed; `--version vX.Y.Z` pins a release. Linux
+arm64 currently has no prebuilt asset, so build it with
+`cargo build --release`.
+
 ## Local development
 
 ```bash

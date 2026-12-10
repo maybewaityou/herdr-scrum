@@ -24,6 +24,19 @@
 - Rust `1.88+`(本地构建)
 - macOS 或 Linux
 
+## 安装
+
+`herdr plugin install maybewaityou/herdr-scrum` 会按 manifest 的 `[[build]]` 从源码构建;Herdr 没有跳过构建的选项。若想使用预编译二进制,请先克隆仓库,再把匹配的 release 资源下载到 `target/release/`:
+
+```bash
+git clone https://github.com/maybewaityou/herdr-scrum
+cd herdr-scrum
+./scripts/install.sh
+herdr plugin link "$PWD"
+```
+
+脚本会校验资源的 SHA-256;已有二进制默认不会被覆盖,除非传 `--force`;`--version vX.Y.Z` 可固定版本。Linux arm64 目前没有预编译资源,请使用 `cargo build --release`。
+
 ## 本地开发
 
 ```bash
