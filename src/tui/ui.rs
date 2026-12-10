@@ -10,9 +10,10 @@ use ratatui::widgets::{
 use crate::domain::{ItemEvent, Sprint, SprintState, Status};
 use crate::service::StandupItem;
 use crate::tui::app::{
-    BoardView, ChatRole, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker,
-    NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview, RenameForm, SprintField,
-    SprintForm, SprintHistory, SprintView, StandupView, StartField, StartForm, visible_event_note,
+    BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField, LinkForm,
+    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview, RenameForm,
+    SprintField, SprintForm, SprintHistory, SprintView, StandupView, StartField, StartForm,
+    visible_event_note,
 };
 
 // Tokyo Night (Night variant) accents for highlights. Kept as RGB so the board
@@ -20,6 +21,14 @@ use crate::tui::app::{
 const ACCENT: Color = Color::Rgb(0x7a, 0xa2, 0xf7); // blue
 const ON_ACCENT: Color = Color::Rgb(0x1a, 0x1b, 0x26); // canvas, for text on ACCENT
 const SELECTION_BG: Color = Color::Rgb(0x28, 0x34, 0x57); // visual selection
+// Footer hint palette, matching lazyssh/lazytmux: cyan keys over body text.
+const HINT_KEY: Color = Color::Rgb(0x7d, 0xcf, 0xff); // cyan
+const HINT_TEXT: Color = Color::Rgb(0xc0, 0xca, 0xf5); // foreground
+
+/// Fixed two-cell card gutter: one cell for the selection arrow, one for the
+/// gap after it. Both selected and unselected rows reserve it, so changing
+/// the selection never shifts the card text sideways.
+const CARD_GUTTER: &str = "  ";
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     if view.planner_open {
@@ -44,6 +53,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     draw_columns(frame, view, chunks[1]);
     draw_details(frame, view, chunks[2]);
     draw_footer(frame, chunks[3]);
+
+    if let Some(detail) = &view.item_detail {
+        draw_item_detail(frame, view, detail, frame.area());
+    }
 
     if let Some(prompt) = &view.prompt_preview {
         draw_prompt_preview(frame, prompt, frame.area());
@@ -402,10 +415,12 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             } else {
                 Style::default()
             };
-            let marker = if selected { "▸ " } else { "  " };
-
+            // The arrow occupies the gutter only; the text run always starts
+            // at the same column, so switching rows cannot shift the card.
+            let arrow = if selected { "▸" } else { " " };
             lines.push(Line::from(vec![
-                Span::styled(format!("{marker}{} ", item.key), style.fg(ACCENT)),
+                Span::styled(format!("{arrow} "), style.fg(ACCENT)),
+                Span::styled(format!("{} ", item.key), style.fg(ACCENT)),
                 Span::styled(item.title.clone(), style),
             ]));
             let agent = item.agent_name.as_deref().unwrap_or("-");
@@ -415,14 +430,14 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .and_then(|pane_id| view.agent_status.get(pane_id));
             let meta = match agent_status {
                 Some(status) => format!(
-                    "   {} · {} · {}:{}",
+                    "{CARD_GUTTER}{} · {} · {}:{}",
                     item.points_label(),
                     item.priority_label(),
                     agent,
                     status
                 ),
                 None => format!(
-                    "   {} · {} · {}",
+                    "{CARD_GUTTER}{} · {} · {}",
                     item.points_label(),
                     item.priority_label(),
                     agent
@@ -431,7 +446,11 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             lines.push(Line::from(Span::styled(meta, style.fg(Color::Gray))));
         }
 
-        let paragraph = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
+        // `trim: false` keeps the reserved gutter: trimming would delete the
+        // two leading spaces on unselected rows and reintroduce the jitter.
+        let paragraph = Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false });
         frame.render_widget(paragraph, *column_area);
     }
 }
@@ -556,6 +575,194 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(paragraph, area);
 }
 
+/// Read-only full-screen-ish popup for the selected item.
+///
+/// It mirrors the Details panel but drops the ten-event cap, shows the
+/// timestamps and wrapping long text, so Enter is the "read everything" view
+/// without leaving the board.
+fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView, area: Rect) {
+    let item = &detail.item;
+    let mut lines = Vec::new();
+
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!("{}  ", item.key),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!(
+                "[{}]  {}  ·  {}  ·  {}",
+                item.kind.as_str(),
+                item.status.label(),
+                item.priority_label(),
+                item.points_label()
+            ),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    lines.push(Line::from(Span::styled(
+        item.title.clone(),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+
+    if let Some(description) = &item.description {
+        detail_section(&mut lines, "Description");
+        for text_line in description.lines() {
+            lines.push(Line::from(format!("  {text_line}")));
+        }
+    }
+    if let Some(acceptance) = &item.acceptance {
+        detail_section(&mut lines, "Acceptance");
+        for text_line in acceptance.lines() {
+            lines.push(Line::from(format!("  {text_line}")));
+        }
+    }
+
+    detail_section(&mut lines, "Meta");
+    let sprint_label = match item.sprint_id {
+        Some(id) => view
+            .sprints
+            .iter()
+            .find(|sprint| sprint.id == id)
+            .map(|sprint| sprint.name.clone())
+            .unwrap_or_else(|| format!("#{id}")),
+        None => "backlog".to_string(),
+    };
+    lines.push(detail_field("sprint", &sprint_label));
+    if !item.labels.is_empty() {
+        lines.push(detail_field("labels", &item.labels.join(", ")));
+    }
+    if let Some(external_ref) = &item.external_ref {
+        lines.push(detail_field("external_ref", external_ref));
+    }
+    if item.workspace_id.is_some()
+        || item.tab_id.is_some()
+        || item.pane_id.is_some()
+        || item.agent_name.is_some()
+    {
+        let status = item
+            .pane_id
+            .as_ref()
+            .and_then(|pane_id| view.agent_status.get(pane_id))
+            .map(String::as_str)
+            .unwrap_or("-");
+        lines.push(detail_field(
+            "link",
+            &format!(
+                "workspace={} tab={} pane={} agent={} ({status})",
+                item.workspace_id.as_deref().unwrap_or("-"),
+                item.tab_id.as_deref().unwrap_or("-"),
+                item.pane_id.as_deref().unwrap_or("-"),
+                item.agent_name.as_deref().unwrap_or("-"),
+            ),
+        ));
+    }
+    if item.status == Status::Blocked {
+        let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
+        lines.push(Line::from(vec![
+            Span::styled("  blocked_by  ", Style::default().fg(Color::Gray)),
+            Span::styled(format!("by {by}"), Style::default().fg(Color::Yellow)),
+        ]));
+    }
+    lines.push(detail_field("created", &format_timestamp(&item.created_at)));
+    lines.push(detail_field("updated", &format_timestamp(&item.updated_at)));
+    if let Some(completed_at) = &item.completed_at {
+        lines.push(detail_field("completed", &format_timestamp(completed_at)));
+    }
+
+    detail_section(&mut lines, "History");
+    if detail.events.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  (none)",
+            Style::default().fg(Color::DarkGray),
+        )));
+    } else {
+        for event in &detail.events {
+            lines.push(event_line(event));
+            if let Some(note) = visible_event_note(event) {
+                for note_line in note.lines() {
+                    lines.push(Line::from(Span::styled(
+                        format!("    {note_line}"),
+                        Style::default().fg(Color::Yellow),
+                    )));
+                }
+            }
+        }
+    }
+
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let width = (area.width.saturating_mul(84) / 100)
+        .min(area.width.saturating_sub(2))
+        .max(1);
+    let content_width = width.saturating_sub(2).max(1);
+    let total = paragraph.line_count(content_width);
+    let desired = total.saturating_add(3).max(10) as u16;
+    let height = desired
+        .min(area.height.saturating_sub(2))
+        .min(area.height.saturating_mul(80) / 100)
+        .max(6);
+    let popup = centered_rect_fixed(width, height, area);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" Details · {} · read-only ", item.key));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(4), Constraint::Length(1)])
+        .split(inner);
+
+    let max_scroll = total
+        .saturating_sub(usize::from(chunks[0].height))
+        .min(usize::from(u16::MAX)) as u16;
+    let offset = detail.scroll.min(max_scroll);
+    frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
+
+    let footer = if max_scroll > 0 {
+        format!("↑/↓, j/k scroll · PgUp/PgDn · Home/End · Esc close  ({offset}/{max_scroll})")
+    } else {
+        "Esc / Enter close".to_string()
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            footer,
+            Style::default().fg(Color::DarkGray),
+        )))
+        .alignment(Alignment::Center),
+        chunks[1],
+    );
+}
+
+fn detail_section(lines: &mut Vec<Line<'static>>, title: &str) {
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        title.to_string(),
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    )));
+}
+
+/// Show stored RFC 3339 timestamps in the reader's local time zone.
+fn format_timestamp(value: &str) -> String {
+    DateTime::parse_from_rfc3339(value)
+        .map(|at| {
+            at.with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| value.to_string())
+}
+
+fn detail_field(label: &str, value: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("  {label:<12} "), Style::default().fg(Color::Gray)),
+        Span::raw(value.to_string()),
+    ])
+}
+
 fn event_line(event: &ItemEvent) -> Line<'static> {
     let transition = match (event.from_status, event.to_status) {
         (Some(from), Some(to)) => format!("{from} -> {to}"),
@@ -567,20 +774,71 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
     Line::from(format!("  {}  {:<14} {}", event.at, event.kind, transition))
 }
 
+// Footer hints follow the lazyssh/lazytmux convention: navigation and the
+// main workflow first, utilities next, then help, with quit always last.
+type Hint = (&'static str, &'static str);
+
+const FOOTER_WIDE: &[Hint] = &[
+    ("hjkl", "Navigate"),
+    ("⏎", "Details"),
+    ("n", "New"),
+    ("m", "Move"),
+    ("s", "Start"),
+    ("d", "Done"),
+    ("/", "Filter"),
+    ("r", "Reload"),
+    ("?", "Help"),
+    ("q", "Quit"),
+];
+const FOOTER_MID: &[Hint] = &[
+    ("hjkl", "Navigate"),
+    ("⏎", "Details"),
+    ("n", "New"),
+    ("m", "Move"),
+    ("s", "Start"),
+    ("d", "Done"),
+    ("/", "Filter"),
+    ("?", "Help"),
+    ("q", "Quit"),
+];
+const FOOTER_SMALL: &[Hint] = &[
+    ("hjkl", "Navigate"),
+    ("s", "Start"),
+    ("/", "Filter"),
+    ("?", "Help"),
+    ("q", "Quit"),
+];
+const FOOTER_NARROW: &[Hint] = &[("?", "Help"), ("q", "Quit")];
+
+fn hint_line(hints: &[Hint]) -> Line<'static> {
+    let mut spans = Vec::with_capacity(hints.len() * 3);
+    for (index, (key, description)) in hints.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled("  • ", Style::default().fg(HINT_TEXT)));
+        }
+        spans.push(Span::styled(*key, Style::default().fg(HINT_KEY)));
+        spans.push(Span::styled(
+            format!(" {description}"),
+            Style::default().fg(HINT_TEXT),
+        ));
+    }
+    Line::from(spans)
+}
+
 fn draw_footer(frame: &mut Frame, area: Rect) {
     // Only the most-used keys fit in the footer; the complete, grouped list
-    // lives behind `?`. Narrow panes keep just the way out and the way in.
-    let hints = if area.width >= 84 {
-        "? help · q quit · hjkl nav · n new · s start · m move · d done · / filter · r reload"
-    } else if area.width >= 48 {
-        "? help · q quit · hjkl nav · s start · d done · / filter"
+    // lives behind `?`. Hints stay packed to the left: stretching them across
+    // a wide terminal would leave huge, uneven-looking gaps.
+    let hints = if area.width >= 110 {
+        FOOTER_WIDE
+    } else if area.width >= 98 {
+        FOOTER_MID
+    } else if area.width >= 56 {
+        FOOTER_SMALL
     } else {
-        "? help · q quit"
+        FOOTER_NARROW
     };
-    frame.render_widget(
-        Paragraph::new(Line::from(hints)).style(Style::default().fg(Color::DarkGray)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(hint_line(hints)), area);
 }
 
 struct HelpSection {
@@ -594,6 +852,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
         keys: &[
             ("h / l  ← / →", "previous / next column"),
             ("j / k  ↓ / ↑", "next / previous item"),
+            ("Enter", "full details (read-only)"),
             ("J / K  PgDn / PgUp", "scroll details"),
             ("Home / End", "details top / bottom"),
             ("C", "toggle Cancelled column"),
@@ -659,6 +918,15 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("r", "refresh"),
             ("w", "write Markdown"),
             ("Esc / q / t", "close"),
+        ],
+    },
+    HelpSection {
+        title: "Details (Enter)",
+        keys: &[
+            ("j / k  ↑ / ↓", "scroll"),
+            ("PgUp / PgDn", "scroll faster"),
+            ("Home / End", "top / bottom"),
+            ("Esc / q / Enter", "close"),
         ],
     },
     HelpSection {
@@ -1551,6 +1819,47 @@ mod tests {
             .expect("draw should succeed");
     }
 
+    /// X coordinate of `needle` in the rendered buffer, found by scanning rows.
+    fn text_x(terminal: &Terminal<TestBackend>, needle: &str) -> u16 {
+        let buffer = terminal.backend().buffer();
+        let width = buffer.area.width as usize;
+        for row in buffer.content().chunks(width) {
+            let text: String = row.iter().map(|cell| cell.symbol()).collect();
+            if let Some(byte_index) = text.find(needle) {
+                return text[..byte_index].chars().count() as u16;
+            }
+        }
+        panic!("{needle} was not rendered");
+    }
+
+    #[test]
+    fn selection_arrow_keeps_card_text_aligned() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        let mut second = view.items[0].clone();
+        second.id = 2;
+        second.key = "S-2".to_string();
+        second.title = "second item".to_string();
+        view.items.push(second);
+
+        // Both keys start at the same column whether or not their row owns
+        // the arrow; the gutter is reserved for every card.
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let first_x = text_x(&terminal, "S-1");
+        let second_x = text_x(&terminal, "S-2");
+        assert_eq!(first_x, second_x);
+
+        view.selected_row = 1;
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        assert_eq!(text_x(&terminal, "S-1"), first_x);
+        assert_eq!(text_x(&terminal, "S-2"), second_x);
+    }
+
     #[test]
     fn renders_the_key_binding_help_overlay() {
         let backend = TestBackend::new(120, 70);
@@ -1571,6 +1880,41 @@ mod tests {
         assert!(rendered.contains("Help · key bindings"));
         assert!(rendered.contains("toggle this help"));
         assert!(rendered.contains("mark Done"));
+    }
+
+    #[test]
+    fn renders_item_detail_overlay_contents() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: vec![ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: "2026-12-10T00:01:00Z".to_string(),
+                kind: "blocked".to_string(),
+                from_status: Some(Status::InProgress),
+                to_status: Some(Status::Blocked),
+                note: Some("need API key".to_string()),
+            }],
+            scroll: 0,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Details · S-1 · read-only"));
+        assert!(contents.contains("M1 read-only board"));
+        assert!(contents.contains("need API key"));
+        assert!(contents.contains("created"));
     }
 
     #[test]

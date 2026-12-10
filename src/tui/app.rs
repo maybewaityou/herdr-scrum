@@ -685,6 +685,17 @@ pub struct StandupView {
     pub message: Option<String>,
 }
 
+/// Read-only item detail overlay, opened with Enter on the selected card.
+///
+/// It holds a snapshot of the item and its events so a background refresh
+/// cannot reshuffle the text while it is being read.
+#[derive(Debug, Clone)]
+pub struct ItemDetailView {
+    pub item: Item,
+    pub events: Vec<ItemEvent>,
+    pub scroll: u16,
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
@@ -712,6 +723,8 @@ pub struct BoardView {
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
     pub prompt_preview: Option<String>,
+    /// Read-only details of the selected item, opened with Enter.
+    pub item_detail: Option<ItemDetailView>,
     pub new_item: Option<NewItemForm>,
     pub dropdown: Option<Dropdown>,
     /// Full-screen requirements chat. The conversation lives here even when
@@ -1352,6 +1365,36 @@ impl App {
             return;
         }
 
+        // The detail overlay is read-only, so it only needs closing and
+        // scrolling; nothing behind it can be mutated.
+        if self.view.item_detail.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
+                    self.view.item_detail = None;
+                    self.view.info("details closed".to_string());
+                }
+                KeyCode::Up | KeyCode::Char('k') => self.scroll_item_detail(-1),
+                KeyCode::Down | KeyCode::Char('j') => self.scroll_item_detail(1),
+                KeyCode::PageUp => self.scroll_item_detail(-10),
+                KeyCode::PageDown => self.scroll_item_detail(10),
+                KeyCode::Home => {
+                    if let Some(detail) = &mut self.view.item_detail {
+                        detail.scroll = 0;
+                    }
+                }
+                KeyCode::End => {
+                    if let Some(detail) = &mut self.view.item_detail {
+                        detail.scroll = u16::MAX;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if let Some(key) = self.view.pending_done.clone() {
             match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -1871,6 +1914,7 @@ impl App {
                 self.should_quit = true
             }
             KeyCode::Char('r') => self.reload_requested = true,
+            KeyCode::Enter => self.open_item_detail(),
             KeyCode::Char('?') => {
                 self.view.help_open = true;
                 self.view.help_scroll = 0;
@@ -2904,6 +2948,30 @@ impl App {
         }
     }
 
+    /// Snapshot the selected item (plus its events) into the detail overlay.
+    /// Rendering clamps the scroll offset, so End can simply ask for u16::MAX.
+    fn open_item_detail(&mut self) {
+        let Some(item) = self.view.selected_item().cloned() else {
+            self.view.error("no item selected".to_string());
+            return;
+        };
+        let events = self.view.events.get(&item.id).cloned().unwrap_or_default();
+        self.view.item_detail = Some(ItemDetailView {
+            item,
+            events,
+            scroll: 0,
+        });
+        self.view
+            .info("details: ↑/↓ scroll · Esc close".to_string());
+    }
+
+    fn scroll_item_detail(&mut self, delta: i32) {
+        if let Some(detail) = &mut self.view.item_detail {
+            let next = i32::from(detail.scroll) + delta;
+            detail.scroll = next.clamp(0, i32::from(u16::MAX)) as u16;
+        }
+    }
+
     /// Write the Markdown report next to the repository (or in the current
     /// directory when the board has no repo root).
     fn write_standup(&mut self) {
@@ -3049,6 +3117,42 @@ mod tests {
         app.handle_key(KeyCode::Char('?'), KeyModifiers::NONE);
         assert!(!app.view.help_open);
         assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn enter_opens_a_read_only_detail_snapshot() {
+        let mut app = test_app();
+        app.view = blocked_view();
+
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let detail = app.view.item_detail.as_ref().expect("detail overlay");
+        assert_eq!(detail.item.key, "S-7");
+        assert_eq!(detail.events.len(), 2);
+        assert_eq!(detail.scroll, 0);
+
+        // Scrolling is clamped at zero and does not mutate the board.
+        app.handle_key(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.view.item_detail.as_ref().unwrap().scroll, 0);
+        app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+        app.handle_key(KeyCode::PageDown, KeyModifiers::NONE);
+        assert_eq!(app.view.item_detail.as_ref().unwrap().scroll, 11);
+
+        // Esc closes the overlay instead of quitting the app.
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.item_detail.is_none());
+        assert!(!app.should_quit);
+        assert_eq!(app.view.items[0].title, "block me");
+    }
+
+    #[test]
+    fn enter_without_a_selected_item_reports_an_error() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert!(app.view.item_detail.is_none());
+        assert!(app.view.status_is_error);
     }
 
     #[test]

@@ -360,7 +360,7 @@ TUI item actions mirror the CLI:
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
-| `item show` | Details panel |
+| `item show` | Enter (read-only overlay) |
 | `item list` | Board + `/` filter |
 | `item list --status cancelled` | `C` toggles the Cancelled column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
@@ -373,7 +373,10 @@ the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item
 
 The Details panel shows the last ten events and any event notes (block reasons,
 unblock notes). `J` / `K` (or PageDown / PageUp) scroll it when the content is
-taller than the panel.
+taller than the panel. Press Enter on a card to open the same information as a
+read-only popup with the full event history, timestamps and wrapped
+description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
+and Esc / Enter closes it.
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a

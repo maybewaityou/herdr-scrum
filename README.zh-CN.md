@@ -256,7 +256,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item link` | `L` |
 | `item unlink` | `U`(需确认) |
 | `item block` / `item unblock` | `b` / `u`(原因/备注提示) |
-| `item show` | 详情面板 |
+| `item show` | Enter(只读浮层) |
 | `item list` | 看板 + `/` 过滤 |
 | `item list --status cancelled` | `C` 切换 Cancelled 列 |
 | `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
@@ -265,7 +265,7 @@ TUI 的工作项操作与 CLI 对应:
 
 `export` 将看板渲染为 Markdown 或 JSON;`--out` 写入文件。
 
-详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。
+详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,Esc / Enter 关闭。
 
 在 `m` 选择器中移动时仍保持阻塞语义:选择 Blocked 会打开与 `b` 相同的原因为提示框,并记录 `blocked_by=human`;把被阻塞的工作项移回 In Progress 会打开与 `u` 相同的备注提示框。
 
