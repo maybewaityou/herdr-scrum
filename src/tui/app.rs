@@ -11,8 +11,6 @@ use crate::herdr::Herdr;
 use crate::service::{StartOptions, clear_item_badges, refresh_item_badges, start_item};
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store};
 
-pub const COLUMN_COUNT: usize = 6;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
     Title,
@@ -438,6 +436,8 @@ pub struct BoardView {
     pub agent_status: HashMap<String, String>,
     pub filter: String,
     pub filter_mode: bool,
+    /// Show the Cancelled column (hidden by default).
+    pub show_cancelled: bool,
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
@@ -520,8 +520,30 @@ impl BoardView {
         self.details_scroll = next as u16;
     }
 
+    /// Statuses currently rendered as columns, left to right.
+    pub fn columns(&self) -> &'static [Status] {
+        if self.show_cancelled {
+            &Status::BOARD_WITH_CANCELLED
+        } else {
+            &Status::BOARD
+        }
+    }
+
+    /// Toggle the Cancelled column and keep the selection inside the board.
+    pub fn toggle_cancelled(&mut self) {
+        self.show_cancelled = !self.show_cancelled;
+        if self.selected_col >= self.columns().len() {
+            self.selected_col = self.columns().len() - 1;
+            self.selected_row = 0;
+        }
+        self.clamp_selection();
+        self.clamp_details_scroll();
+    }
+
     pub fn items_in_column(&self, column: usize) -> Vec<&Item> {
-        let status = Status::BOARD[column];
+        let Some(status) = self.columns().get(column).copied() else {
+            return Vec::new();
+        };
         self.items
             .iter()
             .filter(|item| item.status == status && self.matches_filter(item))
@@ -846,8 +868,7 @@ impl App {
                     {
                         Ok(item) => {
                             refresh_item_badges(&Herdr::new(), &item);
-                            self.view.status =
-                                format!("{} -> {}", item.key, item.status.label());
+                            self.view.status = format!("{} -> {}", item.key, item.status.label());
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
                         }
@@ -1149,6 +1170,14 @@ impl App {
             KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Char('e') => self.request_edit(),
             KeyCode::Char('n') => self.request_new_item(),
+            KeyCode::Char('C') => {
+                self.view.toggle_cancelled();
+                self.view.status = if self.view.show_cancelled {
+                    "cancelled column shown".to_string()
+                } else {
+                    "cancelled column hidden".to_string()
+                };
+            }
             KeyCode::Char('/') => {
                 self.view.filter.clear();
                 self.view.filter_mode = true;
@@ -1170,7 +1199,8 @@ impl App {
                 self.view.clamp_details_scroll();
             }
             KeyCode::Right | KeyCode::Char('l') => {
-                self.view.selected_col = (self.view.selected_col + 1).min(COLUMN_COUNT - 1);
+                self.view.selected_col =
+                    (self.view.selected_col + 1).min(self.view.columns().len().saturating_sub(1));
                 self.view.selected_row = 0;
                 self.view.clamp_details_scroll();
             }
@@ -1278,7 +1308,7 @@ impl App {
     }
 
     fn select_item(&mut self, key: &str) {
-        for column in 0..COLUMN_COUNT {
+        for column in 0..self.view.columns().len() {
             if let Some(row) = self
                 .view
                 .items_in_column(column)
@@ -1638,6 +1668,39 @@ mod tests {
         assert_eq!(view.details_scroll, 2);
         view.scroll_details(-10);
         assert_eq!(view.details_scroll, 0);
+    }
+
+    #[test]
+    fn toggling_cancelled_expands_the_board_and_clamps_selection() {
+        let mut view = blocked_view();
+        assert_eq!(view.columns(), Status::BOARD.as_slice());
+        // The hidden column is safely out of range.
+        assert!(view.items_in_column(6).is_empty());
+
+        view.toggle_cancelled();
+        assert_eq!(view.columns(), Status::BOARD_WITH_CANCELLED.as_slice());
+        assert_eq!(view.columns()[6], Status::Cancelled);
+
+        view.selected_col = 6;
+        view.toggle_cancelled();
+        assert_eq!(view.columns(), Status::BOARD.as_slice());
+        assert_eq!(view.selected_col, 5);
+        assert_eq!(view.selected_row, 0);
+        assert!(view.items_in_column(6).is_empty());
+    }
+
+    #[test]
+    fn cancelled_items_appear_only_in_the_extra_column() {
+        let mut view = blocked_view();
+        view.items[0].status = Status::Cancelled;
+
+        assert!(view.items_in_column(5).is_empty());
+        assert!(view.items_in_column(6).is_empty());
+
+        view.show_cancelled = true;
+        let cancelled = view.items_in_column(6);
+        assert_eq!(cancelled.len(), 1);
+        assert_eq!(cancelled[0].key, "S-7");
     }
 
     #[test]

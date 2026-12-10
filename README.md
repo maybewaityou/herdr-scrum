@@ -179,6 +179,11 @@ TUI item actions mirror the CLI:
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
 | `item show` | Details panel |
 | `item list` | Board + `/` filter |
+| `item list --status cancelled` | `C` toggles the Cancelled column |
+
+Cancelled items are hidden by default so the board keeps its six-column
+layout. Press `C` to append a dimmed Cancelled column; press it again to hide
+the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
 

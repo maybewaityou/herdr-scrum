@@ -105,12 +105,17 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
 }
 
 fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let statuses = view.columns();
     let columns = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints(vec![Constraint::Ratio(1, 6); 6])
+        .constraints(vec![
+            Constraint::Ratio(1, statuses.len() as u32);
+            statuses.len()
+        ])
         .split(area);
 
     for (index, column_area) in columns.iter().enumerate() {
+        let status = statuses[index];
         let items = view.items_in_column(index);
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
@@ -123,7 +128,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             .borders(Borders::ALL)
             .border_style(border_style)
             .title(Span::styled(
-                format!(" {} ({}) ", Status::BOARD[index].label(), items.len()),
+                format!(" {} ({}) ", status.label(), items.len()),
                 if selected_column {
                     Style::default()
                         .fg(Color::Cyan)
@@ -147,6 +152,8 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Style::default()
                     .bg(Color::DarkGray)
                     .add_modifier(Modifier::BOLD)
+            } else if status == Status::Cancelled {
+                Style::default().add_modifier(Modifier::DIM)
             } else {
                 Style::default()
             };
@@ -304,7 +311,7 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · / filter · f focus · J/K details · r",
+        "q quit · hjkl nav · n new · s start · m move · d done · b/u block · e edit · L/U link · C cancelled · / filter · f focus · J/K details · r",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
@@ -804,6 +811,45 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_cancelled_column_only_when_enabled() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        let mut cancelled = view.items[0].clone();
+        cancelled.id = 2;
+        cancelled.key = "S-2".to_string();
+        cancelled.title = "dropped".to_string();
+        cancelled.status = Status::Cancelled;
+        view.items.push(cancelled);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let hidden: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(!hidden.contains("dropped"));
+
+        view.show_cancelled = true;
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(shown.contains("Cancelled"));
+        assert!(shown.contains("dropped"));
     }
 
     #[test]
