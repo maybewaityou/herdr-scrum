@@ -15,13 +15,13 @@ command = ["./target/release/herdr-scrum", "startup"]
 id = "board"
 title = "Scrum: open board"
 contexts = ["global", "workspace", "pane"]
-command = ["bash", "open-board.sh"]
+command = ["bash", "scripts/open-board.sh"]
 
 [[actions]]
 id = "standup"
 title = "Scrum: daily standup"
 contexts = ["global", "workspace", "pane"]
-command = ["bash", "open-standup.sh"]
+command = ["bash", "scripts/open-standup.sh"]
 
 [[actions]]
 id = "doctor"
@@ -41,4 +41,4 @@ title = "Standup"
 placement = "popup"
 width = "90%"
 height = "80%"
-command = ["bash", "show-standup.sh"]
+command = ["bash", "scripts/show-standup.sh"]

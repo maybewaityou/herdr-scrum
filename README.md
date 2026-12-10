@@ -174,7 +174,7 @@ Herdr CLI. Review the manifest and source before installing third-party plugins.
 ## Layout
 
 - `herdr-plugin.toml` — Herdr plugin manifest
-- `open-board.sh` / `show-standup.sh` — open the board and standup panes
+- `scripts/` — plugin pane entrypoints (`open-board.sh`, `open-standup.sh`, `show-standup.sh`)
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository
 - `src/service/` — start, edit and metadata-badge workflows
