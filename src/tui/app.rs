@@ -1687,7 +1687,10 @@ impl App {
                         .count_items_in_status(self.board.id, column_status)
                     && count > limit
                 {
-                    over.push(format!("{} {count}/{limit}", column_status.label()));
+                    over.push(format!(
+                        "{} {count}/{limit}",
+                        super::ui::status_label(column_status)
+                    ));
                 }
             }
             if !over.is_empty() {
@@ -1802,9 +1805,9 @@ impl App {
             KeyAction::ToggleCancelled => {
                 self.view.toggle_cancelled();
                 self.view.info(if self.view.show_cancelled {
-                    "cancelled column shown".to_string()
+                    super::ui::tr("cancelled column shown").to_string()
                 } else {
-                    "cancelled column hidden".to_string()
+                    super::ui::tr("cancelled column hidden").to_string()
                 });
             }
             KeyAction::Burndown => self.open_burndown(),
@@ -1907,7 +1910,7 @@ impl App {
                 }
                 KeyCode::Esc | KeyCode::Char('q') => {
                     self.view.burndown = None;
-                    self.view.info("burndown closed".to_string());
+                    self.view.info(super::ui::tr("burndown closed").to_string());
                 }
                 _ => {}
             }
@@ -2041,7 +2044,8 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.batch_move = None;
-                    self.view.info("batch move cancelled".to_string());
+                    self.view
+                        .info(super::ui::tr("batch move cancelled").to_string());
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
                     if let Some(picker) = &mut self.view.batch_move {
@@ -2074,7 +2078,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.view.move_picker = None;
-                    self.view.info("move cancelled".to_string());
+                    self.view.info(super::ui::tr("move cancelled").to_string());
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
                     if let Some(picker) = &mut self.view.move_picker {
@@ -2160,8 +2164,11 @@ impl App {
                                 from: picker.from,
                                 to: item.status,
                             });
-                            self.view
-                                .info(format!("{} -> {}", item.key, item.status.label()));
+                            self.view.info(format!(
+                                "{} -> {}",
+                                item.key,
+                                super::ui::status_label(item.status)
+                            ));
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
                         }
@@ -2584,7 +2591,8 @@ impl App {
                 }
                 KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('V') => {
                     self.view.sprint_history = None;
-                    self.view.info("sprint history closed".to_string());
+                    self.view
+                        .info(super::ui::tr("sprint history closed").to_string());
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
                     let len = self.view.sprints.len() + 1;
@@ -2642,7 +2650,8 @@ impl App {
         match code {
             KeyCode::Esc if !self.view.marked.is_empty() => {
                 self.view.marked.clear();
-                self.view.info("selection cleared".to_string());
+                self.view
+                    .info(super::ui::tr("selection cleared").to_string());
             }
             KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -2685,8 +2694,9 @@ impl App {
     /// Block item mutations while a closed sprint is being browsed.
     fn guard_read_only(&mut self) -> bool {
         if self.view.read_only() {
-            self.view
-                .error("historical sprint is read-only · V → All items to edit".to_string());
+            self.view.error(
+                super::ui::tr("historical sprint is read-only · V → All items to edit").to_string(),
+            );
             return true;
         }
         false
@@ -2839,7 +2849,8 @@ impl App {
             return;
         }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
         self.edit_requested = Some(key);
@@ -2854,14 +2865,15 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
 
         if status != Status::Ready {
             self.view.error(format!(
                 "{key} is {}; move it to Ready first",
-                status.label()
+                super::ui::status_label(status)
             ));
             return;
         }
@@ -2975,7 +2987,8 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item().cloned() else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
 
@@ -3032,7 +3045,8 @@ impl App {
             return;
         }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
         if self.view.marked.remove(&key) {
@@ -3053,7 +3067,8 @@ impl App {
         let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
         keys.sort();
         if keys.is_empty() {
-            self.view.error("no items marked".to_string());
+            self.view
+                .error(super::ui::tr("no items marked").to_string());
             return;
         }
 
@@ -3062,8 +3077,9 @@ impl App {
             .filter_map(|key| self.view.items.iter().find(|item| &item.key == key))
             .collect();
         if items.len() != keys.len() {
-            self.view
-                .error("some marked items are not visible; reload with r".to_string());
+            self.view.error(
+                super::ui::tr("some marked items are not visible; reload with r").to_string(),
+            );
             return;
         }
 
@@ -3084,7 +3100,7 @@ impl App {
         let options = options.unwrap_or_default();
         if options.is_empty() {
             self.view
-                .error("the marked items have no legal move in common".to_string());
+                .error(super::ui::tr("the marked items have no legal move in common").to_string());
             return;
         }
 
@@ -3149,7 +3165,7 @@ impl App {
                 self.view.info(format!(
                     "moved {} item(s) to {}",
                     items.len(),
-                    target.label()
+                    super::ui::status_label(target)
                 ));
                 self.reload_requested = true;
             }
@@ -3165,7 +3181,7 @@ impl App {
         keys.sort();
         if keys.is_empty() {
             self.view
-                .error("mark items with Space before archiving".to_string());
+                .error(super::ui::tr("mark items with Space before archiving").to_string());
             return;
         }
 
@@ -3202,7 +3218,7 @@ impl App {
 
     fn undo_last_move(&mut self) {
         let Some(undo) = self.last_move.clone() else {
-            self.view.info("nothing to undo".to_string());
+            self.view.info(super::ui::tr("nothing to undo").to_string());
             return;
         };
         match self.store.get_item(self.board.id, &undo.key) {
@@ -3211,8 +3227,11 @@ impl App {
                     Ok(item) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
-                        self.view
-                            .info(format!("undid {} -> {}", item.key, item.status.label()));
+                        self.view.info(format!(
+                            "undid {} -> {}",
+                            item.key,
+                            super::ui::status_label(item.status)
+                        ));
                         self.reload_requested = true;
                     }
                     Err(error) => self.view.error(format!("undo: {error}")),
@@ -3221,7 +3240,7 @@ impl App {
             Ok(Some(item)) => self.view.info(format!(
                 "cannot undo: {} is now {}",
                 item.key,
-                item.status.label()
+                super::ui::status_label(item.status)
             )),
             Ok(None) => self
                 .view
@@ -3243,7 +3262,8 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
         let options = allowed_transitions(from);
@@ -3265,7 +3285,8 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item() else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
         self.view.link_form = Some(LinkForm {
@@ -3283,7 +3304,8 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item() else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
         let has_link = item.workspace_id.is_some()
@@ -3340,7 +3362,8 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
 
@@ -3350,7 +3373,7 @@ impl App {
             self.view.error(format!(
                 "{} is {}; Done can only be accepted from Review",
                 key,
-                status.label()
+                super::ui::status_label(status)
             ));
         }
     }
@@ -3364,7 +3387,8 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
 
@@ -3374,7 +3398,7 @@ impl App {
                 if !can_transition(status, Status::Blocked) {
                     self.view.error(format!(
                         "{key} is {}; only In Progress or Review can be blocked",
-                        status.label()
+                        super::ui::status_label(status)
                     ));
                     return;
                 }
@@ -3384,7 +3408,7 @@ impl App {
                 if status != Status::Blocked {
                     self.view.error(format!(
                         "{key} is {}; only Blocked items can be unblocked",
-                        status.label()
+                        super::ui::status_label(status)
                     ));
                     return;
                 }
@@ -3445,7 +3469,8 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.agent_name.clone()))
         else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
 
@@ -3945,13 +3970,16 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.sprint_id, item.status))
         else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
 
         if matches!(status, Status::Done | Status::Cancelled) {
-            self.view
-                .error(format!("{key} is {}; cannot plan it", status.label()));
+            self.view.error(format!(
+                "{key} is {}; cannot plan it",
+                super::ui::status_label(status)
+            ));
             return;
         }
         let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
@@ -4046,7 +4074,8 @@ impl App {
             Ok(None) => match self.store.last_closed_sprint(self.board.id) {
                 Ok(Some(sprint)) => sprint,
                 Ok(None) => {
-                    self.view.error("no active or closed sprint".to_string());
+                    self.view
+                        .error(super::ui::tr("no active or closed sprint").to_string());
                     return;
                 }
                 Err(error) => {
@@ -4132,7 +4161,8 @@ impl App {
     /// Rendering clamps the scroll offset, so End can simply ask for u16::MAX.
     fn open_item_detail(&mut self) {
         let Some(item) = self.view.selected_item().cloned() else {
-            self.view.error("no item selected".to_string());
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
             return;
         };
         let events = self.view.events.get(&item.id).cloned().unwrap_or_default();

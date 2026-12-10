@@ -41,6 +41,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `[ui] columns` for column order/subset and `[keys]` for single-character
   action bindings.
 - TUI burndown chart (`B`) for the active or last closed sprint.
+- Localized common TUI status messages when `[ui] locale = "zh"`.
 
 ### Changed
 

@@ -64,6 +64,11 @@ pub fn set_theme(name: &str) {
     let _ = THEME.set(theme);
 }
 
+/// Localized label for a status, for use in TUI messages.
+pub fn status_label(status: Status) -> &'static str {
+    tr(status.label())
+}
+
 fn theme() -> Theme {
     *THEME.get_or_init(Theme::tokyo)
 }
@@ -110,7 +115,7 @@ fn locale() -> Locale {
 }
 
 /// Translate a fixed TUI string. Unknown strings fall back to English.
-fn tr(text: &'static str) -> &'static str {
+pub fn tr(text: &'static str) -> &'static str {
     if locale() == Locale::En {
         return text;
     }
@@ -237,11 +242,29 @@ fn tr(text: &'static str) -> &'static str {
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
             "尚无快照。请在冲刺进行时运行 `herdr-scrum report snapshot`。"
         }
+        // Status messages
+        "no item selected" => "未选择工作项",
+        "selection cleared" => "已清除选择",
+        "nothing to undo" => "没有可撤销的操作",
+        "no items marked" => "没有已标记的工作项",
+        "mark items with Space before archiving" => "归档前请先用 Space 标记工作项",
+        "move cancelled" => "已取消移动",
+        "batch move cancelled" => "已取消批量移动",
+        "no active sprint" => "无活跃冲刺",
+        "no active or closed sprint" => "没有活跃或已关闭的冲刺",
+        "burndown closed" => "已关闭燃尽图",
+        "sprint history closed" => "已关闭冲刺历史",
+        "cancelled column shown" => "已显示已取消列",
+        "cancelled column hidden" => "已隐藏已取消列",
+        "historical sprint is read-only · V → All items to edit" => {
+            "历史冲刺为只读 · 按 V 选择 All items 再编辑"
+        }
+        "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
+        "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
         // Misc
         "yes" => "是",
         "no" => "否",
         "empty" => "空",
-        "no active sprint" => "无活跃冲刺",
         "◀ start now ▶" => "◀ 立即开始 ▶",
         "◀ plan only ▶" => "◀ 仅计划 ▶",
         _ => text,
