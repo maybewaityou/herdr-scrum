@@ -2212,4 +2212,71 @@ fn backup_round_trips_through_restore() {
         stderr.contains("sprint id 99"),
         "unexpected error: {stderr}"
     );
+
+    // Two sprints sharing an id must be rejected instead of silently remapping.
+    let duplicate_path = temp.path().join("duplicate-sprint.json");
+    let sprint = serde_json::json!({
+        "id": 7,
+        "board_id": 1,
+        "name": "dup",
+        "goal": null,
+        "starts_on": "2026-01-01",
+        "ends_on": "2026-01-07",
+        "state": "closed",
+        "velocity_points": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "closed_at": "2026-01-07T00:00:00Z"
+    });
+    let fixture = serde_json::json!({
+        "backup_version": 1,
+        "board": { "slug": "source", "name": "Source", "repo_root": null },
+        "sprints": [sprint.clone(), sprint],
+        "items": [{
+            "id": 1,
+            "board_id": 1,
+            "key": "S-1",
+            "kind": "task",
+            "title": "duplicate sprint",
+            "description": null,
+            "acceptance": null,
+            "status": "backlog",
+            "priority": 3,
+            "points": null,
+            "sprint_id": 7,
+            "workspace_id": null,
+            "pane_id": null,
+            "tab_id": null,
+            "agent_name": null,
+            "blocked_by": null,
+            "labels": [],
+            "external_ref": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "completed_at": null
+        }],
+        "events": {}
+    });
+    fs::write(
+        &duplicate_path,
+        serde_json::to_string_pretty(&fixture).expect("serialize fixture"),
+    )
+    .expect("write fixture");
+    let output = scrum(
+        &state_c,
+        &config_c,
+        &project,
+        &[
+            "restore",
+            "--from",
+            duplicate_path.to_str().expect("utf8 duplicate path"),
+            "--as-slug",
+            "duplicate-sprint",
+        ],
+    );
+    assert!(!output.status.success(), "duplicate sprint id was accepted");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("duplicate sprint id: 7"),
+        "unexpected error: {stderr}"
+    );
 }

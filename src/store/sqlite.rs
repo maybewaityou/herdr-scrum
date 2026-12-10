@@ -99,7 +99,12 @@ impl Store {
             return Err(StoreError::BoardSlugExists(payload.board_slug.clone()));
         }
 
-        let sprint_ids: HashSet<i64> = payload.sprints.iter().map(|sprint| sprint.id).collect();
+        let mut sprint_ids = HashSet::with_capacity(payload.sprints.len());
+        for sprint in &payload.sprints {
+            if !sprint_ids.insert(sprint.id) {
+                return Err(StoreError::DuplicateSprintId(sprint.id));
+            }
+        }
         let active_sprints = payload
             .sprints
             .iter()
@@ -1497,6 +1502,9 @@ pub enum StoreError {
 
     #[error("backup has more than one active sprint")]
     MultipleActiveSprints,
+
+    #[error("backup has duplicate sprint id: {0}")]
+    DuplicateSprintId(i64),
 
     #[error("board name must not be empty")]
     EmptyBoardName,
