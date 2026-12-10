@@ -1161,9 +1161,11 @@ impl App {
 
     pub fn reload(&mut self) {
         let herdr = Herdr::new();
-        self.view.herdr_version = herdr
-            .version()
-            .unwrap_or_else(|error| format!("error: {error}"));
+        if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
+            self.view.herdr_version = herdr
+                .version()
+                .unwrap_or_else(|error| format!("error: {error}"));
+        }
 
         let mut problems = Vec::new();
 

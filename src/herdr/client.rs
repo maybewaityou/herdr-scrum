@@ -1,10 +1,33 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use super::dto::{Agent, AgentList, AgentResult, TabCreated, WorkspaceCreated, WorkspaceList};
 use crate::config;
+
+/// Read-only calls answer quickly; a wedged server must not freeze the TUI.
+const READ_TIMEOUT: Duration = Duration::from_secs(3);
+/// Creating workspaces/tabs or starting an agent can legitimately take a
+/// while (the README documents up to 30 s for an agent start).
+const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
+
+fn timeout_for(args: &[&str]) -> Duration {
+    let action = args.get(1).copied();
+    let long = matches!(
+        (args.first().copied(), action),
+        (Some("agent"), Some("start" | "prompt")) | (Some("workspace" | "tab"), Some("create"))
+    );
+    if long { WRITE_TIMEOUT } else { READ_TIMEOUT }
+}
+
+fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut buffer = Vec::new();
+    pipe.read_to_end(&mut buffer)?;
+    Ok(buffer)
+}
 
 #[derive(Debug, Clone)]
 pub struct Herdr {
@@ -25,10 +48,7 @@ impl Herdr {
     }
 
     pub fn version(&self) -> Result<String, HerdrError> {
-        let output = Command::new(&self.bin)
-            .arg("--version")
-            .output()
-            .map_err(HerdrError::Spawn)?;
+        let output = self.run_output(&["--version"], READ_TIMEOUT)?;
 
         if !output.status.success() {
             return Err(HerdrError::Command {
@@ -206,11 +226,75 @@ impl Herdr {
         Ok(())
     }
 
-    fn run_ok(&self, args: &[&str]) -> Result<(), HerdrError> {
-        let output = Command::new(&self.bin)
+    fn run_output(&self, args: &[&str], timeout: Duration) -> Result<Output, HerdrError> {
+        let mut child = Command::new(&self.bin)
             .args(args)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(HerdrError::Spawn)?;
+
+        let stdout = child.stdout.take().ok_or_else(|| {
+            HerdrError::Spawn(std::io::Error::other("stdout pipe was not captured"))
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            HerdrError::Spawn(std::io::Error::other("stderr pipe was not captured"))
+        })?;
+
+        // Drain both pipes concurrently; `Command::output()` would block on a
+        // child that fills a pipe, and there would be no way to time it out.
+        let stdout_reader = std::thread::spawn(move || read_all(stdout));
+        let stderr_reader = std::thread::spawn(move || read_all(stderr));
+
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        // Do not join: a grandchild could still hold the write
+                        // end. Dropping detaches the readers; they exit when
+                        // the pipes close.
+                        drop(stdout_reader);
+                        drop(stderr_reader);
+                        return Err(HerdrError::Timeout {
+                            command: format!("{} {}", self.bin, args.join(" ")),
+                            secs: timeout.as_secs(),
+                        });
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(source) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    drop(stdout_reader);
+                    drop(stderr_reader);
+                    return Err(HerdrError::Spawn(source));
+                }
+            }
+        };
+
+        let stdout = stdout_reader
+            .join()
+            .map_err(|_| HerdrError::Spawn(std::io::Error::other("stdout reader panicked")))?
+            .map_err(HerdrError::Spawn)?;
+        let stderr = stderr_reader
+            .join()
+            .map_err(|_| HerdrError::Spawn(std::io::Error::other("stderr reader panicked")))?
+            .map_err(HerdrError::Spawn)?;
+
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+
+    fn run_ok(&self, args: &[&str]) -> Result<(), HerdrError> {
+        let output = self.run_output(args, timeout_for(args))?;
 
         if !output.status.success() {
             return Err(HerdrError::Command {
@@ -224,10 +308,7 @@ impl Herdr {
     }
 
     fn run_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T, HerdrError> {
-        let output = Command::new(&self.bin)
-            .args(args)
-            .output()
-            .map_err(HerdrError::Spawn)?;
+        let output = self.run_output(args, timeout_for(args))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
 
@@ -284,4 +365,66 @@ pub enum HerdrError {
 
     #[error("herdr response is missing `result`")]
     MissingResult,
+
+    #[error("`{command}` timed out after {secs}s")]
+    Timeout { command: String, secs: u64 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn script(dir: &Path, body: &str) -> String {
+        let path = dir.join("herdr");
+        std::fs::write(&path, body).expect("write script");
+        let mut permissions = std::fs::metadata(&path).expect("stat").permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).expect("chmod");
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn run_output_times_out_a_hung_command() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let herdr = Herdr {
+            bin: script(temp.path(), "#!/bin/sh\nsleep 30\n"),
+        };
+
+        let started = std::time::Instant::now();
+        let error = herdr
+            .run_output(&["agent", "list"], Duration::from_millis(200))
+            .expect_err("must time out");
+        assert!(matches!(error, HerdrError::Timeout { .. }));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn run_output_drains_large_stdout() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let herdr = Herdr {
+            bin: script(
+                temp.path(),
+                "#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' x\n",
+            ),
+        };
+
+        let output = herdr
+            .run_output(&["agent", "list"], Duration::from_secs(10))
+            .expect("output");
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 200_000);
+    }
+
+    #[test]
+    fn timeout_for_classifies_write_commands() {
+        assert_eq!(timeout_for(&["agent", "start"]), WRITE_TIMEOUT);
+        assert_eq!(timeout_for(&["agent", "prompt"]), WRITE_TIMEOUT);
+        assert_eq!(timeout_for(&["workspace", "create"]), WRITE_TIMEOUT);
+        assert_eq!(timeout_for(&["tab", "create"]), WRITE_TIMEOUT);
+        assert_eq!(timeout_for(&["agent", "list"]), READ_TIMEOUT);
+        assert_eq!(timeout_for(&["workspace", "list"]), READ_TIMEOUT);
+        assert_eq!(timeout_for(&["--version"]), READ_TIMEOUT);
+    }
 }
