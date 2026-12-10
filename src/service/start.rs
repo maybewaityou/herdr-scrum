@@ -12,6 +12,8 @@ use super::badges::{clear_item_badges, refresh_item_badges};
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub agent_kind: String,
+    /// Native arguments passed to the agent binary after `--`.
+    pub agent_args: Vec<String>,
     pub dry_run: bool,
 }
 
@@ -19,6 +21,7 @@ impl Default for StartOptions {
     fn default() -> Self {
         Self {
             agent_kind: "claude".to_string(),
+            agent_args: Vec::new(),
             dry_run: false,
         }
     }
@@ -32,6 +35,7 @@ pub struct StartOutcome {
     pub agent_name: String,
     pub workspace_label: String,
     pub prompt: String,
+    pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub prompt_error: Option<String>,
 }
@@ -73,6 +77,7 @@ pub fn start_item(
             agent_name: base_agent_name(item),
             workspace_label: label,
             prompt,
+            agent_args: options.agent_args.clone(),
             dry_run: true,
             prompt_error: None,
         });
@@ -107,7 +112,12 @@ pub fn start_item(
         return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
     }
 
-    if let Err(error) = herdr.agent_start(&agent_name, &options.agent_kind, &pane_id) {
+    if let Err(error) = herdr.agent_start(
+        &agent_name,
+        &options.agent_kind,
+        &pane_id,
+        &options.agent_args,
+    ) {
         let _ = herdr.workspace_close(&workspace_id);
         return Err(error).with_context(|| {
             format!(
@@ -139,6 +149,7 @@ pub fn start_item(
         agent_name,
         workspace_label: label,
         prompt,
+        agent_args: options.agent_args.clone(),
         dry_run: false,
         prompt_error,
     })

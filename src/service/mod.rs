@@ -7,4 +7,4 @@ pub use badges::{
     refresh_item_badges,
 };
 pub use edit::{edit_item_interactive, edit_text_interactive};
-pub use start::{StartOptions, start_item};
+pub use start::{StartOptions, StartOutcome, start_item};

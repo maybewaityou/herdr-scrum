@@ -98,6 +98,8 @@ herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
 # Start a Ready item as workspace + agent (dry-run first)
 herdr-scrum item start S-1 --agent claude --dry-run
 herdr-scrum item start S-1 --agent claude
+# Native agent args go after `--`; repeat --agent-arg for more than one
+herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
 # Manual link / unlink
 herdr-scrum item link S-1 --workspace w1 --pane w1:p1 --agent reviewer
@@ -147,7 +149,33 @@ Herdr workspace, starts the agent, sends the generated task brief, and links the
 item to the workspace/pane/agent. Use `--dry-run` to inspect the prompt and
 workspace label without changing anything. Moving an item back to Ready (or
 Backlog/Cancelled) clears its link, and a stale link whose agent no longer
-exists is cleared automatically instead of blocking the next start.
+exists is cleared automatically instead of blocking the next start. In the TUI
+the Agent field is a dropdown of herdr's supported kinds: Enter/Space opens it,
+↑/↓ or j/k selects, Enter confirms. A `default_agent_kind` that is not in the
+built-in list is still offered first so custom values stay selectable.
+
+The TUI runs real starts on a worker thread: the start dialog closes as soon as
+you press Start, the board stays responsive while herdr boots the agent, and
+the footer shows `starting S-1 …` until the link lands. Pressing Start again
+for an item that is already starting is ignored, and the SQLite link step
+rejects a second start as a final guard.
+
+Herdr supports kind-specific native agent arguments. Configure them per kind in
+the plugin config (`$HERDR_PLUGIN_CONFIG_DIR/config.toml`, normally
+`~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`) to apply them
+to every start, including the TUI `s` flow:
+
+```toml
+default_agent_kind = "claude"
+
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+```
+
+`--agent-arg` on the CLI overrides the configured list for that start. Note
+that a shell function such as `cc () { claude "$@" --dangerously-skip-permissions; }`
+is not an executable, so herdr cannot launch it by name; the `agent_args`
+equivalent is what makes `cc`-style launches work.
 
 `sync` maps agent states onto linked items: `working → In Progress`,
 `blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only
@@ -190,7 +218,7 @@ TUI item actions mirror the CLI:
 | `item new` | `n` |
 | `item edit` | `e` |
 | `item move` | `m` (only legal transitions are listed) |
-| `item start` | `s` (agent kind + dry-run toggle; dry-run shows the prompt) |
+| `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |

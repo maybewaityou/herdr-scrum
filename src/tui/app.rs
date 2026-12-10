@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -10,7 +11,8 @@ use crate::domain::{
 };
 use crate::herdr::Herdr;
 use crate::service::{
-    StartOptions, clear_item_badges, refresh_after_link_change, refresh_item_badges, start_item,
+    StartOptions, StartOutcome, clear_item_badges, refresh_after_link_change, refresh_item_badges,
+    start_item,
 };
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
@@ -113,10 +115,22 @@ impl SprintChoice {
     }
 }
 
+/// What a dropdown writes its choice back to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropdownTarget {
+    NewItem(NewItemField),
+    AgentKind,
+}
+
 #[derive(Debug, Clone)]
 pub struct Dropdown {
-    pub field: NewItemField,
+    pub target: DropdownTarget,
+    pub title: &'static str,
+    pub options: Vec<String>,
+    /// Row the cursor is on; changes while navigating.
     pub selected: usize,
+    /// Value the form currently holds; stays put until Enter confirms a row.
+    pub current: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -165,18 +179,24 @@ impl StartForm {
         };
     }
 
-    fn input_char(&mut self, character: char) {
-        if self.field == StartField::Agent
-            && (character.is_ascii_alphanumeric() || character == '-' || character == '_')
-        {
-            self.agent_kind.push(character);
+    /// Agent kinds offered by the dropdown. A configured kind that is not in
+    /// the built-in herdr list is kept first so it stays selectable.
+    pub fn agent_options(&self) -> Vec<String> {
+        let mut options: Vec<String> = crate::herdr::AGENT_KINDS
+            .iter()
+            .map(|kind| (*kind).to_string())
+            .collect();
+        if !self.agent_kind.is_empty() && !options.iter().any(|kind| kind == &self.agent_kind) {
+            options.insert(0, self.agent_kind.clone());
         }
+        options
     }
 
-    fn backspace(&mut self) {
-        if self.field == StartField::Agent {
-            self.agent_kind.pop();
-        }
+    pub fn agent_index(&self) -> usize {
+        self.agent_options()
+            .iter()
+            .position(|kind| kind == &self.agent_kind)
+            .unwrap_or(0)
     }
 }
 
@@ -447,10 +467,25 @@ impl NewItemForm {
             NewItemField::Sprint => self.sprint.index(),
             _ => 0,
         };
+        let title = match self.field {
+            NewItemField::Kind => "Kind",
+            NewItemField::Priority => "Priority",
+            NewItemField::Sprint => "Sprint",
+            _ => return None,
+        };
+        let options = self
+            .field
+            .options()?
+            .into_iter()
+            .map(str::to_string)
+            .collect();
 
         Some(Dropdown {
-            field: self.field,
+            target: DropdownTarget::NewItem(self.field),
+            title,
+            options,
             selected,
+            current: selected,
         })
     }
 
@@ -732,6 +767,11 @@ fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
     }
 }
 
+struct StartResult {
+    key: String,
+    outcome: Result<StartOutcome, String>,
+}
+
 pub struct App {
     pub view: BoardView,
     pub store: Store,
@@ -741,11 +781,18 @@ pub struct App {
     edit_requested: Option<String>,
     long_text_request: Option<TextEditRequest>,
     pending_select: Option<String>,
+    /// Item keys whose start is running on a worker thread.
+    starting: HashSet<String>,
+    start_tx: Sender<StartResult>,
+    start_rx: Receiver<StartResult>,
+    /// Status to show after the next reload (e.g. "started S-1 as claude").
+    pending_status: Option<String>,
     last_refresh: Instant,
 }
 
 impl App {
     pub fn new(store: Store, board: Board) -> Self {
+        let (start_tx, start_rx) = mpsc::channel();
         let mut app = Self {
             view: BoardView {
                 board_name: board.name.clone(),
@@ -758,10 +805,42 @@ impl App {
             edit_requested: None,
             long_text_request: None,
             pending_select: None,
+            starting: HashSet::new(),
+            start_tx,
+            start_rx,
+            pending_status: None,
             last_refresh: Instant::now(),
         };
         app.reload();
         app
+    }
+
+    /// Drain results from background starts and fold them into the board.
+    pub fn poll_start_results(&mut self) {
+        loop {
+            match self.start_rx.try_recv() {
+                Ok(result) => {
+                    self.starting.remove(&result.key);
+                    match result.outcome {
+                        Ok(outcome) => {
+                            let mut status =
+                                format!("started {} as {}", outcome.key, outcome.agent_name);
+                            if let Some(error) = outcome.prompt_error {
+                                status.push_str(&format!(" (prompt warning: {error})"));
+                            }
+                            self.pending_status = Some(status);
+                            self.pending_select = Some(outcome.key);
+                            self.reload_requested = true;
+                        }
+                        Err(error) => {
+                            self.view.status = format!("start: {error}");
+                        }
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
     }
 
     pub fn refresh_due(&self, interval: Duration) -> bool {
@@ -867,11 +946,19 @@ impl App {
             Err(error) => problems.push(format!("events: {error}")),
         }
 
-        self.view.status = if problems.is_empty() {
+        let mut status = if let Some(status) = self.pending_status.take() {
+            status
+        } else if problems.is_empty() {
             format!("{} items", self.view.items.len())
         } else {
             problems.join(" | ")
         };
+        if !self.starting.is_empty() {
+            let mut keys: Vec<&str> = self.starting.iter().map(String::as_str).collect();
+            keys.sort_unstable();
+            status.push_str(&format!(" · starting {}", keys.join(", ")));
+        }
+        self.view.status = status;
         self.view.clamp_selection();
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
@@ -1016,6 +1103,52 @@ impl App {
             return;
         }
 
+        // The dropdown sits above every form so its keys are captured while a
+        // form (new item or start) is open behind it.
+        if self.view.dropdown.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => self.view.dropdown = None,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if let Some(dropdown) = &mut self.view.dropdown {
+                        let len = dropdown.options.len().max(1);
+                        dropdown.selected = (dropdown.selected + len - 1) % len;
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if let Some(dropdown) = &mut self.view.dropdown {
+                        let len = dropdown.options.len().max(1);
+                        dropdown.selected = (dropdown.selected + 1) % len;
+                    }
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    let Some(dropdown) = self.view.dropdown.take() else {
+                        return;
+                    };
+                    let choice = dropdown.options.get(dropdown.selected).cloned();
+                    let Some(choice) = choice else {
+                        return;
+                    };
+                    match dropdown.target {
+                        DropdownTarget::NewItem(field) => {
+                            if let Some(form) = &mut self.view.new_item {
+                                form.apply_choice(field, dropdown.selected);
+                            }
+                        }
+                        DropdownTarget::AgentKind => {
+                            if let Some(form) = &mut self.view.start_form {
+                                form.agent_kind = choice;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if self.view.start_form.is_some() {
             match code {
                 KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -1035,45 +1168,18 @@ impl App {
                         form.prev_field();
                     }
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter | KeyCode::Char(' ') => {
                     let Some(field) = self.view.start_form.as_ref().map(|form| form.field) else {
                         return;
                     };
                     match field {
-                        StartField::Agent => {
-                            if let Some(form) = &mut self.view.start_form {
-                                form.next_field();
-                            }
-                        }
+                        StartField::Agent => self.open_agent_dropdown(),
                         StartField::DryRun => {
                             if let Some(form) = &mut self.view.start_form {
                                 form.dry_run = !form.dry_run;
                             }
                         }
                         StartField::Start => self.run_start(),
-                    }
-                }
-                KeyCode::Char(' ') => match self.view.start_form.as_ref().map(|form| form.field) {
-                    Some(StartField::DryRun) => {
-                        if let Some(form) = &mut self.view.start_form {
-                            form.dry_run = !form.dry_run;
-                        }
-                    }
-                    Some(StartField::Agent) => {
-                        if let Some(form) = &mut self.view.start_form {
-                            form.input_char(' ');
-                        }
-                    }
-                    _ => {}
-                },
-                KeyCode::Backspace => {
-                    if let Some(form) = &mut self.view.start_form {
-                        form.backspace();
-                    }
-                }
-                KeyCode::Char(character) => {
-                    if let Some(form) = &mut self.view.start_form {
-                        form.input_char(character);
                     }
                 }
                 _ => {}
@@ -1171,46 +1277,6 @@ impl App {
                 KeyCode::Char(character) => {
                     if let Some(form) = &mut self.view.rename_form {
                         form.text.push(character);
-                    }
-                }
-                _ => {}
-            }
-            return;
-        }
-
-        if self.view.dropdown.is_some() {
-            match code {
-                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.should_quit = true;
-                }
-                KeyCode::Esc => self.view.dropdown = None,
-                KeyCode::Up | KeyCode::Char('k') => {
-                    if let Some(dropdown) = &mut self.view.dropdown {
-                        let len = dropdown
-                            .field
-                            .options()
-                            .map(|options| options.len())
-                            .unwrap_or(1);
-                        dropdown.selected = (dropdown.selected + len - 1) % len;
-                    }
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    if let Some(dropdown) = &mut self.view.dropdown {
-                        let len = dropdown
-                            .field
-                            .options()
-                            .map(|options| options.len())
-                            .unwrap_or(1);
-                        dropdown.selected = (dropdown.selected + 1) % len;
-                    }
-                }
-                KeyCode::Enter | KeyCode::Char(' ') => {
-                    let Some(dropdown) = self.view.dropdown.clone() else {
-                        return;
-                    };
-                    self.view.dropdown = None;
-                    if let Some(form) = &mut self.view.new_item {
-                        form.apply_choice(dropdown.field, dropdown.selected);
                     }
                 }
                 _ => {}
@@ -1655,6 +1721,20 @@ impl App {
         });
     }
 
+    fn open_agent_dropdown(&mut self) {
+        let Some(form) = &self.view.start_form else {
+            return;
+        };
+        let current = form.agent_index();
+        self.view.dropdown = Some(Dropdown {
+            target: DropdownTarget::AgentKind,
+            title: "Agent",
+            options: form.agent_options(),
+            selected: current,
+            current,
+        });
+    }
+
     fn run_start(&mut self) {
         let Some(form) = self.view.start_form.clone() else {
             return;
@@ -1674,33 +1754,53 @@ impl App {
             return;
         };
 
-        match start_item(
-            &mut self.store,
-            &self.board,
-            &item,
-            &StartOptions {
-                agent_kind,
-                dry_run: form.dry_run,
-            },
-        ) {
-            Ok(outcome) => {
-                self.view.start_form = None;
-                if outcome.dry_run {
+        let agent_args = Config::load().agent_args_for(&agent_kind);
+        let options = StartOptions {
+            agent_kind,
+            agent_args,
+            dry_run: form.dry_run,
+        };
+
+        if form.dry_run {
+            self.view.start_form = None;
+            match start_item(&mut self.store, &self.board, &item, &options) {
+                Ok(outcome) => {
                     self.view.prompt_preview = Some(outcome.prompt);
                     self.view.status = "dry run: prompt preview".to_string();
-                } else {
-                    self.view.status = format!("started {} as {}", outcome.key, outcome.agent_name);
-                    if let Some(error) = outcome.prompt_error {
-                        self.view
-                            .status
-                            .push_str(&format!(" (prompt warning: {error})"));
-                    }
-                    self.pending_select = Some(outcome.key);
-                    self.reload_requested = true;
                 }
+                Err(error) => self.view.status = format!("start: {error}"),
             }
-            Err(error) => self.view.status = format!("start: {error}"),
+            return;
         }
+
+        if self.starting.contains(&item.key) {
+            self.view.status = format!("{} is already starting", item.key);
+            return;
+        }
+
+        // A real start waits for herdr to boot the agent (up to 30s). Close the
+        // form now and run it on a worker so the board stays responsive and a
+        // second Enter cannot start the same item twice.
+        self.view.start_form = None;
+        self.starting.insert(item.key.clone());
+        self.view.status = format!(
+            "starting {} as {} (waiting for agent)…",
+            item.key, options.agent_kind
+        );
+
+        let tx = self.start_tx.clone();
+        let key = item.key.clone();
+        let board = self.board.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> anyhow::Result<StartOutcome> {
+                let mut store = Store::open_default()?;
+                start_item(&mut store, &board, &item, &options)
+            })();
+            let _ = tx.send(StartResult {
+                key,
+                outcome: result.map_err(|error| format!("{error:#}")),
+            });
+        });
     }
 
     fn open_move_picker(&mut self) {
@@ -2099,6 +2199,7 @@ mod tests {
         let board = store
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
+        let (start_tx, start_rx) = mpsc::channel();
         App {
             view: BoardView {
                 board_name: board.name.clone(),
@@ -2111,6 +2212,10 @@ mod tests {
             edit_requested: None,
             long_text_request: None,
             pending_select: None,
+            starting: HashSet::new(),
+            start_tx,
+            start_rx,
+            pending_status: None,
             last_refresh: Instant::now(),
         }
     }
@@ -2429,6 +2534,60 @@ mod tests {
         assert_eq!(app.view.items.len(), 2);
     }
 
+    fn outcome(key: &str) -> StartOutcome {
+        StartOutcome {
+            key: key.to_string(),
+            workspace_id: Some("w9".to_string()),
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: "scrum-s-1".to_string(),
+            workspace_label: "[S-1] task".to_string(),
+            prompt: "do the work".to_string(),
+            agent_args: Vec::new(),
+            dry_run: false,
+            prompt_error: None,
+        }
+    }
+
+    #[test]
+    fn polls_a_finished_background_start() {
+        let mut app = test_app();
+        app.starting.insert("S-1".to_string());
+        app.start_tx
+            .send(StartResult {
+                key: "S-1".to_string(),
+                outcome: Ok(outcome("S-1")),
+            })
+            .unwrap();
+
+        app.poll_start_results();
+
+        assert!(app.starting.is_empty());
+        assert_eq!(app.pending_select.as_deref(), Some("S-1"));
+        assert!(app.reload_requested);
+        assert_eq!(
+            app.pending_status.as_deref(),
+            Some("started S-1 as scrum-s-1")
+        );
+    }
+
+    #[test]
+    fn polls_a_failed_background_start() {
+        let mut app = test_app();
+        app.starting.insert("S-1".to_string());
+        app.start_tx
+            .send(StartResult {
+                key: "S-1".to_string(),
+                outcome: Err("herdr timed out".to_string()),
+            })
+            .unwrap();
+
+        app.poll_start_results();
+
+        assert!(app.starting.is_empty());
+        assert_eq!(app.view.status, "start: herdr timed out");
+        assert!(!app.reload_requested);
+    }
+
     #[test]
     fn history_selection_switches_the_board_view() {
         let mut app = test_app();
@@ -2464,5 +2623,37 @@ mod tests {
         assert!(app.view.read_only());
         app.request_done();
         assert!(app.view.status.contains("read-only"));
+    }
+
+    #[test]
+    fn start_form_picks_the_agent_from_a_dropdown() {
+        let mut app = test_app();
+        app.view.start_form = Some(StartForm {
+            item_key: "S-1".to_string(),
+            agent_kind: "claude".to_string(),
+            dry_run: false,
+            field: StartField::Agent,
+        });
+
+        // Enter on the Agent field opens the picker at the current kind.
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        let dropdown = app.view.dropdown.as_ref().expect("dropdown open");
+        assert_eq!(dropdown.target, DropdownTarget::AgentKind);
+        assert_eq!(dropdown.options[dropdown.selected], "claude");
+
+        // Move to codex and confirm.
+        let codex = dropdown
+            .options
+            .iter()
+            .position(|option| option == "codex")
+            .expect("codex option");
+        app.view.dropdown.as_mut().unwrap().selected = codex;
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert!(app.view.dropdown.is_none());
+        assert_eq!(
+            app.view.start_form.as_ref().expect("form").agent_kind,
+            "codex"
+        );
     }
 }

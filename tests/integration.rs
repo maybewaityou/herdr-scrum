@@ -580,6 +580,110 @@ fn m2_sync_applies_agent_status() {
 }
 
 #[test]
+fn start_passes_configured_agent_args() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "[agent_args]\nclaude = [\"--dangerously-skip-permissions\"]\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "skip permissions", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    assert_eq!(outcome["agent_args"][0], "--dangerously-skip-permissions");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        log_text.contains(
+            "agent start scrum-s-1 --kind claude --pane w9:p1 -- --dangerously-skip-permissions"
+        ),
+        "log: {log_text}"
+    );
+}
+
+#[test]
+fn start_agent_arg_flag_overrides_config() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "[agent_args]\nclaude = [\"--from-config\"]\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "override args", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item",
+            "start",
+            "S-1",
+            "--agent",
+            "claude",
+            "--agent-arg",
+            "--dangerously-skip-permissions",
+            "--json",
+        ],
+    );
+    assert_eq!(outcome["agent_args"][0], "--dangerously-skip-permissions");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        log_text.contains("-- --dangerously-skip-permissions"),
+        "log: {log_text}"
+    );
+    assert!(!log_text.contains("--from-config"), "log: {log_text}");
+}
+
+#[test]
 fn moving_back_to_ready_allows_a_restart() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

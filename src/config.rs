@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
@@ -9,6 +10,13 @@ pub struct Config {
     pub default_board: Option<String>,
     pub default_sprint_days: Option<u32>,
     pub default_agent_kind: Option<String>,
+    /// Native arguments passed to the agent binary, keyed by Herdr agent kind.
+    ///
+    /// ```toml
+    /// [agent_args]
+    /// claude = ["--dangerously-skip-permissions"]
+    /// ```
+    pub agent_args: HashMap<String, Vec<String>>,
 }
 
 impl Config {
@@ -22,6 +30,10 @@ impl Config {
 
     pub fn sprint_days(&self) -> u32 {
         self.default_sprint_days.unwrap_or(14).clamp(1, 90)
+    }
+
+    pub fn agent_args_for(&self, kind: &str) -> Vec<String> {
+        self.agent_args.get(kind).cloned().unwrap_or_default()
     }
 }
 

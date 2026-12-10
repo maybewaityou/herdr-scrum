@@ -184,8 +184,13 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let config = Config::load();
     let agent_kind = args
         .agent
-        .or(config.default_agent_kind)
+        .or(config.default_agent_kind.clone())
         .unwrap_or_else(|| "claude".to_string());
+    let agent_args = if args.agent_args.is_empty() {
+        config.agent_args_for(&agent_kind)
+    } else {
+        args.agent_args.clone()
+    };
 
     let outcome = start_item(
         &mut store,
@@ -193,6 +198,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         &item,
         &StartOptions {
             agent_kind,
+            agent_args,
             dry_run: args.dry_run,
         },
     )?;
@@ -205,12 +211,18 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     if outcome.dry_run {
         println!("dry run for {} (no changes)", outcome.key);
         println!("agent: {}", outcome.agent_name);
+        if !outcome.agent_args.is_empty() {
+            println!("agent args: {}", outcome.agent_args.join(" "));
+        }
         println!("workspace label: {}", outcome.workspace_label);
         println!("prompt:\n{}", outcome.prompt);
         return Ok(());
     }
 
     println!("started {} as {}", outcome.key, outcome.agent_name);
+    if !outcome.agent_args.is_empty() {
+        println!("agent args: {}", outcome.agent_args.join(" "));
+    }
     println!(
         "workspace: {}",
         outcome.workspace_id.as_deref().unwrap_or("-")

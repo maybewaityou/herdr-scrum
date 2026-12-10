@@ -54,6 +54,15 @@ fn run_loop(
     app: &mut App,
 ) -> anyhow::Result<()> {
     loop {
+        // Fold in any background start results before drawing: the form was
+        // closed when the start began, so the user sees progress instead of a
+        // modal frozen behind a blocking `herdr agent start`.
+        app.poll_start_results();
+        if app.reload_requested {
+            app.reload_requested = false;
+            app.reload();
+        }
+
         terminal.draw(|frame| ui::draw(frame, &app.view))?;
 
         if app.refresh_due(Duration::from_secs(10)) {

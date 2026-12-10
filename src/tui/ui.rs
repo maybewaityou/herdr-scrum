@@ -489,31 +489,47 @@ fn long_preview(text: &str) -> String {
 }
 
 fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) {
-    let Some(options) = dropdown.field.options() else {
+    if dropdown.options.is_empty() {
         return;
-    };
-    let title = match dropdown.field {
-        NewItemField::Kind => "Kind",
-        NewItemField::Priority => "Priority",
-        NewItemField::Sprint => "Sprint",
-        _ => "Select",
-    };
-    let height = options.len() as u16 + 2;
-    let popup = centered_rect_fixed(30, height, area);
+    }
+
+    // The agent list is long; cap the popup and let ratatui scroll the list
+    // so the selected row stays visible.
+    let widest = dropdown
+        .options
+        .iter()
+        .map(|option| option.chars().count())
+        .max()
+        .unwrap_or(0);
+    let width = (widest as u16 + 8).clamp(24, 44).min(area.width);
+    let rows = (dropdown.options.len() as u16).min(area.height.saturating_sub(4).max(3));
+    let popup = centered_rect_fixed(width, rows + 2, area);
     frame.render_widget(Clear, popup);
 
-    let items = options
+    let items = dropdown
+        .options
         .iter()
         .enumerate()
         .map(|(index, option)| {
-            let selected = index == dropdown.selected;
-            let style = if selected {
+            let cursor = index == dropdown.selected;
+            let current = index == dropdown.current;
+            let style = if cursor {
                 active_style()
+            } else if current {
+                // The value the form already holds stays marked while the
+                // cursor moves, so it is clear what Enter will change.
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
-            let prefix = if selected { "▸ " } else { "  " };
-            ListItem::new(Line::from(Span::styled(format!("{prefix}{option}"), style)))
+            let pointer = if cursor { "▸ " } else { "  " };
+            let check = if current { "  ✓" } else { "" };
+            ListItem::new(Line::from(Span::styled(
+                format!("{pointer}{option}{check}"),
+                style,
+            )))
         })
         .collect::<Vec<_>>();
 
@@ -521,9 +537,10 @@ fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) {
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(format!(" {title} ")),
+            .title(format!(" {} ", dropdown.title)),
     );
-    frame.render_widget(list, popup);
+    let mut state = ListState::default().with_selected(Some(dropdown.selected));
+    frame.render_stateful_widget(list, popup, &mut state);
 }
 
 fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
@@ -581,12 +598,13 @@ fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
         .constraints([Constraint::Length(3), Constraint::Length(3)])
         .split(inner);
 
+    let agent_value = if form.field == StartField::Agent {
+        format!("{} ▾", form.agent_kind)
+    } else {
+        form.agent_kind.clone()
+    };
     let rows = vec![
-        form_row(
-            "Agent",
-            active_text(form.field == StartField::Agent, &form.agent_kind),
-            form.field == StartField::Agent,
-        ),
+        form_row("Agent", agent_value, form.field == StartField::Agent),
         form_row(
             "Dry run",
             if form.dry_run {
@@ -610,7 +628,7 @@ fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let footer = Paragraph::new(vec![
         Line::from(Span::styled("[ Start ]", button_style)),
         Line::from(Span::styled(
-            "Tab field · Enter toggle/run · Esc cancel",
+            "Tab field · Enter open/select/run · Esc cancel",
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -964,6 +982,7 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
 mod tests {
     use super::*;
     use crate::domain::{Item, ItemEvent, ItemKind, SprintState, Status};
+    use crate::tui::app::DropdownTarget;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -1250,13 +1269,62 @@ mod tests {
         let mut view = sample_view();
         view.new_item = Some(NewItemForm::default());
         view.dropdown = Some(Dropdown {
-            field: NewItemField::Kind,
+            target: DropdownTarget::NewItem(NewItemField::Kind),
+            title: "Kind",
+            options: ["story", "task", "bug", "spike"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             selected: 1,
+            current: 1,
         });
 
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_agent_dropdown_and_marks_the_current_value() {
+        let backend = TestBackend::new(80, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.start_form = Some(StartForm {
+            item_key: "S-1".to_string(),
+            agent_kind: "claude".to_string(),
+            dry_run: false,
+            field: StartField::Agent,
+        });
+        // The form holds `claude` while the cursor sits on another kind, so
+        // the current value needs its own marker.
+        let options: Vec<String> = crate::herdr::AGENT_KINDS
+            .iter()
+            .map(|kind| (*kind).to_string())
+            .collect();
+        let current = options.iter().position(|kind| kind == "claude").unwrap();
+        let selected = options.len() - 1;
+        view.dropdown = Some(Dropdown {
+            target: DropdownTarget::AgentKind,
+            title: "Agent",
+            options,
+            selected,
+            current,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let rendered: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(rendered.contains("muse"), "rendered: {rendered}");
+        assert!(rendered.contains("claude  ✓"), "rendered: {rendered}");
+        assert!(rendered.contains("▸ muse"), "rendered: {rendered}");
     }
 
     #[test]

@@ -169,6 +169,11 @@ pub struct ItemStartArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
+    /// Native argument passed to the agent binary (repeatable, after `--`).
+    /// Overrides the config's `agent_args` for the selected kind when given.
+    #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
+    pub agent_args: Vec<String>,
+
     /// Print the workspace/agent plan and prompt without changing anything
     #[arg(long)]
     pub dry_run: bool,

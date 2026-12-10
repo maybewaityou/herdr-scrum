@@ -70,9 +70,30 @@ impl Herdr {
         self.run_ok(&["workspace", "close", workspace_id])
     }
 
-    pub fn agent_start(&self, name: &str, kind: &str, pane_id: &str) -> Result<Agent, HerdrError> {
-        let result: AgentResult =
-            self.run_json(&["agent", "start", name, "--kind", kind, "--pane", pane_id])?;
+    /// Start an agent. Native arguments are passed after `--` so they reach
+    /// the agent binary instead of being parsed by herdr.
+    pub fn agent_start(
+        &self,
+        name: &str,
+        kind: &str,
+        pane_id: &str,
+        agent_args: &[String],
+    ) -> Result<Agent, HerdrError> {
+        let mut args = vec![
+            "agent".to_string(),
+            "start".to_string(),
+            name.to_string(),
+            "--kind".to_string(),
+            kind.to_string(),
+            "--pane".to_string(),
+            pane_id.to_string(),
+        ];
+        if !agent_args.is_empty() {
+            args.push("--".to_string());
+            args.extend(agent_args.iter().cloned());
+        }
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let result: AgentResult = self.run_json(&refs)?;
         Ok(result.agent)
     }
 
