@@ -16,14 +16,74 @@ use crate::tui::app::{
     SprintHistory, SprintMode, SprintView, StandupView, StartField, StartForm, visible_event_note,
 };
 
-// Tokyo Night (Night variant) accents for highlights. Kept as RGB so the board
-// looks the same regardless of the terminal's own colour theme.
-const ACCENT: Color = Color::Rgb(0x7a, 0xa2, 0xf7); // blue
-const ON_ACCENT: Color = Color::Rgb(0x1a, 0x1b, 0x26); // canvas, for text on ACCENT
-const SELECTION_BG: Color = Color::Rgb(0x28, 0x34, 0x57); // visual selection
-// Footer hint palette, matching lazyssh/lazytmux: cyan keys over body text.
-const HINT_KEY: Color = Color::Rgb(0x7d, 0xcf, 0xff); // cyan
-const HINT_TEXT: Color = Color::Rgb(0xc0, 0xca, 0xf5); // foreground
+// Colour palette. The default is Tokyo Night (Night variant); `mono` keeps
+// the layout but uses only terminal-default colours.
+#[derive(Debug, Clone, Copy)]
+struct Theme {
+    accent: Color,
+    on_accent: Color,
+    selection_bg: Color,
+    hint_key: Color,
+    hint_text: Color,
+}
+
+impl Theme {
+    fn tokyo() -> Self {
+        Self {
+            accent: Color::Rgb(0x7a, 0xa2, 0xf7),
+            on_accent: Color::Rgb(0x1a, 0x1b, 0x26),
+            selection_bg: Color::Rgb(0x28, 0x34, 0x57),
+            hint_key: Color::Rgb(0x7d, 0xcf, 0xff),
+            hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
+        }
+    }
+
+    fn mono() -> Self {
+        Self {
+            accent: Color::White,
+            on_accent: Color::Black,
+            selection_bg: Color::DarkGray,
+            hint_key: Color::White,
+            hint_text: Color::Gray,
+        }
+    }
+}
+
+static THEME: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
+
+/// Select the TUI palette once, before the first draw. Unknown names fall
+/// back to the default Tokyo Night palette.
+pub fn set_theme(name: &str) {
+    let theme = match name.trim().to_ascii_lowercase().as_str() {
+        "mono" | "monochrome" => Theme::mono(),
+        _ => Theme::tokyo(),
+    };
+    let _ = THEME.set(theme);
+}
+
+fn theme() -> Theme {
+    *THEME.get_or_init(Theme::tokyo)
+}
+
+fn accent() -> Color {
+    theme().accent
+}
+
+fn on_accent() -> Color {
+    theme().on_accent
+}
+
+fn selection_bg() -> Color {
+    theme().selection_bg
+}
+
+fn hint_key() -> Color {
+    theme().hint_key
+}
+
+fn hint_text() -> Color {
+    theme().hint_text
+}
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
 /// gap after it. Both selected and unselected rows reserve it, so changing
@@ -164,7 +224,7 @@ fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
         let (prefix, prefix_style, body_style) = match message.role {
             ChatRole::User => (
                 "You: ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD),
                 Style::default(),
             ),
             ChatRole::Assistant => (
@@ -287,7 +347,7 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
             ),
             Span::styled(
                 format!("[{}] ", item.kind.as_str()),
-                Style::default().fg(ACCENT),
+                Style::default().fg(accent()),
             ),
             Span::styled(
                 format!("P{} {points}  ", item.priority),
@@ -389,8 +449,8 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         Span::styled(
             " Scrum ",
             Style::default()
-                .fg(ON_ACCENT)
-                .bg(ACCENT)
+                .fg(on_accent())
+                .bg(accent())
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!("  {}  ·  ", view.board_name)),
@@ -420,7 +480,7 @@ fn card_lines(
 ) -> Vec<Line<'static>> {
     let style = if selected {
         Style::default()
-            .bg(SELECTION_BG)
+            .bg(selection_bg())
             .add_modifier(Modifier::BOLD)
     } else if dim {
         Style::default().add_modifier(Modifier::DIM)
@@ -447,11 +507,11 @@ fn card_lines(
         ),
     };
 
-    let mut title = vec![Span::styled(format!("{arrow} "), style.fg(ACCENT))];
+    let mut title = vec![Span::styled(format!("{arrow} "), style.fg(accent()))];
     if marked {
         title.push(Span::styled("✓ ", style.fg(Color::Green)));
     }
-    title.push(Span::styled(format!("{} ", item.key), style.fg(ACCENT)));
+    title.push(Span::styled(format!("{} ", item.key), style.fg(accent())));
     if open_blockers {
         title.push(Span::styled("⛓ ", style.fg(Color::Yellow)));
     }
@@ -520,7 +580,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
         let items = view.items_in_column(index);
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
-            Style::default().fg(ACCENT)
+            Style::default().fg(accent())
         } else {
             Style::default().fg(Color::DarkGray)
         };
@@ -531,7 +591,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             .title(Span::styled(
                 format!(" {} ({}) ", status.label(), items.len()),
                 if selected_column {
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                    Style::default().fg(accent()).add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(Color::Gray)
                 },
@@ -674,7 +734,7 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled(
                 format!("{}  ", item.key),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!(
@@ -867,7 +927,7 @@ fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView
     lines.push(Line::from(vec![
         Span::styled(
             format!("{}  ", item.key),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!(
@@ -1021,7 +1081,7 @@ fn detail_section(lines: &mut Vec<Line<'static>>, title: &str) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         title.to_string(),
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(accent()).add_modifier(Modifier::BOLD),
     )));
 }
 
@@ -1095,12 +1155,12 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
     let mut spans = Vec::with_capacity(hints.len() * 3);
     for (index, (key, description)) in hints.iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled("  • ", Style::default().fg(HINT_TEXT)));
+            spans.push(Span::styled("  • ", Style::default().fg(hint_text())));
         }
-        spans.push(Span::styled(*key, Style::default().fg(HINT_KEY)));
+        spans.push(Span::styled(*key, Style::default().fg(hint_key())));
         spans.push(Span::styled(
             format!(" {description}"),
-            Style::default().fg(HINT_TEXT),
+            Style::default().fg(hint_text()),
         ));
     }
     Line::from(spans)
@@ -1250,7 +1310,7 @@ fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
         }
         lines.push(Line::from(Span::styled(
             section.title,
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         )));
         for (key, description) in section.keys {
             let gap = KEY_WIDTH.saturating_sub(key.chars().count()) + 2;
@@ -1258,7 +1318,7 @@ fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
                 Span::raw("  "),
                 Span::styled(
                     (*key).to_string(),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default().fg(accent()).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(" ".repeat(gap)),
                 Span::raw((*description).to_string()),
@@ -1412,8 +1472,8 @@ fn form_row(label: &str, value: String, active: bool) -> Row<'static> {
 
 fn active_style() -> Style {
     Style::default()
-        .fg(ON_ACCENT)
-        .bg(ACCENT)
+        .fg(on_accent())
+        .bg(accent())
         .add_modifier(Modifier::BOLD)
 }
 
@@ -2070,7 +2130,7 @@ fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
 fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[StandupItem]) {
     lines.push(Line::from(Span::styled(
         title.to_string(),
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(accent()).add_modifier(Modifier::BOLD),
     )));
     if items.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -2082,7 +2142,7 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
             let mut spans = vec![
                 Span::styled(
                     format!("  {} ", item.key),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default().fg(accent()).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(item.title.clone()),
                 Span::styled(

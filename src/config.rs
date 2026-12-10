@@ -115,6 +115,8 @@ pub struct UiConfig {
     pub refresh_secs: Option<u64>,
     /// Enable mouse capture (default true).
     pub mouse: Option<bool>,
+    /// Palette name: `default` (Tokyo Night) or `mono`.
+    pub theme: Option<String>,
 }
 
 impl UiConfig {
@@ -124,6 +126,13 @@ impl UiConfig {
 
     pub fn mouse_enabled(&self) -> bool {
         self.mouse.unwrap_or(true)
+    }
+
+    pub fn theme(&self) -> &str {
+        match self.theme.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name,
+            _ => "default",
+        }
     }
 }
 
@@ -732,6 +741,21 @@ mod tests {
         assert_eq!(config.backup.dir.as_deref(), Some("backups"));
         assert_eq!(config.backup.interval_hours(), 1);
         assert_eq!(config.backup.keep(), 100);
+    }
+
+    #[test]
+    fn ui_theme_defaults_and_parses() {
+        assert_eq!(UiConfig::default().theme(), "default");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\ntheme = \"mono\"\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.ui.theme(), "mono");
+
+        std::fs::write(&path, "[ui]\ntheme = \"  \"\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.ui.theme(), "default");
     }
 
     #[test]

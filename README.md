@@ -476,6 +476,9 @@ items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
 details panel; `item list --overdue` filters them on the CLI. Done and
 Cancelled items are not shown as overdue.
 
+`[ui] theme = "mono"` switches the TUI to terminal-default colours; the
+default palette is Tokyo Night. Unknown names fall back to the default.
+
 Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set
 `[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
@@ -524,6 +527,7 @@ review = 5
 [ui]
 refresh_secs = 10   # 1..=300
 mouse = true
+theme = "default"   # or "mono"
 
 [backup]
 dir = "/path/to/backups"   # omit to disable automatic backups

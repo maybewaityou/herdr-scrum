@@ -36,6 +36,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   HTML exports and `--include-events` for JSON.
 - Optional automatic backups from `sync` and TUI startup via `[backup]`
   (`dir`, `interval_hours`, `keep`).
+- `[ui] theme = "mono"` for terminal-default colours.
 
 ### Changed
 

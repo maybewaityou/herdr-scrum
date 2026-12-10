@@ -24,6 +24,7 @@ pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let config = crate::config::Config::load();
+    crate::tui::ui::set_theme(config.ui.theme());
     let ui = config.ui;
     let refresh = ui.refresh_interval();
     let mouse = ui.mouse_enabled();

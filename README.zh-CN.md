@@ -349,6 +349,8 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
+`[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。
+
 TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板默认每 10 秒轮询一次;`[ui] refresh_secs` 可在 1–300 秒之间调整。
 
 在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),页脚状态显示标记数量。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`A` 归档所有标记项并释放其托管标签页/徽章。`Esc` 会先清除选择,再决定是否退出。
@@ -369,6 +371,7 @@ review = 5
 [ui]
 refresh_secs = 10   # 1..=300
 mouse = true
+theme = "default"   # 或 "mono"
 
 [backup]
 dir = "/path/to/backups"   # 省略则关闭自动备份
