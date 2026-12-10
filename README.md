@@ -4,8 +4,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 
 > Status: **M6 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
 > start, status sync, standup reports, badges, `$EDITOR` editing, TUI filters,
-> the requirements-to-sprint planner and export are working. See
-> [PLAN.md](PLAN.md).
+> the requirements-to-sprint planner and export are working.
 
 ## What it will do
 
@@ -326,7 +325,7 @@ blocked item back to In Progress opens the same note prompt as `u`.
 
 The state machine is strict: `Ready → In Progress → Review → Done`.
 
-More commands are listed in [PLAN.md](PLAN.md).
+Run `herdr-scrum --help` for the full command list.
 
 ## Publishing
 
@@ -334,7 +333,7 @@ This repository is a normal GitHub repo. Add the `herdr-plugin` topic so the
 Herdr marketplace index picks it up, then users can install it with:
 
 ```bash
-herdr plugin install owner/herdr-scrum
+herdr plugin install maybewaityou/herdr-scrum
 ```
 
 ## Security
@@ -352,4 +351,3 @@ Herdr CLI. Review the manifest and source before installing third-party plugins.
 - `src/herdr/` — typed client for the Herdr CLI
 - `src/tui/` — ratatui board
 - `src/commands/` — CLI subcommands
-- `PLAN.md` — product and implementation plan
