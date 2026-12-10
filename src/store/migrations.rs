@@ -12,7 +12,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 2 {
         conn.execute_batch(SCHEMA_V2)?;
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        conn.pragma_update(None, "user_version", 2)?;
     }
 
     if version < 3 {
