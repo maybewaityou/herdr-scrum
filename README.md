@@ -24,7 +24,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 ## Requirements
 
 - Herdr `>= 0.9.5`
-- Rust toolchain (for a local build)
+- Rust `1.88+` (for a local build)
 - macOS or Linux
 
 ## Local development
@@ -428,6 +428,10 @@ herdr plugin install maybewaityou/herdr-scrum
 
 A Herdr plugin is ordinary code that runs as your user and can call the full
 Herdr CLI. Review the manifest and source before installing third-party plugins.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Layout
 

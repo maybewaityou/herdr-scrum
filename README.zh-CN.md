@@ -21,7 +21,7 @@
 ## 环境要求
 
 - Herdr `>= 0.9.5`
-- Rust 工具链(用于本地构建)
+- Rust `1.88+`(本地构建)
 - macOS 或 Linux
 
 ## 本地开发
@@ -301,6 +301,10 @@ herdr plugin install maybewaityou/herdr-scrum
 ## 安全
 
 Herdr 插件是以你的用户身份运行的普通代码,可以调用完整的 Herdr CLI。安装第三方插件前请审查其清单和源码。
+
+## 许可证
+
+MIT,详见 [LICENSE](LICENSE)。
 
 ## 目录结构
 
