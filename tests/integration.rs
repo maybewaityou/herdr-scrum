@@ -1844,3 +1844,83 @@ fn external_ref_round_trips_through_new_and_edit() {
     );
     assert!(cleared["external_ref"].is_null());
 }
+
+#[test]
+fn backup_includes_sprint_history_items_and_events() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "14", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "done task", "--points", "3", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "carried task", "--points", "5", "--json"],
+    );
+
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+
+    let closed = scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    assert_eq!(closed["sprint"]["state"], "closed");
+
+    let backup = scrum_json(&state, &config, &project, &["backup", "--json"]);
+    assert_eq!(backup["backup_version"], 1);
+    assert_eq!(backup["board"]["slug"], "demo-project");
+
+    let sprints = backup["sprints"].as_array().expect("sprints");
+    let sprint = sprints
+        .iter()
+        .find(|sprint| sprint["name"] == "s1")
+        .expect("closed sprint in backup");
+    assert_eq!(sprint["state"], "closed");
+    assert_eq!(sprint["velocity_points"], 3);
+
+    let items = backup["items"].as_array().expect("items");
+    let events = backup["events"].as_object().expect("events map");
+    for item in items {
+        let key = item["key"].as_str().expect("item key");
+        let item_events = events
+            .get(key)
+            .unwrap_or_else(|| panic!("missing events for {key}"))
+            .as_array()
+            .expect("events array");
+        assert!(!item_events.is_empty(), "no events for {key}");
+    }
+
+    let done_events = events["S-1"].as_array().expect("S-1 events");
+    assert!(
+        done_events
+            .iter()
+            .any(|event| event["kind"] == "moved" && event["to_status"] == "done"),
+        "moves were not recorded: {done_events:?}"
+    );
+
+    let carried_events = events["S-2"].as_array().expect("S-2 events");
+    assert!(
+        carried_events
+            .iter()
+            .any(|event| event["kind"] == "sprint_closed"),
+        "sprint close was not recorded: {carried_events:?}"
+    );
+}

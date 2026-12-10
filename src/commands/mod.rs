@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod badges;
 pub mod board;
 pub mod boards;

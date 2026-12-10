@@ -23,6 +23,7 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Sync(args) => commands::sync::run(args, board),
         cli::Command::Badges => commands::badges::run(board),
         cli::Command::Export(args) => commands::export::run(args, board),
+        cli::Command::Backup(args) => commands::backup::run(args, board),
         cli::Command::Doctor => commands::doctor::run(),
         cli::Command::Startup => commands::startup::run(),
     }

@@ -132,6 +132,9 @@ herdr-scrum badges
 herdr-scrum export --format md
 herdr-scrum export --format json --out board.json
 
+# Write a versioned full-board backup (includes sprint and event history)
+herdr-scrum backup --out board-backup.json
+
 # Diagnostics and board metadata
 herdr-scrum boards
 herdr-scrum boards rename "我的新项目"          # or --board demo
@@ -371,6 +374,8 @@ layout. Press `C` to append a dimmed Cancelled column; press it again to hide
 the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
+`backup` writes the versioned JSON backup format, including every sprint and
+its item events; `--out` writes a file.
 
 The Details panel shows the last ten events and any event notes (block reasons,
 unblock notes). `J` / `K` (or PageDown / PageUp) scroll it when the content is

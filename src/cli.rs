@@ -38,6 +38,8 @@ pub enum Command {
     Badges,
     /// Export the board as Markdown or JSON
     Export(ExportArgs),
+    /// Write a complete, versioned board backup as JSON
+    Backup(BackupArgs),
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
@@ -333,6 +335,16 @@ pub struct ExportArgs {
 pub enum ExportFormat {
     Md,
     Json,
+}
+
+#[derive(Debug, Args)]
+pub struct BackupArgs {
+    /// Write the backup to this file (stdout when omitted)
+    #[arg(long)]
+    pub out: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
