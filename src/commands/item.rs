@@ -1,11 +1,14 @@
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
-    ItemArgs, ItemCommand, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemShowArgs, SprintArg,
+    ItemArgs, ItemCommand, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemShowArgs,
+    ItemStartArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
+use crate::config::Config;
 use crate::domain::{Item, ItemEvent, NewItem};
 use crate::herdr::PluginContext;
+use crate::service::{StartOptions, start_item};
 use crate::store::{ItemFilter, Store};
 
 pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -14,6 +17,9 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::List(args) => list_items(args, board_arg),
         ItemCommand::Show(args) => show_item(args, board_arg),
         ItemCommand::Move(args) => move_item(args, board_arg),
+        ItemCommand::Start(args) => start(args, board_arg),
+        ItemCommand::Link(args) => link(args, board_arg),
+        ItemCommand::Unlink(args) => unlink(args, board_arg),
     }
 }
 
@@ -154,6 +160,100 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         println!("{}", serde_json::to_string_pretty(&item)?);
     } else {
         println!("{} moved to {}", item.key, item.status.label());
+    }
+
+    Ok(())
+}
+
+fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let config = Config::load();
+    let agent_kind = args
+        .agent
+        .or(config.default_agent_kind)
+        .unwrap_or_else(|| "claude".to_string());
+
+    let outcome = start_item(
+        &mut store,
+        &board,
+        &item,
+        &StartOptions {
+            agent_kind,
+            dry_run: args.dry_run,
+        },
+    )?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        return Ok(());
+    }
+
+    if outcome.dry_run {
+        println!("dry run for {} (no changes)", outcome.key);
+        println!("agent: {}", outcome.agent_name);
+        println!("workspace label: {}", outcome.workspace_label);
+        println!("prompt:\n{}", outcome.prompt);
+        return Ok(());
+    }
+
+    println!("started {} as {}", outcome.key, outcome.agent_name);
+    println!(
+        "workspace: {}",
+        outcome.workspace_id.as_deref().unwrap_or("-")
+    );
+    println!("pane:      {}", outcome.pane_id.as_deref().unwrap_or("-"));
+    if let Some(error) = &outcome.prompt_error {
+        println!("warning: prompt was not delivered: {error}");
+    }
+
+    Ok(())
+}
+
+fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    if args.workspace.is_none() && args.pane.is_none() && args.agent.is_none() {
+        return Err(anyhow!(
+            "provide at least one of --workspace, --pane or --agent"
+        ));
+    }
+
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store.link_item(
+        board.id,
+        &args.key,
+        args.workspace.as_deref(),
+        args.pane.as_deref(),
+        args.agent.as_deref(),
+    )?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        println!(
+            "{} linked to workspace={} pane={} agent={}",
+            item.key,
+            item.workspace_id.as_deref().unwrap_or("-"),
+            item.pane_id.as_deref().unwrap_or("-"),
+            item.agent_name.as_deref().unwrap_or("-")
+        );
+    }
+
+    Ok(())
+}
+
+fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store.unlink_item(board.id, &args.key)?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        println!("{} unlinked", item.key);
     }
 
     Ok(())

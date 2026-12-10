@@ -1,8 +1,9 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::path::Path;
 use std::process::Command;
 
-use super::dto::{AgentList, WorkspaceList};
+use super::dto::{Agent, AgentList, AgentResult, WorkspaceCreated, WorkspaceList};
 use crate::config;
 
 #[derive(Debug, Clone)]
@@ -46,6 +47,59 @@ impl Herdr {
 
     pub fn agents(&self) -> Result<AgentList, HerdrError> {
         self.run_json(&["agent", "list"])
+    }
+
+    pub fn workspace_create(
+        &self,
+        cwd: &Path,
+        label: &str,
+    ) -> Result<WorkspaceCreated, HerdrError> {
+        let cwd = cwd.to_string_lossy().to_string();
+        self.run_json(&[
+            "workspace",
+            "create",
+            "--cwd",
+            &cwd,
+            "--label",
+            label,
+            "--no-focus",
+        ])
+    }
+
+    pub fn workspace_close(&self, workspace_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["workspace", "close", workspace_id])
+    }
+
+    pub fn agent_start(&self, name: &str, kind: &str, pane_id: &str) -> Result<Agent, HerdrError> {
+        let result: AgentResult =
+            self.run_json(&["agent", "start", name, "--kind", kind, "--pane", pane_id])?;
+        Ok(result.agent)
+    }
+
+    pub fn agent_prompt(&self, target: &str, text: &str) -> Result<Agent, HerdrError> {
+        let result: AgentResult = self.run_json(&["agent", "prompt", target, text])?;
+        Ok(result.agent)
+    }
+
+    pub fn agent_focus(&self, target: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["agent", "focus", target])
+    }
+
+    fn run_ok(&self, args: &[&str]) -> Result<(), HerdrError> {
+        let output = Command::new(&self.bin)
+            .args(args)
+            .output()
+            .map_err(HerdrError::Spawn)?;
+
+        if !output.status.success() {
+            return Err(HerdrError::Command {
+                command: format!("{} {}", self.bin, args.join(" ")),
+                status: output.status.to_string(),
+                message: error_message(&output.stdout, &output.stderr),
+            });
+        }
+
+        Ok(())
     }
 
     fn run_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T, HerdrError> {

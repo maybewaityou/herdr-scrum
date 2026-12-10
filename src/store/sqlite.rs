@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::migrations;
 use crate::domain::{
     BlockedBy, Board, DomainError, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintState, Status,
-    TransitionError, ensure_transition,
+    TransitionError, can_transition, ensure_transition,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -217,25 +217,182 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         ensure_transition(item.status, to)?;
 
-        let now = now_rfc3339();
-        let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human.as_str());
-        let completed_at = (to == Status::Done).then(|| now.clone());
+        let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
+        apply_transition(&tx, &item, to, blocked_by, "moved", None)?;
 
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn start_item_link(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        workspace_id: &str,
+        pane_id: &str,
+        agent_name: &str,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.status != Status::Ready {
+            return Err(StoreError::ItemNotReady(item.status));
+        }
+        ensure_transition(item.status, Status::InProgress)?;
+
+        let now = now_rfc3339();
         tx.execute(
             "UPDATE item
-             SET status = ?1, blocked_by = ?2, completed_at = ?3, updated_at = ?4
+             SET workspace_id = ?1, pane_id = ?2, agent_name = ?3,
+                 status = 'in_progress', blocked_by = NULL, completed_at = NULL,
+                 updated_at = ?4
              WHERE id = ?5",
-            params![to.as_str(), blocked_by, completed_at, now, item.id],
+            params![workspace_id, pane_id, agent_name, now, item.id],
         )?;
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'moved', ?3, ?4, NULL)",
-            params![item.id, now, item.status.as_str(), to.as_str()],
+             VALUES (?1, ?2, 'started', ?3, 'in_progress', ?4)",
+            params![item.id, now, item.status.as_str(), agent_name],
         )?;
 
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn link_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        workspace_id: Option<&str>,
+        pane_id: Option<&str>,
+        agent_name: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let now = now_rfc3339();
+
+        tx.execute(
+            "UPDATE item
+             SET workspace_id = COALESCE(?1, workspace_id),
+                 pane_id = COALESCE(?2, pane_id),
+                 agent_name = COALESCE(?3, agent_name),
+                 updated_at = ?4
+             WHERE id = ?5",
+            params![workspace_id, pane_id, agent_name, now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note)
+             VALUES (?1, ?2, 'linked', 'workspace/pane/agent link updated')",
+            params![item.id, now],
+        )?;
+
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn unlink_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let now = now_rfc3339();
+
+        tx.execute(
+            "UPDATE item
+             SET workspace_id = NULL, pane_id = NULL, agent_name = NULL,
+                 blocked_by = NULL, updated_at = ?1
+             WHERE id = ?2",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note)
+             VALUES (?1, ?2, 'unlinked', 'workspace/pane/agent link cleared')",
+            params![item.id, now],
+        )?;
+
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn apply_agent_states(
+        &mut self,
+        board_id: i64,
+        updates: &[AgentStateUpdate],
+    ) -> Result<Vec<AgentSyncChange>, StoreError> {
+        let tx = self.conn.transaction()?;
+        let items: Vec<Item> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {ITEM_COLUMNS} FROM item
+                 WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)"
+            ))?;
+            let rows = stmt.query_map([board_id], map_item)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let mut changes = Vec::new();
+        for item in items {
+            let Some(update) = find_agent_update(&item, updates) else {
+                continue;
+            };
+
+            let (target, blocked_by): (Option<Status>, Option<BlockedBy>) =
+                match update.status.as_str() {
+                    "working" => {
+                        if item.status == Status::Ready
+                            || (item.status == Status::Blocked
+                                && item.blocked_by == Some(BlockedBy::Agent))
+                        {
+                            (Some(Status::InProgress), None)
+                        } else {
+                            (None, None)
+                        }
+                    }
+                    "blocked" => {
+                        if item.status == Status::InProgress {
+                            (Some(Status::Blocked), Some(BlockedBy::Agent))
+                        } else {
+                            (None, None)
+                        }
+                    }
+                    "done" => {
+                        if matches!(item.status, Status::InProgress | Status::Blocked)
+                            && item.blocked_by != Some(BlockedBy::Human)
+                        {
+                            (Some(Status::Review), None)
+                        } else {
+                            (None, None)
+                        }
+                    }
+                    _ => (None, None),
+                };
+
+            let Some(target) = target else { continue };
+            if !can_transition(item.status, target) {
+                continue;
+            }
+
+            apply_transition(
+                &tx,
+                &item,
+                target,
+                blocked_by,
+                "agent_sync",
+                Some(update.status.as_str()),
+            )?;
+            changes.push(AgentSyncChange {
+                key: item.key.clone(),
+                from: item.status,
+                to: target,
+                agent_status: update.status.clone(),
+            });
+        }
+
+        tx.commit()?;
+        Ok(changes)
     }
 
     pub fn start_sprint(
@@ -427,6 +584,63 @@ fn query_item(conn: &Connection, board_id: i64, key: &str) -> rusqlite::Result<O
     .optional()
 }
 
+fn apply_transition(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    to: Status,
+    blocked_by: Option<BlockedBy>,
+    event_kind: &str,
+    note: Option<&str>,
+) -> Result<(), StoreError> {
+    let now = now_rfc3339();
+    let blocked_by = blocked_by.map(BlockedBy::as_str);
+    let completed_at = (to == Status::Done).then(|| now.clone());
+
+    tx.execute(
+        "UPDATE item
+         SET status = ?1, blocked_by = ?2, completed_at = ?3, updated_at = ?4
+         WHERE id = ?5",
+        params![to.as_str(), blocked_by, completed_at, now, item.id],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            item.id,
+            now,
+            event_kind,
+            item.status.as_str(),
+            to.as_str(),
+            note
+        ],
+    )?;
+
+    Ok(())
+}
+
+fn find_agent_update<'a>(
+    item: &Item,
+    updates: &'a [AgentStateUpdate],
+) -> Option<&'a AgentStateUpdate> {
+    if let Some(pane_id) = item.pane_id.as_deref()
+        && let Some(update) = updates
+            .iter()
+            .find(|update| update.pane_id.as_deref() == Some(pane_id))
+    {
+        return Some(update);
+    }
+
+    if let Some(name) = item.agent_name.as_deref()
+        && let Some(update) = updates
+            .iter()
+            .find(|update| update.agent_name.as_deref() == Some(name))
+    {
+        return Some(update);
+    }
+
+    None
+}
+
 fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
     Ok(Board {
         id: row.get("id")?,
@@ -514,6 +728,21 @@ fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+#[derive(Debug, Clone)]
+pub struct AgentStateUpdate {
+    pub pane_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentSyncChange {
+    pub key: String,
+    pub from: Status,
+    pub to: Status,
+    pub agent_status: String,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ItemFilter {
     pub status: Option<Status>,
@@ -559,6 +788,9 @@ pub enum StoreError {
 
     #[error("item not found: {0}")]
     ItemNotFound(String),
+
+    #[error("item must be Ready before starting (currently {0})")]
+    ItemNotReady(Status),
 
     #[error("no active sprint on board {0}")]
     NoActiveSprint(i64),
@@ -702,6 +934,123 @@ mod tests {
             .expect("done exists");
         assert_eq!(done.status, Status::Done);
         assert_eq!(done.sprint_id, Some(sprint.id));
+    }
+
+    #[test]
+    fn start_link_and_agent_sync() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("agent task", Some(3)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+
+        let item = store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", "scrum-s-1")
+            .expect("start link");
+        assert_eq!(item.status, Status::InProgress);
+        assert_eq!(item.workspace_id.as_deref(), Some("w9"));
+        assert_eq!(item.pane_id.as_deref(), Some("w9:p1"));
+        assert_eq!(item.agent_name.as_deref(), Some("scrum-s-1"));
+
+        let update = |status: &str| AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: status.to_string(),
+        };
+
+        let changes = store
+            .apply_agent_states(board.id, &[update("blocked")])
+            .expect("blocked sync");
+        assert_eq!(changes.len(), 1);
+        let item = store
+            .get_item(board.id, &item.key)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(item.status, Status::Blocked);
+        assert_eq!(item.blocked_by, Some(BlockedBy::Agent));
+
+        store
+            .apply_agent_states(board.id, &[update("working")])
+            .expect("working sync");
+        let item = store
+            .get_item(board.id, &item.key)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(item.status, Status::InProgress);
+        assert_eq!(item.blocked_by, None);
+
+        store
+            .apply_agent_states(board.id, &[update("done")])
+            .expect("done sync");
+        let item = store
+            .get_item(board.id, &item.key)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(item.status, Status::Review);
+        assert_eq!(item.blocked_by, None);
+
+        let unlinked = store.unlink_item(board.id, &item.key).expect("unlink");
+        assert_eq!(unlinked.workspace_id, None);
+        assert_eq!(unlinked.pane_id, None);
+        assert_eq!(unlinked.agent_name, None);
+    }
+
+    #[test]
+    fn human_blocker_survives_agent_sync() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("manual block", Some(2)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("in progress");
+        let item = store
+            .move_item(board.id, &item.key, Status::Blocked)
+            .expect("blocked");
+        assert_eq!(item.blocked_by, Some(BlockedBy::Human));
+
+        store
+            .link_item(
+                board.id,
+                &item.key,
+                Some("w1"),
+                Some("w1:p1"),
+                Some("reviewer"),
+            )
+            .expect("link");
+
+        let update = |status: &str| AgentStateUpdate {
+            pane_id: Some("w1:p1".to_string()),
+            agent_name: Some("reviewer".to_string()),
+            status: status.to_string(),
+        };
+
+        store
+            .apply_agent_states(board.id, &[update("working")])
+            .expect("working sync");
+        let item = store
+            .get_item(board.id, &item.key)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(item.status, Status::Blocked);
+        assert_eq!(item.blocked_by, Some(BlockedBy::Human));
+
+        store
+            .apply_agent_states(board.id, &[update("done")])
+            .expect("done sync");
+        let item = store
+            .get_item(board.id, &item.key)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(item.status, Status::Blocked);
+        assert_eq!(item.blocked_by, Some(BlockedBy::Human));
     }
 
     #[test]

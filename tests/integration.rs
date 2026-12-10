@@ -5,10 +5,69 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+const FAKE_HERDR: &str = r#"#!/bin/sh
+log="${FAKE_HERDR_LOG:-/dev/null}"
+echo "$*" >> "$log"
+case "$1" in
+  --version)
+    echo 'herdr 0.9.5'
+    ;;
+  workspace)
+    case "$2" in
+      create)
+        echo '{"id":"cli:workspace:create","result":{"workspace":{"workspace_id":"w9","label":"demo"},"root_pane":{"pane_id":"w9:p1"}}}'
+        ;;
+      close)
+        echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected workspace command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  agent)
+    case "$2" in
+      list)
+        if [ -n "${FAKE_AGENT_STATUS:-}" ]; then
+          printf '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[{"agent":"claude","name":"reviewer","agent_status":"%s","pane_id":"w1:p1","workspace_id":"w1","tokens":{}}]}}\n' "$FAKE_AGENT_STATUS"
+        else
+          echo '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
+        fi
+        ;;
+      start|prompt)
+        printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"w9:p1","agent_status":"idle"}}}\n' "$3"
+        ;;
+      focus)
+        echo '{"id":"cli:agent:focus","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected agent command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo '{"error":{"code":"unexpected","message":"unexpected command"}}' >&2
+    exit 1
+    ;;
+esac
+"#;
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/herdr")
         .join(name)
+}
+
+fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
+    let script = dir.join("herdr");
+    let log = dir.join("herdr.log");
+    fs::write(&script, FAKE_HERDR).expect("write fake herdr");
+    let mut permissions = fs::metadata(&script).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).expect("chmod");
+    (script, log)
 }
 
 #[test]
@@ -206,4 +265,257 @@ fn rejects_skipping_ready() {
     assert!(!output.status.success(), "move should fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("cannot move"), "stderr: {stderr}");
+}
+
+fn scrum_with_fake(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    herdr: &Path,
+    log: &Path,
+    agent_status: Option<&str>,
+    args: &[&str],
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env("HERDR_BIN_PATH", herdr)
+        .env("FAKE_HERDR_LOG", log)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+
+    if let Some(status) = agent_status {
+        command.env("FAKE_AGENT_STATUS", status);
+    } else {
+        command.env_remove("FAKE_AGENT_STATUS");
+    }
+
+    command.output().expect("run herdr-scrum")
+}
+
+fn scrum_json_with_fake(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    herdr: &Path,
+    log: &Path,
+    agent_status: Option<&str>,
+    args: &[&str],
+) -> Value {
+    let output = scrum_with_fake(state, config, cwd, herdr, log, agent_status, args);
+    assert!(
+        output.status.success(),
+        "command failed: {output:?}\nstderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("valid json")
+}
+
+#[test]
+fn m2_start_item_creates_workspace_and_agent() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "start me", "--points", "3", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+
+    assert_eq!(outcome["dry_run"], false);
+    assert_eq!(outcome["workspace_id"], "w9");
+    assert_eq!(outcome["pane_id"], "w9:p1");
+    assert_eq!(outcome["agent_name"], "scrum-s-1");
+    assert!(
+        outcome["prompt"]
+            .as_str()
+            .expect("prompt")
+            .contains("start me")
+    );
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["workspace_id"], "w9");
+    assert_eq!(shown["item"]["pane_id"], "w9:p1");
+    assert_eq!(shown["item"]["agent_name"], "scrum-s-1");
+
+    let log = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(log.contains("workspace create"), "log: {log}");
+    assert!(log.contains("agent start"), "log: {log}");
+    assert!(log.contains("agent prompt"), "log: {log}");
+}
+
+#[test]
+fn m2_start_dry_run_does_not_call_herdr() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "dry run", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        Path::new("/nonexistent/herdr"),
+        Path::new("/nonexistent/herdr.log"),
+        None,
+        &["item", "start", "S-1", "--dry-run", "--json"],
+    );
+
+    assert_eq!(outcome["dry_run"], true);
+    assert!(outcome["workspace_id"].is_null());
+    assert!(
+        outcome["prompt"]
+            .as_str()
+            .expect("prompt")
+            .contains("dry run")
+    );
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "ready");
+    assert!(shown["item"]["agent_name"].is_null());
+}
+
+#[test]
+fn m2_sync_applies_agent_status() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "sync me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "link",
+            "S-1",
+            "--workspace",
+            "w1",
+            "--pane",
+            "w1:p1",
+            "--agent",
+            "reviewer",
+            "--json",
+        ],
+    );
+
+    let changes = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        Some("working"),
+        &["sync", "--json"],
+    );
+    assert_eq!(changes[0]["key"], "S-1");
+    assert_eq!(changes[0]["from"], "ready");
+    assert_eq!(changes[0]["to"], "in_progress");
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "in_progress");
+
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        Some("blocked"),
+        &["sync", "--json"],
+    );
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "blocked");
+    assert_eq!(shown["item"]["blocked_by"], "agent");
+
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        Some("done"),
+        &["sync", "--json"],
+    );
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "review");
+    assert!(shown["item"]["blocked_by"].is_null());
 }

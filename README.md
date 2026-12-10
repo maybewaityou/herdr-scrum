@@ -2,8 +2,9 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M1**. SQLite store, item/sprint CLI and a read-only TUI are working.
-> Herdr workspace/agent automation lands in M2. See [PLAN.md](PLAN.md).
+> Status: **M2**. SQLite store, item/sprint CLI, workspace/agent start and
+> status sync are working. Standup and metadata badges land in M3.
+> See [PLAN.md](PLAN.md).
 
 ## What it will do
 
@@ -58,13 +59,13 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-## Commands (M1)
+## Commands (M2)
 
 The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (read-only in M1: h/l columns, j/k items, r reload, q quit)
+# Board (s start, d done, f focus, h/l columns, j/k items, r reload, q quit)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -79,10 +80,21 @@ herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 done
 
+# Start a Ready item as workspace + agent (dry-run first)
+herdr-scrum item start S-1 --agent claude --dry-run
+herdr-scrum item start S-1 --agent claude
+
+# Manual link / unlink
+herdr-scrum item link S-1 --workspace w1 --pane w1:p1 --agent reviewer
+herdr-scrum item unlink S-1
+
 # Sprints
 herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
 herdr-scrum sprint current
 herdr-scrum sprint close
+
+# Sync linked agent states into item statuses
+herdr-scrum sync --json
 
 # Diagnostics
 herdr-scrum boards
@@ -93,8 +105,17 @@ herdr-scrum doctor
 `--sprint backlog` to keep an item in the product backlog. `sprint close`
 returns unfinished sprint items to the backlog and records velocity.
 
-The state machine is strict: `Ready → In Progress → Review → Done`. Done can
-only be reached through Review.
+`item start` requires a **Ready** item on a repo-backed board. It creates a new
+Herdr workspace, starts the agent, sends the generated task brief, and links the
+item to the workspace/pane/agent. Use `--dry-run` to inspect the prompt and
+workspace label without changing anything.
+
+`sync` maps agent states onto linked items: `working → In Progress`,
+`blocked → Blocked (by agent)`, `done → Review`. A human-set block is never
+cleared automatically. **Done must be accepted from Review**; the TUI `d` key
+opens a confirmation dialog.
+
+The state machine is strict: `Ready → In Progress → Review → Done`.
 
 More commands are listed in [PLAN.md](PLAN.md).
 

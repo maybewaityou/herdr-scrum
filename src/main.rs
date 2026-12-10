@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod domain;
 mod herdr;
+mod service;
 mod store;
 mod tui;
 
@@ -17,6 +18,7 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Item(args) => commands::item::run(args, board),
         cli::Command::Sprint(args) => commands::sprint::run(args, board),
         cli::Command::Boards(args) => commands::boards::run(args),
+        cli::Command::Sync(args) => commands::sync::run(args, board),
         cli::Command::Doctor => commands::doctor::run(),
         cli::Command::Startup => commands::startup::run(),
     }

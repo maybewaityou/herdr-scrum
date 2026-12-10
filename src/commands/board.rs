@@ -55,6 +55,10 @@ fn run_loop(
     loop {
         terminal.draw(|frame| ui::draw(frame, &app.view))?;
 
+        if app.refresh_due(Duration::from_secs(10)) {
+            app.reload();
+        }
+
         if event::poll(Duration::from_millis(250))?
             && let Event::Key(key) = event::read()?
         {

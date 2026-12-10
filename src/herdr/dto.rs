@@ -49,6 +49,7 @@ pub struct AgentList {
 #[serde(default)]
 pub struct Agent {
     pub agent: Option<String>,
+    pub name: Option<String>,
     pub display_agent: Option<String>,
     pub agent_status: Option<String>,
     pub pane_id: Option<String>,
@@ -70,6 +71,31 @@ pub struct AgentSession {
     pub kind: Option<String>,
     pub source: Option<String>,
     pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneRef {
+    pub pane_id: String,
+    pub tab_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub label: Option<String>,
+    pub cwd: Option<String>,
+    pub focused: bool,
+    pub agent_status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorkspaceCreated {
+    pub workspace: Workspace,
+    pub root_pane: PaneRef,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct AgentResult {
+    pub agent: Agent,
 }
 
 /// The JSON Herdr injects into plugin actions and panes.

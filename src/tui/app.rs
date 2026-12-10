@@ -1,10 +1,13 @@
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
+use crate::config::Config;
 use crate::domain::{Board, Item, ItemEvent, Sprint, Status};
 use crate::herdr::Herdr;
-use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::service::{StartOptions, start_item};
+use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store};
 
 pub const COLUMN_COUNT: usize = 6;
 
@@ -14,8 +17,10 @@ pub struct BoardView {
     pub sprint: Option<Sprint>,
     pub items: Vec<Item>,
     pub events: HashMap<i64, Vec<ItemEvent>>,
+    pub agent_status: HashMap<String, String>,
     pub selected_col: usize,
     pub selected_row: usize,
+    pub pending_done: Option<String>,
     pub status: String,
     pub herdr_version: String,
 }
@@ -58,6 +63,7 @@ pub struct App {
     pub board: Board,
     pub should_quit: bool,
     pub reload_requested: bool,
+    last_refresh: Instant,
 }
 
 impl App {
@@ -71,9 +77,14 @@ impl App {
             board,
             should_quit: false,
             reload_requested: false,
+            last_refresh: Instant::now(),
         };
         app.reload();
         app
+    }
+
+    pub fn refresh_due(&self, interval: Duration) -> bool {
+        self.last_refresh.elapsed() >= interval
     }
 
     pub fn reload(&mut self) {
@@ -83,6 +94,38 @@ impl App {
             .unwrap_or_else(|error| format!("error: {error}"));
 
         let mut problems = Vec::new();
+
+        match herdr.agents() {
+            Ok(list) => {
+                let mut statuses = HashMap::new();
+                let updates = list
+                    .agents
+                    .iter()
+                    .map(|agent| {
+                        if let (Some(pane_id), Some(status)) = (&agent.pane_id, &agent.agent_status)
+                        {
+                            statuses.insert(pane_id.clone(), status.clone());
+                        }
+                        AgentStateUpdate {
+                            pane_id: agent.pane_id.clone(),
+                            agent_name: agent.name.clone(),
+                            status: agent
+                                .agent_status
+                                .clone()
+                                .unwrap_or_else(|| "unknown".to_string()),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                self.view.agent_status = statuses;
+                if let Err(error) = self.store.apply_agent_states(self.board.id, &updates) {
+                    problems.push(format!("agent sync: {error}"));
+                }
+            }
+            Err(error) => {
+                self.view.agent_status.clear();
+                problems.push(format!("agents: {error}"));
+            }
+        }
 
         match self.store.current_sprint(self.board.id) {
             Ok(sprint) => self.view.sprint = sprint,
@@ -111,15 +154,43 @@ impl App {
             problems.join(" | ")
         };
         self.view.clamp_selection();
+        self.last_refresh = Instant::now();
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        if let Some(key) = self.view.pending_done.clone() {
+            match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    match self.store.move_item(self.board.id, &key, Status::Done) {
+                        Ok(item) => {
+                            self.view.status = format!("{} accepted as Done", item.key);
+                            self.view.pending_done = None;
+                            self.reload_requested = true;
+                        }
+                        Err(error) => {
+                            self.view.pending_done = None;
+                            self.view.status = format!("done: {error}");
+                        }
+                    }
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    self.view.pending_done = None;
+                    self.view.status = "done cancelled".to_string();
+                }
+                _ => {}
+            }
+            return;
+        }
+
         match code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.should_quit = true
             }
             KeyCode::Char('r') => self.reload_requested = true,
+            KeyCode::Char('s') => self.start_selected(),
+            KeyCode::Char('d') => self.request_done(),
+            KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Left | KeyCode::Char('h') => {
                 self.view.selected_col = self.view.selected_col.saturating_sub(1);
                 self.view.selected_row = 0;
@@ -138,6 +209,71 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn start_selected(&mut self) {
+        let Some(item) = self.view.selected_item().cloned() else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+
+        let config = Config::load();
+        let agent_kind = config
+            .default_agent_kind
+            .unwrap_or_else(|| "claude".to_string());
+
+        match start_item(
+            &mut self.store,
+            &self.board,
+            &item,
+            &StartOptions {
+                agent_kind,
+                dry_run: false,
+            },
+        ) {
+            Ok(outcome) => {
+                self.view.status = format!("started {} as {}", outcome.key, outcome.agent_name);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("start: {error}"),
+        }
+    }
+
+    fn request_done(&mut self) {
+        let Some((key, status)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.status))
+        else {
+            self.view.status = "no item selected".to_string();
+            return;
+        };
+
+        if status == Status::Review {
+            self.view.pending_done = Some(key);
+        } else {
+            self.view.status = format!(
+                "{} is {}; Done can only be accepted from Review",
+                key,
+                status.label()
+            );
+        }
+    }
+
+    fn focus_selected_agent(&mut self) {
+        let Some(name) = self
+            .view
+            .selected_item()
+            .and_then(|item| item.agent_name.clone())
+        else {
+            self.view.status = "selected item has no linked agent".to_string();
+            return;
+        };
+
+        match Herdr::new().agent_focus(&name) {
+            Ok(()) => self.view.status = format!("focused agent {name}"),
+            Err(error) => self.view.status = format!("focus: {error}"),
         }
     }
 }

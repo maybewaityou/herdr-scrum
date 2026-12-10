@@ -5,3 +5,4 @@ pub mod doctor;
 pub mod item;
 pub mod sprint;
 pub mod startup;
+pub mod sync;

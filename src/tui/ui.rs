@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::domain::{ItemEvent, Status};
 use crate::tui::app::BoardView;
@@ -23,6 +23,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     draw_columns(frame, view, chunks[1]);
     draw_details(frame, view, chunks[2]);
     draw_footer(frame, chunks[3]);
+
+    if let Some(key) = &view.pending_done {
+        draw_done_modal(frame, key, frame.area());
+    }
 }
 
 fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
@@ -107,15 +111,27 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Span::styled(format!("{marker}{} ", item.key), style.fg(Color::Cyan)),
                 Span::styled(item.title.clone(), style),
             ]));
-            lines.push(Line::from(Span::styled(
-                format!(
+            let agent = item.agent_name.as_deref().unwrap_or("-");
+            let agent_status = item
+                .pane_id
+                .as_ref()
+                .and_then(|pane_id| view.agent_status.get(pane_id));
+            let meta = match agent_status {
+                Some(status) => format!(
+                    "   {} · {} · {}:{}",
+                    item.points_label(),
+                    item.priority_label(),
+                    agent,
+                    status
+                ),
+                None => format!(
                     "   {} · {} · {}",
                     item.points_label(),
                     item.priority_label(),
-                    item.agent_name.as_deref().unwrap_or("-")
+                    agent
                 ),
-                style.fg(Color::Gray),
-            )));
+            };
+            lines.push(Line::from(Span::styled(meta, style.fg(Color::Gray))));
         }
 
         let paragraph = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
@@ -153,8 +169,19 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(acceptance) = &item.acceptance {
             lines.push(Line::from(format!("acceptance:  {acceptance}")));
         }
-        if let Some(agent) = &item.agent_name {
-            lines.push(Line::from(format!("agent:       {agent}")));
+        if item.workspace_id.is_some() || item.pane_id.is_some() || item.agent_name.is_some() {
+            let status = item
+                .pane_id
+                .as_ref()
+                .and_then(|pane_id| view.agent_status.get(pane_id))
+                .map(String::as_str)
+                .unwrap_or("-");
+            lines.push(Line::from(format!(
+                "link:        workspace={} pane={} agent={} ({status})",
+                item.workspace_id.as_deref().unwrap_or("-"),
+                item.pane_id.as_deref().unwrap_or("-"),
+                item.agent_name.as_deref().unwrap_or("-"),
+            )));
         }
         if !item.labels.is_empty() {
             lines.push(Line::from(format!(
@@ -205,12 +232,52 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
-    let footer =
-        Line::from("q quit  ·  h/l column  ·  j/k item  ·  r reload  ·  Herdr: prefix+alt+s");
+    let footer = Line::from(
+        "q quit  ·  h/l column  ·  j/k item  ·  s start  ·  d done  ·  f focus  ·  r reload",
+    );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
         area,
     );
+}
+
+fn draw_done_modal(frame: &mut Frame, key: &str, area: Rect) {
+    let popup = centered_rect(56, 24, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from(format!("Accept {key} as Done?")),
+        Line::from("Agent reported completion; verify the acceptance criteria."),
+        Line::from(""),
+        Line::from("[y] accept   [n] cancel"),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Confirm Done "),
+    );
+
+    frame.render_widget(text, popup);
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(area);
+    let horizontal = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(vertical[1]);
+    horizontal[1]
 }
 
 #[cfg(test)]
@@ -269,6 +336,18 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let view = sample_view();
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_done_confirmation_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_done = Some("S-1".to_string());
 
         terminal
             .draw(|frame| draw(frame, &view))

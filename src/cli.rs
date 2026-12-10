@@ -28,6 +28,8 @@ pub enum Command {
     Sprint(SprintArgs),
     /// List known boards
     Boards(BoardsArgs),
+    /// Sync linked herdr agent states into item statuses
+    Sync(SyncArgs),
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
@@ -64,6 +66,12 @@ pub enum ItemCommand {
     Show(ItemShowArgs),
     /// Move a work item to another status
     Move(ItemMoveArgs),
+    /// Start a Ready item as a new Herdr workspace + agent
+    Start(ItemStartArgs),
+    /// Link an item to an existing workspace/pane/agent
+    Link(ItemLinkArgs),
+    /// Clear an item's workspace/pane/agent link
+    Unlink(ItemUnlinkArgs),
 }
 
 #[derive(Debug, Args)]
@@ -136,6 +144,56 @@ pub struct ItemMoveArgs {
     #[arg(value_enum)]
     pub status: StatusArg,
 
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemStartArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Herdr agent kind (default: config, then claude)
+    #[arg(long)]
+    pub agent: Option<String>,
+
+    /// Print the workspace/agent plan and prompt without changing anything
+    #[arg(long)]
+    pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemLinkArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub workspace: Option<String>,
+
+    #[arg(long)]
+    pub pane: Option<String>,
+
+    #[arg(long)]
+    pub agent: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemUnlinkArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SyncArgs {
     #[arg(long)]
     pub json: bool,
 }
