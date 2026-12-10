@@ -71,7 +71,7 @@ The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.
 
 ```bash
-# Board (s start, d done, b block, u unblock, e edit, / filter,
+# Board (n new, s start, d done, b block, u unblock, e edit, / filter,
 #        f focus, h/l columns, j/k items, r reload, q quit)
 herdr-scrum board
 herdr-scrum --board demo board
@@ -150,6 +150,10 @@ reapplies badges to every board after a server restart.
 `item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, agent or label; Enter applies, Esc exits and `c` clears.
+
+The TUI `n` key opens a quick-add modal: type a title and press Enter. New
+items use task / P3 / no points and join the active sprint when one exists.
+Press `e` afterwards to fill kind, points, description, acceptance and labels.
 
 `export` renders the board as Markdown or JSON; `--out` writes a file.
 

@@ -4,12 +4,17 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::config::Config;
-use crate::domain::{Board, Item, ItemEvent, Sprint, Status};
+use crate::domain::{Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status};
 use crate::herdr::Herdr;
 use crate::service::{StartOptions, refresh_item_badges, start_item};
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store};
 
 pub const COLUMN_COUNT: usize = 6;
+
+#[derive(Debug, Default, Clone)]
+pub struct NewItemForm {
+    pub title: String,
+}
 
 #[derive(Debug, Default)]
 pub struct BoardView {
@@ -23,6 +28,7 @@ pub struct BoardView {
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
+    pub new_item: Option<NewItemForm>,
     pub status: String,
     pub herdr_version: String,
 }
@@ -86,6 +92,7 @@ pub struct App {
     pub should_quit: bool,
     pub reload_requested: bool,
     edit_requested: Option<String>,
+    pending_select: Option<String>,
     last_refresh: Instant,
 }
 
@@ -101,6 +108,7 @@ impl App {
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
+            pending_select: None,
             last_refresh: Instant::now(),
         };
         app.reload();
@@ -190,6 +198,9 @@ impl App {
             problems.join(" | ")
         };
         self.view.clamp_selection();
+        if let Some(key) = self.pending_select.take() {
+            self.select_item(&key);
+        }
         self.last_refresh = Instant::now();
     }
 
@@ -213,6 +224,31 @@ impl App {
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_done = None;
                     self.view.status = "done cancelled".to_string();
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.new_item.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.new_item = None;
+                    self.view.status = "new item cancelled".to_string();
+                }
+                KeyCode::Enter => self.create_item_from_form(),
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.new_item {
+                        form.title.pop();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.new_item {
+                        form.title.push(character);
+                    }
                 }
                 _ => {}
             }
@@ -254,6 +290,7 @@ impl App {
             KeyCode::Char('u') => self.unblock_selected(),
             KeyCode::Char('f') => self.focus_selected_agent(),
             KeyCode::Char('e') => self.request_edit(),
+            KeyCode::Char('n') => self.request_new_item(),
             KeyCode::Char('/') => {
                 self.view.filter.clear();
                 self.view.filter_mode = true;
@@ -281,6 +318,67 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn request_new_item(&mut self) {
+        self.view.new_item = Some(NewItemForm::default());
+        self.view.status = "new item: type a title".to_string();
+    }
+
+    fn create_item_from_form(&mut self) {
+        let Some(form) = self.view.new_item.clone() else {
+            return;
+        };
+        let title = form.title.trim().to_string();
+        if title.is_empty() {
+            self.view.status = "new item: title is required".to_string();
+            return;
+        }
+
+        let sprint_id = self
+            .store
+            .current_sprint(self.board.id)
+            .ok()
+            .flatten()
+            .map(|sprint| sprint.id);
+        let new = NewItem {
+            kind: ItemKind::Task,
+            title: title.clone(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            labels: Vec::new(),
+            workspace_id: None,
+            pane_id: None,
+            agent_name: None,
+        };
+
+        match self.store.create_item(self.board.id, &new, sprint_id) {
+            Ok(item) => {
+                self.view.new_item = None;
+                self.view.filter.clear();
+                self.view.status = format!("created {} {}", item.key, item.title);
+                self.pending_select = Some(item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.status = format!("create: {error}"),
+        }
+    }
+
+    fn select_item(&mut self, key: &str) {
+        for column in 0..COLUMN_COUNT {
+            if let Some(row) = self
+                .view
+                .items_in_column(column)
+                .iter()
+                .position(|item| item.key == key)
+            {
+                self.view.selected_col = column;
+                self.view.selected_row = row;
+                return;
+            }
         }
     }
 

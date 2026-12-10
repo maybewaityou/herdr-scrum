@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::domain::{ItemEvent, Status};
-use crate::tui::app::BoardView;
+use crate::tui::app::{BoardView, NewItemForm};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     let chunks = Layout::default()
@@ -23,6 +23,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     draw_columns(frame, view, chunks[1]);
     draw_details(frame, view, chunks[2]);
     draw_footer(frame, chunks[3]);
+
+    if let Some(form) = &view.new_item {
+        draw_new_item_modal(frame, form, frame.area());
+    }
 
     if let Some(key) = &view.pending_done {
         draw_done_modal(frame, key, frame.area());
@@ -241,12 +245,28 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 fn draw_footer(frame: &mut Frame, area: Rect) {
     let footer = Line::from(
-        "q quit · h/l column · j/k item · s start · d done · b block · u unblock · e edit · / filter · f focus · r reload",
+        "q quit · h/l column · j/k item · n new · s start · d done · b block · u unblock · e edit · / filter · f focus · r reload",
     );
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
         area,
     );
+}
+
+fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
+    let popup = centered_rect(60, 26, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from("Title:"),
+        Line::from(format!("{}_", form.title)),
+        Line::from(""),
+        Line::from("[Enter] create   [Esc] cancel"),
+        Line::from("Defaults: task · P3 · no points; press e after creation to edit"),
+    ])
+    .block(Block::default().borders(Borders::ALL).title(" New item "));
+
+    frame.render_widget(text, popup);
 }
 
 fn draw_done_modal(frame: &mut Frame, key: &str, area: Rect) {
@@ -358,6 +378,20 @@ mod tests {
 
         view.filter = "render".to_string();
         assert_eq!(view.items_in_column(1).len(), 1);
+    }
+
+    #[test]
+    fn renders_new_item_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.new_item = Some(NewItemForm {
+            title: "new item".to_string(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
     }
 
     #[test]
