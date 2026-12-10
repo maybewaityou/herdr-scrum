@@ -37,9 +37,11 @@ Consequences for agents:
 | Command | Purpose |
 |---|---|
 | `item new <title> [flags]` | Create an item |
-| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--json]` | List items |
+| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items |
 | `item show <key> [--json]` | One item plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
+| `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
+| `item rank <key> (--top\|--after KEY) [--json]` | Reorder inside the same status + priority group |
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
 | `item block <key> [--reason TEXT] [--json]` | Mark blocked and record a reason |
 | `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
@@ -94,6 +96,18 @@ reads stdin; passing both a message and `--from-file` is an error.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
 
+### Bulk moves and ordering
+
+- `item move --to STATUS --key S-1 --key S-2` moves all keys in one SQLite
+  transaction. Duplicate keys are ignored; an illegal transition rolls the
+  whole batch back. The In Progress dependency guard applies to every key
+  unless `--force` is passed.
+- `item rank KEY --top` puts the item first in its status + priority group.
+  `item rank KEY --after OTHER` places it right after `OTHER`; both must have
+  the same status and priority. Items in other groups are unaffected.
+- The TUI uses `[` / `]` for the same reordering with the neighbouring item in
+  the same status + priority group.
+
 ### `item dependencies`
 
 `item depend S-2 --on S-1` records a static planning relationship: S-2 waits
@@ -129,6 +143,12 @@ when resolving a board from the current repository; reach it explicitly with
 - `--sprint all|current|backlog` (default `all`)
 - `--ready` only Ready items with no open blockers (overrides the other filters)
 - `--include-archived` include soft-archived items (hidden by default)
+- `--kind story|task|bug|spike`
+- `--label TEXT` (repeatable; every label must match)
+- `--priority 1..5`
+- `--text QUERY` matches key, title, description, acceptance, external ref and
+  labels
+- `--limit N`
 - `--json`
 
 ## Status model

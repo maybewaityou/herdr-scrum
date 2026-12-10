@@ -18,7 +18,9 @@ use crate::service::{
     refresh_item_badges, refresh_workspace_summary, release_managed_tab, render_standup_markdown,
     run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
 };
-use crate::store::{AgentStateUpdate, ItemFilter, SprintEdit, SprintFilter, Store, StoreError};
+use crate::store::{
+    AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
@@ -989,6 +991,12 @@ impl BoardView {
         }
 
         let query = self.filter.to_ascii_lowercase();
+        let matches = |value: Option<&str>| {
+            value
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .contains(&query)
+        };
         item.key.to_ascii_lowercase().contains(&query)
             || item.title.to_ascii_lowercase().contains(&query)
             || item
@@ -997,6 +1005,9 @@ impl BoardView {
                 .unwrap_or_default()
                 .to_ascii_lowercase()
                 .contains(&query)
+            || matches(item.description.as_deref())
+            || matches(item.acceptance.as_deref())
+            || matches(item.external_ref.as_deref())
             || item
                 .labels
                 .iter()
@@ -2160,6 +2171,8 @@ impl App {
             KeyCode::Char('p') => self.open_prompt_form(),
             KeyCode::Char('m') => self.open_move_picker(),
             KeyCode::Char('d') => self.request_done(),
+            KeyCode::Char('[') => self.rank_selected(false),
+            KeyCode::Char(']') => self.rank_selected(true),
             KeyCode::Char('b') => self.open_note_form(NoteAction::Block),
             KeyCode::Char('u') => self.open_note_form(NoteAction::Unblock),
             KeyCode::Char('L') => self.open_link_form(),
@@ -2507,6 +2520,63 @@ impl App {
                 outcome: result.map_err(|error| format!("{error:#}")),
             });
         });
+    }
+
+    fn rank_selected(&mut self, down: bool) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(item) = self.view.selected_item().cloned() else {
+            self.view.error("no item selected".to_string());
+            return;
+        };
+
+        let neighbor_key = {
+            let column = self.view.items_in_column(self.view.selected_col);
+            let candidates: Vec<&Item> = column
+                .iter()
+                .copied()
+                .filter(|candidate| {
+                    candidate.status == item.status && candidate.priority == item.priority
+                })
+                .collect();
+            let Some(index) = candidates
+                .iter()
+                .position(|candidate| candidate.id == item.id)
+            else {
+                return;
+            };
+            let neighbor = if down {
+                candidates.get(index + 1)
+            } else {
+                index.checked_sub(1).and_then(|index| candidates.get(index))
+            };
+            neighbor.map(|neighbor| neighbor.key.clone())
+        };
+
+        let Some(neighbor_key) = neighbor_key else {
+            self.view.info(format!(
+                "{} is already at the {} of its priority group",
+                item.key,
+                if down { "bottom" } else { "top" }
+            ));
+            return;
+        };
+
+        let target = if down {
+            ReorderTarget::After(neighbor_key)
+        } else {
+            ReorderTarget::Before(neighbor_key)
+        };
+        match self.store.reorder_item(self.board.id, &item.key, target) {
+            Ok(updated) => {
+                self.view
+                    .info(format!("{} moved (rank {})", updated.key, updated.rank));
+                self.pending_select = Some(updated.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.error(format!("rank: {error}")),
+        }
     }
 
     fn open_move_picker(&mut self) {
@@ -3492,6 +3562,7 @@ mod tests {
             updated_at: "2026-12-10T00:00:00Z".to_string(),
             completed_at: None,
             archived_at: None,
+            rank: 0,
             awaiting_agent_work: false,
         };
 
@@ -3948,6 +4019,41 @@ mod tests {
         assert!(app.view.read_only());
         app.view.sprint_view = SprintView::All;
         assert!(!app.view.read_only());
+    }
+
+    #[test]
+    fn bracket_keys_reorder_within_a_priority_group() {
+        let mut app = test_app();
+        for title in ["first", "second", "third"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        for key in ["S-1", "S-2", "S-3"] {
+            app.store
+                .move_item(app.board.id, key, Status::Ready)
+                .expect("ready");
+        }
+        let filter = ItemFilter {
+            status: Some(Status::Ready),
+            sprint: SprintFilter::All,
+            include_archived: false,
+        };
+        app.view.items = app.store.list_items(app.board.id, filter).expect("items");
+        app.view.sprint_view = SprintView::All;
+        app.view.selected_col = 1; // Ready
+        app.view.selected_row = 0;
+
+        app.handle_key(KeyCode::Char(']'), KeyModifiers::NONE);
+
+        let keys: Vec<String> = app
+            .store
+            .list_items(app.board.id, filter)
+            .expect("items")
+            .into_iter()
+            .map(|item| item.key)
+            .collect();
+        assert_eq!(keys, vec!["S-2", "S-1", "S-3"]);
     }
 
     #[test]

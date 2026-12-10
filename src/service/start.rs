@@ -566,6 +566,7 @@ mod tests {
             updated_at: "2026-12-10T00:00:00Z".to_string(),
             completed_at: None,
             archived_at: None,
+            rank: 0,
             awaiting_agent_work: false,
         }
     }

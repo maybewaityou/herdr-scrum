@@ -1008,6 +1008,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("n", "new item"),
             ("e", "edit item in $EDITOR"),
             ("m", "move item"),
+            ("[ / ]", "move within the priority group"),
             ("s", "start Ready item as tab + agent"),
             ("p", "prompt the item's linked agent"),
             ("d", "mark Done (human confirm)"),
@@ -1087,7 +1088,10 @@ const HELP_SECTIONS: &[HelpSection] = &[
     HelpSection {
         title: "Filter mode (/)",
         keys: &[
-            ("type", "filter by key, title, agent, label"),
+            (
+                "type",
+                "filter by key, title, agent, label, description, ref",
+            ),
             ("Backspace / Ctrl-U", "delete character / clear"),
             ("Enter / Esc", "apply / exit"),
         ],
@@ -2013,6 +2017,7 @@ mod tests {
             updated_at: "2026-12-10T00:00:00Z".to_string(),
             completed_at: None,
             archived_at: None,
+            rank: 0,
             awaiting_agent_work: false,
         };
 

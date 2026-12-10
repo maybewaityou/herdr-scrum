@@ -3356,3 +3356,140 @@ fn m7_archived_board_is_excluded_from_repo_resolution() {
     let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
     assert_eq!(visible.as_array().expect("items").len(), 1);
 }
+
+#[test]
+fn m7_bulk_move_filters_and_rank() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "bug one",
+            "--kind",
+            "bug",
+            "--priority",
+            "1",
+            "--label",
+            "ui",
+            "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "task two",
+            "--priority",
+            "2",
+            "--label",
+            "api",
+            "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "story three",
+            "--priority",
+            "2",
+            "--desc",
+            "needs pagination",
+            "--json",
+        ],
+    );
+
+    let moved = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item", "move", "--to", "ready", "--key", "S-1", "--key", "S-2", "--key", "S-3",
+            "--json",
+        ],
+    );
+    let moved_items = moved.as_array().expect("moved");
+    assert_eq!(moved_items.len(), 3);
+    assert!(moved_items.iter().all(|item| item["status"] == "ready"));
+
+    let by_kind = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--kind", "bug", "--json"],
+    );
+    assert_eq!(by_kind.as_array().expect("items")[0]["key"], "S-1");
+
+    let by_label = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--label", "api", "--json"],
+    );
+    let keys: Vec<&str> = by_label
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, vec!["S-2"]);
+
+    let by_priority = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--priority", "2", "--json"],
+    );
+    assert_eq!(by_priority.as_array().expect("items").len(), 2);
+
+    let by_text = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--text", "pagination", "--json"],
+    );
+    assert_eq!(by_text.as_array().expect("items")[0]["key"], "S-3");
+
+    let limited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--priority", "2", "--limit", "1", "--json"],
+    );
+    assert_eq!(limited.as_array().expect("items").len(), 1);
+
+    let ranked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "rank", "S-3", "--top", "--json"],
+    );
+    assert_eq!(ranked["rank"], 0);
+    let ordered = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--priority", "2", "--json"],
+    );
+    let keys: Vec<&str> = ordered
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, vec!["S-3", "S-2"]);
+}

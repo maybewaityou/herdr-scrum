@@ -2,18 +2,18 @@ use anyhow::{Context, anyhow};
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
-    ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemShowArgs,
-    ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemRankArgs,
+    ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
-use crate::domain::{Item, ItemEvent, NewItem, Status};
+use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
     StartOptions, clear_item_badges, edit_item_interactive, prompt_item, refresh_after_link_change,
     refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
 };
-use crate::store::{ItemEdit, ItemFilter, Store};
+use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
 pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     match args.command {
@@ -32,6 +32,7 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Undepend(args) => depend(args, board_arg, false),
         ItemCommand::Archive(args) => archive(args, board_arg, true),
         ItemCommand::Unarchive(args) => archive(args, board_arg, false),
+        ItemCommand::Rank(args) => rank(args, board_arg),
     }
 }
 
@@ -90,7 +91,7 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
-    let items = if args.ready {
+    let mut items = if args.ready {
         store.list_ready_items(board.id)?
     } else {
         let filter = ItemFilter {
@@ -100,6 +101,44 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         };
         store.list_items(board.id, filter)?
     };
+
+    if let Some(kind) = args.kind {
+        let kind: ItemKind = kind.into();
+        items.retain(|item| item.kind == kind);
+    }
+    if let Some(priority) = args.priority {
+        items.retain(|item| item.priority == priority);
+    }
+    for label in &args.labels {
+        items.retain(|item| {
+            item.labels
+                .iter()
+                .any(|owned| owned.eq_ignore_ascii_case(label))
+        });
+    }
+    if let Some(text) = &args.text {
+        let query = text.to_ascii_lowercase();
+        items.retain(|item| {
+            let matches = |value: Option<&str>| {
+                value
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .contains(&query)
+            };
+            item.key.to_ascii_lowercase().contains(&query)
+                || item.title.to_ascii_lowercase().contains(&query)
+                || matches(item.description.as_deref())
+                || matches(item.acceptance.as_deref())
+                || matches(item.external_ref.as_deref())
+                || item
+                    .labels
+                    .iter()
+                    .any(|label| label.to_ascii_lowercase().contains(&query))
+        });
+    }
+    if let Some(limit) = args.limit {
+        items.truncate(limit);
+    }
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&items)?);
@@ -204,16 +243,87 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
 fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
-    let existing = store
-        .get_item(board.id, &args.key)?
-        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let target: Status = args.status.into();
-    if target == Status::InProgress && !args.force {
-        let blockers = store.open_blockers(board.id, &args.key)?;
+
+    match (&args.key, args.status, args.to) {
+        (Some(key), Some(status), None) if args.keys.is_empty() => {
+            let target: Status = status.into();
+            let existing = store
+                .get_item(board.id, key)?
+                .ok_or_else(|| anyhow!("item not found: {key}"))?;
+            guard_move(&store, board.id, key, target, args.force)?;
+            let item = store.move_item(board.id, key, target)?;
+            refresh_move(&store, &board, &existing, &item);
+
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&item)?);
+            } else {
+                println!("{} moved to {}", item.key, item.status.label());
+            }
+        }
+        (None, None, Some(to)) if !args.keys.is_empty() => {
+            let target: Status = to.into();
+            let mut keys: Vec<String> = Vec::new();
+            for key in &args.keys {
+                if !keys.iter().any(|seen| seen == key) {
+                    keys.push(key.clone());
+                }
+            }
+
+            let mut existing = Vec::with_capacity(keys.len());
+            for key in &keys {
+                let item = store
+                    .get_item(board.id, key)?
+                    .ok_or_else(|| anyhow!("item not found: {key}"))?;
+                guard_move(&store, board.id, key, target, args.force)?;
+                existing.push(item);
+            }
+
+            let moved = store.move_items(board.id, &keys, target)?;
+            let herdr = Herdr::new();
+            for item in &moved {
+                match existing.iter().find(|before| before.key == item.key) {
+                    Some(before) => {
+                        refresh_after_link_change(&herdr, before, item);
+                        if before.tab_id != item.tab_id {
+                            release_managed_tab(&herdr, before);
+                        }
+                    }
+                    None => refresh_item_badges(&herdr, item),
+                }
+            }
+            refresh_workspace_summary(&herdr, &store, &board);
+
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&moved)?);
+            } else {
+                for item in moved {
+                    println!("{} moved to {}", item.key, item.status.label());
+                }
+            }
+        }
+        _ => {
+            return Err(anyhow!(
+                "use `item move KEY STATUS` or `item move --to STATUS --key KEY ...`"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn guard_move(
+    store: &Store,
+    board_id: i64,
+    key: &str,
+    target: Status,
+    force: bool,
+) -> anyhow::Result<()> {
+    if target == Status::InProgress && !force {
+        let blockers = store.open_blockers(board_id, key)?;
         if !blockers.is_empty() {
             return Err(anyhow!(
                 "{} is blocked by {}; finish those first or pass --force",
-                args.key,
+                key,
                 blockers
                     .iter()
                     .map(|item| item.key.as_str())
@@ -222,21 +332,16 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
             ));
         }
     }
-    let item = store.move_item(board.id, &args.key, target)?;
-    let herdr = Herdr::new();
-    refresh_after_link_change(&herdr, &existing, &item);
-    if existing.tab_id != item.tab_id {
-        release_managed_tab(&herdr, &existing);
-    }
-    refresh_workspace_summary(&herdr, &store, &board);
-
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
-    } else {
-        println!("{} moved to {}", item.key, item.status.label());
-    }
-
     Ok(())
+}
+
+fn refresh_move(store: &Store, board: &crate::domain::Board, existing: &Item, item: &Item) {
+    let herdr = Herdr::new();
+    refresh_after_link_change(&herdr, existing, item);
+    if existing.tab_id != item.tab_id {
+        release_managed_tab(&herdr, existing);
+    }
+    refresh_workspace_summary(&herdr, store, board);
 }
 
 fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -513,6 +618,26 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn rank(args: ItemRankArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let target = match (args.after, args.top) {
+        (Some(after), false) => ReorderTarget::After(after),
+        (None, true) => ReorderTarget::Top,
+        (None, false) => return Err(anyhow!("pass --after KEY or --top")),
+        (Some(_), true) => unreachable!("--after conflicts with --top"),
+    };
+
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store.reorder_item(board.id, &args.key, target)?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        println!("{} ranked (rank {})", item.key, item.rank);
+    }
     Ok(())
 }
 

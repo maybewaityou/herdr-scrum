@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -32,6 +32,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 6 {
         conn.execute_batch(SCHEMA_V6)?;
+        conn.pragma_update(None, "user_version", 6)?;
+    }
+
+    if version < 7 {
+        conn.execute_batch(SCHEMA_V7)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -139,4 +144,10 @@ CREATE INDEX idx_dependency_blocked ON item_dependency(blocked_id);
 /// are hidden from normal lists; boards already had `archived_at`.
 const SCHEMA_V6: &str = r#"
 ALTER TABLE item ADD COLUMN archived_at TEXT;
+"#;
+
+/// v7 adds a manual rank inside each status/priority group. Lower ranks come
+/// first; equal ranks fall back to id.
+const SCHEMA_V7: &str = r#"
+ALTER TABLE item ADD COLUMN rank INTEGER NOT NULL DEFAULT 0;
 "#;

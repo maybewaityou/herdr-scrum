@@ -94,6 +94,14 @@ herdr-scrum item undepend S-2 --on S-1
 herdr-scrum item list --ready            # 阻塞项都已完成、可开始的 Ready 项
 herdr-scrum item move S-2 in-progress --force   # 绕过依赖检查
 
+# 批量移动(单事务)与同一优先级组内的手动排序
+herdr-scrum item move --to ready --key S-1 --key S-2
+herdr-scrum item rank S-2 --top
+herdr-scrum item rank S-2 --after S-1
+
+# 过滤:类型、标签(可重复)、优先级、全文、数量上限
+herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+
 # 软归档:隐藏工作项但保留历史
 herdr-scrum item archive S-1
 herdr-scrum item unarchive S-1
@@ -286,6 +294,8 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 就会被拒绝;`--force` 可绕过该保护。`item list --ready` 列出阻塞项都已完成、可以开始的 Ready 项。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
 
+`item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
+
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
@@ -308,7 +318,7 @@ command = "my-notifier"
 
 `sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
 
-`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、Agent 或标签过滤;Enter 应用,Esc 退出,`c` 清空。
+`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 应用,Esc 退出,`c` 清空。
 
 TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
 
@@ -323,6 +333,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item new` | `n` |
 | `item edit` | `e` |
 | `item move` | `m`(只列出合法流转) |
+| `item rank` | `[` / `]`(同一优先级组内) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item link` | `L` |

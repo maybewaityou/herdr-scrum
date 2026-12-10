@@ -148,6 +148,8 @@ pub enum ItemCommand {
     Archive(ItemArchiveArgs),
     /// Restore an archived item
     Unarchive(ItemArchiveArgs),
+    /// Move an item to the top or next to another item in its group
+    Rank(ItemRankArgs),
 }
 
 #[derive(Debug, Args)]
@@ -211,6 +213,26 @@ pub struct ItemListArgs {
     #[arg(long)]
     pub include_archived: bool,
 
+    /// Only this kind
+    #[arg(long, value_enum)]
+    pub kind: Option<KindArg>,
+
+    /// Only items carrying this label (repeatable, all must match)
+    #[arg(long = "label")]
+    pub labels: Vec<String>,
+
+    /// Only this priority (1..=5)
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub priority: Option<u8>,
+
+    /// Match key, title, description, acceptance or external ref
+    #[arg(long)]
+    pub text: Option<String>,
+
+    /// At most this many items
+    #[arg(long)]
+    pub limit: Option<usize>,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -226,11 +248,20 @@ pub struct ItemShowArgs {
 
 #[derive(Debug, Args)]
 pub struct ItemMoveArgs {
-    /// Item key, for example S-12
-    pub key: String,
+    /// Item key (single-item form), for example S-12
+    pub key: Option<String>,
 
+    /// Target status (single-item form)
     #[arg(value_enum)]
-    pub status: StatusArg,
+    pub status: Option<StatusArg>,
+
+    /// Bulk target status; use with repeated --key
+    #[arg(long, value_enum, value_name = "STATUS")]
+    pub to: Option<StatusArg>,
+
+    /// Bulk item key (repeatable, requires --to)
+    #[arg(long = "key", value_name = "KEY")]
+    pub keys: Vec<String>,
 
     /// Move to In Progress even when blockers are still open
     #[arg(long)]
@@ -374,6 +405,23 @@ pub struct ItemBlockArgs {
 
     #[arg(long)]
     pub reason: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemRankArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Place the item immediately after this key
+    #[arg(long, conflicts_with = "top")]
+    pub after: Option<String>,
+
+    /// Place the item first in its status + priority group
+    #[arg(long)]
+    pub top: bool,
 
     #[arg(long)]
     pub json: bool,

@@ -113,7 +113,8 @@ herdr-scrum sprint current --json
 herdr-scrum item list --ready --json
 ```
 
-`--ready` lists Ready items whose blockers are all finished. Use
+`--ready` lists Ready items whose blockers are all finished. Narrow further
+with `--kind`, `--label`, `--priority`, `--text` and `--limit`. Use
 `--status in-progress` for work already claimed (possibly by another agent),
 and `--status blocked` for runtime blockers. When the user names a specific
 item, prefer its key (`S-12`) over the title.

@@ -101,6 +101,14 @@ herdr-scrum item undepend S-2 --on S-1
 herdr-scrum item list --ready            # Ready items with no open blockers
 herdr-scrum item move S-2 in-progress --force   # override the guard
 
+# Bulk move (one transaction) and manual order within a priority group
+herdr-scrum item move --to ready --key S-1 --key S-2
+herdr-scrum item rank S-2 --top
+herdr-scrum item rank S-2 --after S-1
+
+# Filters: kind, label (repeatable), priority, full-text, limit
+herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+
 # Soft archive hides an item without deleting its history
 herdr-scrum item archive S-1
 herdr-scrum item unarchive S-1
@@ -391,6 +399,13 @@ a planning relationship, not an agent or human block. `item show` reports
 directions in the details panel, and refuses the `m` move to In Progress while
 a blocker is open.
 
+`item move --to STATUS --key KEY ...` moves several items in one SQLite
+transaction; an illegal transition rolls the whole batch back. `item rank`
+reorders inside the same status + priority group (`--top` or `--after KEY`),
+and the TUI `[` / `]` keys do the same. `item list` can filter by `--kind`,
+`--label` (repeatable, all must match), `--priority`, `--text` (key, title,
+description, acceptance, external ref, labels) and `--limit`.
+
 `sync` maps agent states onto linked items: `working → In Progress`,
 `blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only
 treated as completion after a short grace period, so the initial idle state
@@ -446,7 +461,8 @@ The `startup` hook reapplies badges to every board after a server restart.
 
 `item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
-filters by key, title, agent or label; Enter applies, Esc exits and `c` clears.
+filters by key, title, description, acceptance, external ref, agent or label;
+Enter applies, Esc exits and `c` clears.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab
@@ -469,6 +485,7 @@ TUI item actions mirror the CLI:
 | `item new` | `n` |
 | `item edit` | `e` |
 | `item move` | `m` (only legal transitions are listed) |
+| `item rank` | `[` / `]` (within the same priority group) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item link` | `L` |

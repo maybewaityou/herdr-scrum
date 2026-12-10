@@ -16,7 +16,7 @@ use crate::domain::{
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
-                            archived_at, awaiting_agent_work";
+                            archived_at, rank, awaiting_agent_work";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -26,7 +26,7 @@ const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kin
                                       item.workspace_id, item.pane_id, item.tab_id, \
                                       item.agent_name, item.blocked_by, item.labels, \
                                       item.external_ref, item.created_at, item.updated_at, \
-                                      item.completed_at, item.archived_at, \
+                                      item.completed_at, item.archived_at, item.rank, \
                                       item.awaiting_agent_work";
 
 /// A backup payload prepared for insertion into a fresh board.
@@ -51,6 +51,14 @@ pub struct RestorePayload {
 pub struct ItemDependency {
     pub blocker_key: String,
     pub blocked_key: String,
+}
+
+/// Where an item should move inside its status + priority group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReorderTarget {
+    Top,
+    Before(String),
+    After(String),
 }
 
 pub struct Store {
@@ -245,10 +253,10 @@ impl Store {
                    (board_id, key, kind, title, description, acceptance, status, priority,
                     points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
                     labels, external_ref, created_at, updated_at, completed_at,
-                    archived_at, awaiting_agent_work)
+                    archived_at, rank, awaiting_agent_work)
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0)",
+                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0)",
                 params![
                     board_id,
                     item.key,
@@ -266,7 +274,8 @@ impl Store {
                     item.created_at,
                     item.updated_at,
                     item.completed_at,
-                    item.archived_at
+                    item.archived_at,
+                    item.rank
                 ],
             )?;
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());
@@ -515,7 +524,7 @@ impl Store {
                     OR (?3 = 'backlog' AND sprint_id IS NULL)
                     OR (?3 = 'current' AND sprint_id = ?4))
                AND (?5 = 1 OR archived_at IS NULL)
-             ORDER BY priority ASC, id ASC"
+             ORDER BY priority ASC, rank ASC, id ASC"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(
@@ -545,7 +554,7 @@ impl Store {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {ITEM_COLUMNS} FROM item
              WHERE board_id = ?1 AND sprint_id = ?2 AND archived_at IS NULL
-             ORDER BY priority ASC, id ASC"
+             ORDER BY priority ASC, rank ASC, id ASC"
         ))?;
         let rows = stmt.query_map(params![board_id, sprint_id], map_item)?;
         let mut items = Vec::new();
@@ -582,6 +591,136 @@ impl Store {
         }
 
         tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Move several items in one transaction. Duplicate keys are ignored.
+    pub fn move_items(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        to: Status,
+    ) -> Result<Vec<Item>, StoreError> {
+        if keys.is_empty() {
+            return Err(StoreError::NoItemsToMove);
+        }
+
+        let tx = self.conn.transaction()?;
+        let mut seen = HashSet::new();
+        for key in keys {
+            if !seen.insert(key.as_str()) {
+                continue;
+            }
+            let item = query_item(&tx, board_id, key)?
+                .ok_or_else(|| StoreError::ItemNotFound(key.clone()))?;
+            ensure_transition(item.status, to)?;
+            let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
+            apply_transition(&tx, &item, to, blocked_by, "moved", None)?;
+            if clears_link_on_move(item.status, to) {
+                clear_link(&tx, item.id)?;
+            }
+            let link_present = item.workspace_id.is_some()
+                || item.pane_id.is_some()
+                || item.tab_id.is_some()
+                || item.agent_name.is_some();
+            if !clears_link_on_move(item.status, to) && to == Status::InProgress && link_present {
+                tx.execute(
+                    "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
+                    params![item.id],
+                )?;
+            }
+        }
+        tx.commit()?;
+
+        let mut items = Vec::with_capacity(keys.len());
+        let mut seen = HashSet::new();
+        for key in keys {
+            if seen.insert(key)
+                && let Some(item) = self.get_item(board_id, key)?
+            {
+                items.push(item);
+            }
+        }
+        Ok(items)
+    }
+
+    /// Reorder an item inside its status + priority group.
+    pub fn reorder_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        target: ReorderTarget,
+    ) -> Result<Item, StoreError> {
+        let tx = self.conn.transaction()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+        let mut group: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, key FROM item
+                 WHERE board_id = ?1 AND status = ?2 AND priority = ?3
+                   AND archived_at IS NULL
+                 ORDER BY rank ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(
+                params![board_id, item.status.as_str(), item.priority],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        group.retain(|(id, _)| *id != item.id);
+
+        let anchor = match &target {
+            ReorderTarget::Top => None,
+            ReorderTarget::Before(anchor) | ReorderTarget::After(anchor) => Some(anchor.as_str()),
+        };
+        if let Some(anchor) = anchor {
+            if anchor == item.key {
+                return Ok(item);
+            }
+            let anchor_item = query_item(&tx, board_id, anchor)?
+                .ok_or_else(|| StoreError::ItemNotFound(anchor.to_string()))?;
+            if anchor_item.status != item.status || anchor_item.priority != item.priority {
+                return Err(StoreError::RankMismatch(
+                    anchor.to_string(),
+                    item.key.clone(),
+                ));
+            }
+        }
+
+        let index = match &target {
+            ReorderTarget::Top => 0,
+            ReorderTarget::Before(anchor) => group
+                .iter()
+                .position(|(_, key)| key.as_str() == anchor)
+                .ok_or_else(|| StoreError::RankAnchorMissing(anchor.clone()))?,
+            ReorderTarget::After(anchor) => group
+                .iter()
+                .position(|(_, key)| key.as_str() == anchor)
+                .map(|index| index + 1)
+                .ok_or_else(|| StoreError::RankAnchorMissing(anchor.clone()))?,
+        };
+        group.insert(index, (item.id, item.key.clone()));
+
+        for (rank, (id, _)) in group.iter().enumerate() {
+            tx.execute(
+                "UPDATE item SET rank = ?1 WHERE id = ?2",
+                params![rank as i64, id],
+            )?;
+        }
+
+        let note = match &target {
+            ReorderTarget::Top => "moved to top".to_string(),
+            ReorderTarget::Before(anchor) => format!("moved before {anchor}"),
+            ReorderTarget::After(anchor) => format!("moved after {anchor}"),
+        };
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'ranked', ?3)",
+            params![item.id, now_rfc3339(), note],
+        )?;
+        tx.commit()?;
+
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
@@ -901,7 +1040,7 @@ impl Store {
                 "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
                  JOIN item_dependency dep ON dep.blocker_id = item.id
                  WHERE item.board_id = ?1 AND dep.blocked_id = ?2
-                 ORDER BY item.priority ASC, item.id ASC"
+                 ORDER BY item.priority ASC, item.rank ASC, item.id ASC"
             ))?;
             let rows = stmt.query_map(params![board_id, item.id], map_item)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -911,7 +1050,7 @@ impl Store {
                 "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
                  JOIN item_dependency dep ON dep.blocked_id = item.id
                  WHERE item.board_id = ?1 AND dep.blocker_id = ?2
-                 ORDER BY item.priority ASC, item.id ASC"
+                 ORDER BY item.priority ASC, item.rank ASC, item.id ASC"
             ))?;
             let rows = stmt.query_map(params![board_id, item.id], map_item)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -930,7 +1069,7 @@ impl Store {
              WHERE item.board_id = ?1 AND dep.blocked_id = ?2
                AND item.status NOT IN ('done', 'cancelled')
                AND item.archived_at IS NULL
-             ORDER BY item.priority ASC, item.id ASC"
+             ORDER BY item.priority ASC, item.rank ASC, item.id ASC"
         ))?;
         let rows = stmt.query_map(params![board_id, item.id], map_item)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -948,7 +1087,7 @@ impl Store {
                    AND blocker.status NOT IN ('done', 'cancelled')
                    AND blocker.archived_at IS NULL
                )
-             ORDER BY priority ASC, id ASC"
+             ORDER BY priority ASC, rank ASC, id ASC"
         ))?;
         let rows = stmt.query_map([board_id], map_item)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1948,6 +2087,7 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         updated_at: row.get("updated_at")?,
         completed_at: row.get("completed_at")?,
         archived_at: row.get("archived_at")?,
+        rank: row.get("rank")?,
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
     })
 }
@@ -2274,6 +2414,15 @@ pub enum StoreError {
 
     #[error("cannot move a {0} item between sprints and backlog")]
     ItemNotPlannable(Status),
+
+    #[error("no items to move")]
+    NoItemsToMove,
+
+    #[error("cannot rank {1} relative to {0}: different status or priority")]
+    RankMismatch(String, String),
+
+    #[error("rank anchor not found in the same list: {0}")]
+    RankAnchorMissing(String),
 
     #[error("item {0} cannot depend on itself")]
     DependencySelf(String),
@@ -3291,6 +3440,137 @@ mod tests {
 
         let unarchived = store.unarchive_board(board.id).expect("unarchive");
         assert!(unarchived.archived_at.is_none());
+    }
+
+    #[test]
+    fn moves_items_in_one_transaction() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", None), None)
+            .expect("second");
+
+        let moved = store
+            .move_items(
+                board.id,
+                &[first.key.clone(), second.key.clone(), first.key.clone()],
+                Status::Ready,
+            )
+            .expect("bulk move");
+        assert_eq!(moved.len(), 2);
+        assert!(moved.iter().all(|item| item.status == Status::Ready));
+
+        // A bad transition rolls the whole batch back.
+        let third = store
+            .create_item(board.id, &new_item("third", None), None)
+            .expect("third");
+        let done = store
+            .create_item(board.id, &new_item("done", None), None)
+            .expect("done");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store
+                .move_item(board.id, &done.key, status)
+                .expect("finish");
+        }
+        let error = store
+            .move_items(
+                board.id,
+                &[third.key.clone(), done.key.clone()],
+                Status::Ready,
+            )
+            .expect_err("done -> ready is invalid");
+        assert!(matches!(error, StoreError::Transition(_)));
+        assert_eq!(
+            store
+                .get_item(board.id, &third.key)
+                .expect("get")
+                .expect("item")
+                .status,
+            Status::Backlog,
+            "the rollback restores earlier items"
+        );
+    }
+
+    #[test]
+    fn reorders_items_inside_a_priority_group() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", None), None)
+            .expect("second");
+        let third = store
+            .create_item(board.id, &new_item("third", None), None)
+            .expect("third");
+        store
+            .move_items(
+                board.id,
+                &[first.key.clone(), second.key.clone(), third.key.clone()],
+                Status::Ready,
+            )
+            .expect("ready");
+
+        let keys = |store: &Store| {
+            store
+                .list_items(
+                    board.id,
+                    ItemFilter {
+                        status: Some(Status::Ready),
+                        sprint: SprintFilter::All,
+                        include_archived: false,
+                    },
+                )
+                .expect("items")
+                .into_iter()
+                .map(|item| item.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(&store),
+            vec![first.key.clone(), second.key.clone(), third.key.clone()]
+        );
+
+        store
+            .reorder_item(board.id, &third.key, ReorderTarget::Top)
+            .expect("top");
+        assert_eq!(
+            keys(&store),
+            vec![third.key.clone(), first.key.clone(), second.key.clone()]
+        );
+
+        store
+            .reorder_item(
+                board.id,
+                &third.key,
+                ReorderTarget::After(second.key.clone()),
+            )
+            .expect("after");
+        assert_eq!(
+            keys(&store),
+            vec![first.key.clone(), second.key.clone(), third.key.clone()]
+        );
+
+        store
+            .move_item(board.id, &first.key, Status::Backlog)
+            .expect("back to backlog");
+        assert!(matches!(
+            store.reorder_item(
+                board.id,
+                &third.key,
+                ReorderTarget::After(first.key.clone())
+            ),
+            Err(StoreError::RankMismatch(_, _))
+        ));
     }
 
     #[test]
