@@ -4,7 +4,7 @@
 
 > 本文件是 [README.md](README.md) 的简体中文翻译。两者如有出入,以英文版为准。
 
-> 状态:**M6 / MVP**。SQLite 存储、工作项/冲刺 CLI、共享工作区标签页启动、状态同步、站会报告、徽章、`$EDITOR` 编辑、TUI 过滤器、需求到冲刺的规划器、导出、后续消息与后台同步均已可用。
+> 状态:**M6 / MVP + 产品打磨**。SQLite 存储、工作项/冲刺 CLI、共享工作区标签页启动、状态同步、站会/燃尽/速率/周期报告、徽章、`$EDITOR` 编辑、依赖、父子层级、归档、批量移动、截止日、跨看板转移、导入导出、主题、键位、本地化、后续消息、后台同步与自动备份均已可用。
 
 ## 功能规划
 
@@ -488,6 +488,8 @@ npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 ```bash
 herdr plugin install maybewaityou/herdr-scrum
 ```
+
+给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,发布 macOS/Linux 预编译包与 `.sha256` 校验文件;`scripts/install.sh` 会使用这些资源。
 
 ## 安全
 

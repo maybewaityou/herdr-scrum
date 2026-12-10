@@ -4,10 +4,12 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M6 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
-> start, status sync, standup reports, badges, `$EDITOR` editing, TUI filters,
-> the requirements-to-sprint planner, export, follow-up prompts and background
-> sync are working.
+> Status: **M6 / MVP + product polish**. SQLite store, item/sprint CLI,
+> shared-workspace tab start, status sync, standup/burndown/velocity/cycle
+> reports, badges, `$EDITOR` editing, dependencies, hierarchy, archiving,
+> bulk moves, due dates, cross-board transfer, import/export, themes,
+> keybindings, localisation, follow-up prompts, background sync and automatic
+> backups are working.
 
 ## What it will do
 
@@ -741,6 +743,10 @@ Herdr marketplace index picks it up, then users can install it with:
 ```bash
 herdr plugin install maybewaityou/herdr-scrum
 ```
+
+Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes
+prebuilt macOS/Linux tarballs plus `.sha256` files; `scripts/install.sh`
+consumes those assets.
 
 ## Security
 

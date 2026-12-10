@@ -6,6 +6,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Added
 
 - `item prompt` (CLI and TUI `p`) with `prompted` events, plus `--capture`
