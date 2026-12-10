@@ -95,6 +95,12 @@ herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
 
+# Dependencies: S-2 waits for S-1
+herdr-scrum item depend S-2 --on S-1
+herdr-scrum item undepend S-2 --on S-1
+herdr-scrum item list --ready            # Ready items with no open blockers
+herdr-scrum item move S-2 in-progress --force   # override the guard
+
 # Edit fields, or open $EDITOR with no flags
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
@@ -357,6 +363,16 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
 `{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
 `(none)`. The built-in template is used when neither field is set.
+
+`item depend` records a static blocker relationship between two items. Moving
+an item to In Progress is refused while any blocker is not Done or Cancelled;
+`--force` overrides the guard. `item list --ready` shows Ready items whose
+blockers are all finished. Self-dependencies, duplicate edges and cycles are
+rejected. This is separate from the runtime `Blocked` status: a dependency is
+a planning relationship, not an agent or human block. `item show` reports
+`blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
+directions in the details panel, and refuses the `m` move to In Progress while
+a blocker is open.
 
 `sync` maps agent states onto linked items: `working → In Progress`,
 `blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only

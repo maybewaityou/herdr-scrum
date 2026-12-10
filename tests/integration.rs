@@ -3047,3 +3047,171 @@ fn m7_plan_new_sprint_reuses_backlog_items() {
     assert_eq!(result["reused"][0]["key"], "S-1");
     assert_eq!(result["reused"][0]["sprint_id"], result["sprint"]["id"]);
 }
+
+#[test]
+fn m7_item_dependencies_guard_in_progress() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "first", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "second", "--json"],
+    );
+    for key in ["S-1", "S-2"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", key, "ready", "--json"],
+        );
+    }
+
+    let added = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1", "--json"],
+    );
+    assert_eq!(added["key"], "S-2");
+    assert_eq!(added["depends_on"], "S-1");
+    assert_eq!(added["added"], true);
+
+    let blocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert_eq!(blocked["dependencies"]["blocked_by"][0], "S-1");
+    let blocker = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(blocker["dependencies"]["blocks"][0], "S-2");
+
+    let ready = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--ready", "--json"],
+    );
+    let keys: Vec<&str> = ready
+        .as_array()
+        .expect("ready items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, vec!["S-1"], "S-2 waits on S-1");
+
+    let refused = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress"],
+    );
+    assert!(!refused.status.success(), "open blockers must refuse");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("blocked by S-1"), "stderr: {stderr}");
+
+    let forced = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress", "--force", "--json"],
+    );
+    assert_eq!(forced["status"], "in_progress");
+
+    let removed = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "undepend", "S-2", "--on", "S-1", "--json"],
+    );
+    assert_eq!(removed["added"], false);
+    let blocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert!(
+        blocked["dependencies"]["blocked_by"]
+            .as_array()
+            .expect("array")
+            .is_empty()
+    );
+}
+
+#[test]
+fn m7_backup_round_trips_dependencies() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "first", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "second", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1", "--json"],
+    );
+
+    let backup = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", "backup.json", "--json"],
+    );
+    assert_eq!(backup["dependencies"][0]["blocker_key"], "S-1");
+    assert_eq!(backup["dependencies"][0]["blocked_key"], "S-2");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "restore",
+            "--from",
+            "backup.json",
+            "--as-slug",
+            "restored",
+            "--repo-root",
+            project.to_str().expect("path"),
+            "--json",
+        ],
+    );
+
+    let restored = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["--board", "restored", "item", "show", "S-2", "--json"],
+    );
+    assert_eq!(restored["dependencies"]["blocked_by"][0], "S-1");
+}

@@ -97,6 +97,9 @@ to see each board's `slug` and `repo_root`.
 9. **Do not hand-edit links or drive other agents.** `item link`,
    `item unlink`, and `item prompt` are for the human and the Herdr workflow;
    leave them alone unless the user explicitly asks you to relay a message.
+10. **Respect dependencies.** `item move ... in-progress` fails while a blocker
+    is open. Pick work with `item list --ready --json`. Do not pass `--force`
+    unless the user explicitly asks.
 
 ## Workflows
 
@@ -104,13 +107,13 @@ to see each board's `slug` and `repo_root`.
 
 ```bash
 herdr-scrum sprint current --json
-herdr-scrum item list --sprint current --status ready --json
+herdr-scrum item list --ready --json
 ```
 
-Prefer the active sprint. Use `--status ready` for pickable work,
+`--ready` lists Ready items whose blockers are all finished. Use
 `--status in-progress` for work already claimed (possibly by another agent),
-and `--status blocked` for open blockers. When the user names a specific item,
-prefer its key (`S-12`) over the title.
+and `--status blocked` for runtime blockers. When the user names a specific
+item, prefer its key (`S-12`) over the title.
 
 ### Claim an item
 

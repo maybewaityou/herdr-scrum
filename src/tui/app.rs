@@ -797,6 +797,8 @@ pub struct BoardView {
     pub items: Vec<Item>,
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
+    /// `blocked item id -> blocker item ids`.
+    pub dependencies: HashMap<i64, Vec<i64>>,
     pub filter: String,
     pub filter_mode: bool,
     /// Show the Cancelled column (hidden by default).
@@ -896,6 +898,21 @@ impl BoardView {
             lines += 1;
         }
         if !item.labels.is_empty() {
+            lines += 1;
+        }
+
+        if self
+            .dependencies
+            .get(&item.id)
+            .is_some_and(|blockers| !blockers.is_empty())
+        {
+            lines += 1;
+        }
+        if self
+            .dependencies
+            .values()
+            .any(|blockers| blockers.contains(&item.id))
+        {
             lines += 1;
         }
 
@@ -1323,6 +1340,10 @@ impl App {
         if let Err(error) = self.load_items() {
             problems.push(format!("items: {error}"));
         }
+        match self.store.dependencies_for_board(self.board.id) {
+            Ok(dependencies) => self.view.dependencies = dependencies,
+            Err(error) => problems.push(format!("dependencies: {error}")),
+        }
         refresh_workspace_summary(&herdr, &self.store, &self.board);
 
         match self.store.events_for_board(self.board.id) {
@@ -1592,6 +1613,28 @@ impl App {
                     let Some(target) = target else {
                         return;
                     };
+
+                    if target == Status::InProgress {
+                        match self.store.open_blockers(self.board.id, &picker.item_key) {
+                            Ok(blockers) if !blockers.is_empty() => {
+                                self.view.error(format!(
+                                    "{} is blocked by {}; finish those first",
+                                    picker.item_key,
+                                    blockers
+                                        .iter()
+                                        .map(|item| item.key.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                ));
+                                return;
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                self.view.error(format!("move: {error}"));
+                                return;
+                            }
+                        }
+                    }
 
                     if let Some(action) = note_action_for_move(picker.from, target) {
                         self.view.note_form = Some(NoteForm {

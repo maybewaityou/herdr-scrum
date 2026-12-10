@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::cli::BackupArgs;
 use crate::commands::context::resolve_board;
 use crate::domain::{Item, ItemEvent, Sprint};
-use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::store::{ItemDependency, ItemFilter, SprintFilter, Store};
 
 #[derive(Serialize)]
 struct BoardHeader<'a> {
@@ -23,6 +23,7 @@ struct Backup<'a> {
     items: Vec<Item>,
     /// events keyed by item key
     events: std::collections::BTreeMap<String, Vec<ItemEvent>>,
+    dependencies: Vec<ItemDependency>,
 }
 
 pub fn run(args: BackupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -38,6 +39,7 @@ pub fn run(args: BackupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         },
     )?;
     let by_id = store.events_for_board(board.id)?;
+    let dependencies = store.list_dependencies(board.id)?;
 
     let mut events = std::collections::BTreeMap::new();
     for item in &items {
@@ -58,6 +60,7 @@ pub fn run(args: BackupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         sprints,
         items,
         events,
+        dependencies,
     };
 
     let text = serde_json::to_string_pretty(&payload)?;

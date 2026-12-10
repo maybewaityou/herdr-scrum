@@ -37,9 +37,9 @@ Consequences for agents:
 | Command | Purpose |
 |---|---|
 | `item new <title> [flags]` | Create an item |
-| `item list [--status S] [--sprint all\|current\|backlog] [--json]` | List items |
-| `item show <key> [--json]` | One item plus events |
-| `item move <key> <status> [--json]` | Change status |
+| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--json]` | List items |
+| `item show <key> [--json]` | One item plus events and dependency keys |
+| `item move <key> <status> [--force] [--json]` | Change status |
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
 | `item block <key> [--reason TEXT] [--json]` | Mark blocked and record a reason |
 | `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
@@ -47,6 +47,8 @@ Consequences for agents:
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
+| `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
+| `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 
 ### `item new` flags
 
@@ -90,10 +92,28 @@ reads stdin; passing both a message and `--from-file` is an error.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
 
+### `item dependencies`
+
+`item depend S-2 --on S-1` records a static planning relationship: S-2 waits
+for S-1. It is separate from the runtime `Blocked` status.
+
+- `item move <key> in-progress` fails while any blocker is not Done or
+  Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item list --ready` returns Ready items whose blockers are all finished.
+- `item show --json` includes
+  `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
+- Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
+  that already exists is a no-op.
+- Events `dependency_added` / `dependency_removed` are recorded on the blocked
+  item.
+- Backups include `dependencies` as blocker/blocked item keys; restores remap
+  the keys to the new board.
+
 ### `item list` filters
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
 - `--sprint all|current|backlog` (default `all`)
+- `--ready` only Ready items with no open blockers (overrides the other filters)
 - `--json`
 
 ## Status model

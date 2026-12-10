@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::cli::RestoreArgs;
 use crate::domain::{Item, ItemEvent, Sprint};
-use crate::store::{ItemFilter, RestorePayload, SprintFilter, Store, StoreError};
+use crate::store::{ItemDependency, ItemFilter, RestorePayload, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Deserialize)]
 struct BackupFile {
@@ -16,6 +16,8 @@ struct BackupFile {
     items: Vec<Item>,
     #[serde(default)]
     events: BTreeMap<String, Vec<ItemEvent>>,
+    #[serde(default)]
+    dependencies: Vec<ItemDependency>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,10 +41,12 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
         sprints: backup.sprints,
         items: backup.items,
         events: backup.events,
+        dependencies: backup.dependencies,
     };
 
     let mut store = Store::open_default().context("open scrum database")?;
     let event_count: usize = payload.events.values().map(Vec::len).sum();
+    let dependency_count = payload.dependencies.len();
 
     if args.dry_run {
         store.validate_restore(&payload)?;
@@ -53,14 +57,16 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
                 "sprints": payload.sprints.len(),
                 "items": payload.items.len(),
                 "events": event_count,
+                "dependencies": dependency_count,
             });
             println!("{}", serde_json::to_string_pretty(&summary)?);
         } else {
             println!(
-                "would restore {} sprint(s), {} item(s), {} event(s) into board \"{}\"",
+                "would restore {} sprint(s), {} item(s), {} event(s), {} dependency chain(s) into board \"{}\"",
                 payload.sprints.len(),
                 payload.items.len(),
                 event_count,
+                dependency_count,
                 payload.board_slug
             );
         }
@@ -86,11 +92,12 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
         println!(
-            "restored board \"{}\" ({} sprint(s), {} item(s), {} event(s))",
+            "restored board \"{}\" ({} sprint(s), {} item(s), {} event(s), {} dependency chain(s))",
             board.slug,
             sprints.len(),
             items.len(),
-            event_count
+            event_count,
+            dependency_count
         );
     }
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Days, Local, NaiveDate, SecondsFormat, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
@@ -17,6 +17,16 @@ const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, accepta
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             awaiting_agent_work";
+
+/// Qualified form for queries that join another table with overlapping column
+/// names (for example `item_dependency.created_at`).
+const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kind, item.title, \
+                                      item.description, item.acceptance, item.status, \
+                                      item.priority, item.points, item.sprint_id, \
+                                      item.workspace_id, item.pane_id, item.tab_id, \
+                                      item.agent_name, item.blocked_by, item.labels, \
+                                      item.external_ref, item.created_at, item.updated_at, \
+                                      item.completed_at, item.awaiting_agent_work";
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
@@ -31,6 +41,15 @@ pub struct RestorePayload {
     pub items: Vec<Item>,
     /// Events keyed by item key.
     pub events: BTreeMap<String, Vec<ItemEvent>>,
+    /// Dependencies use item keys so a backup stays self-describing.
+    pub dependencies: Vec<ItemDependency>,
+}
+
+/// A static blocker -> blocked relationship between two items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemDependency {
+    pub blocker_key: String,
+    pub blocked_key: String,
 }
 
 pub struct Store {
@@ -132,6 +151,27 @@ impl Store {
         for key in payload.events.keys() {
             if !item_keys.contains(key) {
                 return Err(StoreError::UnknownEventItem(key.clone()));
+            }
+        }
+
+        let mut dependencies = HashSet::new();
+        for dependency in &payload.dependencies {
+            if dependency.blocker_key == dependency.blocked_key {
+                return Err(StoreError::DependencySelf(dependency.blocker_key.clone()));
+            }
+            for key in [&dependency.blocker_key, &dependency.blocked_key] {
+                if !item_keys.contains(key) {
+                    return Err(StoreError::UnknownDependencyItem(key.clone()));
+                }
+            }
+            if !dependencies.insert((
+                dependency.blocker_key.clone(),
+                dependency.blocked_key.clone(),
+            )) {
+                return Err(StoreError::DuplicateDependency(
+                    dependency.blocker_key.clone(),
+                    dependency.blocked_key.clone(),
+                ));
             }
         }
 
@@ -248,6 +288,18 @@ impl Store {
                     )?;
                 }
             }
+        }
+
+        for dependency in &payload.dependencies {
+            tx.execute(
+                "INSERT INTO item_dependency (blocker_id, blocked_id, created_at)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    item_ids[&dependency.blocker_key],
+                    item_ids[&dependency.blocked_key],
+                    now
+                ],
+            )?;
         }
 
         tx.commit()?;
@@ -748,6 +800,199 @@ impl Store {
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// All dependencies on the board, expressed with item keys.
+    pub fn list_dependencies(&self, board_id: i64) -> Result<Vec<ItemDependency>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT blocker.key, blocked.key
+             FROM item_dependency dep
+             JOIN item blocker ON blocker.id = dep.blocker_id
+             JOIN item blocked ON blocked.id = dep.blocked_id
+             WHERE blocker.board_id = ?1 AND blocked.board_id = ?1
+             ORDER BY blocker.key, blocked.key",
+        )?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok(ItemDependency {
+                blocker_key: row.get(0)?,
+                blocked_key: row.get(1)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(StoreError::from)
+    }
+
+    /// Dependencies as `blocked item id -> blocker item ids`, for the TUI.
+    pub fn dependencies_for_board(
+        &self,
+        board_id: i64,
+    ) -> Result<HashMap<i64, Vec<i64>>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT dep.blocked_id, dep.blocker_id
+             FROM item_dependency dep
+             JOIN item blocked ON blocked.id = dep.blocked_id
+             WHERE blocked.board_id = ?1
+             ORDER BY dep.blocker_id",
+        )?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut dependencies: HashMap<i64, Vec<i64>> = HashMap::new();
+        for row in rows {
+            let (blocked_id, blocker_id) = row?;
+            dependencies.entry(blocked_id).or_default().push(blocker_id);
+        }
+        Ok(dependencies)
+    }
+
+    /// Items this item waits on, and items that wait on this item.
+    pub fn dependencies_for_item(
+        &self,
+        board_id: i64,
+        key: &str,
+    ) -> Result<(Vec<Item>, Vec<Item>), StoreError> {
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+        let blocked_by = {
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
+                 JOIN item_dependency dep ON dep.blocker_id = item.id
+                 WHERE item.board_id = ?1 AND dep.blocked_id = ?2
+                 ORDER BY item.priority ASC, item.id ASC"
+            ))?;
+            let rows = stmt.query_map(params![board_id, item.id], map_item)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let blocks = {
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
+                 JOIN item_dependency dep ON dep.blocked_id = item.id
+                 WHERE item.board_id = ?1 AND dep.blocker_id = ?2
+                 ORDER BY item.priority ASC, item.id ASC"
+            ))?;
+            let rows = stmt.query_map(params![board_id, item.id], map_item)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        Ok((blocked_by, blocks))
+    }
+
+    /// Blockers that are not Done or Cancelled yet.
+    pub fn open_blockers(&self, board_id: i64, key: &str) -> Result<Vec<Item>, StoreError> {
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
+             JOIN item_dependency dep ON dep.blocker_id = item.id
+             WHERE item.board_id = ?1 AND dep.blocked_id = ?2
+               AND item.status NOT IN ('done', 'cancelled')
+             ORDER BY item.priority ASC, item.id ASC"
+        ))?;
+        let rows = stmt.query_map(params![board_id, item.id], map_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Ready items whose blockers are all Done or Cancelled.
+    pub fn list_ready_items(&self, board_id: i64) -> Result<Vec<Item>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS} FROM item
+             WHERE board_id = ?1 AND status = 'ready'
+               AND NOT EXISTS (
+                 SELECT 1 FROM item_dependency dep
+                 JOIN item blocker ON blocker.id = dep.blocker_id
+                 WHERE dep.blocked_id = item.id
+                   AND blocker.status NOT IN ('done', 'cancelled')
+               )
+             ORDER BY priority ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map([board_id], map_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Mark `blocked_key` as waiting on `blocker_key`.
+    ///
+    /// Adding an existing dependency is a no-op. Self-dependencies and cycles
+    /// are rejected, and the blocked item records a `dependency_added` event.
+    pub fn add_dependency(
+        &mut self,
+        board_id: i64,
+        blocked_key: &str,
+        blocker_key: &str,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        let blocked = query_item(&tx, board_id, blocked_key)?
+            .ok_or_else(|| StoreError::ItemNotFound(blocked_key.to_string()))?;
+        let blocker = query_item(&tx, board_id, blocker_key)?
+            .ok_or_else(|| StoreError::ItemNotFound(blocker_key.to_string()))?;
+        if blocked.id == blocker.id {
+            return Err(StoreError::DependencySelf(blocked.key));
+        }
+
+        let exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM item_dependency WHERE blocker_id = ?1 AND blocked_id = ?2",
+            params![blocker.id, blocked.id],
+            |row| row.get(0),
+        )?;
+        if exists > 0 {
+            return Ok(());
+        }
+        if dependency_would_cycle(&tx, board_id, blocker.id, blocked.id)? {
+            return Err(StoreError::DependencyCycle(blocker.key, blocked.key));
+        }
+
+        let now = now_rfc3339();
+        tx.execute(
+            "INSERT INTO item_dependency (blocker_id, blocked_id, created_at)
+             VALUES (?1, ?2, ?3)",
+            params![blocker.id, blocked.id, now],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                blocked.id,
+                now,
+                "dependency_added",
+                format!("blocked by {}", blocker.key)
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_dependency(
+        &mut self,
+        board_id: i64,
+        blocked_key: &str,
+        blocker_key: &str,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        let blocked = query_item(&tx, board_id, blocked_key)?
+            .ok_or_else(|| StoreError::ItemNotFound(blocked_key.to_string()))?;
+        let blocker = query_item(&tx, board_id, blocker_key)?
+            .ok_or_else(|| StoreError::ItemNotFound(blocker_key.to_string()))?;
+
+        let removed = tx.execute(
+            "DELETE FROM item_dependency WHERE blocker_id = ?1 AND blocked_id = ?2",
+            params![blocker.id, blocked.id],
+        )?;
+        if removed == 0 {
+            return Err(StoreError::DependencyNotFound(blocked.key, blocker.key));
+        }
+
+        let now = now_rfc3339();
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                blocked.id,
+                now,
+                "dependency_removed",
+                format!("no longer blocked by {}", blocker.key)
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn apply_agent_states(
@@ -1757,6 +2002,46 @@ fn assign_reused_items(
     Ok(())
 }
 
+/// True when adding `blocker -> blocked` would close a cycle, i.e. a path
+/// from `blocked` back to `blocker` already exists.
+fn dependency_would_cycle(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    blocker_id: i64,
+    blocked_id: i64,
+) -> Result<bool, StoreError> {
+    let mut stmt = tx.prepare(
+        "SELECT dep.blocker_id, dep.blocked_id
+         FROM item_dependency dep
+         JOIN item blocker ON blocker.id = dep.blocker_id
+         WHERE blocker.board_id = ?1",
+    )?;
+    let rows = stmt.query_map([board_id], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+    })?;
+
+    let mut adjacency: HashMap<i64, Vec<i64>> = HashMap::new();
+    for row in rows {
+        let (blocker, blocked) = row?;
+        adjacency.entry(blocker).or_default().push(blocked);
+    }
+
+    let mut stack = vec![blocked_id];
+    let mut seen = HashSet::new();
+    while let Some(node) = stack.pop() {
+        if node == blocker_id {
+            return Ok(true);
+        }
+        if !seen.insert(node) {
+            continue;
+        }
+        if let Some(next) = adjacency.get(&node) {
+            stack.extend(next);
+        }
+    }
+    Ok(false)
+}
+
 fn validated_sprint_name(name: &str) -> Result<&str, StoreError> {
     let name = name.trim();
     if name.is_empty() {
@@ -1899,6 +2184,21 @@ pub enum StoreError {
 
     #[error("cannot move a {0} item between sprints and backlog")]
     ItemNotPlannable(Status),
+
+    #[error("item {0} cannot depend on itself")]
+    DependencySelf(String),
+
+    #[error("dependency would create a cycle: {0} already depends on {1}")]
+    DependencyCycle(String, String),
+
+    #[error("{0} is not blocked by {1}")]
+    DependencyNotFound(String, String),
+
+    #[error("backup dependency references an unknown item: {0}")]
+    UnknownDependencyItem(String),
+
+    #[error("duplicate dependency in backup: {0} -> {1}")]
+    DuplicateDependency(String, String),
 
     #[error("no active sprint on board {0}")]
     NoActiveSprint(i64),
@@ -2664,6 +2964,134 @@ mod tests {
             .append_items_to_sprint(board.id, &[new_item("fresh", Some(1))], &[])
             .expect_err("no active sprint");
         assert!(matches!(error, StoreError::NoActiveSprint(_)));
+    }
+
+    #[test]
+    fn adds_removes_and_reports_dependencies() {
+        let mut store = store();
+        let board = board(&mut store);
+        let blocker = store
+            .create_item(board.id, &new_item("blocker", Some(3)), None)
+            .expect("blocker");
+        let blocked = store
+            .create_item(board.id, &new_item("blocked", Some(2)), None)
+            .expect("blocked");
+
+        store
+            .add_dependency(board.id, &blocked.key, &blocker.key)
+            .expect("add");
+        store
+            .add_dependency(board.id, &blocked.key, &blocker.key)
+            .expect("idempotent add");
+
+        assert_eq!(
+            store.list_dependencies(board.id).expect("deps"),
+            vec![ItemDependency {
+                blocker_key: blocker.key.clone(),
+                blocked_key: blocked.key.clone(),
+            }]
+        );
+        let (blocked_by, _) = store
+            .dependencies_for_item(board.id, &blocked.key)
+            .expect("blocked by");
+        assert_eq!(blocked_by[0].key, blocker.key);
+        let (_, blocks) = store
+            .dependencies_for_item(board.id, &blocker.key)
+            .expect("blocks");
+        assert_eq!(blocks[0].key, blocked.key);
+        let open = store
+            .open_blockers(board.id, &blocked.key)
+            .expect("open blockers");
+        assert_eq!(open[0].key, blocker.key);
+
+        let events = store.events_for_item(blocked.id).expect("events");
+        assert!(events.iter().any(|event| event.kind == "dependency_added"
+            && event.note.as_deref() == Some("blocked by S-1")));
+
+        store
+            .remove_dependency(board.id, &blocked.key, &blocker.key)
+            .expect("remove");
+        assert!(store.list_dependencies(board.id).expect("deps").is_empty());
+        assert!(
+            store
+                .open_blockers(board.id, &blocked.key)
+                .expect("open")
+                .is_empty()
+        );
+        assert!(matches!(
+            store.remove_dependency(board.id, &blocked.key, &blocker.key),
+            Err(StoreError::DependencyNotFound(_, _))
+        ));
+    }
+
+    #[test]
+    fn rejects_self_dependencies_and_cycles() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", None), None)
+            .expect("second");
+
+        assert!(matches!(
+            store.add_dependency(board.id, &first.key, &first.key),
+            Err(StoreError::DependencySelf(_))
+        ));
+
+        store
+            .add_dependency(board.id, &second.key, &first.key)
+            .expect("first blocks second");
+        assert!(matches!(
+            store.add_dependency(board.id, &first.key, &second.key),
+            Err(StoreError::DependencyCycle(_, _))
+        ));
+        assert_eq!(
+            store.list_dependencies(board.id).expect("deps").len(),
+            1,
+            "a rejected dependency must not be inserted"
+        );
+    }
+
+    #[test]
+    fn ready_items_skip_open_blockers() {
+        let mut store = store();
+        let board = board(&mut store);
+        let blocker = store
+            .create_item(board.id, &new_item("blocker", Some(3)), None)
+            .expect("blocker");
+        let blocked = store
+            .create_item(board.id, &new_item("blocked", Some(2)), None)
+            .expect("blocked");
+        for key in [&blocker.key, &blocked.key] {
+            store
+                .move_item(board.id, key, Status::Ready)
+                .expect("ready");
+        }
+        store
+            .add_dependency(board.id, &blocked.key, &blocker.key)
+            .expect("depend");
+
+        let ready = store.list_ready_items(board.id).expect("ready");
+        assert_eq!(
+            ready
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>(),
+            vec![blocker.key.as_str()]
+        );
+
+        for status in [Status::InProgress, Status::Review, Status::Done] {
+            store
+                .move_item(board.id, &blocker.key, status)
+                .expect("finish blocker");
+        }
+        let ready = store.list_ready_items(board.id).expect("ready");
+        assert!(
+            ready.iter().any(|item| item.key == blocked.key),
+            "a finished blocker unblocks the item"
+        );
     }
 
     #[test]

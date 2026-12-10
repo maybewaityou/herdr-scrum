@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -22,6 +22,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 4 {
         conn.execute_batch(SCHEMA_V4)?;
+        conn.pragma_update(None, "user_version", 4)?;
+    }
+
+    if version < 5 {
+        conn.execute_batch(SCHEMA_V5)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -110,4 +115,17 @@ ALTER TABLE item ADD COLUMN awaiting_agent_work INTEGER NOT NULL DEFAULT 0;
 const SCHEMA_V4: &str = r#"
 ALTER TABLE sprint ADD COLUMN requirements_path TEXT;
 ALTER TABLE sprint ADD COLUMN capacity_points INTEGER;
+"#;
+
+/// v5 records static item-to-item dependencies: `blocker` must finish before
+/// `blocked` is ready to start.
+const SCHEMA_V5: &str = r#"
+CREATE TABLE item_dependency (
+  blocker_id INTEGER NOT NULL REFERENCES item(id),
+  blocked_id INTEGER NOT NULL REFERENCES item(id),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (blocker_id, blocked_id),
+  CHECK (blocker_id <> blocked_id)
+);
+CREATE INDEX idx_dependency_blocked ON item_dependency(blocked_id);
 "#;

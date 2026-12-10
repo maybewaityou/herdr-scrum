@@ -140,6 +140,10 @@ pub enum ItemCommand {
     Block(ItemBlockArgs),
     /// Move a blocked item back to In Progress
     Unblock(ItemUnblockArgs),
+    /// Mark an item as waiting on another item
+    Depend(ItemDependArgs),
+    /// Remove an item dependency
+    Undepend(ItemDependArgs),
 }
 
 #[derive(Debug, Args)]
@@ -195,6 +199,10 @@ pub struct ItemListArgs {
     #[arg(long, value_enum, default_value_t = SprintFilterArg::All)]
     pub sprint: SprintFilterArg,
 
+    /// Only Ready items whose blockers are all Done or Cancelled
+    #[arg(long)]
+    pub ready: bool,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -215,6 +223,10 @@ pub struct ItemMoveArgs {
 
     #[arg(value_enum)]
     pub status: StatusArg,
+
+    /// Move to In Progress even when blockers are still open
+    #[arg(long)]
+    pub force: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -354,6 +366,19 @@ pub struct ItemBlockArgs {
 
     #[arg(long)]
     pub reason: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemDependArgs {
+    /// Item that is blocked
+    pub key: String,
+
+    /// Item it waits on
+    #[arg(long = "on")]
+    pub on: String,
 
     #[arg(long)]
     pub json: bool,

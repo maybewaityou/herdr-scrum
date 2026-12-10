@@ -1,13 +1,13 @@
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
-    ItemArgs, ItemBlockArgs, ItemCommand, ItemEditArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
-    ItemNewArgs, ItemPromptArgs, ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs,
-    SprintArg,
+    ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs, ItemLinkArgs, ItemListArgs,
+    ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemShowArgs, ItemStartArgs, ItemUnblockArgs,
+    ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
-use crate::domain::{Item, ItemEvent, NewItem};
+use crate::domain::{Item, ItemEvent, NewItem, Status};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
     StartOptions, clear_item_badges, edit_item_interactive, prompt_item, refresh_after_link_change,
@@ -28,6 +28,8 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Edit(args) => edit(args, board_arg),
         ItemCommand::Block(args) => block(args, board_arg),
         ItemCommand::Unblock(args) => unblock(args, board_arg),
+        ItemCommand::Depend(args) => depend(args, board_arg, true),
+        ItemCommand::Undepend(args) => depend(args, board_arg, false),
     }
 }
 
@@ -86,11 +88,15 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
-    let filter = ItemFilter {
-        status: args.status.map(Into::into),
-        sprint: args.sprint.into(),
+    let items = if args.ready {
+        store.list_ready_items(board.id)?
+    } else {
+        let filter = ItemFilter {
+            status: args.status.map(Into::into),
+            sprint: args.sprint.into(),
+        };
+        store.list_items(board.id, filter)?
     };
-    let items = store.list_items(board.id, filter)?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&items)?);
@@ -128,9 +134,17 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let events = store.events_for_item(item.id)?;
+    let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
 
     if args.json {
-        let payload = serde_json::json!({ "item": item, "events": events });
+        let payload = serde_json::json!({
+            "item": item,
+            "events": events,
+            "dependencies": {
+                "blocked_by": blocked_by.iter().map(|item| &item.key).collect::<Vec<_>>(),
+                "blocks": blocks.iter().map(|item| &item.key).collect::<Vec<_>>(),
+            },
+        });
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
@@ -147,6 +161,26 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
+    }
+    if !blocked_by.is_empty() {
+        println!(
+            "  blocked by:  {}",
+            blocked_by
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !blocks.is_empty() {
+        println!(
+            "  blocks:      {}",
+            blocks
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
 
     println!("  events:");
@@ -167,7 +201,22 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     let existing = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let item = store.move_item(board.id, &args.key, args.status.into())?;
+    let target: Status = args.status.into();
+    if target == Status::InProgress && !args.force {
+        let blockers = store.open_blockers(board.id, &args.key)?;
+        if !blockers.is_empty() {
+            return Err(anyhow!(
+                "{} is blocked by {}; finish those first or pass --force",
+                args.key,
+                blockers
+                    .iter()
+                    .map(|item| item.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    let item = store.move_item(board.id, &args.key, target)?;
     let herdr = Herdr::new();
     refresh_after_link_change(&herdr, &existing, &item);
     if existing.tab_id != item.tab_id {
@@ -458,6 +507,33 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn depend(args: ItemDependArgs, board_arg: Option<&str>, add: bool) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+
+    if add {
+        store.add_dependency(board.id, &args.key, &args.on)?;
+    } else {
+        store.remove_dependency(board.id, &args.key, &args.on)?;
+    }
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "key": args.key,
+                "depends_on": args.on,
+                "added": add,
+            }))?
+        );
+    } else if add {
+        println!("{} now depends on {}", args.key, args.on);
+    } else {
+        println!("{} no longer depends on {}", args.key, args.on);
+    }
     Ok(())
 }
 

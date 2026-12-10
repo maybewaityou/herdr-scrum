@@ -399,11 +399,19 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(header, area);
 }
 
+fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
+    view.items
+        .iter()
+        .find(|item| item.id == id)
+        .map(|item| item.key.as_str())
+}
+
 fn card_lines(
     item: &Item,
     agent_status: Option<&str>,
     selected: bool,
     dim: bool,
+    open_blockers: bool,
 ) -> Vec<Line<'static>> {
     let style = if selected {
         Style::default()
@@ -434,12 +442,17 @@ fn card_lines(
         ),
     };
 
+    let mut title = vec![
+        Span::styled(format!("{arrow} "), style.fg(ACCENT)),
+        Span::styled(format!("{} ", item.key), style.fg(ACCENT)),
+    ];
+    if open_blockers {
+        title.push(Span::styled("⛓ ", style.fg(Color::Yellow)));
+    }
+    title.push(Span::styled(item.title.clone(), style));
+
     vec![
-        Line::from(vec![
-            Span::styled(format!("{arrow} "), style.fg(ACCENT)),
-            Span::styled(format!("{} ", item.key), style.fg(ACCENT)),
-            Span::styled(item.title.clone(), style),
-        ]),
+        Line::from(title),
         Line::from(Span::styled(meta, style.fg(Color::Gray))),
     ]
 }
@@ -512,7 +525,23 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
                     .as_ref()
                     .and_then(|pane_id| view.agent_status.get(pane_id))
                     .map(String::as_str);
-                card_lines(item, agent_status, selected, status == Status::Cancelled)
+                let open_blockers = view.dependencies.get(&item.id).is_some_and(|blockers| {
+                    blockers.iter().any(|id| {
+                        view.items
+                            .iter()
+                            .find(|item| item.id == *id)
+                            .is_some_and(|blocker| {
+                                !matches!(blocker.status, Status::Done | Status::Cancelled)
+                            })
+                    })
+                });
+                card_lines(
+                    item,
+                    agent_status,
+                    selected,
+                    status == Status::Cancelled,
+                    open_blockers,
+                )
             })
             .collect();
 
@@ -581,6 +610,30 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             None => "backlog".to_string(),
         };
         lines.push(Line::from(format!("sprint:      {sprint_label}")));
+        let mut blocked_by: Vec<&str> = view
+            .dependencies
+            .get(&item.id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| item_key_for_id(view, *id))
+            .collect();
+        if !blocked_by.is_empty() {
+            blocked_by.sort_unstable();
+            lines.push(Line::from(Span::styled(
+                format!("blocked by:  {}", blocked_by.join(", ")),
+                Style::default().fg(Color::Yellow),
+            )));
+        }
+        let mut blocks: Vec<&str> = view
+            .dependencies
+            .iter()
+            .filter(|(_, blockers)| blockers.contains(&item.id))
+            .filter_map(|(blocked_id, _)| item_key_for_id(view, *blocked_id))
+            .collect();
+        if !blocks.is_empty() {
+            blocks.sort_unstable();
+            lines.push(Line::from(format!("blocks:      {}", blocks.join(", "))));
+        }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
