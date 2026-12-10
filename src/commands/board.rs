@@ -11,14 +11,19 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::cli::BoardArgs;
-use crate::herdr::Herdr;
+use crate::commands::context::resolve_board;
+use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::ui;
 
-pub fn run(_args: BoardArgs) -> anyhow::Result<()> {
+pub fn run(_args: BoardArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         anyhow::bail!("the board requires an interactive terminal");
     }
+
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let mut app = App::new(store, board);
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();
@@ -33,7 +38,7 @@ pub fn run(_args: BoardArgs) -> anyhow::Result<()> {
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
-    let result = run_loop(&mut terminal);
+    let result = run_loop(&mut terminal, &mut app);
 
     disable_raw_mode().context("failed to disable raw mode")?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)
@@ -43,13 +48,12 @@ pub fn run(_args: BoardArgs) -> anyhow::Result<()> {
     result
 }
 
-fn run_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
-    let herdr = Herdr::new();
-    let mut app = App::new();
-    app.reload(&herdr);
-
+fn run_loop(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    app: &mut App,
+) -> anyhow::Result<()> {
     loop {
-        terminal.draw(|frame| ui::draw(frame, &app))?;
+        terminal.draw(|frame| ui::draw(frame, &app.view))?;
 
         if event::poll(Duration::from_millis(250))?
             && let Event::Key(key) = event::read()?
@@ -63,7 +67,7 @@ fn run_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result
             }
             if app.reload_requested {
                 app.reload_requested = false;
-                app.reload(&herdr);
+                app.reload();
             }
         }
     }

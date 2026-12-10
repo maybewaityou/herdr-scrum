@@ -1,16 +1,22 @@
 mod cli;
 mod commands;
 mod config;
+mod domain;
 mod herdr;
+mod store;
 mod tui;
 
 use clap::Parser;
 
 fn main() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
+    let board = cli.board.as_deref();
 
     match cli.command {
-        cli::Command::Board(args) => commands::board::run(args),
+        cli::Command::Board(args) => commands::board::run(args, board),
+        cli::Command::Item(args) => commands::item::run(args, board),
+        cli::Command::Sprint(args) => commands::sprint::run(args, board),
+        cli::Command::Boards(args) => commands::boards::run(args),
         cli::Command::Doctor => commands::doctor::run(),
         cli::Command::Startup => commands::startup::run(),
     }

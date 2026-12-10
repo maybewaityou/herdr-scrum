@@ -1,69 +1,116 @@
+use std::collections::HashMap;
+
 use crossterm::event::{KeyCode, KeyModifiers};
 
+use crate::domain::{Board, Item, ItemEvent, Sprint, Status};
 use crate::herdr::Herdr;
-use crate::herdr::dto::{Agent, Workspace};
+use crate::store::{ItemFilter, SprintFilter, Store};
 
 pub const COLUMN_COUNT: usize = 6;
 
-#[derive(Debug)]
-pub struct App {
-    pub workspaces: Vec<Workspace>,
-    pub agents: Vec<Agent>,
-    pub herdr_version: String,
-    pub status: String,
+#[derive(Debug, Default)]
+pub struct BoardView {
+    pub board_name: String,
+    pub sprint: Option<Sprint>,
+    pub items: Vec<Item>,
+    pub events: HashMap<i64, Vec<ItemEvent>>,
     pub selected_col: usize,
     pub selected_row: usize,
+    pub status: String,
+    pub herdr_version: String,
+}
+
+impl BoardView {
+    pub fn items_in_column(&self, column: usize) -> Vec<&Item> {
+        let status = Status::BOARD[column];
+        self.items
+            .iter()
+            .filter(|item| item.status == status)
+            .collect()
+    }
+
+    pub fn selected_item(&self) -> Option<&Item> {
+        self.items_in_column(self.selected_col)
+            .get(self.selected_row)
+            .copied()
+    }
+
+    pub fn events_for_selected(&self) -> &[ItemEvent] {
+        self.selected_item()
+            .and_then(|item| self.events.get(&item.id))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn clamp_selection(&mut self) {
+        let len = self.items_in_column(self.selected_col).len();
+        if len == 0 {
+            self.selected_row = 0;
+        } else if self.selected_row >= len {
+            self.selected_row = len - 1;
+        }
+    }
+}
+
+pub struct App {
+    pub view: BoardView,
+    pub store: Store,
+    pub board: Board,
     pub should_quit: bool,
     pub reload_requested: bool,
 }
 
-impl Default for App {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl App {
-    pub fn new() -> Self {
-        Self {
-            workspaces: Vec::new(),
-            agents: Vec::new(),
-            herdr_version: "unknown".to_string(),
-            status: "not loaded".to_string(),
-            selected_col: 0,
-            selected_row: 0,
+    pub fn new(store: Store, board: Board) -> Self {
+        let mut app = Self {
+            view: BoardView {
+                board_name: board.name.clone(),
+                ..BoardView::default()
+            },
+            store,
+            board,
             should_quit: false,
             reload_requested: false,
-        }
+        };
+        app.reload();
+        app
     }
 
-    pub fn reload(&mut self, herdr: &Herdr) {
-        match herdr.version() {
-            Ok(version) => self.herdr_version = version,
-            Err(error) => self.herdr_version = format!("error: {error}"),
-        }
+    pub fn reload(&mut self) {
+        let herdr = Herdr::new();
+        self.view.herdr_version = herdr
+            .version()
+            .unwrap_or_else(|error| format!("error: {error}"));
 
         let mut problems = Vec::new();
 
-        match herdr.workspaces() {
-            Ok(list) => self.workspaces = list.workspaces,
-            Err(error) => problems.push(format!("workspaces: {error}")),
+        match self.store.current_sprint(self.board.id) {
+            Ok(sprint) => self.view.sprint = sprint,
+            Err(error) => problems.push(format!("sprint: {error}")),
         }
 
-        match herdr.agents() {
-            Ok(list) => self.agents = list.agents,
-            Err(error) => problems.push(format!("agents: {error}")),
+        match self.store.list_items(
+            self.board.id,
+            ItemFilter {
+                status: None,
+                sprint: SprintFilter::All,
+            },
+        ) {
+            Ok(items) => self.view.items = items,
+            Err(error) => problems.push(format!("items: {error}")),
         }
 
-        if problems.is_empty() {
-            self.status = format!(
-                "{} workspaces · {} agents",
-                self.workspaces.len(),
-                self.agents.len()
-            );
+        match self.store.events_for_board(self.board.id) {
+            Ok(events) => self.view.events = events,
+            Err(error) => problems.push(format!("events: {error}")),
+        }
+
+        self.view.status = if problems.is_empty() {
+            format!("{} items", self.view.items.len())
         } else {
-            self.status = problems.join(" | ");
-        }
+            problems.join(" | ")
+        };
+        self.view.clamp_selection();
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
@@ -74,15 +121,22 @@ impl App {
             }
             KeyCode::Char('r') => self.reload_requested = true,
             KeyCode::Left | KeyCode::Char('h') => {
-                self.selected_col = self.selected_col.saturating_sub(1)
+                self.view.selected_col = self.view.selected_col.saturating_sub(1);
+                self.view.selected_row = 0;
             }
             KeyCode::Right | KeyCode::Char('l') => {
-                self.selected_col = (self.selected_col + 1).min(COLUMN_COUNT - 1)
+                self.view.selected_col = (self.view.selected_col + 1).min(COLUMN_COUNT - 1);
+                self.view.selected_row = 0;
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.selected_row = self.selected_row.saturating_sub(1)
+                self.view.selected_row = self.view.selected_row.saturating_sub(1);
             }
-            KeyCode::Down | KeyCode::Char('j') => self.selected_row += 1,
+            KeyCode::Down | KeyCode::Char('j') => {
+                let len = self.view.items_in_column(self.view.selected_col).len();
+                if len > 0 {
+                    self.view.selected_row = (self.view.selected_row + 1).min(len - 1);
+                }
+            }
             _ => {}
         }
     }

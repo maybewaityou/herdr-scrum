@@ -1,0 +1,78 @@
+use rusqlite::Connection;
+
+pub const SCHEMA_VERSION: i64 = 1;
+
+pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+
+    if version < 1 {
+        conn.execute_batch(SCHEMA_V1)?;
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+
+    Ok(())
+}
+
+const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS board (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  repo_root TEXT,
+  created_at TEXT NOT NULL,
+  archived_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sprint (
+  id INTEGER PRIMARY KEY,
+  board_id INTEGER NOT NULL REFERENCES board(id),
+  name TEXT NOT NULL,
+  goal TEXT,
+  starts_on TEXT NOT NULL,
+  ends_on TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('planned','active','closed')),
+  velocity_points INTEGER,
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_sprint
+  ON sprint(board_id) WHERE state = 'active';
+
+CREATE TABLE IF NOT EXISTS item (
+  id INTEGER PRIMARY KEY,
+  board_id INTEGER NOT NULL REFERENCES board(id),
+  key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('story','task','bug','spike')),
+  title TEXT NOT NULL,
+  description TEXT,
+  acceptance TEXT,
+  status TEXT NOT NULL CHECK(status IN ('backlog','ready','in_progress','blocked','review','done','cancelled')),
+  priority INTEGER NOT NULL DEFAULT 3,
+  points INTEGER,
+  sprint_id INTEGER REFERENCES sprint(id),
+  workspace_id TEXT,
+  pane_id TEXT,
+  agent_name TEXT,
+  blocked_by TEXT CHECK(blocked_by IN ('agent','human')),
+  labels TEXT,
+  external_ref TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT,
+  UNIQUE(board_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_item_board_status ON item(board_id, status);
+CREATE INDEX IF NOT EXISTS idx_item_sprint ON item(sprint_id);
+
+CREATE TABLE IF NOT EXISTS item_event (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT,
+  note TEXT,
+  payload_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_event_item ON item_event(item_id, id);
+"#;

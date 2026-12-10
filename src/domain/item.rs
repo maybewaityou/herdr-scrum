@@ -1,0 +1,146 @@
+use serde::{Deserialize, Serialize};
+use std::str::FromStr;
+
+use super::status::{ParseStatusError, Status};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    Story,
+    #[default]
+    Task,
+    Bug,
+    Spike,
+}
+
+impl ItemKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ItemKind::Story => "story",
+            ItemKind::Task => "task",
+            ItemKind::Bug => "bug",
+            ItemKind::Spike => "spike",
+        }
+    }
+}
+
+impl std::fmt::Display for ItemKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ItemKind {
+    type Err = ParseStatusError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "story" => Ok(ItemKind::Story),
+            "task" => Ok(ItemKind::Task),
+            "bug" => Ok(ItemKind::Bug),
+            "spike" => Ok(ItemKind::Spike),
+            other => Err(ParseStatusError(other.to_string())),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedBy {
+    Agent,
+    Human,
+}
+
+impl BlockedBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BlockedBy::Agent => "agent",
+            BlockedBy::Human => "human",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "agent" => Some(BlockedBy::Agent),
+            "human" => Some(BlockedBy::Human),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Item {
+    pub id: i64,
+    pub board_id: i64,
+    pub key: String,
+    pub kind: ItemKind,
+    pub title: String,
+    pub description: Option<String>,
+    pub acceptance: Option<String>,
+    pub status: Status,
+    pub priority: u8,
+    pub points: Option<u32>,
+    pub sprint_id: Option<i64>,
+    pub workspace_id: Option<String>,
+    pub pane_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub blocked_by: Option<BlockedBy>,
+    pub labels: Vec<String>,
+    pub external_ref: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub completed_at: Option<String>,
+}
+
+impl Item {
+    pub fn points_label(&self) -> String {
+        self.points
+            .map(|points| format!("{points}pt"))
+            .unwrap_or_else(|| "-".to_string())
+    }
+
+    pub fn priority_label(&self) -> String {
+        format!("P{}", self.priority)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NewItem {
+    pub kind: ItemKind,
+    pub title: String,
+    pub description: Option<String>,
+    pub acceptance: Option<String>,
+    pub priority: u8,
+    pub points: Option<u32>,
+    pub labels: Vec<String>,
+    pub workspace_id: Option<String>,
+    pub pane_id: Option<String>,
+    pub agent_name: Option<String>,
+}
+
+impl NewItem {
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.title.trim().is_empty() {
+            return Err(DomainError::EmptyTitle);
+        }
+        if !(1..=5).contains(&self.priority) {
+            return Err(DomainError::InvalidPriority);
+        }
+        if let Some(points) = self.points
+            && points > 100
+        {
+            return Err(DomainError::InvalidPoints);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum DomainError {
+    #[error("title must not be empty")]
+    EmptyTitle,
+    #[error("priority must be between 1 and 5")]
+    InvalidPriority,
+    #[error("points must be between 0 and 100")]
+    InvalidPoints,
+}

@@ -1,0 +1,185 @@
+use anyhow::{Context, anyhow};
+
+use crate::cli::{
+    ItemArgs, ItemCommand, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemShowArgs, SprintArg,
+};
+use crate::commands::context::resolve_board;
+use crate::domain::{Item, ItemEvent, NewItem};
+use crate::herdr::PluginContext;
+use crate::store::{ItemFilter, Store};
+
+pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    match args.command {
+        ItemCommand::New(args) => new_item(args, board_arg),
+        ItemCommand::List(args) => list_items(args, board_arg),
+        ItemCommand::Show(args) => show_item(args, board_arg),
+        ItemCommand::Move(args) => move_item(args, board_arg),
+    }
+}
+
+fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+
+    let context = args.from_context.then(PluginContext::from_env).flatten();
+    let workspace_id = context
+        .as_ref()
+        .and_then(|context| context.workspace_id.clone());
+    let pane_id = context
+        .as_ref()
+        .and_then(|context| context.focused_pane_id.clone());
+    let agent_name = context
+        .as_ref()
+        .and_then(|context| context.focused_pane_agent.clone());
+
+    let sprint_id = match args.sprint {
+        SprintArg::Auto => store.current_sprint(board.id)?.map(|sprint| sprint.id),
+        SprintArg::Current => Some(
+            store
+                .current_sprint(board.id)?
+                .map(|sprint| sprint.id)
+                .ok_or_else(|| anyhow!("no active sprint; run `herdr-scrum sprint start` first"))?,
+        ),
+        SprintArg::Backlog => None,
+    };
+
+    let new = NewItem {
+        kind: args.kind.into(),
+        title: args.title,
+        description: args.desc,
+        acceptance: args.accept,
+        priority: args.priority,
+        points: args.points,
+        labels: args.labels,
+        workspace_id,
+        pane_id,
+        agent_name,
+    };
+
+    let item = store.create_item(board.id, &new, sprint_id)?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        print_item(&item);
+    }
+
+    Ok(())
+}
+
+fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let filter = ItemFilter {
+        status: args.status.map(Into::into),
+        sprint: args.sprint.into(),
+    };
+    let items = store.list_items(board.id, filter)?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&items)?);
+        return Ok(());
+    }
+
+    if items.is_empty() {
+        println!("no items");
+        return Ok(());
+    }
+
+    println!(
+        "{:<6} {:<8} {:<12} {:<4} {:<6} TITLE",
+        "KEY", "KIND", "STATUS", "PRI", "PTS"
+    );
+    for item in items {
+        println!(
+            "{:<6} {:<8} {:<12} {:<4} {:<6} {}",
+            item.key,
+            item.kind.as_str(),
+            item.status.label(),
+            item.priority_label(),
+            item.points_label(),
+            item.title
+        );
+    }
+
+    Ok(())
+}
+
+fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let events = store.events_for_item(item.id)?;
+
+    if args.json {
+        let payload = serde_json::json!({ "item": item, "events": events });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+
+    print_item(&item);
+    if let Some(description) = &item.description {
+        println!("  description: {description}");
+    }
+    if let Some(acceptance) = &item.acceptance {
+        println!("  acceptance:  {acceptance}");
+    }
+    if !item.labels.is_empty() {
+        println!("  labels:      {}", item.labels.join(", "));
+    }
+    if let Some(agent) = &item.agent_name {
+        println!("  agent:       {agent}");
+    }
+
+    println!("  events:");
+    if events.is_empty() {
+        println!("    (none)");
+    } else {
+        for event in events {
+            print_event(&event);
+        }
+    }
+
+    Ok(())
+}
+
+fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store.move_item(board.id, &args.key, args.status.into())?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        println!("{} moved to {}", item.key, item.status.label());
+    }
+
+    Ok(())
+}
+
+fn print_item(item: &Item) {
+    println!(
+        "{} [{}] {} · {} · {}",
+        item.key,
+        item.kind.as_str(),
+        item.status.label(),
+        item.priority_label(),
+        item.points_label()
+    );
+    println!("  {}", item.title);
+}
+
+fn print_event(event: &ItemEvent) {
+    let transition = match (event.from_status, event.to_status) {
+        (Some(from), Some(to)) => format!("{from} -> {to}"),
+        (None, Some(to)) => format!("-> {to}"),
+        (Some(from), None) => format!("{from} ->"),
+        (None, None) => String::new(),
+    };
+    println!("    {}  {:<14} {}", event.at, event.kind, transition);
+    if let Some(note) = &event.note {
+        println!("      {note}");
+    }
+}

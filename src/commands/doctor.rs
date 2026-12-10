@@ -1,5 +1,6 @@
 use crate::config;
 use crate::herdr::{Herdr, PluginContext};
+use crate::store::Store;
 
 pub fn run() -> anyhow::Result<()> {
     println!("herdr-scrum {}", env!("CARGO_PKG_VERSION"));
@@ -20,6 +21,14 @@ pub fn run() -> anyhow::Result<()> {
             );
         }
         None => println!("plugin context: not set (run from a Herdr plugin action to populate it)"),
+    }
+
+    match Store::open_default() {
+        Ok(store) => match store.list_boards() {
+            Ok(boards) => println!("boards: {}", boards.len()),
+            Err(error) => println!("boards: ERROR {error}"),
+        },
+        Err(error) => println!("database: ERROR {error}"),
     }
 
     let herdr = Herdr::new();

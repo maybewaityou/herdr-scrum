@@ -1,6 +1,29 @@
+use serde::Deserialize;
 use std::path::PathBuf;
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Config {
+    pub default_board: Option<String>,
+    pub default_sprint_days: Option<u32>,
+    pub default_agent_kind: Option<String>,
+}
+
+impl Config {
+    pub fn load() -> Self {
+        let path = plugin_config_dir().join("config.toml");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| toml::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn sprint_days(&self) -> u32 {
+        self.default_sprint_days.unwrap_or(14).clamp(1, 90)
+    }
+}
 
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME")

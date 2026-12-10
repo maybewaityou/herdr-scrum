@@ -1,5 +1,8 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::domain::{ItemKind, Status};
+use crate::store::SprintFilter;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "herdr-scrum",
@@ -7,6 +10,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     about = "A lightweight Scrum board for agent work"
 )]
 pub struct Cli {
+    /// Board slug or numeric id (defaults to the current workspace's repo)
+    #[arg(long, global = true)]
+    pub board: Option<String>,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -15,6 +22,12 @@ pub struct Cli {
 pub enum Command {
     /// Open the TUI board
     Board(BoardArgs),
+    /// Create, inspect and move work items
+    Item(ItemArgs),
+    /// Start, inspect and close sprints
+    Sprint(SprintArgs),
+    /// List known boards
+    Boards(BoardsArgs),
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
@@ -22,13 +35,8 @@ pub enum Command {
 }
 
 #[derive(Debug, Args)]
-#[allow(dead_code)] // board/placement are wired up in M1.
 pub struct BoardArgs {
-    /// Board slug or id (reserved for M1)
-    #[arg(long)]
-    pub board: Option<String>,
-
-    /// Where Herdr should place the board pane (reserved for M1)
+    /// Where Herdr should place the board pane (reserved for M2)
     #[arg(long, value_enum, default_value_t = Placement::Overlay)]
     pub placement: Placement,
 }
@@ -38,4 +46,216 @@ pub enum Placement {
     Overlay,
     Split,
     Tab,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemArgs {
+    #[command(subcommand)]
+    pub command: ItemCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ItemCommand {
+    /// Create a work item
+    New(ItemNewArgs),
+    /// List work items
+    List(ItemListArgs),
+    /// Show one work item and its events
+    Show(ItemShowArgs),
+    /// Move a work item to another status
+    Move(ItemMoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ItemNewArgs {
+    /// Item title
+    pub title: String,
+
+    #[arg(long, value_enum, default_value_t = KindArg::Task)]
+    pub kind: KindArg,
+
+    /// Story points
+    #[arg(long)]
+    pub points: Option<u32>,
+
+    /// Description
+    #[arg(long, alias = "description")]
+    pub desc: Option<String>,
+
+    /// Acceptance criteria
+    #[arg(long, alias = "acceptance")]
+    pub accept: Option<String>,
+
+    /// Priority, 1 (highest) to 5 (lowest)
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub priority: u8,
+
+    /// Label (repeatable)
+    #[arg(long = "label")]
+    pub labels: Vec<String>,
+
+    /// Assign the item to the active sprint (default: auto)
+    #[arg(long, value_enum, default_value_t = SprintArg::Auto)]
+    pub sprint: SprintArg,
+
+    /// Fill workspace/pane/agent from HERDR_PLUGIN_CONTEXT_JSON
+    #[arg(long)]
+    pub from_context: bool,
+
+    /// Print the created item as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemListArgs {
+    #[arg(long, value_enum)]
+    pub status: Option<StatusArg>,
+
+    #[arg(long, value_enum, default_value_t = SprintFilterArg::All)]
+    pub sprint: SprintFilterArg,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemShowArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemMoveArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(value_enum)]
+    pub status: StatusArg,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SprintArgs {
+    #[command(subcommand)]
+    pub command: SprintCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SprintCommand {
+    /// Start a new sprint
+    Start(SprintStartArgs),
+    /// Show the active sprint
+    Current(SprintCurrentArgs),
+    /// Close the active sprint and return unfinished items to the backlog
+    Close(SprintCloseArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SprintStartArgs {
+    /// Sprint name (default: sprint-YYYY-MM-DD)
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// Sprint length in days (default: config, then 14)
+    #[arg(long)]
+    pub days: Option<u32>,
+
+    #[arg(long)]
+    pub goal: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SprintCurrentArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SprintCloseArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardsArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum KindArg {
+    Story,
+    Task,
+    Bug,
+    Spike,
+}
+
+impl From<KindArg> for ItemKind {
+    fn from(value: KindArg) -> Self {
+        match value {
+            KindArg::Story => ItemKind::Story,
+            KindArg::Task => ItemKind::Task,
+            KindArg::Bug => ItemKind::Bug,
+            KindArg::Spike => ItemKind::Spike,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum StatusArg {
+    Backlog,
+    Ready,
+    #[value(name = "in-progress")]
+    InProgress,
+    Blocked,
+    Review,
+    Done,
+    Cancelled,
+}
+
+impl From<StatusArg> for Status {
+    fn from(value: StatusArg) -> Self {
+        match value {
+            StatusArg::Backlog => Status::Backlog,
+            StatusArg::Ready => Status::Ready,
+            StatusArg::InProgress => Status::InProgress,
+            StatusArg::Blocked => Status::Blocked,
+            StatusArg::Review => Status::Review,
+            StatusArg::Done => Status::Done,
+            StatusArg::Cancelled => Status::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SprintArg {
+    Auto,
+    Current,
+    Backlog,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SprintFilterArg {
+    All,
+    Current,
+    Backlog,
+}
+
+impl From<SprintFilterArg> for SprintFilter {
+    fn from(value: SprintFilterArg) -> Self {
+        match value {
+            SprintFilterArg::All => SprintFilter::All,
+            SprintFilterArg::Current => SprintFilter::Current,
+            SprintFilterArg::Backlog => SprintFilter::Backlog,
+        }
+    }
 }

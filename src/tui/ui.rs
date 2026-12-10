@@ -1,38 +1,42 @@
+use chrono::Local;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-use crate::tui::app::App;
+use crate::domain::{ItemEvent, Status};
+use crate::tui::app::BoardView;
 
-pub const COLUMNS: [&str; 6] = [
-    "Backlog",
-    "Ready",
-    "In Progress",
-    "Blocked",
-    "Review",
-    "Done",
-];
-
-pub fn draw(frame: &mut Frame, app: &App) {
+pub fn draw(frame: &mut Frame, view: &BoardView) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Min(6),
-            Constraint::Length(7),
+            Constraint::Length(9),
             Constraint::Length(1),
         ])
         .split(frame.area());
 
-    draw_header(frame, app, chunks[0]);
-    draw_columns(frame, app, chunks[1]);
-    draw_details(frame, app, chunks[2]);
+    draw_header(frame, view, chunks[0]);
+    draw_columns(frame, view, chunks[1]);
+    draw_details(frame, view, chunks[2]);
     draw_footer(frame, chunks[3]);
 }
 
-fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let sprint_label = match &view.sprint {
+        Some(sprint) => {
+            let today = Local::now().date_naive();
+            match sprint.days_left(today) {
+                Some(days) => format!("{} · {days}d left", sprint.name),
+                None => sprint.name.clone(),
+            }
+        }
+        None => "no active sprint".to_string(),
+    };
+
     let title = Line::from(vec![
         Span::styled(
             " Scrum ",
@@ -42,8 +46,8 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            "  M0 scaffold  ·  {}  ·  {}",
-            app.herdr_version, app.status
+            "  {}  ·  {}  ·  {}",
+            view.board_name, sprint_label, view.status
         )),
     ]);
 
@@ -51,15 +55,16 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(header, area);
 }
 
-fn draw_columns(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
     let columns = Layout::default()
         .direction(Direction::Horizontal)
         .constraints(vec![Constraint::Ratio(1, 6); 6])
         .split(area);
 
     for (index, column_area) in columns.iter().enumerate() {
-        let selected = index == app.selected_col;
-        let border_style = if selected {
+        let items = view.items_in_column(index);
+        let selected_column = index == view.selected_col;
+        let border_style = if selected_column {
             Style::default().fg(Color::Cyan)
         } else {
             Style::default().fg(Color::DarkGray)
@@ -69,8 +74,8 @@ fn draw_columns(frame: &mut Frame, app: &App, area: Rect) {
             .borders(Borders::ALL)
             .border_style(border_style)
             .title(Span::styled(
-                format!(" {} ", COLUMNS[index]),
-                if selected {
+                format!(" {} ({}) ", Status::BOARD[index].label(), items.len()),
+                if selected_column {
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD)
@@ -79,30 +84,129 @@ fn draw_columns(frame: &mut Frame, app: &App, area: Rect) {
                 },
             ));
 
-        frame.render_widget(Paragraph::new("").block(block), *column_area);
+        let mut lines = Vec::new();
+        if items.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  empty",
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+
+        for (row, item) in items.iter().enumerate() {
+            let selected = selected_column && row == view.selected_row;
+            let style = if selected {
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            let marker = if selected { "▸ " } else { "  " };
+
+            lines.push(Line::from(vec![
+                Span::styled(format!("{marker}{} ", item.key), style.fg(Color::Cyan)),
+                Span::styled(item.title.clone(), style),
+            ]));
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "   {} · {} · {}",
+                    item.points_label(),
+                    item.priority_label(),
+                    item.agent_name.as_deref().unwrap_or("-")
+                ),
+                style.fg(Color::Gray),
+            )));
+        }
+
+        let paragraph = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
+        frame.render_widget(paragraph, *column_area);
     }
 }
 
-fn draw_details(frame: &mut Frame, app: &App, area: Rect) {
-    let details = vec![
-        Line::from(Span::styled(
-            "M0 scaffold: board rendering + typed Herdr client",
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        Line::from("SQLite store, work items and the sprint workflow arrive in M1."),
-        Line::from(format!("Herdr: {}", app.status)),
-        Line::from("Columns: Backlog / Ready / In Progress / Blocked / Review / Done"),
-    ];
+fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let mut lines = Vec::new();
 
-    let paragraph = Paragraph::new(details)
+    if let Some(item) = view.selected_item() {
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{}  ", item.key),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!(
+                    "[{}]  {}  ·  {}  ·  {}",
+                    item.kind.as_str(),
+                    item.status.label(),
+                    item.priority_label(),
+                    item.points_label()
+                ),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        lines.push(Line::from(item.title.clone()));
+
+        if let Some(description) = &item.description {
+            lines.push(Line::from(format!("description: {description}")));
+        }
+        if let Some(acceptance) = &item.acceptance {
+            lines.push(Line::from(format!("acceptance:  {acceptance}")));
+        }
+        if let Some(agent) = &item.agent_name {
+            lines.push(Line::from(format!("agent:       {agent}")));
+        }
+        if !item.labels.is_empty() {
+            lines.push(Line::from(format!(
+                "labels:      {}",
+                item.labels.join(", ")
+            )));
+        }
+
+        let events = view.events_for_selected();
+        if events.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "events:      (none)",
+                Style::default().fg(Color::DarkGray),
+            )));
+        } else {
+            for event in events.iter().rev().take(3).rev() {
+                lines.push(event_line(event));
+            }
+        }
+    } else {
+        lines.push(Line::from(Span::styled(
+            "No item selected. Use h/l and j/k to navigate.",
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+
+    lines.push(Line::from(Span::styled(
+        view.herdr_version.clone(),
+        Style::default().fg(Color::DarkGray),
+    )));
+
+    let paragraph = Paragraph::new(lines)
         .block(Block::default().borders(Borders::ALL).title(" Details "))
         .wrap(Wrap { trim: true });
 
     frame.render_widget(paragraph, area);
 }
 
+fn event_line(event: &ItemEvent) -> Line<'static> {
+    let transition = match (event.from_status, event.to_status) {
+        (Some(from), Some(to)) => format!("{from} -> {to}"),
+        (None, Some(to)) => format!("-> {to}"),
+        (Some(from), None) => format!("{from} ->"),
+        (None, None) => String::new(),
+    };
+
+    Line::from(format!("  {}  {:<14} {}", event.at, event.kind, transition))
+}
+
 fn draw_footer(frame: &mut Frame, area: Rect) {
-    let footer = Line::from("q quit  ·  h/l column  ·  j/k item  ·  r reload  ·  Herdr: prefix+s");
+    let footer =
+        Line::from("q quit  ·  h/l column  ·  j/k item  ·  r reload  ·  Herdr: prefix+alt+s");
     frame.render_widget(
         Paragraph::new(footer).style(Style::default().fg(Color::DarkGray)),
         area,
@@ -112,18 +216,62 @@ fn draw_footer(frame: &mut Frame, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::App;
+    use crate::domain::{Item, ItemKind, Status};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+
+    fn sample_view() -> BoardView {
+        let item = Item {
+            id: 1,
+            board_id: 1,
+            key: "S-1".to_string(),
+            kind: ItemKind::Task,
+            title: "render the board".to_string(),
+            description: Some("M1 read-only board".to_string()),
+            acceptance: None,
+            status: Status::Ready,
+            priority: 2,
+            points: Some(3),
+            sprint_id: None,
+            workspace_id: None,
+            pane_id: None,
+            agent_name: Some("claude".to_string()),
+            blocked_by: None,
+            labels: vec!["tui".to_string()],
+            external_ref: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            updated_at: "2026-12-10T00:00:00Z".to_string(),
+            completed_at: None,
+        };
+
+        BoardView {
+            board_name: "demo".to_string(),
+            items: vec![item],
+            status: "1 items".to_string(),
+            herdr_version: "herdr 0.9.5".to_string(),
+            ..BoardView::default()
+        }
+    }
 
     #[test]
     fn renders_empty_board_without_panicking() {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
-        let app = App::new();
+        let view = BoardView::default();
 
         terminal
-            .draw(|frame| draw(frame, &app))
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_items_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let view = sample_view();
+
+        terminal
+            .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
     }
 }
