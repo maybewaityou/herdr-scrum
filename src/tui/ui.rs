@@ -15,6 +15,12 @@ use crate::tui::app::{
     SprintForm, SprintHistory, SprintView, StandupView, StartField, StartForm, visible_event_note,
 };
 
+// Tokyo Night (Night variant) accents for highlights. Kept as RGB so the board
+// looks the same regardless of the terminal's own colour theme.
+const ACCENT: Color = Color::Rgb(0x7a, 0xa2, 0xf7); // blue
+const ON_ACCENT: Color = Color::Rgb(0x1a, 0x1b, 0x26); // canvas, for text on ACCENT
+const SELECTION_BG: Color = Color::Rgb(0x28, 0x34, 0x57); // visual selection
+
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     if view.planner_open {
         draw_planner(frame, view, frame.area());
@@ -129,9 +135,7 @@ fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
         let (prefix, prefix_style, body_style) = match message.role {
             ChatRole::User => (
                 "You: ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
                 Style::default(),
             ),
             ChatRole::Assistant => (
@@ -249,7 +253,7 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
             ),
             Span::styled(
                 format!("[{}] ", item.kind.as_str()),
-                Style::default().fg(Color::Cyan),
+                Style::default().fg(ACCENT),
             ),
             Span::styled(
                 format!("P{} {points}  ", item.priority),
@@ -328,8 +332,8 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         Span::styled(
             " Scrum ",
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(ON_ACCENT)
+                .bg(ACCENT)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
@@ -358,7 +362,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
         let items = view.items_in_column(index);
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
-            Style::default().fg(Color::Cyan)
+            Style::default().fg(ACCENT)
         } else {
             Style::default().fg(Color::DarkGray)
         };
@@ -369,9 +373,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             .title(Span::styled(
                 format!(" {} ({}) ", status.label(), items.len()),
                 if selected_column {
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD)
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(Color::Gray)
                 },
@@ -389,7 +391,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             let selected = selected_column && row == view.selected_row;
             let style = if selected {
                 Style::default()
-                    .bg(Color::DarkGray)
+                    .bg(SELECTION_BG)
                     .add_modifier(Modifier::BOLD)
             } else if status == Status::Cancelled {
                 Style::default().add_modifier(Modifier::DIM)
@@ -399,7 +401,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             let marker = if selected { "▸ " } else { "  " };
 
             lines.push(Line::from(vec![
-                Span::styled(format!("{marker}{} ", item.key), style.fg(Color::Cyan)),
+                Span::styled(format!("{marker}{} ", item.key), style.fg(ACCENT)),
                 Span::styled(item.title.clone(), style),
             ]));
             let agent = item.agent_name.as_deref().unwrap_or("-");
@@ -437,9 +439,7 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled(
                 format!("{}  ", item.key),
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!(
@@ -678,8 +678,8 @@ fn form_row(label: &str, value: String, active: bool) -> Row<'static> {
 
 fn active_style() -> Style {
     Style::default()
-        .fg(Color::Black)
-        .bg(Color::Cyan)
+        .fg(ON_ACCENT)
+        .bg(ACCENT)
         .add_modifier(Modifier::BOLD)
 }
 
@@ -732,7 +732,7 @@ fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) {
                 // The value the form already holds stays marked while the
                 // cursor moves, so it is clear what Enter will change.
                 Style::default()
-                    .fg(Color::Green)
+                    .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
@@ -1222,9 +1222,7 @@ fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
 fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[StandupItem]) {
     lines.push(Line::from(Span::styled(
         title.to_string(),
-        Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
     )));
     if items.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -1236,9 +1234,7 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
             let mut spans = vec![
                 Span::styled(
                     format!("  {} ", item.key),
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(item.title.clone()),
                 Span::styled(
