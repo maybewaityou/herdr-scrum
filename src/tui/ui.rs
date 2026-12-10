@@ -919,6 +919,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("n", "new item"),
             ("e", "edit item in $EDITOR"),
             ("m", "move item"),
+            ("s", "start Ready item as tab + agent"),
             ("d", "mark Done (human confirm)"),
             ("b / u", "block (reason) / unblock (note)"),
             ("R", "rename item"),
@@ -2011,6 +2012,10 @@ mod tests {
         assert!(rendered.contains("Help · key bindings"));
         assert!(rendered.contains("toggle this help"));
         assert!(rendered.contains("mark Done"));
+        assert!(
+            rendered.contains("start Ready item"),
+            "help should list the start key: {rendered}"
+        );
     }
 
     #[test]

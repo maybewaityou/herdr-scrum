@@ -10,14 +10,13 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-use crate::cli::BoardArgs;
 use crate::commands::context::resolve_board;
 use crate::service::{edit_item_interactive, edit_text_interactive};
 use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::ui;
 
-pub fn run(_args: BoardArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         anyhow::bail!("the board requires an interactive terminal");
     }

@@ -21,7 +21,7 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Open the TUI board
-    Board(BoardArgs),
+    Board,
     /// Create, inspect and move work items
     Item(ItemArgs),
     /// Start, inspect and close sprints
@@ -69,20 +69,6 @@ pub struct PlanArgs {
     /// Print machine-readable output
     #[arg(long)]
     pub json: bool,
-}
-
-#[derive(Debug, Args)]
-pub struct BoardArgs {
-    /// Where Herdr should place the board pane (reserved for M2)
-    #[arg(long, value_enum, default_value_t = Placement::Overlay)]
-    pub placement: Placement,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum Placement {
-    Overlay,
-    Split,
-    Tab,
 }
 
 #[derive(Debug, Args)]

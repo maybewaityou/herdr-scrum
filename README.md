@@ -70,7 +70,7 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-## Commands (M4)
+## Commands
 
 The global `--board <slug|id>` selects a board; without it the board is
 resolved from the current workspace's repo, then created on first use.

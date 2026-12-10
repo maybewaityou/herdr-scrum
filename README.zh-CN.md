@@ -65,7 +65,7 @@ description = "Scrum standup"
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-## 命令(M4)
+## 命令
 
 全局参数 `--board <slug|id>` 用于选择看板;省略时,看板由当前工作区所属仓库解析,并在首次使用时自动创建。
 

@@ -14,7 +14,7 @@ fn main() -> anyhow::Result<()> {
     let board = cli.board.as_deref();
 
     match cli.command {
-        cli::Command::Board(args) => commands::board::run(args, board),
+        cli::Command::Board => commands::board::run(board),
         cli::Command::Item(args) => commands::item::run(args, board),
         cli::Command::Sprint(args) => commands::sprint::run(args, board),
         cli::Command::Plan(args) => commands::plan::run(args, board),
