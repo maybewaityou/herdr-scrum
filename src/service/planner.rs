@@ -58,6 +58,9 @@ impl SprintPlanItem {
             pane_id: None,
             tab_id: None,
             agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
         }
     }
 }
@@ -1041,6 +1044,9 @@ mod tests {
                     pane_id: None,
                     tab_id: None,
                     agent_name: None,
+                    due_on: None,
+                    estimate_minutes: None,
+                    spent_minutes: None,
                 },
                 None,
             )

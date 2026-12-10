@@ -108,6 +108,12 @@ herdr-scrum item rank S-2 --after S-1
 
 # Filters: kind, label (repeatable), priority, full-text, limit
 herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+herdr-scrum item list --overdue
+
+# Due date and time tracking (dates are YYYY-MM-DD, time is minutes)
+herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
+herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
+herdr-scrum item edit S-1 --clear-due --clear-estimate --clear-spent
 
 # Soft archive hides an item without deleting its history
 herdr-scrum item archive S-1
@@ -410,6 +416,13 @@ a planning relationship, not an agent or human block. `item show` reports
 `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
 directions in the details panel, and refuses the `m` move to In Progress while
 a blocker is open.
+
+`--due` accepts `YYYY-MM-DD` and is rejected when it does not parse.
+`--estimate` / `--spent` are minutes; clear them with `--clear-due`,
+`--clear-estimate`, `--clear-spent`. `item show` prints all three. Overdue
+items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
+details panel; `item list --overdue` filters them on the CLI. Done and
+Cancelled items are not shown as overdue.
 
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`

@@ -1,4 +1,5 @@
 use anyhow::{Context, anyhow};
+use chrono::Local;
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
@@ -81,6 +82,9 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         pane_id,
         tab_id: context.as_ref().and_then(|context| context.tab_id.clone()),
         agent_name,
+        due_on: args.due,
+        estimate_minutes: args.estimate,
+        spent_minutes: args.spent,
     };
 
     let mut item = store.create_item(board.id, &new, sprint_id)?;
@@ -143,6 +147,14 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
                     .labels
                     .iter()
                     .any(|label| label.to_ascii_lowercase().contains(&query))
+        });
+    }
+    if args.overdue {
+        let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        items.retain(|item| {
+            item.due_on
+                .as_deref()
+                .is_some_and(|due| due < today.as_str())
         });
     }
     if let Some(limit) = args.limit {
@@ -220,6 +232,15 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     }
     if item.archived_at.is_some() {
         println!("  archived:    yes");
+    }
+    if let Some(due) = &item.due_on {
+        println!("  due:         {due}");
+    }
+    if let Some(minutes) = item.estimate_minutes {
+        println!("  estimate:    {minutes} min");
+    }
+    if let Some(minutes) = item.spent_minutes {
+        println!("  spent:       {minutes} min");
     }
     if !blocked_by.is_empty() {
         println!(
@@ -570,7 +591,13 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         || args.clear_accept
         || args.clear_labels
         || args.external_ref.is_some()
-        || args.clear_external_ref;
+        || args.clear_external_ref
+        || args.due.is_some()
+        || args.clear_due
+        || args.estimate.is_some()
+        || args.clear_estimate
+        || args.spent.is_some()
+        || args.clear_spent;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
     let parent = if args.clear_parent {
         None
@@ -608,6 +635,21 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
                 .clone()
                 .or_else(|| item.external_ref.clone())
         };
+        let due_on = if args.clear_due {
+            Some(None)
+        } else {
+            args.due.map(Some)
+        };
+        let estimate_minutes = if args.clear_estimate {
+            Some(None)
+        } else {
+            args.estimate.map(Some)
+        };
+        let spent_minutes = if args.clear_spent {
+            Some(None)
+        } else {
+            args.spent.map(Some)
+        };
         let edit = ItemEdit {
             title: args.title.unwrap_or(item.title),
             kind: args.kind.map(Into::into).unwrap_or(item.kind),
@@ -617,6 +659,9 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             acceptance,
             labels,
             external_ref,
+            due_on,
+            estimate_minutes,
+            spent_minutes,
         };
         let updated = store.update_item(board.id, &args.key, &edit)?;
         if has_parent_flags {

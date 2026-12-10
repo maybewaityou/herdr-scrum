@@ -188,6 +188,18 @@ pub struct ItemNewArgs {
     #[arg(long)]
     pub parent: Option<String>,
 
+    /// Due date (YYYY-MM-DD)
+    #[arg(long)]
+    pub due: Option<String>,
+
+    /// Estimate in minutes
+    #[arg(long)]
+    pub estimate: Option<u32>,
+
+    /// Time spent so far, in minutes
+    #[arg(long)]
+    pub spent: Option<u32>,
+
     /// Assign the item to the active sprint (default: auto)
     #[arg(long, value_enum, default_value_t = SprintArg::Auto)]
     pub sprint: SprintArg,
@@ -236,6 +248,10 @@ pub struct ItemListArgs {
     /// At most this many items
     #[arg(long)]
     pub limit: Option<usize>,
+
+    /// Only items whose due date is before today
+    #[arg(long)]
+    pub overdue: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -405,6 +421,30 @@ pub struct ItemEditArgs {
     /// Clear the parent
     #[arg(long)]
     pub clear_parent: bool,
+
+    /// Due date (YYYY-MM-DD)
+    #[arg(long, conflicts_with = "clear_due")]
+    pub due: Option<String>,
+
+    /// Clear the due date
+    #[arg(long)]
+    pub clear_due: bool,
+
+    /// Estimate in minutes
+    #[arg(long, conflicts_with = "clear_estimate")]
+    pub estimate: Option<u32>,
+
+    /// Clear the estimate
+    #[arg(long)]
+    pub clear_estimate: bool,
+
+    /// Time spent so far, in minutes
+    #[arg(long, conflicts_with = "clear_spent")]
+    pub spent: Option<u32>,
+
+    /// Clear the time spent
+    #[arg(long)]
+    pub clear_spent: bool,
 
     #[arg(long)]
     pub json: bool,

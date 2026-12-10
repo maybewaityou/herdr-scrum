@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -42,6 +42,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 8 {
         conn.execute_batch(SCHEMA_V8)?;
+        conn.pragma_update(None, "user_version", 8)?;
+    }
+
+    if version < 9 {
+        conn.execute_batch(SCHEMA_V9)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -162,4 +167,11 @@ ALTER TABLE item ADD COLUMN rank INTEGER NOT NULL DEFAULT 0;
 const SCHEMA_V8: &str = r#"
 ALTER TABLE item ADD COLUMN parent_id INTEGER REFERENCES item(id);
 CREATE INDEX idx_item_parent ON item(parent_id);
+"#;
+
+/// v9 adds a due date and simple estimate/spent tracking in minutes.
+const SCHEMA_V9: &str = r#"
+ALTER TABLE item ADD COLUMN due_on TEXT;
+ALTER TABLE item ADD COLUMN estimate_minutes INTEGER;
+ALTER TABLE item ADD COLUMN spent_minutes INTEGER;
 "#;

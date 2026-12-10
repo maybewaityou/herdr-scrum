@@ -286,6 +286,9 @@ mod tests {
             archived_at: None,
             rank: 0,
             parent_id: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
             awaiting_agent_work: false,
         }
     }

@@ -101,6 +101,15 @@ pub struct Item {
     /// Parent item id for epics/subtasks.
     #[serde(default)]
     pub parent_id: Option<i64>,
+    /// Due date as `YYYY-MM-DD`.
+    #[serde(default)]
+    pub due_on: Option<String>,
+    /// Optional estimate in minutes.
+    #[serde(default)]
+    pub estimate_minutes: Option<u32>,
+    /// Time spent so far, in minutes.
+    #[serde(default)]
+    pub spent_minutes: Option<u32>,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.
@@ -134,6 +143,9 @@ pub struct NewItem {
     pub pane_id: Option<String>,
     pub tab_id: Option<String>,
     pub agent_name: Option<String>,
+    pub due_on: Option<String>,
+    pub estimate_minutes: Option<u32>,
+    pub spent_minutes: Option<u32>,
 }
 
 impl NewItem {

@@ -16,7 +16,8 @@ use crate::domain::{
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
-                            archived_at, rank, parent_id, awaiting_agent_work";
+                            archived_at, rank, parent_id, due_on, estimate_minutes,
+                            spent_minutes, awaiting_agent_work";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -27,7 +28,8 @@ const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kin
                                       item.agent_name, item.blocked_by, item.labels, \
                                       item.external_ref, item.created_at, item.updated_at, \
                                       item.completed_at, item.archived_at, item.rank, \
-                                      item.parent_id, item.awaiting_agent_work";
+                                      item.parent_id, item.due_on, item.estimate_minutes, \
+                                      item.spent_minutes, item.awaiting_agent_work";
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
@@ -281,10 +283,12 @@ impl Store {
                    (board_id, key, kind, title, description, acceptance, status, priority,
                     points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
                     labels, external_ref, created_at, updated_at, completed_at,
-                    archived_at, rank, awaiting_agent_work)
+                    archived_at, rank, due_on, estimate_minutes, spent_minutes,
+                    awaiting_agent_work)
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0)",
+                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                    ?19, ?20, ?21, 0)",
                 params![
                     board_id,
                     item.key,
@@ -303,7 +307,10 @@ impl Store {
                     item.updated_at,
                     item.completed_at,
                     item.archived_at,
-                    item.rank
+                    item.rank,
+                    item.due_on,
+                    item.estimate_minutes,
+                    item.spent_minutes
                 ],
             )?;
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());
@@ -511,11 +518,12 @@ impl Store {
             "INSERT INTO item
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
-                external_ref, created_at, updated_at, completed_at)
+                external_ref, created_at, updated_at, completed_at,
+                due_on, estimate_minutes, spent_minutes)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14, ?15,
-                ?16, ?16, NULL)",
+                ?16, ?16, NULL, ?17, ?18, ?19)",
             params![
                 board_id,
                 key,
@@ -533,6 +541,9 @@ impl Store {
                 labels,
                 new.external_ref.as_deref(),
                 now,
+                validate_due_on(new.due_on.as_deref())?,
+                new.estimate_minutes,
+                new.spent_minutes,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -983,13 +994,26 @@ impl Store {
         let labels = serde_json::to_string(&edit.labels)?;
         let description = clean_text(edit.description.as_deref());
         let acceptance = clean_text(edit.acceptance.as_deref());
+        let due_on = match &edit.due_on {
+            Some(value) => validate_due_on(value.as_deref())?,
+            None => item.due_on.clone(),
+        };
+        let estimate_minutes = match edit.estimate_minutes {
+            Some(value) => value,
+            None => item.estimate_minutes,
+        };
+        let spent_minutes = match edit.spent_minutes {
+            Some(value) => value,
+            None => item.spent_minutes,
+        };
 
         tx.execute(
             "UPDATE item
              SET title = ?1, kind = ?2, priority = ?3, points = ?4,
                  description = ?5, acceptance = ?6, labels = ?7,
-                 external_ref = ?8, updated_at = ?9
-             WHERE id = ?10",
+                 external_ref = ?8, updated_at = ?9,
+                 due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12
+             WHERE id = ?13",
             params![
                 title,
                 edit.kind.as_str(),
@@ -1000,6 +1024,9 @@ impl Store {
                 labels,
                 edit.external_ref.as_deref(),
                 now,
+                due_on,
+                estimate_minutes,
+                spent_minutes,
                 item.id
             ],
         )?;
@@ -2224,6 +2251,13 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         archived_at: row.get("archived_at")?,
         rank: row.get("rank")?,
         parent_id: row.get("parent_id")?,
+        due_on: row.get("due_on")?,
+        estimate_minutes: row
+            .get::<_, Option<i64>>("estimate_minutes")?
+            .map(|minutes| minutes.max(0) as u32),
+        spent_minutes: row
+            .get::<_, Option<i64>>("spent_minutes")?
+            .map(|minutes| minutes.max(0) as u32),
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
     })
 }
@@ -2296,11 +2330,12 @@ fn insert_plan_items(
             "INSERT INTO item
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
-                external_ref, created_at, updated_at, completed_at)
+                external_ref, created_at, updated_at, completed_at,
+                due_on, estimate_minutes, spent_minutes)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14,
-                ?15, ?16, ?16, NULL)",
+                ?15, ?16, ?16, NULL, ?17, ?18, ?19)",
             params![
                 board_id,
                 key,
@@ -2318,6 +2353,9 @@ fn insert_plan_items(
                 labels,
                 new.external_ref.as_deref(),
                 now,
+                validate_due_on(new.due_on.as_deref())?,
+                new.estimate_minutes,
+                new.spent_minutes,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -2432,6 +2470,15 @@ fn dependency_would_cycle(
     Ok(false)
 }
 
+fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|_| StoreError::InvalidDueDate(value.to_string()))?;
+    Ok(Some(value.to_string()))
+}
+
 fn validated_sprint_name(name: &str) -> Result<&str, StoreError> {
     let name = name.trim();
     if name.is_empty() {
@@ -2461,6 +2508,10 @@ pub struct ItemEdit {
     pub acceptance: Option<String>,
     pub labels: Vec<String>,
     pub external_ref: Option<String>,
+    /// `None` keeps the current value; `Some(None)` clears it.
+    pub due_on: Option<Option<String>>,
+    pub estimate_minutes: Option<Option<u32>>,
+    pub spent_minutes: Option<Option<u32>>,
 }
 
 /// Fields that can be changed on an active or planned sprint.
@@ -2597,6 +2648,9 @@ pub enum StoreError {
 
     #[error("backup item hierarchy contains a cycle at {0}")]
     BackupParentCycle(String),
+
+    #[error("due date must be YYYY-MM-DD: {0}")]
+    InvalidDueDate(String),
 
     #[error("item {0} cannot depend on itself")]
     DependencySelf(String),
@@ -2851,6 +2905,9 @@ mod tests {
             pane_id: None,
             tab_id: None,
             agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
         }
     }
 
@@ -3824,6 +3881,28 @@ mod tests {
     }
 
     #[test]
+    fn creates_items_with_due_and_time_tracking() {
+        let mut store = store();
+        let board = board(&mut store);
+        let mut new = new_item("timed", Some(2));
+        new.due_on = Some("2027-01-15".to_string());
+        new.estimate_minutes = Some(90);
+        new.spent_minutes = Some(30);
+
+        let item = store.create_item(board.id, &new, None).expect("create");
+        assert_eq!(item.due_on.as_deref(), Some("2027-01-15"));
+        assert_eq!(item.estimate_minutes, Some(90));
+        assert_eq!(item.spent_minutes, Some(30));
+
+        let mut invalid = new_item("bad due", None);
+        invalid.due_on = Some("tomorrow".to_string());
+        assert!(matches!(
+            store.create_item(board.id, &invalid, None),
+            Err(StoreError::InvalidDueDate(_))
+        ));
+    }
+
+    #[test]
     fn start_link_and_agent_sync() {
         let mut store = store();
         let board = board(&mut store);
@@ -4065,12 +4144,18 @@ mod tests {
             acceptance: Some("new acceptance".to_string()),
             labels: vec!["a".to_string(), "b".to_string()],
             external_ref: None,
+            due_on: Some(Some("2027-01-15".to_string())),
+            estimate_minutes: Some(Some(90)),
+            spent_minutes: Some(Some(45)),
         };
         let updated = store
             .update_item(board.id, &item.key, &edit)
             .expect("update");
         assert_eq!(updated.title, "updated title");
         assert_eq!(updated.kind, ItemKind::Bug);
+        assert_eq!(updated.due_on.as_deref(), Some("2027-01-15"));
+        assert_eq!(updated.estimate_minutes, Some(90));
+        assert_eq!(updated.spent_minutes, Some(45));
         assert_eq!(updated.priority, 1);
         assert_eq!(updated.points, Some(8));
         assert_eq!(updated.description.as_deref(), Some("new description"));
@@ -4082,11 +4167,20 @@ mod tests {
 
         let invalid = ItemEdit {
             title: "  ".to_string(),
-            ..edit
+            ..edit.clone()
         };
         assert!(matches!(
             store.update_item(board.id, &item.key, &invalid),
             Err(StoreError::Domain(DomainError::EmptyTitle))
+        ));
+
+        let invalid_due = ItemEdit {
+            due_on: Some(Some("not-a-date".to_string())),
+            ..edit
+        };
+        assert!(matches!(
+            store.update_item(board.id, &item.key, &invalid_due),
+            Err(StoreError::InvalidDueDate(_))
         ));
     }
 

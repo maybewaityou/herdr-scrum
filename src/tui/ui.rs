@@ -451,10 +451,27 @@ fn card_lines(
     }
     title.push(Span::styled(item.title.clone(), style));
 
-    vec![
+    let mut lines = vec![
         Line::from(title),
         Line::from(Span::styled(meta, style.fg(Color::Gray))),
-    ]
+    ];
+    if let Some(due) = &item.due_on {
+        let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let overdue = due.as_str() < today.as_str()
+            && !matches!(item.status, Status::Done | Status::Cancelled);
+        lines.push(Line::from(Span::styled(
+            format!(
+                "{CARD_GUTTER}due {due}{}",
+                if overdue { " · overdue" } else { "" }
+            ),
+            if overdue {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default().fg(Color::Gray)
+            },
+        )));
+    }
+    lines
 }
 
 fn card_height(lines: &[Line<'_>], width: u16) -> u16 {
@@ -674,6 +691,33 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             lines.push(Line::from(format!(
                 "labels:      {}",
                 item.labels.join(", ")
+            )));
+        }
+        if let Some(due) = &item.due_on {
+            let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+            let overdue = due.as_str() < today.as_str()
+                && !matches!(item.status, Status::Done | Status::Cancelled);
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "due:         {due}{}",
+                    if overdue { " (overdue)" } else { "" }
+                ),
+                if overdue {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                },
+            )));
+        }
+        if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
+            lines.push(Line::from(format!(
+                "time:        estimate {} min · spent {} min",
+                item.estimate_minutes
+                    .map(|minutes| minutes.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+                item.spent_minutes
+                    .map(|minutes| minutes.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
             )));
         }
         if item.status == Status::Blocked {
@@ -2036,6 +2080,9 @@ mod tests {
             archived_at: None,
             rank: 0,
             parent_id: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
             awaiting_agent_work: false,
         };
 
@@ -2383,6 +2430,27 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_a_due_date_on_the_card() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.items[0].due_on = Some("2099-01-15".to_string());
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("due 2099-01-15"), "contents: {contents}");
     }
 
     #[test]

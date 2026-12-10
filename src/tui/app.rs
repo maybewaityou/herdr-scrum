@@ -927,6 +927,12 @@ impl BoardView {
         {
             lines += 1;
         }
+        if item.due_on.is_some() {
+            lines += 1;
+        }
+        if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
+            lines += 1;
+        }
 
         let events = self.events_for_selected();
         if events.is_empty() {
@@ -2366,6 +2372,9 @@ impl App {
             pane_id: None,
             tab_id: None,
             agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
         };
 
         match self.store.create_item(self.board.id, &new, sprint_id) {
@@ -3574,6 +3583,9 @@ mod tests {
             archived_at: None,
             rank: 0,
             parent_id: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
             awaiting_agent_work: false,
         };
 
@@ -3891,6 +3903,9 @@ mod tests {
             pane_id: None,
             tab_id: None,
             agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
         }
     }
 

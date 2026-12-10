@@ -66,6 +66,9 @@ pub fn render_template(item: &Item) -> String {
          points: {points}\n\
          labels: {labels}\n\
          external_ref: {external_ref}\n\
+         due_on: {due_on}\n\
+         estimate_minutes: {estimate_minutes}\n\
+         spent_minutes: {spent_minutes}\n\
          \n\
          # Description\n\
          {description}\n\
@@ -78,6 +81,15 @@ pub fn render_template(item: &Item) -> String {
         points = points,
         labels = item.labels.join(", "),
         external_ref = item.external_ref.as_deref().unwrap_or(""),
+        due_on = item.due_on.as_deref().unwrap_or(""),
+        estimate_minutes = item
+            .estimate_minutes
+            .map(|minutes| minutes.to_string())
+            .unwrap_or_default(),
+        spent_minutes = item
+            .spent_minutes
+            .map(|minutes| minutes.to_string())
+            .unwrap_or_default(),
         description = description,
         acceptance = acceptance,
     )
@@ -90,6 +102,9 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     let mut points = None;
     let mut labels = Vec::new();
     let mut external_ref = None;
+    let mut due_on = None;
+    let mut estimate_minutes = None;
+    let mut spent_minutes = None;
     let mut section = Section::Header;
     let mut description = Vec::new();
     let mut acceptance = Vec::new();
@@ -155,6 +170,35 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                             Some(value.to_string())
                         };
                     }
+                    "due_on" => {
+                        due_on = if value.is_empty() || value == "-" {
+                            None
+                        } else {
+                            Some(value.to_string())
+                        };
+                    }
+                    "estimate_minutes" => {
+                        estimate_minutes = if value.is_empty() || value == "-" {
+                            None
+                        } else {
+                            Some(
+                                value
+                                    .parse::<u32>()
+                                    .map_err(|_| anyhow!("invalid estimate_minutes: {value}"))?,
+                            )
+                        };
+                    }
+                    "spent_minutes" => {
+                        spent_minutes = if value.is_empty() || value == "-" {
+                            None
+                        } else {
+                            Some(
+                                value
+                                    .parse::<u32>()
+                                    .map_err(|_| anyhow!("invalid spent_minutes: {value}"))?,
+                            )
+                        };
+                    }
                     _ => {}
                 }
             }
@@ -172,6 +216,9 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         acceptance: section_text(&acceptance),
         labels,
         external_ref,
+        due_on: Some(due_on),
+        estimate_minutes: Some(estimate_minutes),
+        spent_minutes: Some(spent_minutes),
     })
 }
 
@@ -233,6 +280,9 @@ mod tests {
             archived_at: None,
             rank: 0,
             parent_id: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
             awaiting_agent_work: false,
         }
     }

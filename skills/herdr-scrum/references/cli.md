@@ -64,6 +64,7 @@ Consequences for agents:
 - `--label TEXT` (repeatable)
 - `--external-ref TEXT`
 - `--parent KEY` (link the new item under an existing item)
+- `--due YYYY-MM-DD`, `--estimate MINUTES`, `--spent MINUTES`
 - `--sprint auto|current|backlog` (default `auto`)
 - `--json`
 
@@ -76,7 +77,8 @@ the item out of the sprint.
 `--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
 `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
-`--clear-parent`, `--json`.
+`--clear-parent`, `--due`, `--clear-due`, `--estimate`, `--clear-estimate`,
+`--spent`, `--clear-spent`, `--json`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.
@@ -97,6 +99,17 @@ reads stdin; passing both a message and `--from-file` is an error.
   warning, not a prompt failure.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
+
+### Due dates and time tracking
+
+- `--due YYYY-MM-DD` is validated by the CLI and store; invalid dates are
+  rejected before anything is written.
+- `--estimate` and `--spent` are minutes. Either can be set independently.
+- `item show --json` includes `due_on`, `estimate_minutes` and
+  `spent_minutes`; the text output and TUI details display them.
+- `item list --overdue` returns items whose `due_on` is before today.
+  Done/Cancelled items are not marked overdue in the TUI.
+- Clearing uses `--clear-due`, `--clear-estimate`, `--clear-spent`.
 
 ### Parent / subtask hierarchy
 
@@ -165,6 +178,7 @@ when resolving a board from the current repository; reach it explicitly with
 - `--text QUERY` matches key, title, description, acceptance, external ref and
   labels
 - `--limit N`
+- `--overdue` only items whose due date is before today
 - `--json`
 
 ## Status model

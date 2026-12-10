@@ -3651,3 +3651,114 @@ fn m7_backup_round_trips_parents() {
     );
     assert_eq!(parent["hierarchy"]["children"][0], "S-2");
 }
+
+#[test]
+fn m7_due_dates_and_time_tracking() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let created = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "timed",
+            "--due",
+            "2020-01-01",
+            "--estimate",
+            "90",
+            "--spent",
+            "30",
+            "--json",
+        ],
+    );
+    assert_eq!(created["due_on"], "2020-01-01");
+    assert_eq!(created["estimate_minutes"], 90);
+    assert_eq!(created["spent_minutes"], 30);
+
+    let overdue = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--overdue", "--json"],
+    );
+    assert_eq!(overdue.as_array().expect("items")[0]["key"], "S-1");
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--due",
+            "2099-01-01",
+            "--estimate",
+            "120",
+            "--spent",
+            "60",
+            "--json",
+        ],
+    );
+    assert_eq!(edited["due_on"], "2099-01-01");
+    assert_eq!(edited["estimate_minutes"], 120);
+    assert_eq!(edited["spent_minutes"], 60);
+
+    let overdue = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--overdue", "--json"],
+    );
+    assert!(overdue.as_array().expect("items").is_empty());
+
+    let cleared = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--clear-due",
+            "--clear-estimate",
+            "--clear-spent",
+            "--json",
+        ],
+    );
+    assert!(cleared["due_on"].is_null());
+    assert!(cleared["estimate_minutes"].is_null());
+    assert!(cleared["spent_minutes"].is_null());
+
+    let invalid = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "bad", "--due", "tomorrow"],
+    );
+    assert!(!invalid.status.success(), "invalid due date must fail");
+    let invalid_edit = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--due", "not-a-date"],
+    );
+    assert!(
+        !invalid_edit.status.success(),
+        "invalid due date must fail on edit"
+    );
+
+    let backup = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", "backup.json", "--json"],
+    );
+    assert!(backup["items"][0].get("due_on").is_some());
+}
