@@ -1,14 +1,60 @@
-use anyhow::Context;
+use std::time::Duration;
+
+use anyhow::{Context, anyhow};
 
 use crate::cli::SyncArgs;
 use crate::commands::context::resolve_board;
+use crate::config::{Config, NotificationsConfig};
+use crate::domain::Board;
 use crate::herdr::Herdr;
-use crate::service::refresh_board_badges;
-use crate::store::{AgentStateUpdate, Store};
+use crate::service::{notify_change, refresh_board_badges};
+use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
+
+const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
+const MIN_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_INTERVAL: Duration = Duration::from_secs(3600);
 
 pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
+    let config = Config::load();
+    let notify = args.notify || config.notifications.enabled;
+    let interval = match args.interval.as_deref() {
+        Some(value) => parse_interval(value)?,
+        None => DEFAULT_INTERVAL,
+    };
+
+    if args.watch {
+        return watch(
+            &mut store,
+            &board,
+            &args,
+            &config.notifications,
+            notify,
+            interval,
+        );
+    }
+
+    let outcome = sync_once(&mut store, &board)?;
+    if notify {
+        send_notifications(&config.notifications, &outcome.changes);
+    }
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&outcome.changes)?);
+        return Ok(());
+    }
+
+    print_changes(&outcome, true);
+    Ok(())
+}
+
+struct SyncOutcome {
+    changes: Vec<AgentSyncChange>,
+    badged: usize,
+}
+
+fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
     let herdr = Herdr::new();
     let agents = herdr.agents().context("read herdr agents")?;
 
@@ -26,27 +72,151 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .collect::<Vec<_>>();
 
     let changes = store.apply_agent_states(board.id, &updates)?;
-    let badged = refresh_board_badges(&store, &board)?;
+    let badged = refresh_board_badges(store, board)?;
+    Ok(SyncOutcome { changes, badged })
+}
 
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&changes)?);
-        return Ok(());
-    }
-
-    if changes.is_empty() {
-        println!("no agent-driven status changes");
-    }
-
-    for change in changes {
+/// Poll forever. A transient Herdr failure is reported and retried instead of
+/// killing a watcher the user may have put in a launchd/systemd unit.
+fn watch(
+    store: &mut Store,
+    board: &Board,
+    args: &SyncArgs,
+    notifications: &NotificationsConfig,
+    notify: bool,
+    interval: Duration,
+) -> anyhow::Result<()> {
+    if !args.json {
         println!(
-            "{}: {} -> {} (agent {})",
-            change.key,
-            change.from.label(),
-            change.to.label(),
-            change.agent_status
+            "watching {} every {} · Ctrl-C to stop",
+            board.slug,
+            format_interval(interval)
         );
     }
-    println!("updated badges on {badged} item(s)");
 
-    Ok(())
+    loop {
+        match sync_once(store, board) {
+            Ok(outcome) => {
+                if notify {
+                    send_notifications(notifications, &outcome.changes);
+                }
+                if args.json {
+                    // NDJSON: one array per change-bearing poll, quiet when idle.
+                    if !outcome.changes.is_empty() {
+                        println!("{}", serde_json::to_string(&outcome.changes)?);
+                    }
+                } else if !outcome.changes.is_empty() {
+                    print_changes(&outcome, false);
+                }
+            }
+            Err(error) => eprintln!("sync: {error}"),
+        }
+        std::thread::sleep(interval);
+    }
+}
+
+fn send_notifications(config: &NotificationsConfig, changes: &[AgentSyncChange]) {
+    for change in changes {
+        if let Err(error) = notify_change(config, change) {
+            eprintln!("notification: {error}");
+        }
+    }
+}
+
+fn print_changes(outcome: &SyncOutcome, verbose: bool) {
+    if outcome.changes.is_empty() {
+        if verbose {
+            println!("no agent-driven status changes");
+        }
+    } else {
+        for change in &outcome.changes {
+            println!(
+                "{}: {} -> {} (agent {})",
+                change.key,
+                change.from.label(),
+                change.to.label(),
+                change.agent_status
+            );
+        }
+    }
+    if verbose {
+        println!("updated badges on {} item(s)", outcome.badged);
+    }
+}
+
+fn parse_interval(value: &str) -> anyhow::Result<Duration> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(anyhow!("interval must not be empty"));
+    }
+
+    let (number, millis_per_unit) = if let Some(rest) = value.strip_suffix("ms") {
+        (rest, 1u64)
+    } else if let Some(rest) = value.strip_suffix('s') {
+        (rest, 1_000)
+    } else if let Some(rest) = value.strip_suffix('m') {
+        (rest, 60_000)
+    } else if let Some(rest) = value.strip_suffix('h') {
+        (rest, 3_600_000)
+    } else {
+        (value, 1_000)
+    };
+
+    let number: u64 = number
+        .trim()
+        .parse()
+        .map_err(|_| anyhow!("invalid interval `{value}`; use 500ms, 10s, 1m or 1h"))?;
+    if number == 0 {
+        return Err(anyhow!("interval must be at least 1s"));
+    }
+
+    let millis = number.saturating_mul(millis_per_unit);
+    Ok(Duration::from_millis(millis).clamp(MIN_INTERVAL, MAX_INTERVAL))
+}
+
+fn format_interval(interval: Duration) -> String {
+    if interval.subsec_millis() == 0 {
+        format!("{}s", interval.as_secs())
+    } else {
+        format!("{}ms", interval.as_millis())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_seconds_milliseconds_minutes_and_hours() {
+        assert_eq!(parse_interval("10s").expect("10s"), Duration::from_secs(10));
+        assert_eq!(
+            parse_interval("500ms").expect("500ms"),
+            Duration::from_secs(1),
+            "the minimum is one second"
+        );
+        assert_eq!(parse_interval("2m").expect("2m"), Duration::from_secs(120));
+        assert_eq!(
+            parse_interval("2h").expect("2h"),
+            Duration::from_secs(3600),
+            "clamped to the maximum"
+        );
+        assert_eq!(
+            parse_interval("5").expect("bare seconds"),
+            Duration::from_secs(5)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_zero_intervals() {
+        assert!(parse_interval("0").is_err());
+        assert!(parse_interval("0s").is_err());
+        assert!(parse_interval("soon").is_err());
+        assert!(parse_interval("").is_err());
+    }
+
+    #[test]
+    fn formats_whole_seconds_without_decimals() {
+        assert_eq!(format_interval(Duration::from_secs(10)), "10s");
+        assert_eq!(format_interval(Duration::from_millis(1500)), "1500ms");
+    }
 }

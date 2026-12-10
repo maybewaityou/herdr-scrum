@@ -124,6 +124,8 @@ pub enum ItemCommand {
     Move(ItemMoveArgs),
     /// Start a Ready item as a Herdr tab/workspace + agent
     Start(ItemStartArgs),
+    /// Send a follow-up prompt to the item's linked agent
+    Prompt(ItemPromptArgs),
     /// Link an item to an existing workspace/pane/agent
     Link(ItemLinkArgs),
     /// Clear an item's workspace/pane/agent link
@@ -231,6 +233,22 @@ pub struct ItemStartArgs {
     /// Print the workspace/agent plan and prompt without changing anything
     #[arg(long)]
     pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemPromptArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Message to send (omit when using --from-file)
+    pub message: Option<String>,
+
+    /// Read the message from a file, or `-` to read stdin
+    #[arg(long, value_name = "FILE")]
+    pub from_file: Option<String>,
 
     #[arg(long)]
     pub json: bool,
@@ -404,6 +422,18 @@ pub struct RestoreArgs {
 
 #[derive(Debug, Args)]
 pub struct SyncArgs {
+    /// Keep syncing on an interval until interrupted
+    #[arg(long)]
+    pub watch: bool,
+
+    /// Watch interval: 500ms, 10s, 1m (default 10s, minimum 1s, maximum 1h)
+    #[arg(long, value_name = "DURATION")]
+    pub interval: Option<String>,
+
+    /// Send a desktop notification when an item reaches Review or Blocked
+    #[arg(long)]
+    pub notify: bool,
+
     #[arg(long)]
     pub json: bool,
 }

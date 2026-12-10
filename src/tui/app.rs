@@ -13,9 +13,9 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::service::{
     PLAN_REQUEST, SprintPlan, StandupReport, StartOptions, StartOutcome, build_standup_report,
-    clear_item_badges, detect_workflow, parse_plan, refresh_after_link_change, refresh_item_badges,
-    refresh_workspace_summary, release_managed_tab, render_standup_markdown, run_turn,
-    save_requirements_doc, start_item, system_prompt_with_skills,
+    clear_item_badges, detect_workflow, parse_plan, prompt_item, refresh_after_link_change,
+    refresh_item_badges, refresh_workspace_summary, release_managed_tab, render_standup_markdown,
+    run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
 };
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
 
@@ -213,6 +213,13 @@ pub enum NoteAction {
 pub struct NoteForm {
     pub item_key: String,
     pub action: NoteAction,
+    pub text: String,
+}
+
+/// One-line follow-up prompt sent to the agent linked to an item.
+#[derive(Debug, Clone)]
+pub struct PromptForm {
+    pub item_key: String,
     pub text: String,
 }
 
@@ -712,6 +719,7 @@ pub struct BoardView {
     pub pending_done: Option<String>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
+    pub prompt_form: Option<PromptForm>,
     pub rename_form: Option<RenameForm>,
     pub sprint_form: Option<SprintForm>,
     pub pending_close_sprint: Option<CloseSprintPreview>,
@@ -1677,6 +1685,31 @@ impl App {
             return;
         }
 
+        if self.view.prompt_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.prompt_form = None;
+                    self.view.info("prompt cancelled".to_string());
+                }
+                KeyCode::Enter => self.submit_prompt(),
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.prompt_form {
+                        form.text.pop();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.prompt_form {
+                        form.text.push(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         if self.view.note_form.is_some() {
             match code {
                 KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -1922,6 +1955,7 @@ impl App {
                 self.view.help_scroll = 0;
             }
             KeyCode::Char('s') => self.open_start_form(),
+            KeyCode::Char('p') => self.open_prompt_form(),
             KeyCode::Char('m') => self.open_move_picker(),
             KeyCode::Char('d') => self.request_done(),
             KeyCode::Char('b') => self.open_note_form(NoteAction::Block),
@@ -2463,6 +2497,53 @@ impl App {
                 };
                 self.view.error(format!("{action}: {error}"));
             }
+        }
+    }
+
+    fn open_prompt_form(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some((key, agent)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.agent_name.clone()))
+        else {
+            self.view.error("no item selected".to_string());
+            return;
+        };
+
+        if agent.is_none() {
+            self.view.error(format!(
+                "{key} has no linked agent; press s to start it or L to link one"
+            ));
+            return;
+        }
+
+        self.view.prompt_form = Some(PromptForm {
+            item_key: key,
+            text: String::new(),
+        });
+        self.view
+            .info("prompt: type a message (Enter to send, Esc to cancel)".to_string());
+    }
+
+    fn submit_prompt(&mut self) {
+        let Some(form) = self.view.prompt_form.clone() else {
+            return;
+        };
+        let board = self.board.clone();
+
+        match prompt_item(&mut self.store, &board, &form.item_key, &form.text) {
+            Ok(outcome) => {
+                self.view.info(format!(
+                    "sent {} chars to {} ({})",
+                    outcome.chars, outcome.agent_name, outcome.key
+                ));
+                self.view.prompt_form = None;
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.error(format!("prompt: {error}")),
         }
     }
 
@@ -3164,6 +3245,37 @@ mod tests {
 
         assert!(app.view.item_detail.is_none());
         assert!(app.view.status_is_error);
+    }
+
+    #[test]
+    fn prompt_requires_a_linked_agent() {
+        let mut app = test_app();
+        app.view = blocked_view();
+
+        app.handle_key(KeyCode::Char('p'), KeyModifiers::NONE);
+
+        assert!(app.view.prompt_form.is_none());
+        assert!(app.view.status_is_error);
+    }
+
+    #[test]
+    fn prompt_opens_for_a_linked_item_and_esc_cancels() {
+        let mut app = test_app();
+        app.view = blocked_view();
+        app.view.items[0].agent_name = Some("scrum-s-7".to_string());
+
+        app.handle_key(KeyCode::Char('p'), KeyModifiers::NONE);
+        let form = app.view.prompt_form.as_ref().expect("prompt form");
+        assert_eq!(form.item_key, "S-7");
+        assert!(form.text.is_empty());
+
+        app.handle_key(KeyCode::Char('h'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('i'), KeyModifiers::NONE);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.prompt_form.is_none());
+        assert!(!app.should_quit);
     }
 
     #[test]

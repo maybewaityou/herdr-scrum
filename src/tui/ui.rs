@@ -11,9 +11,9 @@ use crate::domain::{Item, ItemEvent, Sprint, SprintState, Status};
 use crate::service::StandupItem;
 use crate::tui::app::{
     BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField, LinkForm,
-    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview, RenameForm,
-    SprintField, SprintForm, SprintHistory, SprintView, StandupView, StartField, StartForm,
-    visible_event_note,
+    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview, PromptForm,
+    RenameForm, SprintField, SprintForm, SprintHistory, SprintView, StandupView, StartField,
+    StartForm, visible_event_note,
 };
 
 // Tokyo Night (Night variant) accents for highlights. Kept as RGB so the board
@@ -80,6 +80,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(form) = &view.note_form {
         draw_note_form(frame, form, frame.area());
+    }
+
+    if let Some(form) = &view.prompt_form {
+        draw_prompt_form(frame, form, frame.area());
     }
 
     if let Some(form) = &view.rename_form {
@@ -837,6 +841,7 @@ const FOOTER_WIDE: &[Hint] = &[
     ("n", "New"),
     ("m", "Move"),
     ("s", "Start"),
+    ("p", "Prompt"),
     ("d", "Done"),
     ("/", "Filter"),
     ("r", "Reload"),
@@ -920,6 +925,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("e", "edit item in $EDITOR"),
             ("m", "move item"),
             ("s", "start Ready item as tab + agent"),
+            ("p", "prompt the item's linked agent"),
             ("d", "mark Done (human confirm)"),
             ("b / u", "block (reason) / unblock (note)"),
             ("R", "rename item"),
@@ -1424,6 +1430,25 @@ fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(format!(" {title} {} ", form.item_key)),
+    );
+    frame.render_widget(text, popup);
+}
+
+fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect) {
+    let popup = centered_rect_fixed(70, 8, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from("Message:"),
+        Line::from(format!("{}_", form.text)),
+        Line::from(""),
+        Line::from("[Enter] send   [Esc] cancel"),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" Prompt {} ", form.item_key)),
     );
     frame.render_widget(text, popup);
 }
@@ -2203,6 +2228,34 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_prompt_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.prompt_form = Some(PromptForm {
+            item_key: "S-1".to_string(),
+            text: "please add tests".to_string(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Prompt S-1"), "contents: {contents}");
+        assert!(
+            contents.contains("please add tests"),
+            "contents: {contents}"
+        );
     }
 
     #[test]

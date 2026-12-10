@@ -93,8 +93,9 @@ to see each board's `slug` and `repo_root`.
    `item edit` without flags (it opens `$EDITOR` and hangs).
 8. **Check the exit status.** JSON goes to stdout only; errors go to stderr
    prefixed with `Error:`. Report failures instead of guessing.
-9. **Do not hand-edit links.** `item link` / `item unlink` are for the human
-   and the Herdr workflow; leave them alone unless the user asks.
+9. **Do not hand-edit links or drive other agents.** `item link`,
+   `item unlink`, and `item prompt` are for the human and the Herdr workflow;
+   leave them alone unless the user explicitly asks you to relay a message.
 
 ## Workflows
 

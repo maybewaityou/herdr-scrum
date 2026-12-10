@@ -2,14 +2,15 @@ use anyhow::{Context, anyhow};
 
 use crate::cli::{
     ItemArgs, ItemBlockArgs, ItemCommand, ItemEditArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
-    ItemNewArgs, ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemNewArgs, ItemPromptArgs, ItemShowArgs, ItemStartArgs, ItemUnblockArgs, ItemUnlinkArgs,
+    SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::{Item, ItemEvent, NewItem};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
-    StartOptions, clear_item_badges, edit_item_interactive, refresh_after_link_change,
+    StartOptions, clear_item_badges, edit_item_interactive, prompt_item, refresh_after_link_change,
     refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
 };
 use crate::store::{ItemEdit, ItemFilter, Store};
@@ -21,6 +22,7 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Show(args) => show_item(args, board_arg),
         ItemCommand::Move(args) => move_item(args, board_arg),
         ItemCommand::Start(args) => start(args, board_arg),
+        ItemCommand::Prompt(args) => prompt(args, board_arg),
         ItemCommand::Link(args) => link(args, board_arg),
         ItemCommand::Unlink(args) => unlink(args, board_arg),
         ItemCommand::Edit(args) => edit(args, board_arg),
@@ -246,6 +248,47 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn prompt(args: ItemPromptArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let message = match (args.message, args.from_file) {
+        (Some(_), Some(_)) => {
+            return Err(anyhow!("provide either MESSAGE or --from-file, not both"));
+        }
+        (Some(message), None) => message,
+        (None, Some(path)) => read_prompt_file(&path)?,
+        (None, None) => return Err(anyhow!("provide MESSAGE or --from-file")),
+    };
+
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let outcome = prompt_item(&mut store, &board, &args.key, &message)?;
+
+    if args.json {
+        let payload = serde_json::json!({
+            "key": outcome.key,
+            "agent": outcome.agent_name,
+            "chars": outcome.chars,
+            "preview": outcome.preview,
+            "event": "prompted",
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        println!(
+            "sent {} chars to {} ({})",
+            outcome.chars, outcome.agent_name, outcome.key
+        );
+    }
+
+    Ok(())
+}
+
+fn read_prompt_file(path: &str) -> anyhow::Result<String> {
+    if path == "-" {
+        std::io::read_to_string(std::io::stdin()).context("read prompt from stdin")
+    } else {
+        std::fs::read_to_string(path).with_context(|| format!("read {path}"))
+    }
 }
 
 fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {

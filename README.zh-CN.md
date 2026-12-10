@@ -4,7 +4,7 @@
 
 > 本文件是 [README.md](README.md) 的简体中文翻译。两者如有出入,以英文版为准。
 
-> 状态:**M6 / MVP**。SQLite 存储、工作项/冲刺 CLI、共享工作区标签页启动、状态同步、站会报告、徽章、`$EDITOR` 编辑、TUI 过滤器、需求到冲刺的规划器以及导出均已可用。
+> 状态:**M6 / MVP**。SQLite 存储、工作项/冲刺 CLI、共享工作区标签页启动、状态同步、站会报告、徽章、`$EDITOR` 编辑、TUI 过滤器、需求到冲刺的规划器、导出、后续消息与后台同步均已可用。
 
 ## 功能规划
 
@@ -99,6 +99,10 @@ herdr-scrum item start S-1 --agent claude
 # 原生的 Agent 参数放在 `--` 之后;多个参数请重复 --agent-arg
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
+# 向工作项已关联的 Agent 发送后续消息
+herdr-scrum item prompt S-1 "请为这个超时补一个回归测试。"
+herdr-scrum item prompt S-1 --from-file review-notes.md
+
 # 手动关联 / 取消关联
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
 herdr-scrum item unlink S-1
@@ -124,6 +128,8 @@ herdr-scrum standup --json
 
 # 同步 Agent 状态并刷新工作区/窗格徽章
 herdr-scrum sync --json
+# 不打开 TUI 也持续同步;可选在进入 Review/Blocked 时通知
+herdr-scrum sync --watch --interval 10s --notify
 herdr-scrum badges
 
 # 导出看板
@@ -242,6 +248,18 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
+`sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
+
+```toml
+[notifications]
+enabled = true
+# 可选:以 `<command> <title> <body>` 调用。
+# 默认 macOS 使用 osascript,Linux 使用 notify-send。
+command = "my-notifier"
+```
+
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
+
 `standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。
 
 在 TUI 中,`t` 会把同一份报告作为可滚动浮层打开,覆盖整个看板(而不只是当前视图中的冲刺)。`↑`/`↓`、`j`/`k` 和 PageUp/PageDown 滚动;`r` 根据最新看板状态重建快照,`w` 把 `standup-YYYY-MM-DD.md` 写到仓库根目录旁(若看板没有仓库,则写到当前工作目录)。Esc 或 `t` 关闭。
@@ -264,6 +282,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item edit` | `e` |
 | `item move` | `m`(只列出合法流转) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
+| `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item link` | `L` |
 | `item unlink` | `U`(需确认) |
 | `item block` / `item unblock` | `b` / `u`(原因/备注提示) |

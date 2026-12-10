@@ -46,6 +46,7 @@ Consequences for agents:
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
+| `item prompt <key> <message\|--from-file FILE> [--json]` | Send a follow-up message to the linked agent |
 
 ### `item new` flags
 
@@ -71,6 +72,19 @@ the item out of the sprint.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.
+
+### `item prompt`
+
+`item prompt` sends a message to the agent already linked to an item and
+records a `prompted` event (note: a 200-character preview). `--from-file -`
+reads stdin; passing both a message and `--from-file` is an error.
+
+- The item must have an `agent_name`; otherwise the command fails and writes
+  nothing. Run `item start` or `item link --agent` first.
+- `agent_blocked` and `agent_prompt_stalled` are returned as errors and are
+  **not** retried. Inspect the pane before sending again.
+- Intended for the human. An agent should only prompt another agent when the
+  user explicitly asks it to.
 
 ### `item list` filters
 
@@ -222,7 +236,7 @@ in one SQLite transaction.
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
-| `sync [--json]` | Map Herdr agent states onto linked items |
+| `sync [--watch] [--interval D] [--notify] [--json]` | Map Herdr agent states onto linked items |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--json]` | List boards (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
@@ -284,7 +298,13 @@ saying whether a human or an agent owns the block. `--since` accepts `24h`,
 `sync` is normally driven by the board/Herdr workflow. It maps
 `working → In Progress`, `blocked → Blocked (by agent)`, and `done`/`idle →
 Review`; an item never goes straight to Done. `--json` returns the list of
-changes (empty when nothing changed). Agents should not poll it in a loop.
+changes (empty when nothing changed).
+
+`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
+human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
+change-bearing poll and stays quiet while idle. `--notify` (or
+`notifications.enabled`) announces Review/Blocked transitions. Agents should
+not run `--watch` and should not poll `sync` in a loop.
 
 ## Configuration relevant to agents
 
@@ -296,6 +316,10 @@ workspace_mode = "shared"     # or "per-item"
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
+
+[notifications]
+enabled = true
+command = "my-notifier"   # optional; defaults to osascript/notify-send
 ```
 
 `sprint_planner` configures the TUI requirements chat; agents do not need it.

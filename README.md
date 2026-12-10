@@ -6,7 +6,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 
 > Status: **M6 / MVP**. SQLite store, item/sprint CLI, shared-workspace tab
 > start, status sync, standup reports, badges, `$EDITOR` editing, TUI filters,
-> the requirements-to-sprint planner and export are working.
+> the requirements-to-sprint planner, export, follow-up prompts and background
+> sync are working.
 
 ## What it will do
 
@@ -105,6 +106,10 @@ herdr-scrum item start S-1 --agent claude
 # Native agent args go after `--`; repeat --agent-arg for more than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
+# Send a follow-up prompt to the item's linked agent
+herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
+herdr-scrum item prompt S-1 --from-file review-notes.md
+
 # Manual link / unlink
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
 herdr-scrum item unlink S-1
@@ -130,6 +135,8 @@ herdr-scrum standup --json
 
 # Sync agent states and refresh workspace/pane badges
 herdr-scrum sync --json
+# Keep syncing without the TUI open; optionally notify on Review/Blocked
+herdr-scrum sync --watch --interval 10s --notify
 herdr-scrum badges
 
 # Export the board
@@ -324,6 +331,27 @@ agent or pane disappeared is also returned to Review. A human-set block is
 never cleared automatically. **Done must be accepted from Review**; the TUI
 `d` key opens a confirmation dialog.
 
+`sync --watch` keeps syncing on an interval without the TUI open, so agent
+state still lands in the database when the board is closed. `--notify` (or
+`notifications.enabled = true`) sends a desktop notification when an item
+reaches Review or Blocked; notification failures are reported on stderr and
+never stop the watcher. The default interval is 10s (`--interval 5s`, `1m`,
+`1h`).
+
+```toml
+[notifications]
+enabled = true
+# Optional: invoked as `<command> <title> <body>`.
+# Defaults to osascript on macOS and notify-send on Linux.
+command = "my-notifier"
+```
+
+`item prompt` sends a follow-up message to the agent already linked to an item
+and records a `prompted` event. `--from-file -` reads stdin. It fails when the
+item has no linked agent, and it does **not** retry `agent_blocked` or
+`agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
+opens the same prompt form.
+
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
 
@@ -368,6 +396,7 @@ TUI item actions mirror the CLI:
 | `item edit` | `e` |
 | `item move` | `m` (only legal transitions are listed) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
+| `item prompt` | `p` (send a message to the linked agent) |
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |

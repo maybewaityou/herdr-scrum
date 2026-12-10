@@ -67,6 +67,20 @@ pub struct Config {
     pub agent_args: HashMap<String, Vec<String>>,
     /// Headless assistant used by the TUI sprint planner.
     pub sprint_planner: SprintPlannerConfig,
+    /// Best-effort desktop notifications for agent-driven status changes.
+    pub notifications: NotificationsConfig,
+}
+
+/// Desktop notifications sent by `sync` when an item reaches Review or Blocked.
+///
+/// Disabled by default. When `command` is set it is invoked as
+/// `<command> <title> <body>`; otherwise the platform default is used
+/// (`osascript` on macOS, `notify-send` on Linux).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotificationsConfig {
+    pub enabled: bool,
+    pub command: Option<String>,
 }
 
 /// Which installed requirements-workflow skill set the planner should adopt.

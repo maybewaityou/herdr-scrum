@@ -1159,6 +1159,36 @@ impl Store {
         })
     }
 
+    /// Append an informational event that does not change the item's status.
+    ///
+    /// Used for actions such as sending a prompt to a linked agent. The note
+    /// is stored verbatim; callers are responsible for truncating long text.
+    pub fn record_item_event(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        kind: &str,
+        note: Option<&str>,
+    ) -> Result<ItemEvent, StoreError> {
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let at = now_rfc3339();
+        self.conn.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+            params![item.id, at, kind, note],
+        )?;
+        Ok(ItemEvent {
+            id: self.conn.last_insert_rowid(),
+            item_id: item.id,
+            at,
+            kind: kind.to_string(),
+            from_status: None,
+            to_status: None,
+            note: note.map(str::to_string),
+        })
+    }
+
     pub fn events_for_item(&self, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, item_id, at, kind, from_status, to_status, note
