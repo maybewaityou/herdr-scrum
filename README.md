@@ -490,10 +490,10 @@ detail scroll keys stay fixed.
 
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.
-`[ui] locale = "zh"` localizes the TUI chrome (status labels, footer, help,
-form and detail labels, and common status-line messages); CLI output stays
-English so agents can parse it. Some detailed error and modal hints remain
-English. Unknown locales fall back to English.
+`[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
+form/detail labels, modal titles and hints, and common status-line messages.
+Detailed error strings from the store/CLI remain English, and CLI output stays
+English so agents can parse it. Unknown locales fall back to English.
 
 Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set

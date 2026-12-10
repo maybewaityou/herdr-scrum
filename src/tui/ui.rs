@@ -69,6 +69,15 @@ pub fn status_label(status: Status) -> &'static str {
     tr(status.label())
 }
 
+/// Fill `{}` placeholders in a translated template, left to right.
+fn fill(template: &'static str, values: &[String]) -> String {
+    let mut output = tr(template).to_string();
+    for value in values {
+        output = output.replacen("{}", value, 1);
+    }
+    output
+}
+
 fn theme() -> Theme {
     *THEME.get_or_init(Theme::tokyo)
 }
@@ -242,6 +251,80 @@ pub fn tr(text: &'static str) -> &'static str {
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
             "尚无快照。请在冲刺进行时运行 `herdr-scrum report snapshot`。"
         }
+        // Overlay titles and buttons
+        "New item" => "新建工作项",
+        "Start sprint" => "开始冲刺",
+        "Plan sprint" => "计划冲刺",
+        "Confirm Done" => "确认完成",
+        "Rename board" => "重命名看板",
+        "Edit sprint" => "编辑冲刺",
+        "Close sprint" => "关闭冲刺",
+        "Unlink" => "解除关联",
+        "Help · key bindings" => "帮助 · 键位",
+        "Sprint plan preview · y create · n back" => "冲刺计划预览 · y 创建 · n 返回",
+        "Sprint history" => "冲刺历史",
+        "Standup" => "站会",
+        "Block" => "阻塞",
+        "Unblock" => "解除阻塞",
+        "Link" => "关联",
+        "read-only" => "只读",
+        "Enter view · Esc close" => "Enter 查看 · Esc 关闭",
+        "Message:" => "消息:",
+        "Message" => "消息",
+        "Message · planner is thinking…" => "消息 · 规划器思考中…",
+        "You: " => "你: ",
+        "Planner: " => "规划器: ",
+        "Unlink {}?" => "解除 {} 的关联?",
+        "Move {} marked item(s)" => "移动 {} 个标记项",
+        "This clears workspace, pane and agent." => "这会清除工作区、窗格与 Agent 关联。",
+        "last 24h" => "最近 24 小时",
+        "Close {}?" => "关闭 {}?",
+        "{} done item(s) · {} points counted as velocity" => "{} 个已完成项 · {} 点计入速率",
+        "{} unfinished item(s) return to the backlog" => "{} 个未完成项返回 Backlog",
+        "All items" => "全部工作项",
+        "velocity" => "速率",
+        "active" => "活跃",
+        "closed" => "已关闭",
+        "planned" => "计划中",
+        "Reason" => "原因",
+        "Note" => "备注",
+        "Board name:" => "看板名称:",
+        "[ Create item ]" => "[ 新建工作项 ]",
+        "[ Start ]" => "[ 启动 ]",
+        "[ Link ]" => "[ 关联 ]",
+        "[ Start sprint ]" => "[ 开始冲刺 ]",
+        "[ Schedule sprint ]" => "[ 计划冲刺 ]",
+        "[ Save sprint ]" => "[ 保存冲刺 ]",
+        "[y/Enter] create sprint & items    [n/Esc] back to conversation" => {
+            "[y/Enter] 创建冲刺与工作项    [n/Esc] 返回对话"
+        }
+        "[y] accept   [n] cancel" => "[y] 接受   [n] 取消",
+        "[Enter] submit   [Esc] cancel" => "[Enter] 提交   [Esc] 取消",
+        "[Enter] send   [Esc] cancel" => "[Enter] 发送   [Esc] 取消",
+        "[Enter] save   [Esc] cancel" => "[Enter] 保存   [Esc] 取消",
+        "[y] close sprint   [n] cancel" => "[y] 关闭冲刺   [n] 取消",
+        "[y] unlink   [n] cancel" => "[y] 解除关联   [n] 取消",
+        "Tab/Shift-Tab field · Enter open/select/edit · Esc cancel" => {
+            "Tab/Shift-Tab 切字段 · Enter 打开/选择/编辑 · Esc 取消"
+        }
+        "Tab field · Enter open/select/run · Esc cancel" => {
+            "Tab 切字段 · Enter 打开/选择/运行 · Esc 取消"
+        }
+        "Tab cycles fields · Enter next/link · Esc cancel" => {
+            "Tab 循环字段 · Enter 下一个/关联 · Esc 取消"
+        }
+        "Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel" => {
+            "Tab 切字段 · Space/←/→ 切换模式 · Enter 下一个/提交 · Esc 取消"
+        }
+        "Tab field · Enter next/save · Esc cancel" => "Tab 切字段 · Enter 下一个/保存 · Esc 取消",
+        "↑/↓ scroll · r refresh · w write markdown · Esc close" => {
+            "↑/↓ 滚动 · r 刷新 · w 写入 Markdown · Esc 关闭"
+        }
+        "Enter send · Ctrl+G generate sprint · Ctrl+L clear · Esc close · ↑/↓ scroll" => {
+            "Enter 发送 · Ctrl+G 生成冲刺 · Ctrl+L 清空 · Esc 关闭 · ↑/↓ 滚动"
+        }
+        "? / Esc close" => "? / Esc 关闭",
+        "Esc / Enter close" => "Esc / Enter 关闭",
         // Status messages
         "no item selected" => "未选择工作项",
         "selection cleared" => "已清除选择",
@@ -413,12 +496,12 @@ fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
     for message in &planner.messages {
         let (prefix, prefix_style, body_style) = match message.role {
             ChatRole::User => (
-                "You: ",
+                tr("You: "),
                 Style::default().fg(accent()).add_modifier(Modifier::BOLD),
                 Style::default(),
             ),
             ChatRole::Assistant => (
-                "Planner: ",
+                tr("Planner: "),
                 Style::default()
                     .fg(Color::Green)
                     .add_modifier(Modifier::BOLD),
@@ -453,11 +536,11 @@ fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
 
     let title = if planner.busy {
         Span::styled(
-            " Message · planner is thinking… ",
+            format!(" {} ", tr("Message · planner is thinking…")),
             Style::default().fg(Color::Yellow),
         )
     } else {
-        Span::styled(" Message ", Style::default())
+        Span::styled(format!(" {} ", tr("Message")), Style::default())
     };
     let input_block = Block::default()
         .borders(Borders::ALL)
@@ -488,7 +571,10 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(" Sprint plan preview · y create · n back ");
+        .title(format!(
+            " {} ",
+            tr("Sprint plan preview · y create · n back")
+        ));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
@@ -1089,12 +1175,13 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
 
     let title = if view.details_scroll > 0 {
         format!(
-            " Details · {}/{} ",
+            " {} · {}/{} ",
+            tr("Details"),
             view.details_scroll,
             view.max_details_scroll()
         )
     } else {
-        " Details ".to_string()
+        format!(" {} ", tr("Details"))
     };
 
     let paragraph = Paragraph::new(lines)
@@ -1237,7 +1324,12 @@ fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" Details · {} · read-only ", item.key));
+        .title(format!(
+            " {} · {} · {} ",
+            tr("Details"),
+            item.key,
+            tr("read-only")
+        ));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
@@ -1533,7 +1625,7 @@ fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(" Help · key bindings ");
+        .title(format!(" {} ", tr("Help · key bindings")));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
@@ -1568,7 +1660,7 @@ fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(" New item ");
+        .title(format!(" {} ", tr("New item")));
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -1632,9 +1724,9 @@ fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
         Style::default().fg(Color::Gray)
     };
     let footer = Paragraph::new(vec![
-        Line::from(Span::styled("[ Create item ]", create_style)),
+        Line::from(Span::styled(tr("[ Create item ]"), create_style)),
         Line::from(Span::styled(
-            "Tab/Shift-Tab field · Enter open/select/edit · Esc cancel",
+            tr("Tab/Shift-Tab field · Enter open/select/edit · Esc cancel"),
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -1827,9 +1919,9 @@ fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
         Style::default().fg(Color::Gray)
     };
     let footer = Paragraph::new(vec![
-        Line::from(Span::styled("[ Start ]", button_style)),
+        Line::from(Span::styled(tr("[ Start ]"), button_style)),
         Line::from(Span::styled(
-            "Tab field · Enter open/select/run · Esc cancel",
+            tr("Tab field · Enter open/select/run · Esc cancel"),
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -1843,7 +1935,7 @@ fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" Link {} ", form.item_key));
+        .title(format!(" {} {} ", tr("Link"), form.item_key));
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -1886,9 +1978,9 @@ fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
         Style::default().fg(Color::Gray)
     };
     let footer = Paragraph::new(vec![
-        Line::from(Span::styled("[ Link ]", button_style)),
+        Line::from(Span::styled(tr("[ Link ]"), button_style)),
         Line::from(Span::styled(
-            "Tab cycles fields · Enter next/link · Esc cancel",
+            tr("Tab cycles fields · Enter next/link · Esc cancel"),
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -1898,8 +1990,8 @@ fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
 
 fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
     let (title, label) = match form.action {
-        NoteAction::Block => ("Block", "Reason"),
-        NoteAction::Unblock => ("Unblock", "Note"),
+        NoteAction::Block => (tr("Block"), tr("Reason")),
+        NoteAction::Unblock => (tr("Unblock"), tr("Note")),
     };
     let popup = centered_rect_fixed(60, 7, area);
     frame.render_widget(Clear, popup);
@@ -1908,7 +2000,7 @@ fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
         Line::from(format!("{label}:")),
         Line::from(format!("{}_", form.text)),
         Line::from(""),
-        Line::from("[Enter] submit   [Esc] cancel"),
+        Line::from(tr("[Enter] submit   [Esc] cancel")),
     ])
     .block(
         Block::default()
@@ -1924,16 +2016,16 @@ fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect) {
     frame.render_widget(Clear, popup);
 
     let text = Paragraph::new(vec![
-        Line::from("Message:"),
+        Line::from(tr("Message:")),
         Line::from(format!("{}_", form.text)),
         Line::from(""),
-        Line::from("[Enter] send   [Esc] cancel"),
+        Line::from(tr("[Enter] send   [Esc] cancel")),
     ])
     .block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(format!(" Prompt {} ", form.item_key)),
+            .title(format!(" {} {} ", tr("Prompt"), form.item_key)),
     );
     frame.render_widget(text, popup);
 }
@@ -1943,30 +2035,30 @@ fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
     frame.render_widget(Clear, popup);
 
     let text = Paragraph::new(vec![
-        Line::from("Board name:"),
+        Line::from(tr("Board name:")),
         Line::from(format!("{}_", form.text)),
         Line::from(""),
-        Line::from("[Enter] save   [Esc] cancel"),
+        Line::from(tr("[Enter] save   [Esc] cancel")),
     ])
     .block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(" Rename board "),
+            .title(format!(" {} ", tr("Rename board"))),
     );
     frame.render_widget(text, popup);
 }
 
 fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
     let (title, button) = match form.mode {
-        SprintMode::StartNow => (" Start sprint ", "[ Start sprint ]"),
-        SprintMode::PlanOnly => (" Plan sprint ", "[ Schedule sprint ]"),
+        SprintMode::StartNow => (tr("Start sprint"), tr("[ Start sprint ]")),
+        SprintMode::PlanOnly => (tr("Plan sprint"), tr("[ Schedule sprint ]")),
     };
     let popup = centered_rect_fixed(70, 12, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(title);
+        .title(format!(" {title} "));
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -2006,7 +2098,7 @@ fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
     let footer = Paragraph::new(vec![
         Line::from(Span::styled(button, button_style)),
         Line::from(Span::styled(
-            "Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel",
+            tr("Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel"),
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -2019,7 +2111,7 @@ fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(" Edit sprint ");
+        .title(format!(" {} ", tr("Edit sprint")));
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -2057,9 +2149,9 @@ fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
         Style::default().fg(Color::Gray)
     };
     let footer = Paragraph::new(vec![
-        Line::from(Span::styled("[ Save sprint ]", button_style)),
+        Line::from(Span::styled(tr("[ Save sprint ]"), button_style)),
         Line::from(Span::styled(
-            "Tab field · Enter next/save · Esc cancel",
+            tr("Tab field · Enter next/save · Esc cancel"),
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -2072,23 +2164,26 @@ fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area
     frame.render_widget(Clear, popup);
 
     let text = Paragraph::new(vec![
-        Line::from(format!("Close {}?", preview.name)),
-        Line::from(format!(
+        Line::from(fill("Close {}?", std::slice::from_ref(&preview.name))),
+        Line::from(fill(
             "{} done item(s) · {} points counted as velocity",
-            preview.done_count, preview.done_points
+            &[
+                preview.done_count.to_string(),
+                preview.done_points.to_string(),
+            ],
         )),
-        Line::from(format!(
+        Line::from(fill(
             "{} unfinished item(s) return to the backlog",
-            preview.carryover_count
+            &[preview.carryover_count.to_string()],
         )),
         Line::from(""),
-        Line::from("[y] close sprint   [n] cancel"),
+        Line::from(tr("[y] close sprint   [n] cancel")),
     ])
     .block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(" Close sprint "),
+            .title(format!(" {} ", tr("Close sprint"))),
     );
     frame.render_widget(text, popup);
 }
@@ -2112,8 +2207,9 @@ fn draw_sprint_history(
     let all_current = current == SprintView::All;
     items.push(ListItem::new(Line::from(Span::styled(
         format!(
-            "{}All items{}",
+            "{}{}{}",
             if all_selected { "▸ " } else { "  " },
+            tr("All items"),
             if all_current { "  •" } else { "" }
         ),
         if all_selected {
@@ -2133,11 +2229,12 @@ fn draw_sprint_history(
         let marker = if selected { "▸ " } else { "  " };
         let current_marker = if is_current { "  •" } else { "" };
         let text = format!(
-            "{marker}{:<20}  {:<7}  {} → {}  velocity {}{}",
+            "{marker}{:<20}  {:<7}  {} → {}  {} {}{}",
             sprint.name,
-            sprint.state.as_str(),
+            tr(sprint.state.as_str()),
             sprint.starts_on,
             sprint.ends_on,
+            tr("velocity"),
             velocity,
             current_marker
         );
@@ -2160,9 +2257,11 @@ fn draw_sprint_history(
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(format!(
-                " Sprint history · {}/{} · Enter view · Esc close ",
+                " {} · {}/{} · {} ",
+                tr("Sprint history"),
                 selected + 1,
-                count
+                count,
+                tr("Enter view · Esc close")
             )),
     );
     frame.render_stateful_widget(list, popup, &mut state);
@@ -2233,7 +2332,13 @@ fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rec
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(format!(" Move {} marked item(s) ", picker.item_keys.len())),
+            .title(format!(
+                " {} ",
+                fill(
+                    "Move {} marked item(s)",
+                    &[picker.item_keys.len().to_string()]
+                )
+            )),
     );
     frame.render_widget(list, popup);
 }
@@ -2243,16 +2348,16 @@ fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     frame.render_widget(Clear, popup);
 
     let text = Paragraph::new(vec![
-        Line::from(format!("Unlink {key}?")),
-        Line::from("This clears workspace, pane and agent."),
+        Line::from(fill("Unlink {}?", &[key.to_string()])),
+        Line::from(tr("This clears workspace, pane and agent.")),
         Line::from(""),
-        Line::from("[y] unlink   [n] cancel"),
+        Line::from(tr("[y] unlink   [n] cancel")),
     ])
     .block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(" Unlink "),
+            .title(format!(" {} ", tr("Unlink"))),
     );
     frame.render_widget(text, popup);
 }
@@ -2389,7 +2494,11 @@ fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" Standup · last 24h · {generated} "));
+        .title(format!(
+            " {} · {} · {generated} ",
+            tr("Standup"),
+            tr("last 24h")
+        ));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
