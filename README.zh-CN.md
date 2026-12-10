@@ -489,11 +489,13 @@ npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 herdr plugin install maybewaityou/herdr-scrum
 ```
 
-给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,发布 macOS/Linux 预编译包与 `.sha256` 校验文件;`scripts/install.sh` 会使用这些资源。
+给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 macOS/Linux 预编译包与 `.sha256` 校验文件;`scripts/install.sh` 会使用这些资源。
 
 ## 安全
 
 Herdr 插件是以你的用户身份运行的普通代码,可以调用完整的 Herdr CLI。安装第三方插件前请审查其清单和源码。
+
+`cargo audit` 未发现漏洞,但有一条允许的警告:`RUSTSEC-2026-0543` 将 `chrono 0.4.45` 标记为无人维护,且没有可用的修复版本。该 crate 仅用于本地日期/时间格式化与计算;替换为仍在维护的日期库已记为后续事项。
 
 ## 许可证
 

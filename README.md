@@ -745,14 +745,20 @@ Herdr marketplace index picks it up, then users can install it with:
 herdr plugin install maybewaityou/herdr-scrum
 ```
 
-Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes
-prebuilt macOS/Linux tarballs plus `.sha256` files; `scripts/install.sh`
-consumes those assets.
+Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which audits
+dependencies, publishes prebuilt macOS/Linux tarballs plus `.sha256` files;
+`scripts/install.sh` consumes those assets.
 
 ## Security
 
 A Herdr plugin is ordinary code that runs as your user and can call the full
 Herdr CLI. Review the manifest and source before installing third-party plugins.
+
+`cargo audit` reports no vulnerabilities. It reports one allowed warning:
+`RUSTSEC-2026-0543` marks `chrono 0.4.45` as unmaintained, with no fixed
+upgrade available. The crate is used for local date/time formatting and
+arithmetic only; replacing it with a maintained date library is tracked as a
+follow-up.
 
 ## License
 
