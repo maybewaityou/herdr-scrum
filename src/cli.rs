@@ -459,8 +459,12 @@ pub struct SprintArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum SprintCommand {
-    /// Start a new sprint
+    /// Start a new sprint, or activate a planned one
     Start(SprintStartArgs),
+    /// Create a planned sprint without activating it
+    Schedule(SprintScheduleArgs),
+    /// Edit the active (or a named planned) sprint
+    Edit(SprintEditArgs),
     /// Show the active sprint
     Current(SprintCurrentArgs),
     /// Close the active sprint and return unfinished items to the backlog
@@ -479,6 +483,53 @@ pub struct SprintStartArgs {
 
     #[arg(long)]
     pub goal: Option<String>,
+
+    /// Activate this planned sprint instead of creating a new one
+    #[arg(long, value_name = "NAME")]
+    pub from_planned: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SprintScheduleArgs {
+    /// Planned sprint name (default: sprint-YYYY-MM-DD)
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// Sprint length in days (default: config, then 14)
+    #[arg(long)]
+    pub days: Option<u32>,
+
+    #[arg(long)]
+    pub goal: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SprintEditArgs {
+    /// Planned sprint to edit (default: the active sprint)
+    #[arg(long, value_name = "NAME")]
+    pub sprint: Option<String>,
+
+    /// New sprint name
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// New length in days, counted from the sprint's start date
+    #[arg(long)]
+    pub days: Option<u32>,
+
+    /// New goal
+    #[arg(long, conflicts_with = "clear_goal")]
+    pub goal: Option<String>,
+
+    /// Remove the goal
+    #[arg(long)]
+    pub clear_goal: bool,
 
     #[arg(long)]
     pub json: bool,

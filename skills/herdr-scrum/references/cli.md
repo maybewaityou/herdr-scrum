@@ -130,26 +130,32 @@ and note are recorded as events.
 
 | Command | Purpose |
 |---|---|
-| `sprint current [--json]` | Active sprint, its items, and the last closed sprint |
+| `sprint current [--json]` | Active sprint, its items, the last closed sprint, and the next planned sprint |
 | `sprint start [--name N] [--days N] [--goal G] [--json]` | Start a sprint |
+| `sprint start --from-planned NAME [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |
+| `sprint schedule [--name N] [--days N] [--goal G] [--json]` | Create a planned sprint without activating it |
+| `sprint edit [--sprint NAME] [--name N] [--days N] [--goal G\|--clear-goal] [--json]` | Edit the active (or a named planned) sprint |
 | `sprint close [--json]` | Close the sprint; unfinished items return to Backlog |
 
-Starting or closing a sprint is a human decision. Read `sprint current` freely;
-run the other two only when the user explicitly asks.
+Starting, scheduling, editing or closing a sprint is a human decision. Read
+`sprint current` freely; run the others only when the user explicitly asks.
 
 `sprint current --json` shapes:
 
 ```json
 {
   "sprint": { "id": 1, "name": "sprint-1", "goal": "...", "starts_on": "...",
-              "ends_on": "...", "state": "active", "velocity_points": null },
+              "ends_on": "...", "state": "active", "velocity_points": null,
+              "requirements_path": null, "capacity_points": null },
   "items": [ ... ],
-  "last_sprint": null
+  "last_sprint": null,
+  "next_sprint": { "name": "sprint-2", "state": "planned", ... }
 }
 ```
 
-When no sprint is active, `sprint` is `null`, `last_sprint` may be populated,
-and `items` is omitted.
+When no sprint is active, `sprint` is `null`, `last_sprint` and `next_sprint`
+may be populated, and `items` is omitted. `sprint edit` rejects closed
+sprints and duplicate names.
 
 `sprint close --json` returns the closed sprint plus `done_points`,
 `done_count`, `carryover_count`, and `carryover_keys`.

@@ -8,7 +8,8 @@ use crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::config::Config;
 use crate::domain::{
-    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, Status, allowed_transitions, can_transition,
+    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintState, Status, allowed_transitions,
+    can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::{
@@ -17,7 +18,7 @@ use crate::service::{
     refresh_item_badges, refresh_workspace_summary, release_managed_tab, render_standup_markdown,
     run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
 };
-use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
+use crate::store::{AgentStateUpdate, ItemFilter, SprintEdit, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
@@ -228,10 +229,19 @@ pub struct RenameForm {
     pub text: String,
 }
 
+/// Whether the sprint form starts a sprint now or only schedules it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SprintMode {
+    #[default]
+    StartNow,
+    PlanOnly,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SprintField {
     Days,
     Goal,
+    Mode,
     Start,
 }
 
@@ -239,6 +249,7 @@ pub enum SprintField {
 pub struct SprintForm {
     pub days: String,
     pub goal: String,
+    pub mode: SprintMode,
     pub field: SprintField,
 }
 
@@ -247,14 +258,23 @@ impl SprintForm {
         Self {
             days: days.to_string(),
             goal: String::new(),
+            mode: SprintMode::StartNow,
             field: SprintField::Days,
         }
+    }
+
+    pub fn toggle_mode(&mut self) {
+        self.mode = match self.mode {
+            SprintMode::StartNow => SprintMode::PlanOnly,
+            SprintMode::PlanOnly => SprintMode::StartNow,
+        };
     }
 
     fn next_field(&mut self) {
         self.field = match self.field {
             SprintField::Days => SprintField::Goal,
-            SprintField::Goal => SprintField::Start,
+            SprintField::Goal => SprintField::Mode,
+            SprintField::Mode => SprintField::Start,
             SprintField::Start => SprintField::Days,
         };
     }
@@ -263,7 +283,8 @@ impl SprintForm {
         self.field = match self.field {
             SprintField::Days => SprintField::Start,
             SprintField::Goal => SprintField::Days,
-            SprintField::Start => SprintField::Goal,
+            SprintField::Mode => SprintField::Goal,
+            SprintField::Start => SprintField::Mode,
         };
     }
 
@@ -275,7 +296,7 @@ impl SprintForm {
                 }
             }
             SprintField::Goal => self.goal.push(character),
-            SprintField::Start => {}
+            SprintField::Mode | SprintField::Start => {}
         }
     }
 
@@ -287,7 +308,73 @@ impl SprintForm {
             SprintField::Goal => {
                 self.goal.pop();
             }
-            SprintField::Start => {}
+            SprintField::Mode | SprintField::Start => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintEditField {
+    Name,
+    Days,
+    Goal,
+    Save,
+}
+
+/// Edit form for an active or planned sprint, opened with `E`.
+#[derive(Debug, Clone)]
+pub struct SprintEditForm {
+    pub sprint_id: i64,
+    pub name: String,
+    pub days: String,
+    pub goal: String,
+    pub field: SprintEditField,
+}
+
+impl SprintEditForm {
+    fn next_field(&mut self) {
+        self.field = match self.field {
+            SprintEditField::Name => SprintEditField::Days,
+            SprintEditField::Days => SprintEditField::Goal,
+            SprintEditField::Goal => SprintEditField::Save,
+            SprintEditField::Save => SprintEditField::Name,
+        };
+    }
+
+    fn prev_field(&mut self) {
+        self.field = match self.field {
+            SprintEditField::Name => SprintEditField::Save,
+            SprintEditField::Days => SprintEditField::Name,
+            SprintEditField::Goal => SprintEditField::Days,
+            SprintEditField::Save => SprintEditField::Goal,
+        };
+    }
+
+    fn input_char(&mut self, character: char) {
+        match self.field {
+            SprintEditField::Name => self.name.push(character),
+            SprintEditField::Days => {
+                if character.is_ascii_digit() {
+                    self.days.push(character);
+                }
+            }
+            SprintEditField::Goal => self.goal.push(character),
+            SprintEditField::Save => {}
+        }
+    }
+
+    fn backspace(&mut self) {
+        match self.field {
+            SprintEditField::Name => {
+                self.name.pop();
+            }
+            SprintEditField::Days => {
+                self.days.pop();
+            }
+            SprintEditField::Goal => {
+                self.goal.pop();
+            }
+            SprintEditField::Save => {}
         }
     }
 }
@@ -722,6 +809,7 @@ pub struct BoardView {
     pub prompt_form: Option<PromptForm>,
     pub rename_form: Option<RenameForm>,
     pub sprint_form: Option<SprintForm>,
+    pub sprint_edit_form: Option<SprintEditForm>,
     pub pending_close_sprint: Option<CloseSprintPreview>,
     /// All sprints for the board, newest first (active + history).
     pub sprints: Vec<Sprint>,
@@ -775,7 +863,12 @@ impl BoardView {
     /// A closed sprint is shown read-only so history cannot be rewritten.
     pub fn read_only(&self) -> bool {
         match self.sprint_view {
-            SprintView::Sprint(id) => self.sprint.as_ref().map(|sprint| sprint.id) != Some(id),
+            SprintView::Sprint(id) => self
+                .sprints
+                .iter()
+                .find(|sprint| sprint.id == id)
+                .map(|sprint| sprint.state == SprintState::Closed)
+                .unwrap_or(true),
             SprintView::All => false,
         }
     }
@@ -1846,8 +1939,28 @@ impl App {
                     };
                     if field == SprintField::Start {
                         self.submit_sprint_form();
+                    } else if field == SprintField::Mode {
+                        if let Some(form) = &mut self.view.sprint_form {
+                            form.toggle_mode();
+                        }
                     } else if let Some(form) = &mut self.view.sprint_form {
                         form.next_field();
+                    }
+                }
+                KeyCode::Left | KeyCode::Right
+                    if self.view.sprint_form.as_ref().map(|form| form.field)
+                        == Some(SprintField::Mode) =>
+                {
+                    if let Some(form) = &mut self.view.sprint_form {
+                        form.toggle_mode();
+                    }
+                }
+                KeyCode::Char(' ')
+                    if self.view.sprint_form.as_ref().map(|form| form.field)
+                        == Some(SprintField::Mode) =>
+                {
+                    if let Some(form) = &mut self.view.sprint_form {
+                        form.toggle_mode();
                     }
                 }
                 KeyCode::Tab | KeyCode::Down => {
@@ -1867,6 +1980,51 @@ impl App {
                 }
                 KeyCode::Char(character) => {
                     if let Some(form) = &mut self.view.sprint_form {
+                        form.input_char(character);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.sprint_edit_form.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc => {
+                    self.view.sprint_edit_form = None;
+                    self.view.info("sprint edit cancelled".to_string());
+                }
+                KeyCode::Enter => {
+                    let Some(field) = self.view.sprint_edit_form.as_ref().map(|form| form.field)
+                    else {
+                        return;
+                    };
+                    if field == SprintEditField::Save {
+                        self.submit_sprint_edit_form();
+                    } else if let Some(form) = &mut self.view.sprint_edit_form {
+                        form.next_field();
+                    }
+                }
+                KeyCode::Tab | KeyCode::Down => {
+                    if let Some(form) = &mut self.view.sprint_edit_form {
+                        form.next_field();
+                    }
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    if let Some(form) = &mut self.view.sprint_edit_form {
+                        form.prev_field();
+                    }
+                }
+                KeyCode::Backspace => {
+                    if let Some(form) = &mut self.view.sprint_edit_form {
+                        form.backspace();
+                    }
+                }
+                KeyCode::Char(character) => {
+                    if let Some(form) = &mut self.view.sprint_edit_form {
                         form.input_char(character);
                     }
                 }
@@ -1968,6 +2126,7 @@ impl App {
             KeyCode::Char('G') => self.open_planner(),
             KeyCode::Char('R') => self.open_rename_form(),
             KeyCode::Char('S') => self.open_sprint_form(),
+            KeyCode::Char('E') => self.open_sprint_edit_form(),
             KeyCode::Char('X') => self.request_close_sprint(),
             KeyCode::Char('P') => self.plan_selected_item(),
             KeyCode::Char('V') => self.open_sprint_history(),
@@ -2573,16 +2732,20 @@ impl App {
     }
 
     fn open_sprint_form(&mut self) {
-        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
-            self.view
-                .error(format!("{} is active; close it first (X)", active.name));
-            return;
-        }
-
         let days = Config::load().sprint_days();
-        self.view.sprint_form = Some(SprintForm::new(days));
-        self.view
-            .info("start sprint: set days and goal · Enter on [ Start ]".to_string());
+        let mut form = SprintForm::new(days);
+        // Scheduling is always allowed; starting is guarded by the store.
+        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
+            form.mode = SprintMode::PlanOnly;
+            self.view.info(format!(
+                "{} is active; this form will plan the next sprint",
+                active.name
+            ));
+        } else {
+            self.view
+                .info("start sprint: set days, goal and mode · Enter on [ Start ]".to_string());
+        }
+        self.view.sprint_form = Some(form);
     }
 
     fn submit_sprint_form(&mut self) {
@@ -2600,23 +2763,107 @@ impl App {
 
         let name = format!("sprint-{}", Local::now().format("%Y-%m-%d"));
         let goal = clean_option(&form.goal);
-        match self
-            .store
-            .start_sprint(self.board.id, &name, days, goal.as_deref())
-        {
-            Ok(sprint) => {
+        let result = match form.mode {
+            SprintMode::StartNow => self
+                .store
+                .start_sprint(self.board.id, &name, days, goal.as_deref())
+                .map(|sprint| (sprint, true)),
+            SprintMode::PlanOnly => self
+                .store
+                .schedule_sprint(self.board.id, &name, days, goal.as_deref())
+                .map(|sprint| (sprint, false)),
+        };
+
+        match result {
+            Ok((sprint, started)) => {
                 self.view.sprint_form = None;
-                // A new sprint means new work: leave any history view behind
-                // and follow the freshly started sprint.
-                self.view.sprint_view = SprintView::Sprint(sprint.id);
-                self.view.selected_col = 0;
-                self.view.selected_row = 0;
-                self.view.details_scroll = 0;
-                self.view
-                    .info(format!("started {} ({} days)", sprint.name, days));
+                if started {
+                    // A new sprint means new work: leave any history view
+                    // behind and follow the freshly started sprint.
+                    self.view.sprint_view = SprintView::Sprint(sprint.id);
+                    self.view.selected_col = 0;
+                    self.view.selected_row = 0;
+                    self.view.details_scroll = 0;
+                    self.view
+                        .info(format!("started {} ({} days)", sprint.name, days));
+                } else {
+                    self.view
+                        .info(format!("planned {} ({} days)", sprint.name, days));
+                }
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("start sprint: {error}")),
+            Err(error) => self.view.error(format!("sprint: {error}")),
+        }
+    }
+
+    fn open_sprint_edit_form(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let SprintView::Sprint(id) = self.view.sprint_view else {
+            self.view
+                .error("select a sprint first (V), then press E".to_string());
+            return;
+        };
+        let Some(sprint) = self.view.sprints.iter().find(|sprint| sprint.id == id) else {
+            self.view
+                .error("sprint not found; press r to reload".to_string());
+            return;
+        };
+        if sprint.state == SprintState::Closed {
+            self.view
+                .error(format!("{} is closed and read-only", sprint.name));
+            return;
+        }
+
+        let days = sprint.total_days().unwrap_or(0);
+        self.view.sprint_edit_form = Some(SprintEditForm {
+            sprint_id: sprint.id,
+            name: sprint.name.clone(),
+            days: days.to_string(),
+            goal: sprint.goal.clone().unwrap_or_default(),
+            field: SprintEditField::Name,
+        });
+        self.view
+            .info("edit sprint: Tab field · Enter on [ Save ] · Esc cancel".to_string());
+    }
+
+    fn submit_sprint_edit_form(&mut self) {
+        let Some(form) = self.view.sprint_edit_form.clone() else {
+            return;
+        };
+        let days = match form.days.trim().parse::<u32>() {
+            Ok(days) if (1..=90).contains(&days) => days,
+            _ => {
+                self.view
+                    .error("edit sprint: days must be 1..=90".to_string());
+                return;
+            }
+        };
+        let name = form.name.trim();
+        if name.is_empty() {
+            self.view
+                .error("edit sprint: name must not be empty".to_string());
+            return;
+        }
+
+        let goal = clean_option(&form.goal);
+        let edit = SprintEdit {
+            name: Some(name.to_string()),
+            days: Some(days),
+            goal: Some(goal),
+        };
+        match self
+            .store
+            .update_sprint(self.board.id, form.sprint_id, &edit)
+        {
+            Ok(sprint) => {
+                self.view.sprint_edit_form = None;
+                self.view
+                    .info(format!("updated {} ({} days)", sprint.name, days));
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.error(format!("edit sprint: {error}")),
         }
     }
 
@@ -3505,6 +3752,7 @@ mod tests {
         app.view.sprint_form = Some(SprintForm {
             days: "7".to_string(),
             goal: "ship it".to_string(),
+            mode: SprintMode::StartNow,
             field: SprintField::Start,
         });
         app.submit_sprint_form();
@@ -3539,12 +3787,85 @@ mod tests {
         app.view.sprint_form = Some(SprintForm {
             days: "0".to_string(),
             goal: String::new(),
+            mode: SprintMode::StartNow,
             field: SprintField::Start,
         });
         app.submit_sprint_form();
 
         assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
         assert!(app.view.sprint_form.is_some());
+    }
+
+    #[test]
+    fn sprint_form_can_plan_without_starting() {
+        let mut app = test_app();
+        app.view.sprint_form = Some(SprintForm {
+            days: "7".to_string(),
+            goal: "later".to_string(),
+            mode: SprintMode::PlanOnly,
+            field: SprintField::Start,
+        });
+        app.submit_sprint_form();
+
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+        let planned = app
+            .store
+            .next_planned_sprint(app.board.id)
+            .unwrap()
+            .expect("planned sprint");
+        assert_eq!(planned.total_days(), Some(7));
+        assert_eq!(planned.goal.as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn sprint_edit_form_updates_fields() {
+        let mut app = test_app();
+        let sprint = app
+            .store
+            .start_sprint(app.board.id, "base", 10, Some("old"))
+            .unwrap();
+        app.view.sprints = app.store.list_sprints(app.board.id).unwrap();
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+
+        app.open_sprint_edit_form();
+        assert!(app.view.sprint_edit_form.is_some());
+
+        app.view.sprint_edit_form = Some(SprintEditForm {
+            sprint_id: sprint.id,
+            name: "renamed".to_string(),
+            days: "4".to_string(),
+            goal: "new".to_string(),
+            field: SprintEditField::Save,
+        });
+        app.submit_sprint_edit_form();
+
+        let updated = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert_eq!(updated.name, "renamed");
+        assert_eq!(updated.goal.as_deref(), Some("new"));
+        assert_eq!(updated.total_days(), Some(4));
+        assert!(app.view.sprint_edit_form.is_none());
+    }
+
+    #[test]
+    fn planned_sprints_are_editable_and_closed_sprints_are_read_only() {
+        let mut app = test_app();
+        let old = app
+            .store
+            .start_sprint(app.board.id, "old", 5, None)
+            .unwrap();
+        app.store.close_sprint(app.board.id).unwrap();
+        let planned = app
+            .store
+            .schedule_sprint(app.board.id, "next", 5, None)
+            .unwrap();
+        app.view.sprints = app.store.list_sprints(app.board.id).unwrap();
+
+        app.view.sprint_view = SprintView::Sprint(planned.id);
+        assert!(!app.view.read_only());
+        app.view.sprint_view = SprintView::Sprint(old.id);
+        assert!(app.view.read_only());
+        app.view.sprint_view = SprintView::All;
+        assert!(!app.view.read_only());
     }
 
     #[test]

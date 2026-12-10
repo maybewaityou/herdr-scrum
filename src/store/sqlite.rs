@@ -3,7 +3,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{DateTime, Days, Local, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, Days, Local, NaiveDate, SecondsFormat, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
@@ -165,8 +165,8 @@ impl Store {
             tx.execute(
                 "INSERT INTO sprint
                    (board_id, name, goal, starts_on, ends_on, state, velocity_points,
-                    created_at, closed_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    created_at, closed_at, requirements_path, capacity_points)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     board_id,
                     sprint.name,
@@ -176,7 +176,9 @@ impl Store {
                     sprint.state.as_str(),
                     sprint.velocity_points,
                     sprint.created_at,
-                    sprint.closed_at
+                    sprint.closed_at,
+                    sprint.requirements_path,
+                    sprint.capacity_points
                 ],
             )?;
             sprint_ids.insert(sprint.id, tx.last_insert_rowid());
@@ -1016,12 +1018,203 @@ impl Store {
             .ok_or_else(|| StoreError::NoActiveSprint(board_id))
     }
 
+    /// Create a sprint in the `planned` state. Activating it later restarts
+    /// the timebox from the activation date.
+    pub fn schedule_sprint(
+        &mut self,
+        board_id: i64,
+        name: &str,
+        days: u32,
+        goal: Option<&str>,
+    ) -> Result<Sprint, StoreError> {
+        let name = validated_sprint_name(name)?;
+        if !(1..=90).contains(&days) {
+            return Err(StoreError::InvalidSprintDays(days));
+        }
+        if self.sprint_name_taken(board_id, name, None)? {
+            return Err(StoreError::SprintNameExists(name.to_string()));
+        }
+
+        let today = Local::now().date_naive();
+        let ends = today
+            .checked_add_days(Days::new(u64::from(days - 1)))
+            .ok_or(StoreError::InvalidSprintDays(days))?;
+        let now = now_rfc3339();
+
+        self.conn.execute(
+            "INSERT INTO sprint
+               (board_id, name, goal, starts_on, ends_on, state, velocity_points,
+                created_at, closed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'planned', NULL, ?6, NULL)",
+            params![
+                board_id,
+                name,
+                goal,
+                today.format("%Y-%m-%d").to_string(),
+                ends.format("%Y-%m-%d").to_string(),
+                now,
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.sprint_by_id(id)?
+            .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))
+    }
+
+    /// Activate a planned sprint, restarting its timebox from today.
+    pub fn start_planned_sprint(
+        &mut self,
+        board_id: i64,
+        name: &str,
+    ) -> Result<Sprint, StoreError> {
+        let name = name.trim();
+        if let Some(active) = self.current_sprint(board_id)? {
+            return Err(StoreError::ActiveSprintExists(active.name));
+        }
+
+        let sprint = self
+            .sprint_by_name(board_id, name)?
+            .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))?;
+        if sprint.state != SprintState::Planned {
+            return Err(StoreError::SprintNotPlanned(sprint.name, sprint.state));
+        }
+
+        let days = sprint
+            .total_days()
+            .and_then(|days| u32::try_from(days).ok())
+            .filter(|days| (1..=90).contains(days))
+            .ok_or_else(|| StoreError::InvalidSprintDates(sprint.name.clone()))?;
+        let today = Local::now().date_naive();
+        let ends = today
+            .checked_add_days(Days::new(u64::from(days - 1)))
+            .ok_or(StoreError::InvalidSprintDays(days))?;
+
+        self.conn.execute(
+            "UPDATE sprint
+             SET state = 'active', starts_on = ?1, ends_on = ?2, closed_at = NULL
+             WHERE id = ?3",
+            params![
+                today.format("%Y-%m-%d").to_string(),
+                ends.format("%Y-%m-%d").to_string(),
+                sprint.id
+            ],
+        )?;
+        self.sprint_by_id(sprint.id)?
+            .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))
+    }
+
+    pub fn sprint_by_name(&self, board_id: i64, name: &str) -> Result<Option<Sprint>, StoreError> {
+        let name = name.trim();
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, board_id, name, goal, starts_on, ends_on, state,
+                        velocity_points, created_at, closed_at,
+                        requirements_path, capacity_points
+                 FROM sprint
+                 WHERE board_id = ?1 AND name = ?2
+                 ORDER BY id DESC LIMIT 1",
+                params![board_id, name],
+                map_sprint,
+            )
+            .optional()?)
+    }
+
+    /// The oldest planned sprint, used to hint what comes next.
+    pub fn next_planned_sprint(&self, board_id: i64) -> Result<Option<Sprint>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, board_id, name, goal, starts_on, ends_on, state,
+                        velocity_points, created_at, closed_at,
+                        requirements_path, capacity_points
+                 FROM sprint
+                 WHERE board_id = ?1 AND state = 'planned'
+                 ORDER BY id ASC LIMIT 1",
+                [board_id],
+                map_sprint,
+            )
+            .optional()?)
+    }
+
+    /// Edit an active or planned sprint. Closed sprints are read-only.
+    pub fn update_sprint(
+        &mut self,
+        board_id: i64,
+        sprint_id: i64,
+        edit: &SprintEdit,
+    ) -> Result<Sprint, StoreError> {
+        let sprint = self
+            .sprint_by_id(sprint_id)?
+            .filter(|sprint| sprint.board_id == board_id)
+            .ok_or_else(|| StoreError::SprintNotFound(sprint_id.to_string()))?;
+        if sprint.state == SprintState::Closed {
+            return Err(StoreError::SprintClosed(sprint.name));
+        }
+
+        let name = match &edit.name {
+            Some(name) => validated_sprint_name(name)?,
+            None => sprint.name.as_str(),
+        };
+        if name != sprint.name.as_str()
+            && self.sprint_name_taken(board_id, name, Some(sprint.id))?
+        {
+            return Err(StoreError::SprintNameExists(name.to_string()));
+        }
+
+        let days = match edit.days {
+            Some(days) if (1..=90).contains(&days) => days,
+            Some(days) => return Err(StoreError::InvalidSprintDays(days)),
+            None => sprint
+                .total_days()
+                .and_then(|days| u32::try_from(days).ok())
+                .filter(|days| (1..=90).contains(days))
+                .ok_or_else(|| StoreError::InvalidSprintDates(sprint.name.clone()))?,
+        };
+        let starts = NaiveDate::parse_from_str(&sprint.starts_on, "%Y-%m-%d")
+            .map_err(|_| StoreError::InvalidSprintDates(sprint.name.clone()))?;
+        let ends = starts
+            .checked_add_days(Days::new(u64::from(days - 1)))
+            .ok_or(StoreError::InvalidSprintDays(days))?;
+
+        let goal = match &edit.goal {
+            Some(value) => value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            None => sprint.goal.clone(),
+        };
+
+        self.conn.execute(
+            "UPDATE sprint SET name = ?1, goal = ?2, ends_on = ?3 WHERE id = ?4",
+            params![name, goal, ends.format("%Y-%m-%d").to_string(), sprint.id],
+        )?;
+        self.sprint_by_id(sprint.id)?
+            .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))
+    }
+
+    fn sprint_name_taken(
+        &self,
+        board_id: i64,
+        name: &str,
+        except_id: Option<i64>,
+    ) -> Result<bool, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sprint
+             WHERE board_id = ?1 AND name = ?2 AND (?3 IS NULL OR id <> ?3)",
+            params![board_id, name, except_id],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
     pub fn current_sprint(&self, board_id: i64) -> Result<Option<Sprint>, StoreError> {
         Ok(self
             .conn
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
-                        velocity_points, created_at, closed_at
+                        velocity_points, created_at, closed_at,
+                        requirements_path, capacity_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -1036,7 +1229,8 @@ impl Store {
             .conn
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
-                        velocity_points, created_at, closed_at
+                        velocity_points, created_at, closed_at,
+                        requirements_path, capacity_points
                  FROM sprint WHERE id = ?1",
                 [id],
                 map_sprint,
@@ -1049,7 +1243,8 @@ impl Store {
             .conn
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
-                        velocity_points, created_at, closed_at
+                        velocity_points, created_at, closed_at,
+                        requirements_path, capacity_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'closed'
                  ORDER BY closed_at DESC, id DESC LIMIT 1",
@@ -1063,7 +1258,8 @@ impl Store {
     pub fn list_sprints(&self, board_id: i64) -> Result<Vec<Sprint>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, board_id, name, goal, starts_on, ends_on, state,
-                    velocity_points, created_at, closed_at
+                    velocity_points, created_at, closed_at,
+                    requirements_path, capacity_points
              FROM sprint WHERE board_id = ?1 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([board_id], map_sprint)?;
@@ -1079,7 +1275,8 @@ impl Store {
         let sprint = tx
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
-                        velocity_points, created_at, closed_at
+                        velocity_points, created_at, closed_at,
+                        requirements_path, capacity_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -1405,6 +1602,10 @@ fn map_sprint(row: &Row<'_>) -> rusqlite::Result<Sprint> {
             .map(|p| p.max(0) as u32),
         created_at: row.get("created_at")?,
         closed_at: row.get("closed_at")?,
+        requirements_path: row.get("requirements_path")?,
+        capacity_points: row
+            .get::<_, Option<i64>>("capacity_points")?
+            .map(|points| points.max(0) as u32),
     })
 }
 
@@ -1427,6 +1628,15 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
     })
 }
 
+fn validated_sprint_name(name: &str) -> Result<&str, StoreError> {
+    let name = name.trim();
+    if name.is_empty() {
+        Err(StoreError::EmptySprintName)
+    } else {
+        Ok(name)
+    }
+}
+
 fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
@@ -1447,6 +1657,16 @@ pub struct ItemEdit {
     pub acceptance: Option<String>,
     pub labels: Vec<String>,
     pub external_ref: Option<String>,
+}
+
+/// Fields that can be changed on an active or planned sprint.
+#[derive(Debug, Clone, Default)]
+pub struct SprintEdit {
+    pub name: Option<String>,
+    /// New total length in days, counted from `starts_on`.
+    pub days: Option<u32>,
+    /// `Some(None)` clears the goal; `Some(Some(text))` sets it.
+    pub goal: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1560,6 +1780,24 @@ pub enum StoreError {
     #[error("sprint length must be 1..=90 days, got {0}")]
     InvalidSprintDays(u32),
 
+    #[error("invalid dates on sprint {0}")]
+    InvalidSprintDates(String),
+
+    #[error("sprint not found: {0}")]
+    SprintNotFound(String),
+
+    #[error("sprint {0} is closed and cannot be edited")]
+    SprintClosed(String),
+
+    #[error("sprint {0} is {1}, not planned")]
+    SprintNotPlanned(String, SprintState),
+
+    #[error("a sprint named {0} already exists")]
+    SprintNameExists(String),
+
+    #[error("sprint name must not be empty")]
+    EmptySprintName,
+
     #[error("a sprint plan must contain at least one item")]
     EmptySprintPlan,
 }
@@ -1620,6 +1858,18 @@ mod tests {
                   to_status TEXT,
                   note TEXT,
                   payload_json TEXT
+                );
+                CREATE TABLE sprint (
+                  id INTEGER PRIMARY KEY,
+                  board_id INTEGER NOT NULL REFERENCES board(id),
+                  name TEXT NOT NULL,
+                  goal TEXT,
+                  starts_on TEXT NOT NULL,
+                  ends_on TEXT NOT NULL,
+                  state TEXT NOT NULL,
+                  velocity_points INTEGER,
+                  created_at TEXT NOT NULL,
+                  closed_at TEXT
                 );
                 INSERT INTO board (slug, name, created_at)
                   VALUES ('demo', 'Demo', '2026-12-10T00:00:00Z');
@@ -1702,6 +1952,18 @@ mod tests {
                 );
                 ALTER TABLE board ADD COLUMN workspace_id TEXT;
                 ALTER TABLE item ADD COLUMN tab_id TEXT;
+                CREATE TABLE sprint (
+                  id INTEGER PRIMARY KEY,
+                  board_id INTEGER NOT NULL REFERENCES board(id),
+                  name TEXT NOT NULL,
+                  goal TEXT,
+                  starts_on TEXT NOT NULL,
+                  ends_on TEXT NOT NULL,
+                  state TEXT NOT NULL,
+                  velocity_points INTEGER,
+                  created_at TEXT NOT NULL,
+                  closed_at TEXT
+                );
                 INSERT INTO board (slug, name, created_at)
                   VALUES ('demo', 'Demo', '2026-12-10T00:00:00Z');
                 INSERT INTO item (board_id, key, kind, title, status, created_at, updated_at)
@@ -2009,6 +2271,152 @@ mod tests {
             .expect_err("empty plan");
 
         assert!(matches!(error, StoreError::EmptySprintPlan));
+    }
+
+    #[test]
+    fn schedules_and_activates_a_planned_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let planned = store
+            .schedule_sprint(board.id, "next", 5, Some("later"))
+            .expect("schedule");
+        assert_eq!(planned.state, SprintState::Planned);
+        assert_eq!(planned.total_days(), Some(5));
+        assert!(store.current_sprint(board.id).expect("current").is_none());
+        assert_eq!(
+            store
+                .next_planned_sprint(board.id)
+                .expect("next")
+                .map(|sprint| sprint.name),
+            Some("next".to_string())
+        );
+
+        store
+            .schedule_sprint(board.id, "next-2", 3, None)
+            .expect("second planned");
+        let active = store
+            .start_planned_sprint(board.id, "next")
+            .expect("activate");
+        assert_eq!(active.state, SprintState::Active);
+        assert_eq!(active.total_days(), Some(5));
+        assert_eq!(active.goal.as_deref(), Some("later"));
+        assert_eq!(
+            store
+                .next_planned_sprint(board.id)
+                .expect("next")
+                .map(|sprint| sprint.name),
+            Some("next-2".to_string())
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_and_unknown_planned_sprints() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        store
+            .schedule_sprint(board.id, "next", 5, None)
+            .expect("schedule");
+        assert!(matches!(
+            store.schedule_sprint(board.id, "next", 5, None),
+            Err(StoreError::SprintNameExists(_))
+        ));
+        assert!(matches!(
+            store.start_planned_sprint(board.id, "missing"),
+            Err(StoreError::SprintNotFound(_))
+        ));
+
+        store
+            .start_sprint(board.id, "active", 5, None)
+            .expect("active");
+        assert!(matches!(
+            store.start_planned_sprint(board.id, "next"),
+            Err(StoreError::ActiveSprintExists(_))
+        ));
+    }
+
+    #[test]
+    fn updates_and_clears_sprint_fields() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 10, Some("old"))
+            .expect("start");
+
+        let updated = store
+            .update_sprint(
+                board.id,
+                sprint.id,
+                &SprintEdit {
+                    name: Some("sprint-renamed".to_string()),
+                    days: Some(4),
+                    goal: Some(Some("new".to_string())),
+                },
+            )
+            .expect("update");
+        assert_eq!(updated.name, "sprint-renamed");
+        assert_eq!(updated.goal.as_deref(), Some("new"));
+        assert_eq!(updated.total_days(), Some(4));
+        assert_eq!(updated.starts_on, sprint.starts_on);
+
+        let cleared = store
+            .update_sprint(
+                board.id,
+                sprint.id,
+                &SprintEdit {
+                    goal: Some(None),
+                    ..SprintEdit::default()
+                },
+            )
+            .expect("clear goal");
+        assert_eq!(cleared.goal, None);
+
+        store.close_sprint(board.id).expect("close");
+        let error = store
+            .update_sprint(
+                board.id,
+                sprint.id,
+                &SprintEdit {
+                    days: Some(2),
+                    ..SprintEdit::default()
+                },
+            )
+            .expect_err("closed sprint");
+        assert!(matches!(error, StoreError::SprintClosed(_)));
+    }
+
+    #[test]
+    fn renaming_to_an_existing_sprint_name_is_rejected() {
+        let mut store = store();
+        let board = board(&mut store);
+        store.start_sprint(board.id, "one", 5, None).expect("first");
+        store.close_sprint(board.id).expect("close");
+        let second = store
+            .schedule_sprint(board.id, "two", 5, None)
+            .expect("second");
+
+        assert!(matches!(
+            store.update_sprint(
+                board.id,
+                second.id,
+                &SprintEdit {
+                    name: Some("one".to_string()),
+                    ..SprintEdit::default()
+                },
+            ),
+            Err(StoreError::SprintNameExists(_))
+        ));
+        store
+            .update_sprint(
+                board.id,
+                second.id,
+                &SprintEdit {
+                    name: Some("two".to_string()),
+                    ..SprintEdit::default()
+                },
+            )
+            .expect("same name is allowed");
     }
 
     #[test]

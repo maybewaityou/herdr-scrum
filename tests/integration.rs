@@ -2684,3 +2684,120 @@ fn m7_start_rejects_two_prompt_template_sources() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("not both"), "stderr: {stderr}");
 }
+
+#[test]
+fn m7_schedule_and_activate_a_planned_sprint() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let planned = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "schedule", "--name", "next", "--days", "7", "--goal", "later", "--json",
+        ],
+    );
+    assert_eq!(planned["state"], "planned");
+    assert_eq!(planned["name"], "next");
+    assert_eq!(planned["goal"], "later");
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null());
+    assert_eq!(current["next_sprint"]["name"], "next");
+
+    let active = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--from-planned", "next", "--json"],
+    );
+    assert_eq!(active["state"], "active");
+    assert_eq!(active["name"], "next");
+    assert_eq!(active["goal"], "later");
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert_eq!(current["sprint"]["name"], "next");
+
+    let duplicate = scrum(
+        &state,
+        &config,
+        &project,
+        &["sprint", "schedule", "--name", "next"],
+    );
+    assert!(!duplicate.status.success(), "duplicate names must fail");
+    let stderr = String::from_utf8_lossy(&duplicate.stderr);
+    assert!(stderr.contains("already exists"), "stderr: {stderr}");
+
+    let mixed = scrum(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--from-planned", "next", "--days", "3"],
+    );
+    assert!(!mixed.status.success(), "mixed start flags must fail");
+}
+
+#[test]
+fn m7_edit_active_and_planned_sprints() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let original = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "base", "--days", "10", "--goal", "old", "--json",
+        ],
+    );
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "edit", "--name", "renamed", "--days", "4", "--goal", "new", "--json",
+        ],
+    );
+    assert_eq!(edited["name"], "renamed");
+    assert_eq!(edited["goal"], "new");
+    assert_eq!(edited["starts_on"], original["starts_on"]);
+
+    let cleared = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "edit", "--clear-goal", "--json"],
+    );
+    assert!(cleared["goal"].is_null());
+
+    // Edit a planned sprint by name.
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "schedule", "--name", "next", "--days", "5", "--json",
+        ],
+    );
+    let planned = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "edit", "--sprint", "next", "--name", "next-2", "--days", "3", "--json",
+        ],
+    );
+    assert_eq!(planned["name"], "next-2");
+    assert_eq!(planned["state"], "planned");
+
+    let missing = scrum(&state, &config, &project, &["sprint", "edit"]);
+    assert!(!missing.status.success(), "no edit flags must fail");
+}

@@ -83,10 +83,11 @@ to see each board's `slug` and `repo_root`.
 4. **Blockers go through `item block`.** It records `--reason` in the item's
    event history. Clear it with `item unblock --note`. Do not use
    `item move ... blocked`, which records no reason.
-5. **Never start or close a sprint on your own.** Starting and closing are
+5. **Never start, schedule, edit or close a sprint on your own.** These are
    human decisions. Read the active sprint freely; run `sprint start`,
-   `sprint close`, or `plan` without `--dry-run` only when the user explicitly
-   asks. Always show a `plan --dry-run` preview before creating anything.
+   `sprint schedule`, `sprint edit`, `sprint close`, or `plan` without
+   `--dry-run` only when the user explicitly asks. Always show a
+   `plan --dry-run` preview before creating anything.
 6. **Search before creating.** List items and compare titles; do not file
    duplicates.
 7. **Stay non-interactive.** Never run the `board` TUI, `item start`, or an

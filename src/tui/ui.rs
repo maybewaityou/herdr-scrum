@@ -12,8 +12,8 @@ use crate::service::StandupItem;
 use crate::tui::app::{
     BoardView, ChatRole, CloseSprintPreview, Dropdown, ItemDetailView, LinkField, LinkForm,
     MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PlannerPreview, PromptForm,
-    RenameForm, SprintField, SprintForm, SprintHistory, SprintView, StandupView, StartField,
-    StartForm, visible_event_note,
+    RenameForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintHistory,
+    SprintMode, SprintView, StandupView, StartField, StartForm, visible_event_note,
 };
 
 // Tokyo Night (Night variant) accents for highlights. Kept as RGB so the board
@@ -92,6 +92,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(form) = &view.sprint_form {
         draw_sprint_form(frame, form, frame.area());
+    }
+
+    if let Some(form) = &view.sprint_edit_form {
+        draw_sprint_edit_form(frame, form, frame.area());
     }
 
     if let Some(preview) = &view.pending_close_sprint {
@@ -937,7 +941,8 @@ const HELP_SECTIONS: &[HelpSection] = &[
     HelpSection {
         title: "Sprints & reports",
         keys: &[
-            ("S", "new sprint"),
+            ("S", "start or plan a sprint"),
+            ("E", "edit the viewed active/planned sprint"),
             ("X", "close sprint"),
             ("V", "sprint history / all items"),
             ("t", "daily standup"),
@@ -1473,20 +1478,28 @@ fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
 }
 
 fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
-    let popup = centered_rect_fixed(70, 10, area);
+    let (title, button) = match form.mode {
+        SprintMode::StartNow => (" Start sprint ", "[ Start sprint ]"),
+        SprintMode::PlanOnly => (" Plan sprint ", "[ Schedule sprint ]"),
+    };
+    let popup = centered_rect_fixed(70, 12, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(" Start sprint ");
+        .title(title);
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(5), Constraint::Length(3)])
+        .constraints([Constraint::Length(7), Constraint::Length(3)])
         .split(inner);
 
+    let mode = match form.mode {
+        SprintMode::StartNow => "◀ start now ▶",
+        SprintMode::PlanOnly => "◀ plan only ▶",
+    };
     let rows = vec![
         form_row(
             "Days",
@@ -1498,6 +1511,7 @@ fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
             active_text(form.field == SprintField::Goal, &form.goal),
             form.field == SprintField::Goal,
         ),
+        form_row("Mode", mode.to_string(), form.field == SprintField::Mode),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
         .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
@@ -1510,9 +1524,62 @@ fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
         Style::default().fg(Color::Gray)
     };
     let footer = Paragraph::new(vec![
-        Line::from(Span::styled("[ Start sprint ]", button_style)),
+        Line::from(Span::styled(button, button_style)),
         Line::from(Span::styled(
-            "Tab field · Enter next/start · Esc cancel",
+            "Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel",
+            Style::default().fg(Color::DarkGray),
+        )),
+    ])
+    .alignment(Alignment::Center);
+    frame.render_widget(footer, chunks[1]);
+}
+
+fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
+    let popup = centered_rect_fixed(76, 12, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(" Edit sprint ");
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(7), Constraint::Length(3)])
+        .split(inner);
+
+    let rows = vec![
+        form_row(
+            "Name",
+            active_text(form.field == SprintEditField::Name, &form.name),
+            form.field == SprintEditField::Name,
+        ),
+        form_row(
+            "Days",
+            active_text(form.field == SprintEditField::Days, &form.days),
+            form.field == SprintEditField::Days,
+        ),
+        form_row(
+            "Goal",
+            active_text(form.field == SprintEditField::Goal, &form.goal),
+            form.field == SprintEditField::Goal,
+        ),
+    ];
+    let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .column_spacing(2);
+    frame.render_widget(table, chunks[0]);
+
+    let button_style = if form.field == SprintEditField::Save {
+        active_style()
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(Span::styled("[ Save sprint ]", button_style)),
+        Line::from(Span::styled(
+            "Tab field · Enter next/save · Esc cancel",
             Style::default().fg(Color::DarkGray),
         )),
     ])
@@ -2413,6 +2480,7 @@ mod tests {
         view.sprint_form = Some(SprintForm {
             days: "14".to_string(),
             goal: "ship the sprint".to_string(),
+            mode: SprintMode::StartNow,
             field: SprintField::Goal,
         });
 
@@ -2428,6 +2496,62 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(contents.contains("Start sprint"));
+        assert!(contents.contains("start now"));
+    }
+
+    #[test]
+    fn renders_planned_sprint_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprint_form = Some(SprintForm {
+            days: "14".to_string(),
+            goal: "next time".to_string(),
+            mode: SprintMode::PlanOnly,
+            field: SprintField::Mode,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Plan sprint"));
+        assert!(contents.contains("plan only"));
+    }
+
+    #[test]
+    fn renders_sprint_edit_form_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprint_edit_form = Some(SprintEditForm {
+            sprint_id: 1,
+            name: "sprint-1".to_string(),
+            days: "14".to_string(),
+            goal: "ship it".to_string(),
+            field: SprintEditField::Save,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Edit sprint"));
+        assert!(contents.contains("Save sprint"));
     }
 
     #[test]
@@ -2472,6 +2596,8 @@ mod tests {
             velocity_points: Some(5),
             created_at: "2026-12-01T00:00:00Z".to_string(),
             closed_at: Some("2026-12-14T00:00:00Z".to_string()),
+            requirements_path: None,
+            capacity_points: None,
         }];
         view.sprint_history = Some(SprintHistory { selected: 1 });
         view.sprint_view = SprintView::Sprint(1);
@@ -2507,6 +2633,8 @@ mod tests {
                 velocity_points: Some(5),
                 created_at: "2026-12-01T00:00:00Z".to_string(),
                 closed_at: Some("2026-12-14T00:00:00Z".to_string()),
+                requirements_path: None,
+                capacity_points: None,
             })
             .collect();
         // Entry 0 is "All items", so 60 selects the last sprint.

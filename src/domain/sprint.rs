@@ -46,6 +46,12 @@ pub struct Sprint {
     pub velocity_points: Option<u32>,
     pub created_at: String,
     pub closed_at: Option<String>,
+    /// Repository-relative path of the requirements document for this sprint.
+    #[serde(default)]
+    pub requirements_path: Option<String>,
+    /// Optional capacity in story points.
+    #[serde(default)]
+    pub capacity_points: Option<u32>,
 }
 
 impl Sprint {

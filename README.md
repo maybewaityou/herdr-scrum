@@ -118,7 +118,10 @@ herdr-scrum item unlink S-1
 
 # Sprints
 herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
-herdr-scrum sprint current      # also shows last closed sprint velocity
+herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "next up"
+herdr-scrum sprint start --from-planned sprint-2
+herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "new goal"
+herdr-scrum sprint current      # also shows last velocity and the next planned sprint
 herdr-scrum sprint close
 
 # Preview, then create a sprint from a JSON plan written by an agent
@@ -197,13 +200,16 @@ file instead of a chat:
 
 The board can run the whole sprint loop without the CLI:
 
-- `S` opens the start-sprint form (days and goal, Enter on `[ Start sprint ]`)
+- `S` opens the sprint form: days, goal and a **start now / plan only** mode.
+  When a sprint is already active the form defaults to plan only; Enter on
+  `[ Start sprint ]` or `[ Schedule sprint ]` submits
+- `E` edits the viewed active or planned sprint (name, days, goal)
 - `X` asks for confirmation, then closes the sprint (shows done points and how
   many unfinished items return to the backlog)
 - `P` toggles the selected item between the active sprint and the backlog
 - `V` opens sprint history (newest first); ↑/↓ selects, Enter switches the
   board to that sprint (or **All items**), Esc closes. Closed sprints are
-  read-only; pick **All items** to edit again
+  read-only; active and planned sprints can be edited with `E`
 - `G` opens the sprint planner (see below)
 
 ### Sprint planner

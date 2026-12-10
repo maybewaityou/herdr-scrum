@@ -111,7 +111,10 @@ herdr-scrum item unlink S-1
 
 # 冲刺
 herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
-herdr-scrum sprint current      # 同时显示上一个已关闭冲刺的速率
+herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "下一轮"
+herdr-scrum sprint start --from-planned sprint-2
+herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "新目标"
+herdr-scrum sprint current      # 同时显示上次速率与下一个计划冲刺
 herdr-scrum sprint close
 
 # 预览,然后根据 agent 写好的 JSON 计划创建冲刺
@@ -182,10 +185,11 @@ herdr-scrum doctor
 
 看板可以不借助 CLI 完成整个冲刺循环:
 
-- `S` 打开开始冲刺表单(天数与目标,在 `[ Start sprint ]` 上按 Enter)
+- `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
+- `E` 编辑当前查看的活跃或计划冲刺(名称、天数、目标)
 - `X` 请求确认后关闭冲刺(显示已完成点数以及有多少未完成工作项返回 Backlog)
 - `P` 在活跃冲刺与 Backlog 之间切换所选工作项
-- `V` 打开冲刺历史(最新的在前);↑/↓ 选择,Enter 将看板切换到该冲刺(或 **All items**),Esc 关闭。已关闭的冲刺是只读的;选择 **All items** 即可重新编辑
+- `V` 打开冲刺历史(最新的在前);↑/↓ 选择,Enter 将看板切换到该冲刺(或 **All items**),Esc 关闭。已关闭的冲刺是只读的;活跃与计划冲刺可用 `E` 编辑
 - `G` 打开冲刺规划器(见下文)
 
 ### 冲刺规划器

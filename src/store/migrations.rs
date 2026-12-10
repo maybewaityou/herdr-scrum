@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -17,6 +17,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 3 {
         conn.execute_batch(SCHEMA_V3)?;
+        conn.pragma_update(None, "user_version", 3)?;
+    }
+
+    if version < 4 {
+        conn.execute_batch(SCHEMA_V4)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -98,4 +103,11 @@ ALTER TABLE item ADD COLUMN tab_id TEXT;
 /// still linked. The next agent observation (`working`/`blocked`) clears it.
 const SCHEMA_V3: &str = r#"
 ALTER TABLE item ADD COLUMN awaiting_agent_work INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// v4 links a sprint to its requirements document and records an optional
+/// capacity for planning.
+const SCHEMA_V4: &str = r#"
+ALTER TABLE sprint ADD COLUMN requirements_path TEXT;
+ALTER TABLE sprint ADD COLUMN capacity_points INTEGER;
 "#;
