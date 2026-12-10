@@ -490,6 +490,10 @@ saying whether a human or an agent owns the block. `--since` accepts `24h`,
 Review`; an item never goes straight to Done. `--json` returns the list of
 changes (empty when nothing changed).
 
+When `[backup] dir` is configured, `sync` (and the TUI on startup) writes a
+timestamped full-board backup once the interval elapses, keeping the newest
+`keep` files.
+
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
 human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. `--notify` (or
@@ -512,6 +516,11 @@ claude = ["--dangerously-skip-permissions"]
 [wip_limits]
 in_progress = 3
 review = 5
+
+[backup]
+dir = "/path/to/backups"
+interval_hours = 24
+keep = 7
 
 [notifications]
 enabled = true

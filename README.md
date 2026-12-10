@@ -496,6 +496,11 @@ and the TUI `[` / `]` keys do the same. `item list` can filter by `--kind`,
 `--label` (repeatable, all must match), `--priority`, `--text` (key, title,
 description, acceptance, external ref, labels) and `--limit`.
 
+Automatic backups are written by `sync` (including `--watch`) and when the TUI
+starts, when `[backup] dir` is set and the interval has elapsed. Files are
+named `board-<slug>-<YYYYMMDD-HHMMSS>.json`, use the same format as `backup`,
+and the newest `keep` files are retained.
+
 `sync` maps agent states onto linked items: `working → In Progress`,
 `blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only
 treated as completion after a short grace period, so the initial idle state
@@ -519,6 +524,11 @@ review = 5
 [ui]
 refresh_secs = 10   # 1..=300
 mouse = true
+
+[backup]
+dir = "/path/to/backups"   # omit to disable automatic backups
+interval_hours = 24        # 1..=720
+keep = 7                   # 1..=100
 
 [notifications]
 enabled = true

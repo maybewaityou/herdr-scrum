@@ -83,6 +83,29 @@ pub struct Config {
     pub wip_limits: WipLimitsConfig,
     /// TUI behaviour: polling interval and mouse capture.
     pub ui: UiConfig,
+    /// Automatic full-board backups.
+    pub backup: BackupConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct BackupConfig {
+    /// Directory for automatic backups; omitted disables them.
+    pub dir: Option<String>,
+    /// Minimum hours between backups (1..=720, default 24).
+    pub interval_hours: Option<u64>,
+    /// How many backups to keep (1..=100, default 7).
+    pub keep: Option<usize>,
+}
+
+impl BackupConfig {
+    pub fn interval_hours(&self) -> u64 {
+        self.interval_hours.unwrap_or(24).clamp(1, 720)
+    }
+
+    pub fn keep(&self) -> usize {
+        self.keep.unwrap_or(7).clamp(1, 100)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -689,6 +712,26 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
         assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn parses_backup_defaults_and_clamps() {
+        let defaults = Config::default();
+        assert!(defaults.backup.dir.is_none());
+        assert_eq!(defaults.backup.interval_hours(), 24);
+        assert_eq!(defaults.backup.keep(), 7);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[backup]\ndir = \"backups\"\ninterval_hours = 0\nkeep = 999\n",
+        )
+        .expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.backup.dir.as_deref(), Some("backups"));
+        assert_eq!(config.backup.interval_hours(), 1);
+        assert_eq!(config.backup.keep(), 100);
     }
 
     #[test]

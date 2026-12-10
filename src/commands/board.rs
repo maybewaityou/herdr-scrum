@@ -23,10 +23,14 @@ pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
-    let mut app = App::new(store, board);
-    let ui = crate::config::Config::load().ui;
+    let config = crate::config::Config::load();
+    let ui = config.ui;
     let refresh = ui.refresh_interval();
     let mouse = ui.mouse_enabled();
+    if let Err(error) = crate::service::auto_backup(&store, &board, &config.backup) {
+        eprintln!("backup: {error}");
+    }
+    let mut app = App::new(store, board);
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();

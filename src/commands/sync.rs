@@ -4,10 +4,10 @@ use anyhow::{Context, anyhow};
 
 use crate::cli::SyncArgs;
 use crate::commands::context::resolve_board;
-use crate::config::{Config, NotificationsConfig};
+use crate::config::{BackupConfig, Config, NotificationsConfig};
 use crate::domain::Board;
 use crate::herdr::Herdr;
-use crate::service::{notify_change, refresh_board_badges, truncate_output};
+use crate::service::{auto_backup, notify_change, refresh_board_badges, truncate_output};
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
@@ -30,12 +30,16 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             &board,
             &args,
             &config.notifications,
+            &config.backup,
             notify,
             interval,
         );
     }
 
     let outcome = sync_once(&mut store, &board)?;
+    if let Err(error) = auto_backup(&store, &board, &config.backup) {
+        eprintln!("backup: {error}");
+    }
     if notify {
         send_notifications(&config.notifications, &outcome.changes);
     }
@@ -88,6 +92,7 @@ fn watch(
     board: &Board,
     args: &SyncArgs,
     notifications: &NotificationsConfig,
+    backup: &BackupConfig,
     notify: bool,
     interval: Duration,
 ) -> anyhow::Result<()> {
@@ -102,6 +107,9 @@ fn watch(
     loop {
         match sync_once(store, board) {
             Ok(outcome) => {
+                if let Err(error) = auto_backup(store, board, backup) {
+                    eprintln!("backup: {error}");
+                }
                 if notify {
                     send_notifications(notifications, &outcome.changes);
                 }

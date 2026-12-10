@@ -34,6 +34,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   move, and `[ui] refresh_secs` / `mouse` settings.
 - `import markdown` for checklists and `import github` via `gh`, plus CSV and
   HTML exports and `--include-events` for JSON.
+- Optional automatic backups from `sync` and TUI startup via `[backup]`
+  (`dir`, `interval_hours`, `keep`).
 
 ### Changed
 

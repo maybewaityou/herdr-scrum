@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod badges;
 pub mod edit;
 pub mod notify;
@@ -7,6 +8,7 @@ pub mod skills;
 pub mod standup;
 pub mod start;
 
+pub use backup::{auto_backup, build_backup};
 pub use badges::{
     clear_item_badges, refresh_after_link_change, refresh_all_badges, refresh_board_badges,
     refresh_item_badges, refresh_workspace_summary,

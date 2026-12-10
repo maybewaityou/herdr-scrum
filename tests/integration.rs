@@ -4221,6 +4221,56 @@ fn m7_retro_write_generates_a_template() {
 }
 
 #[test]
+fn m7_sync_writes_an_automatic_backup() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::write(
+        config.join("config.toml"),
+        "[backup]\ndir = \"backups\"\ninterval_hours = 1\nkeep = 2\n",
+    )
+    .expect("config");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["sync", "--json"],
+    );
+
+    let backup_dir = project.join("backups");
+    let files: Vec<PathBuf> = fs::read_dir(&backup_dir)
+        .expect("backup dir")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    assert_eq!(files.len(), 1, "one backup should be written");
+    let text = fs::read_to_string(&files[0]).expect("read backup");
+    let value: Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value["backup_version"], 1);
+
+    // The interval has not elapsed, so a second sync must not add a file.
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["sync", "--json"],
+    );
+    let count = fs::read_dir(&backup_dir).expect("backup dir").count();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn m7_import_markdown_checklist() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

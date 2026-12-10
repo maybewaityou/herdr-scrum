@@ -1,0 +1,225 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use anyhow::Context;
+use chrono::{SecondsFormat, Utc};
+use serde::Serialize;
+
+use crate::config::BackupConfig;
+use crate::domain::{Board, Item, ItemEvent, Sprint};
+use crate::store::{ItemDependency, ItemFilter, SprintFilter, Store};
+
+#[derive(Serialize)]
+struct BoardHeader<'a> {
+    slug: &'a str,
+    name: &'a str,
+    repo_root: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct Backup<'a> {
+    backup_version: u32,
+    exported_at: String,
+    board: BoardHeader<'a>,
+    sprints: Vec<Sprint>,
+    items: Vec<Item>,
+    /// events keyed by item key
+    events: BTreeMap<String, Vec<ItemEvent>>,
+    dependencies: Vec<ItemDependency>,
+}
+
+/// Serialize a complete, self-describing board backup.
+pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
+    let sprints = store.list_sprints(board.id)?;
+    let items = store.list_items(
+        board.id,
+        ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived: true,
+        },
+    )?;
+    let by_id = store.events_for_board(board.id)?;
+    let mut events = BTreeMap::new();
+    for item in &items {
+        events.insert(
+            item.key.clone(),
+            by_id.get(&item.id).cloned().unwrap_or_default(),
+        );
+    }
+    let dependencies = store.list_dependencies(board.id)?;
+
+    let payload = Backup {
+        backup_version: 1,
+        exported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        board: BoardHeader {
+            slug: &board.slug,
+            name: &board.name,
+            repo_root: board.repo_root.as_deref(),
+        },
+        sprints,
+        items,
+        events,
+        dependencies,
+    };
+    Ok(serde_json::to_string_pretty(&payload)?)
+}
+
+pub fn write_backup(store: &Store, board: &Board, path: &Path) -> anyhow::Result<()> {
+    let text = build_backup(store, board)?;
+    std::fs::write(path, text).with_context(|| format!("write {}", path.display()))
+}
+
+/// Write a backup when the configured interval has elapsed.
+///
+/// Returns the path when a backup was written, `None` when backups are
+/// disabled or the newest file is still recent. Old backups beyond `keep` are
+/// pruned after a successful write.
+pub fn auto_backup(
+    store: &Store,
+    board: &Board,
+    config: &BackupConfig,
+) -> anyhow::Result<Option<PathBuf>> {
+    let Some(dir) = config.dir.as_deref() else {
+        return Ok(None);
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("create backup dir {}", dir.display()))?;
+
+    let prefix = format!("board-{}-", board.slug);
+    if let Some((_, modified)) = newest_backup(&dir, &prefix)? {
+        let interval = Duration::from_secs(config.interval_hours().saturating_mul(3600));
+        if modified
+            .elapsed()
+            .map(|elapsed| elapsed < interval)
+            .unwrap_or(true)
+        {
+            return Ok(None);
+        }
+    }
+
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+    let path = dir.join(format!("{prefix}{stamp}.json"));
+    write_backup(store, board, &path)?;
+    prune_backups(&dir, &prefix, config.keep())?;
+    Ok(Some(path))
+}
+
+fn matching_backups(dir: &Path, prefix: &str) -> std::io::Result<Vec<(PathBuf, SystemTime)>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !path.is_file() || !name.starts_with(prefix) || !name.ends_with(".json") {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        files.push((path, modified));
+    }
+    Ok(files)
+}
+
+fn newest_backup(dir: &Path, prefix: &str) -> anyhow::Result<Option<(PathBuf, SystemTime)>> {
+    let files = matching_backups(dir, prefix)?;
+    Ok(files.into_iter().max_by_key(|(_, modified)| *modified))
+}
+
+fn prune_backups(dir: &Path, prefix: &str, keep: usize) -> anyhow::Result<()> {
+    let mut files = matching_backups(dir, prefix)?;
+    if files.len() <= keep {
+        return Ok(());
+    }
+    files.sort_by_key(|(_, modified)| *modified);
+    let remove = files.len() - keep;
+    for (path, _) in files.into_iter().take(remove) {
+        std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ItemKind, NewItem};
+
+    fn fixture() -> (Store, Board) {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        store
+            .create_item(
+                board.id,
+                &NewItem {
+                    kind: ItemKind::Task,
+                    title: "backup me".to_string(),
+                    description: None,
+                    acceptance: None,
+                    priority: 3,
+                    points: Some(2),
+                    labels: Vec::new(),
+                    external_ref: None,
+                    workspace_id: None,
+                    pane_id: None,
+                    tab_id: None,
+                    agent_name: None,
+                    due_on: None,
+                    estimate_minutes: None,
+                    spent_minutes: None,
+                },
+                None,
+            )
+            .expect("item");
+        (store, board)
+    }
+
+    #[test]
+    fn writes_a_backup_and_respects_the_interval() {
+        let (store, board) = fixture();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = BackupConfig {
+            dir: Some(dir.path().display().to_string()),
+            interval_hours: Some(1),
+            keep: Some(3),
+        };
+
+        let path = auto_backup(&store, &board, &config)
+            .expect("backup")
+            .expect("written");
+        let text = std::fs::read_to_string(&path).expect("read");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(value["backup_version"], 1);
+        assert_eq!(value["items"].as_array().expect("items").len(), 1);
+
+        assert!(
+            auto_backup(&store, &board, &config)
+                .expect("second")
+                .is_none(),
+            "the interval has not elapsed"
+        );
+    }
+
+    #[test]
+    fn prunes_old_backups() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for day in ["01", "02", "03"] {
+            std::fs::write(
+                dir.path()
+                    .join(format!("board-demo-202601{day}-000000.json")),
+                "{}",
+            )
+            .expect("file");
+        }
+        prune_backups(dir.path(), "board-demo-", 2).expect("prune");
+        let remaining = matching_backups(dir.path(), "board-demo-").expect("list");
+        assert_eq!(remaining.len(), 2);
+    }
+}
