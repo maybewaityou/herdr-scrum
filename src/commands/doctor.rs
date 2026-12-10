@@ -8,6 +8,14 @@ pub fn run() -> anyhow::Result<()> {
     println!("herdr binary: {}", config::herdr_bin_path());
     println!("socket: {}", config::socket_path().display());
     println!("config dir: {}", config::plugin_config_dir().display());
+
+    match config::Config::try_load() {
+        Ok(_) => println!(
+            "config: OK ({})",
+            config::plugin_config_dir().join("config.toml").display()
+        ),
+        Err(error) => println!("config: ERROR {error}"),
+    }
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
 
@@ -37,7 +45,17 @@ pub fn run() -> anyhow::Result<()> {
     let herdr = Herdr::new();
 
     match herdr.version() {
-        Ok(version) => println!("herdr version: {version}"),
+        Ok(version) => {
+            let minimum = version_tuple(config::MIN_HERDR_VERSION);
+            let installed = version_tuple(&version);
+            match (installed, minimum) {
+                (Some(installed), Some(minimum)) if installed < minimum => println!(
+                    "herdr version: {version} (WARNING: requires >= {})",
+                    config::MIN_HERDR_VERSION
+                ),
+                _ => println!("herdr version: {version}"),
+            }
+        }
         Err(error) => println!("herdr version: ERROR {error}"),
     }
 
@@ -52,4 +70,39 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Extract the first `major.minor.patch` run of digits from a version string.
+/// Handles `herdr 0.9.5`, `v0.10.0`, and `0.9.5-beta`.
+fn version_tuple(text: &str) -> Option<(u64, u64, u64)> {
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let core: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let mut parts = core.split('.');
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_tuple;
+
+    #[test]
+    fn parses_version_strings() {
+        assert_eq!(version_tuple("herdr 0.9.5"), Some((0, 9, 5)));
+        assert_eq!(version_tuple("v0.10.0"), Some((0, 10, 0)));
+        assert_eq!(version_tuple("0.9.5-beta.1"), Some((0, 9, 5)));
+        assert_eq!(version_tuple("no version here"), None);
+    }
+
+    #[test]
+    fn compares_versions_numerically() {
+        assert!(version_tuple("0.9.4") < version_tuple("0.9.5"));
+        assert!(version_tuple("0.10.0") > version_tuple("0.9.9"));
+    }
 }

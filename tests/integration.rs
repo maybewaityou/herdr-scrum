@@ -183,6 +183,35 @@ fn doctor_reads_herdr_state_through_a_fake_binary() {
     assert!(stdout.contains("agents: 1"), "stdout: {stdout}");
 }
 
+#[test]
+fn doctor_reports_a_broken_config_and_an_old_herdr() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let script = temp.path().join("herdr");
+    fs::write(&script, "#!/bin/sh\necho 'herdr 0.8.0'\n").expect("write");
+    let mut permissions = fs::metadata(&script).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).expect("chmod");
+
+    let config_dir = temp.path().join("config");
+    let state_dir = temp.path().join("state");
+    fs::create_dir_all(&config_dir).expect("config dir");
+    fs::write(config_dir.join("config.toml"), "not = [valid").expect("config");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .arg("doctor")
+        .env("HERDR_BIN_PATH", &script)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config_dir)
+        .env("HERDR_PLUGIN_STATE_DIR", &state_dir)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run doctor");
+
+    assert!(output.status.success(), "doctor must not fail: {output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("config: ERROR"), "stdout: {stdout}");
+    assert!(stdout.contains("requires >= 0.9.5"), "stdout: {stdout}");
+}
+
 fn scrum(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
         .args(args)

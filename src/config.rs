@@ -4,6 +4,25 @@ use std::path::PathBuf;
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
+/// Minimum Herdr version this plugin supports; must match `herdr-plugin.toml`.
+pub const MIN_HERDR_VERSION: &str = "0.9.5";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("read {path}: {source}")]
+    Read {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("parse {path}: {source}")]
+    Parse {
+        path: String,
+        #[source]
+        source: toml::de::Error,
+    },
+}
+
 /// How `item start` arranges Herdr workspaces.
 ///
 /// `Shared` keeps one workspace per board and opens one tab per item.
@@ -32,7 +51,7 @@ impl WorkspaceMode {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub default_board: Option<String>,
     pub default_sprint_days: Option<u32>,
@@ -144,7 +163,7 @@ impl ResolvedPlanner {
 /// `{cwd}` are expanded in `args`; the user's message is always appended as the
 /// last argument, and stdout is treated as the assistant's reply.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SprintPlannerConfig {
     /// Built-in preset. Takes precedence over `command`/`args`.
     pub backend: Option<PlannerBackend>,
@@ -286,12 +305,33 @@ fn codex_args() -> Vec<String> {
 }
 
 impl Config {
+    /// Runtime loader: a broken config falls back to defaults.
     pub fn load() -> Self {
-        let path = plugin_config_dir().join("config.toml");
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| toml::from_str(&raw).ok())
-            .unwrap_or_default()
+        Self::try_load().unwrap_or_default()
+    }
+
+    /// Doctor-facing loader: reports read and parse errors.
+    pub fn try_load() -> Result<Self, ConfigError> {
+        Self::load_from(&plugin_config_dir().join("config.toml"))
+    }
+
+    pub fn load_from(path: &std::path::Path) -> Result<Self, ConfigError> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Config::default());
+            }
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.display().to_string(),
+                    source,
+                });
+            }
+        };
+        toml::from_str(&raw).map_err(|source| ConfigError::Parse {
+            path: path.display().to_string(),
+            source,
+        })
     }
 
     pub fn sprint_days(&self) -> u32 {
@@ -522,5 +562,29 @@ mod tests {
                 .resolve()
                 .expand_args("s1", "be helpful", std::path::Path::new("/tmp/repo"));
         assert_eq!(args, vec!["s1", "be helpful", "/tmp/repo"]);
+    }
+
+    #[test]
+    fn load_from_reports_malformed_toml() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "not = [valid").expect("write");
+        let error = Config::load_from(&path).expect_err("must fail");
+        assert!(error.to_string().contains("parse"), "{error}");
+    }
+
+    #[test]
+    fn load_from_rejects_unknown_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "workspace_modee = \"shared\"\n").expect("write");
+        assert!(Config::load_from(&path).is_err());
+    }
+
+    #[test]
+    fn load_from_treats_a_missing_file_as_defaults() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
+        assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
     }
 }
