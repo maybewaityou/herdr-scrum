@@ -10,10 +10,30 @@ pub fn run() -> anyhow::Result<()> {
     println!("config dir: {}", config::plugin_config_dir().display());
 
     match config::Config::try_load() {
-        Ok(_) => println!(
-            "config: OK ({})",
-            config::plugin_config_dir().join("config.toml").display()
-        ),
+        Ok(config) => {
+            println!(
+                "config: OK ({})",
+                config::plugin_config_dir().join("config.toml").display()
+            );
+            match config.start_prompt_template() {
+                Ok(Some(template)) => {
+                    let unknown = crate::service::unknown_prompt_placeholders(&template);
+                    if unknown.is_empty() {
+                        println!(
+                            "start prompt template: custom ({} chars)",
+                            template.chars().count()
+                        );
+                    } else {
+                        println!(
+                            "start prompt template: custom; unknown placeholders: {}",
+                            unknown.join(", ")
+                        );
+                    }
+                }
+                Ok(None) => println!("start prompt template: default"),
+                Err(error) => println!("start prompt template: ERROR {error}"),
+            }
+        }
         Err(error) => println!("config: ERROR {error}"),
     }
     println!("state dir: {}", config::plugin_state_dir().display());

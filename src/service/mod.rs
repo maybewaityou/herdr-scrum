@@ -17,7 +17,9 @@ pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,
     save_requirements_doc, system_prompt_with_skills, validate_requirements_document,
 };
-pub use prompt::prompt_item;
+pub use prompt::{prompt_item, truncate_output};
 pub use skills::detect_workflow;
 pub use standup::{StandupItem, StandupReport, build_standup_report, render_standup_markdown};
-pub use start::{StartOptions, StartOutcome, release_managed_tab, start_item};
+pub use start::{
+    StartOptions, StartOutcome, release_managed_tab, start_item, unknown_prompt_placeholders,
+};

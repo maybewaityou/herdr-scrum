@@ -17,6 +17,8 @@ pub struct StartOptions {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub workspace_mode: WorkspaceMode,
+    /// Custom task brief; `None` uses [`DEFAULT_PROMPT_TEMPLATE`].
+    pub prompt_template: Option<String>,
 }
 
 impl Default for StartOptions {
@@ -26,6 +28,7 @@ impl Default for StartOptions {
             agent_args: Vec::new(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
+            prompt_template: None,
         }
     }
 }
@@ -71,7 +74,14 @@ pub fn start_item(
         return Err(anyhow!("repository path does not exist: {repo_root}"));
     }
 
-    let prompt = build_prompt(item, repo_root);
+    let prompt = build_prompt(
+        item,
+        repo_root,
+        options
+            .prompt_template
+            .as_deref()
+            .unwrap_or(DEFAULT_PROMPT_TEMPLATE),
+    );
     let tab_label = item_label(item);
     let workspace_label = match options.workspace_mode {
         WorkspaceMode::Shared => shared_workspace_label(board),
@@ -421,36 +431,110 @@ fn item_label(item: &Item) -> String {
     label
 }
 
-fn build_prompt(item: &Item, repo_root: &str) -> String {
-    let description = item.description.as_deref().unwrap_or("(none)");
-    let acceptance = item.acceptance.as_deref().unwrap_or("(none)");
+/// Built-in task brief. Placeholders are expanded by `build_prompt`.
+pub const DEFAULT_PROMPT_TEMPLATE: &str = "\
+You are working on Scrum item {key}: {title}\n\n\
+Type: {kind}\n\
+Priority: P{priority}\n\
+Points: {points}\n\
+Repository: {repo_root}\n\n\
+Description:\n{description}\n\n\
+Acceptance criteria:\n{acceptance}\n\n\
+Instructions:\n\
+- Implement the item in this repository.\n\
+- Run the relevant tests.\n\
+- Do not mark the item done yourself. When finished, leave a short summary; a human will review and accept it.\n\
+- If you are blocked, ask a clear question and wait.\n";
+
+const PROMPT_PLACEHOLDERS: &[&str] = &[
+    "key",
+    "title",
+    "kind",
+    "priority",
+    "points",
+    "repo_root",
+    "description",
+    "acceptance",
+];
+
+fn build_prompt(item: &Item, repo_root: &str, template: &str) -> String {
     let points = item
         .points
         .map(|points| points.to_string())
         .unwrap_or_else(|| "(none)".to_string());
+    let values = [
+        ("key", item.key.clone()),
+        ("title", item.title.clone()),
+        ("kind", item.kind.as_str().to_string()),
+        ("priority", item.priority.to_string()),
+        ("points", points),
+        ("repo_root", repo_root.to_string()),
+        (
+            "description",
+            item.description
+                .clone()
+                .unwrap_or_else(|| "(none)".to_string()),
+        ),
+        (
+            "acceptance",
+            item.acceptance
+                .clone()
+                .unwrap_or_else(|| "(none)".to_string()),
+        ),
+    ];
+    expand_prompt_template(template, &values)
+}
 
-    format!(
-        "You are working on Scrum item {key}: {title}\n\n\
-         Type: {kind}\n\
-         Priority: P{priority}\n\
-         Points: {points}\n\
-         Repository: {repo_root}\n\n\
-         Description:\n{description}\n\n\
-         Acceptance criteria:\n{acceptance}\n\n\
-         Instructions:\n\
-         - Implement the item in this repository.\n\
-         - Run the relevant tests.\n\
-         - Do not mark the item done yourself. When finished, leave a short summary; a human will review and accept it.\n\
-         - If you are blocked, ask a clear question and wait.\n",
-        key = item.key,
-        title = item.title,
-        kind = item.kind.as_str(),
-        priority = item.priority,
-        points = points,
-        repo_root = repo_root,
-        description = description,
-        acceptance = acceptance,
-    )
+/// Expand `{name}` placeholders in one pass. Unknown placeholders are kept
+/// verbatim so a typo is visible instead of silently disappearing.
+fn expand_prompt_template(template: &str, values: &[(&str, String)]) -> String {
+    let mut output = String::with_capacity(template.len());
+    let mut rest = template;
+
+    while let Some(start) = rest.find('{') {
+        output.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            output.push('{');
+            rest = after;
+            continue;
+        };
+        let name = &after[..end];
+        match values.iter().find(|(key, _)| *key == name) {
+            Some((_, value)) => {
+                output.push_str(value);
+                rest = &after[end + 1..];
+            }
+            None => {
+                output.push('{');
+                rest = after;
+            }
+        }
+    }
+
+    output.push_str(rest);
+    output
+}
+
+/// Placeholder names in `template` that `build_prompt` does not expand.
+pub fn unknown_prompt_placeholders(template: &str) -> Vec<String> {
+    let mut unknown = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        let name = &after[..end];
+        if !name.is_empty()
+            && !PROMPT_PLACEHOLDERS.contains(&name)
+            && !unknown.iter().any(|seen| seen == name)
+        {
+            unknown.push(name.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    unknown
 }
 
 #[cfg(test)]
@@ -487,11 +571,43 @@ mod tests {
 
     #[test]
     fn prompt_contains_item_and_human_gate() {
-        let prompt = build_prompt(&item(), "/tmp/repo");
+        let prompt = build_prompt(&item(), "/tmp/repo", DEFAULT_PROMPT_TEMPLATE);
         assert!(prompt.contains("S-12"));
         assert!(prompt.contains("Fix login timeout"));
         assert!(prompt.contains("Users stay signed in for 24h."));
         assert!(prompt.contains("Do not mark the item done yourself"));
+    }
+
+    #[test]
+    fn custom_template_expands_every_placeholder() {
+        let template =
+            "{key}|{title}|{kind}|{priority}|{points}|{repo_root}|{description}|{acceptance}";
+        assert_eq!(
+            build_prompt(&item(), "/repo", template),
+            "S-12|Fix login timeout|task|2|3|/repo|Session expires too early.|Users stay signed in for 24h."
+        );
+    }
+
+    #[test]
+    fn unknown_placeholders_are_preserved() {
+        let prompt = build_prompt(&item(), "/repo", "hello {nope} {key}");
+        assert_eq!(prompt, "hello {nope} S-12");
+        assert_eq!(
+            unknown_prompt_placeholders("hello {nope} {key} {nope}"),
+            vec!["nope"]
+        );
+    }
+
+    #[test]
+    fn missing_fields_render_as_none() {
+        let mut item = item();
+        item.description = None;
+        item.acceptance = None;
+        item.points = None;
+        assert_eq!(
+            build_prompt(&item, "/r", "{points}/{description}/{acceptance}"),
+            "(none)/(none)/(none)"
+        );
     }
 
     #[test]

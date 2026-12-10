@@ -105,6 +105,9 @@ case "$1" in
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;
+      read)
+        printf 'recent output for %s\n' "$3"
+        ;;
       focus)
         echo '{"id":"cli:agent:focus","result":{"type":"ok"}}'
         ;;
@@ -2394,13 +2397,21 @@ fn m7_prompt_reaches_the_linked_agent_and_records_an_event() {
         &herdr,
         &log,
         None,
-        &["item", "prompt", "S-1", "please add tests", "--json"],
+        &[
+            "item",
+            "prompt",
+            "S-1",
+            "please add tests",
+            "--capture",
+            "--json",
+        ],
     );
     assert_eq!(sent["key"], "S-1");
     assert_eq!(sent["agent"], "scrum-s-1");
     assert_eq!(sent["event"], "prompted");
     assert_eq!(sent["preview"], "please add tests");
     assert_eq!(sent["chars"], 16);
+    assert_eq!(sent["captured"], "recent output for scrum-s-1");
 
     let log_text = fs::read_to_string(&log).expect("read herdr log");
     assert!(
@@ -2419,6 +2430,12 @@ fn m7_prompt_reaches_the_linked_agent_and_records_an_event() {
         events
             .iter()
             .any(|event| { event["kind"] == "prompted" && event["note"] == "please add tests" }),
+        "events: {events:?}"
+    );
+    assert!(
+        events.iter().any(|event| {
+            event["kind"] == "agent_output" && event["note"] == "recent output for scrum-s-1"
+        }),
         "events: {events:?}"
     );
 }
@@ -2572,10 +2589,98 @@ fn m7_sync_runs_the_configured_notification_command() {
         &herdr,
         &log,
         Some("done"),
-        &["sync", "--json"],
+        &["sync", "--json", "--capture"],
     );
     assert_eq!(changes[0]["to"], "review");
 
     let calls = fs::read_to_string(&notification_log).expect("read notification log");
     assert_eq!(calls, "herdr-scrum|S-1: In Progress -> Review\n");
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    let events = shown["events"].as_array().expect("events array");
+    assert!(
+        events.iter().any(|event| {
+            event["kind"] == "agent_output" && event["note"] == "recent output for reviewer"
+        }),
+        "events: {events:?}"
+    );
+}
+
+#[test]
+fn m7_start_uses_a_configured_prompt_template() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::write(
+        config.join("config.toml"),
+        "[start]\nprompt_template = \"BRIEF {key}: {title} [{nope}]\"\n",
+    )
+    .expect("write config");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "custom brief", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "start", "S-1", "--dry-run", "--json"],
+    );
+    assert_eq!(outcome["prompt"], "BRIEF S-1: custom brief [{nope}]");
+}
+
+#[test]
+fn m7_start_rejects_two_prompt_template_sources() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::write(
+        config.join("config.toml"),
+        "[start]\nprompt_template = \"inline\"\nprompt_template_file = \"/tmp/brief.md\"\n",
+    )
+    .expect("write config");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "two sources", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "start", "S-1", "--dry-run"],
+    );
+    assert!(!output.status.success(), "two sources must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not both"), "stderr: {stderr}");
 }

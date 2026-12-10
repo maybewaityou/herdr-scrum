@@ -2248,12 +2248,20 @@ impl App {
         };
 
         let config = Config::load();
+        let prompt_template = match config.start_prompt_template() {
+            Ok(template) => template,
+            Err(error) => {
+                self.view.error(format!("start: {error}"));
+                return;
+            }
+        };
         let agent_args = config.agent_args_for(&agent_kind);
         let options = StartOptions {
             agent_kind,
             agent_args,
             dry_run: form.dry_run,
             workspace_mode: config.workspace_mode(),
+            prompt_template,
         };
 
         if form.dry_run {
@@ -2534,7 +2542,7 @@ impl App {
         };
         let board = self.board.clone();
 
-        match prompt_item(&mut self.store, &board, &form.item_key, &form.text) {
+        match prompt_item(&mut self.store, &board, &form.item_key, &form.text, None) {
             Ok(outcome) => {
                 self.view.info(format!(
                     "sent {} chars to {} ({})",

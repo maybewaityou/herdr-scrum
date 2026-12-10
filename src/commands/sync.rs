@@ -7,7 +7,7 @@ use crate::commands::context::resolve_board;
 use crate::config::{Config, NotificationsConfig};
 use crate::domain::Board;
 use crate::herdr::Herdr;
-use crate::service::{notify_change, refresh_board_badges};
+use crate::service::{notify_change, refresh_board_badges, truncate_output};
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
@@ -38,6 +38,9 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let outcome = sync_once(&mut store, &board)?;
     if notify {
         send_notifications(&config.notifications, &outcome.changes);
+    }
+    if args.capture {
+        capture_changed(&mut store, &board, &outcome.changes);
     }
 
     if args.json {
@@ -100,6 +103,9 @@ fn watch(
                 if notify {
                     send_notifications(notifications, &outcome.changes);
                 }
+                if args.capture {
+                    capture_changed(store, board, &outcome.changes);
+                }
                 if args.json {
                     // NDJSON: one array per change-bearing poll, quiet when idle.
                     if !outcome.changes.is_empty() {
@@ -112,6 +118,38 @@ fn watch(
             Err(error) => eprintln!("sync: {error}"),
         }
         std::thread::sleep(interval);
+    }
+}
+
+/// Lines of agent output captured per changed item by `sync --capture`.
+const CAPTURE_LINES: u32 = 40;
+
+fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]) {
+    if changes.is_empty() {
+        return;
+    }
+    let herdr = Herdr::new();
+    for change in changes {
+        let Ok(Some(item)) = store.get_item(board.id, &change.key) else {
+            continue;
+        };
+        let Some(agent) = item.agent_name.as_deref() else {
+            continue;
+        };
+        match herdr.agent_read(agent, CAPTURE_LINES) {
+            Ok(output) => {
+                let output = truncate_output(&output);
+                if output.is_empty() {
+                    continue;
+                }
+                if let Err(error) =
+                    store.record_item_event(board.id, &change.key, "agent_output", Some(&output))
+                {
+                    eprintln!("capture {}: {error}", change.key);
+                }
+            }
+            Err(error) => eprintln!("capture {}: {error}", change.key),
+        }
     }
 }
 

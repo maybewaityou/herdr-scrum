@@ -191,6 +191,9 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let config = Config::load();
+    let prompt_template = config
+        .start_prompt_template()
+        .context("load start prompt template")?;
     let agent_kind = args
         .agent
         .or(config.default_agent_kind.clone())
@@ -211,6 +214,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             agent_args,
             dry_run: args.dry_run,
             workspace_mode,
+            prompt_template,
         },
     )?;
 
@@ -262,7 +266,7 @@ fn prompt(args: ItemPromptArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
-    let outcome = prompt_item(&mut store, &board, &args.key, &message)?;
+    let outcome = prompt_item(&mut store, &board, &args.key, &message, args.capture)?;
 
     if args.json {
         let payload = serde_json::json!({
@@ -271,6 +275,8 @@ fn prompt(args: ItemPromptArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             "chars": outcome.chars,
             "preview": outcome.preview,
             "event": "prompted",
+            "captured": outcome.captured,
+            "capture_error": outcome.capture_error,
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
@@ -278,6 +284,15 @@ fn prompt(args: ItemPromptArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             "sent {} chars to {} ({})",
             outcome.chars, outcome.agent_name, outcome.key
         );
+        if let Some(captured) = &outcome.captured {
+            println!(
+                "captured {} chars of agent output",
+                captured.chars().count()
+            );
+        }
+        if let Some(error) = &outcome.capture_error {
+            eprintln!("warning: could not capture agent output: {error}");
+        }
     }
 
     Ok(())

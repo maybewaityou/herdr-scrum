@@ -155,6 +155,17 @@ impl Herdr {
         Ok(result.agent)
     }
 
+    /// Read the agent's recent terminal output as plain text.
+    pub fn agent_read(&self, target: &str, lines: u32) -> Result<String, HerdrError> {
+        let lines = lines.to_string();
+        self.run_text(
+            &[
+                "agent", "read", target, "--lines", &lines, "--format", "text",
+            ],
+            READ_TIMEOUT,
+        )
+    }
+
     pub fn agent_focus(&self, target: &str) -> Result<(), HerdrError> {
         self.run_ok(&["agent", "focus", target])
     }
@@ -305,6 +316,18 @@ impl Herdr {
         }
 
         Ok(())
+    }
+
+    fn run_text(&self, args: &[&str], timeout: Duration) -> Result<String, HerdrError> {
+        let output = self.run_output(args, timeout)?;
+        if !output.status.success() {
+            return Err(HerdrError::Command {
+                command: format!("{} {}", self.bin, args.join(" ")),
+                status: output.status.to_string(),
+                message: error_message(&output.stdout, &output.stderr),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     fn run_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T, HerdrError> {

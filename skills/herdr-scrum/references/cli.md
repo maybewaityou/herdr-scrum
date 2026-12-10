@@ -46,7 +46,7 @@ Consequences for agents:
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
-| `item prompt <key> <message\|--from-file FILE> [--json]` | Send a follow-up message to the linked agent |
+| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 
 ### `item new` flags
 
@@ -83,6 +83,10 @@ reads stdin; passing both a message and `--from-file` is an error.
   nothing. Run `item start` or `item link --agent` first.
 - `agent_blocked` and `agent_prompt_stalled` are returned as errors and are
   **not** retried. Inspect the pane before sending again.
+- `--capture` (optional line count, default 40) also records the agent's
+  recent terminal output as an `agent_output` event, capped at 2 KB. The JSON
+  result includes `captured` and `capture_error`; a capture failure is a
+  warning, not a prompt failure.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
 
@@ -236,7 +240,7 @@ in one SQLite transaction.
 | `export --format md\|json [--out FILE]` | Whole-board snapshot (read-only) |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
-| `sync [--watch] [--interval D] [--notify] [--json]` | Map Herdr agent states onto linked items |
+| `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--json]` | List boards (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
@@ -303,8 +307,10 @@ changes (empty when nothing changed).
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
 human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. `--notify` (or
-`notifications.enabled`) announces Review/Blocked transitions. Agents should
-not run `--watch` and should not poll `sync` in a loop.
+`notifications.enabled`) announces Review/Blocked transitions. `--capture`
+records recent agent output for every item whose status changed (`agent_output`
+event, 2 KB cap). Agents should not run `--watch` and should not poll `sync`
+in a loop.
 
 ## Configuration relevant to agents
 
@@ -320,6 +326,10 @@ claude = ["--dangerously-skip-permissions"]
 [notifications]
 enabled = true
 command = "my-notifier"   # optional; defaults to osascript/notify-send
+
+[start]
+# prompt_template = "Working on {key}: {title}\n\n{description}"
+# prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
 `sprint_planner` configures the TUI requirements chat; agents do not need it.

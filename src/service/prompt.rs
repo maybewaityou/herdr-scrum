@@ -7,6 +7,8 @@ use crate::store::Store;
 
 /// How much of a prompt is kept in the item's event history.
 const PREVIEW_CHARS: usize = 200;
+/// How much terminal output `--capture` keeps in an `agent_output` event.
+pub const AGENT_OUTPUT_CHARS: usize = 2048;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PromptOutcome {
@@ -14,6 +16,8 @@ pub struct PromptOutcome {
     pub agent_name: String,
     pub chars: usize,
     pub preview: String,
+    pub captured: Option<String>,
+    pub capture_error: Option<String>,
 }
 
 /// Send a follow-up message to the agent already linked to an item.
@@ -21,11 +25,16 @@ pub struct PromptOutcome {
 /// The prompt is delivered through Herdr first; the `prompted` event is
 /// recorded afterwards. If delivery succeeds but the event cannot be written,
 /// the error says so explicitly so callers do not retry a delivered prompt.
+///
+/// `capture_lines` reads the agent's recent terminal output after delivery and
+/// records it as an `agent_output` event. A read failure is reported in
+/// `capture_error` and never fails the prompt itself.
 pub fn prompt_item(
     store: &mut Store,
     board: &Board,
     key: &str,
     message: &str,
+    capture_lines: Option<u32>,
 ) -> anyhow::Result<PromptOutcome> {
     let message = message.trim();
     if message.is_empty() {
@@ -41,7 +50,8 @@ pub fn prompt_item(
         )
     })?;
 
-    Herdr::new()
+    let herdr = Herdr::new();
+    herdr
         .agent_prompt(&agent, message)
         .with_context(|| format!("send prompt to agent {agent}"))?;
 
@@ -52,20 +62,50 @@ pub fn prompt_item(
         ));
     }
 
+    let mut captured = None;
+    let mut capture_error = None;
+    if let Some(lines) = capture_lines {
+        match herdr.agent_read(&agent, lines) {
+            Ok(output) => {
+                let output = truncate_output(&output);
+                if !output.is_empty() {
+                    match store.record_item_event(board.id, key, "agent_output", Some(&output)) {
+                        Ok(_) => captured = Some(output),
+                        Err(error) => {
+                            capture_error = Some(format!("record agent output: {error}"));
+                        }
+                    }
+                }
+            }
+            Err(error) => capture_error = Some(error.to_string()),
+        }
+    }
+
     Ok(PromptOutcome {
         key: item.key,
         agent_name: agent,
         chars: message.chars().count(),
         preview,
+        captured,
+        capture_error,
     })
 }
 
 fn preview(message: &str) -> String {
-    let mut preview: String = message.chars().take(PREVIEW_CHARS).collect();
-    if message.chars().count() > PREVIEW_CHARS {
-        preview.push('…');
+    truncate_chars(message, PREVIEW_CHARS)
+}
+
+/// Trim trailing whitespace and cap agent output at [`AGENT_OUTPUT_CHARS`].
+pub fn truncate_output(output: &str) -> String {
+    truncate_chars(output.trim_end(), AGENT_OUTPUT_CHARS)
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut truncated: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars {
+        truncated.push('…');
     }
-    preview
+    truncated
 }
 
 #[cfg(test)]
@@ -90,5 +130,14 @@ mod tests {
         let message = "超".repeat(PREVIEW_CHARS + 5);
         let preview = preview(&message);
         assert_eq!(preview.chars().count(), PREVIEW_CHARS + 1);
+    }
+
+    #[test]
+    fn agent_output_is_trimmed_and_capped() {
+        let output = format!("{}\n\n", "y".repeat(AGENT_OUTPUT_CHARS + 10));
+        let truncated = truncate_output(&output);
+        assert_eq!(truncated.chars().count(), AGENT_OUTPUT_CHARS + 1);
+        assert!(truncated.ends_with('…'));
+        assert!(!truncated.ends_with('\n'));
     }
 }

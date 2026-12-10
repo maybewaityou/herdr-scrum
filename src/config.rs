@@ -21,6 +21,14 @@ pub enum ConfigError {
         #[source]
         source: toml::de::Error,
     },
+    #[error("start prompt template: {0}")]
+    StartTemplate(String),
+    #[error("read start prompt template {path}: {source}")]
+    StartTemplateRead {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 /// How `item start` arranges Herdr workspaces.
@@ -69,6 +77,20 @@ pub struct Config {
     pub sprint_planner: SprintPlannerConfig,
     /// Best-effort desktop notifications for agent-driven status changes.
     pub notifications: NotificationsConfig,
+    /// Task brief template used by `item start`.
+    pub start: StartConfig,
+}
+
+/// Controls the brief sent to a newly started agent.
+///
+/// Leave both fields unset for the built-in template. Set at most one:
+/// `prompt_template` is inline text, `prompt_template_file` is a path read at
+/// start time.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct StartConfig {
+    pub prompt_template: Option<String>,
+    pub prompt_template_file: Option<String>,
 }
 
 /// Desktop notifications sent by `sync` when an item reaches Review or Blocked.
@@ -352,6 +374,33 @@ impl Config {
         self.default_sprint_days.unwrap_or(14).clamp(1, 90)
     }
 
+    /// Resolve `[start]` into a custom prompt template.
+    ///
+    /// `None` means the built-in default is used. Setting both
+    /// `prompt_template` and `prompt_template_file` is rejected so the choice
+    /// is never ambiguous.
+    pub fn start_prompt_template(&self) -> Result<Option<String>, ConfigError> {
+        match (
+            &self.start.prompt_template,
+            &self.start.prompt_template_file,
+        ) {
+            (Some(_), Some(_)) => Err(ConfigError::StartTemplate(
+                "set either prompt_template or prompt_template_file, not both".to_string(),
+            )),
+            (Some(template), None) => Ok(Some(template.clone())),
+            (None, Some(path)) => {
+                let template = std::fs::read_to_string(path).map_err(|source| {
+                    ConfigError::StartTemplateRead {
+                        path: path.clone(),
+                        source,
+                    }
+                })?;
+                Ok(Some(template))
+            }
+            (None, None) => Ok(None),
+        }
+    }
+
     pub fn agent_args_for(&self, kind: &str) -> Vec<String> {
         self.agent_args.get(kind).cloned().unwrap_or_default()
     }
@@ -600,5 +649,59 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
         assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn start_template_defaults_to_none() {
+        assert!(
+            Config::default()
+                .start_prompt_template()
+                .expect("default")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn start_template_accepts_an_inline_template() {
+        let mut config = Config::default();
+        config.start.prompt_template = Some("hello {key}".to_string());
+        assert_eq!(
+            config.start_prompt_template().expect("inline").as_deref(),
+            Some("hello {key}")
+        );
+    }
+
+    #[test]
+    fn start_template_rejects_two_sources() {
+        let mut config = Config::default();
+        config.start.prompt_template = Some("inline".to_string());
+        config.start.prompt_template_file = Some("/tmp/other.md".to_string());
+        let error = config
+            .start_prompt_template()
+            .expect_err("two sources must fail");
+        assert!(error.to_string().contains("not both"), "{error}");
+    }
+
+    #[test]
+    fn start_template_reads_a_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("brief.md");
+        std::fs::write(&path, "custom {key}\n").expect("write");
+        let mut config = Config::default();
+        config.start.prompt_template_file = Some(path.display().to_string());
+        assert_eq!(
+            config.start_prompt_template().expect("file").as_deref(),
+            Some("custom {key}\n")
+        );
+    }
+
+    #[test]
+    fn start_template_reports_a_missing_file() {
+        let mut config = Config::default();
+        config.start.prompt_template_file = Some("/nonexistent/brief.md".to_string());
+        let error = config
+            .start_prompt_template()
+            .expect_err("missing file must fail");
+        assert!(error.to_string().contains("brief.md"), "{error}");
     }
 }

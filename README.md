@@ -109,6 +109,8 @@ herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permiss
 # Send a follow-up prompt to the item's linked agent
 herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
 herdr-scrum item prompt S-1 --from-file review-notes.md
+# Also record the agent's recent terminal output as an event
+herdr-scrum item prompt S-1 "Run the full suite." --capture
 
 # Manual link / unlink
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
@@ -135,8 +137,8 @@ herdr-scrum standup --json
 
 # Sync agent states and refresh workspace/pane badges
 herdr-scrum sync --json
-# Keep syncing without the TUI open; optionally notify on Review/Blocked
-herdr-scrum sync --watch --interval 10s --notify
+# Keep syncing without the TUI open; notify on Review/Blocked and capture output
+herdr-scrum sync --watch --interval 10s --notify --capture
 herdr-scrum badges
 
 # Export the board
@@ -323,6 +325,19 @@ that a shell function such as `cc () { claude "$@" --dangerously-skip-permission
 is not an executable, so herdr cannot launch it by name; the `agent_args`
 equivalent is what makes `cc`-style launches work.
 
+The task brief is built from a template. Set inline text or a file (not both)
+in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
+
+```toml
+[start]
+# prompt_template = "Working on {key}: {title}\n\n{description}"
+# prompt_template_file = "/absolute/path/to/brief.md"
+```
+
+Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
+`{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
+`(none)`. The built-in template is used when neither field is set.
+
 `sync` maps agent states onto linked items: `working → In Progress`,
 `blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only
 treated as completion after a short grace period, so the initial idle state
@@ -351,6 +366,12 @@ and records a `prompted` event. `--from-file -` reads stdin. It fails when the
 item has no linked agent, and it does **not** retry `agent_blocked` or
 `agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
 opens the same prompt form.
+
+`item prompt --capture` (optionally `--capture 80`) also records the agent's
+recent output after delivery (default 40 lines) as an `agent_output` event,
+capped at 2 KB. `sync --capture` does the same for every item whose status
+changed. Capture failures are warnings; the prompt or sync still succeeds.
+Both event kinds appear in the TUI details overlay and `item show --json`.
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.

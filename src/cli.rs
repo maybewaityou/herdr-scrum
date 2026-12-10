@@ -250,6 +250,15 @@ pub struct ItemPromptArgs {
     #[arg(long, value_name = "FILE")]
     pub from_file: Option<String>,
 
+    /// After sending, record the agent's recent output (default 40 lines)
+    #[arg(
+        long,
+        num_args = 0..=1,
+        default_missing_value = "40",
+        value_name = "LINES"
+    )]
+    pub capture: Option<u32>,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -433,6 +442,10 @@ pub struct SyncArgs {
     /// Send a desktop notification when an item reaches Review or Blocked
     #[arg(long)]
     pub notify: bool,
+
+    /// Record recent agent output for items whose status changed
+    #[arg(long)]
+    pub capture: bool,
 
     #[arg(long)]
     pub json: bool,

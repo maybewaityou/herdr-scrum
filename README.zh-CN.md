@@ -102,6 +102,8 @@ herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permiss
 # 向工作项已关联的 Agent 发送后续消息
 herdr-scrum item prompt S-1 "请为这个超时补一个回归测试。"
 herdr-scrum item prompt S-1 --from-file review-notes.md
+# 同时把 Agent 的最近终端输出记录为事件
+herdr-scrum item prompt S-1 "跑完整测试。" --capture
 
 # 手动关联 / 取消关联
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
@@ -128,8 +130,8 @@ herdr-scrum standup --json
 
 # 同步 Agent 状态并刷新工作区/窗格徽章
 herdr-scrum sync --json
-# 不打开 TUI 也持续同步;可选在进入 Review/Blocked 时通知
-herdr-scrum sync --watch --interval 10s --notify
+# 不打开 TUI 也持续同步;进入 Review/Blocked 时通知并捕获输出
+herdr-scrum sync --watch --interval 10s --notify --capture
 herdr-scrum badges
 
 # 导出看板
@@ -246,6 +248,16 @@ claude = ["--dangerously-skip-permissions"]
 
 CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `cc () { claude "$@" --dangerously-skip-permissions; }` 这样的 shell 函数并不是可执行文件,herdr 无法按名称启动它;`agent_args` 的等价配置才能让 `cc` 这类启动方式生效。
 
+任务简介由模板生成。在 `[start]` 中设置内联文本或文件路径(二选一);未知占位符会原样保留,`doctor` 会列出它们:
+
+```toml
+[start]
+# prompt_template = "Working on {key}: {title}\n\n{description}"
+# prompt_template_file = "/absolute/path/to/brief.md"
+```
+
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
@@ -259,6 +271,8 @@ command = "my-notifier"
 ```
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
+
+`item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 `standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。
 
