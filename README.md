@@ -4,14 +4,14 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **M6 / MVP + product polish**. SQLite store, item/sprint CLI,
+> Status: **0.2.0 / M7+**. SQLite store, item/sprint CLI,
 > shared-workspace tab start, status sync, standup/burndown/velocity/cycle
 > reports, badges, `$EDITOR` editing, dependencies, hierarchy, archiving,
 > bulk moves, due dates, cross-board transfer, import/export, themes,
 > keybindings, localisation, follow-up prompts, background sync and automatic
 > backups are working.
 
-## What it will do
+## What it does
 
 - Six-column board: Backlog / Ready / In Progress / Blocked / Review / Done
 - Sprint timebox, velocity, daily standup, sprint close (unfinished items return to Backlog)
