@@ -14,9 +14,9 @@ use crate::service::StandupItem;
 use crate::tui::app::{
     BatchMovePicker, BoardView, BurndownView, ChatRole, CloseSprintPreview, Dropdown,
     ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
-    NoteForm, PlannerPreview, PromptForm, RenameForm, SprintEditField, SprintEditForm, SprintField,
-    SprintForm, SprintHistory, SprintMode, SprintView, StandupView, StartField, StartForm,
-    visible_event_note,
+    NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SprintEditField,
+    SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintView, StandupView,
+    StartField, StartForm, visible_event_note,
 };
 
 // Colour palette. The default is Tokyo Night (Night variant); `mono` keeps
@@ -137,6 +137,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Review" => "评审",
         "Done" => "完成",
         "Cancelled" => "已取消",
+        "Archived" => "已归档",
         "backlog" => "待办",
         // Footer
         "Navigate" => "导航",
@@ -166,13 +167,14 @@ pub fn tr(text: &'static str) -> &'static str {
         "scroll details" => "滚动详情",
         "details top / bottom" => "详情顶部 / 底部",
         "toggle Cancelled column" => "切换已取消列",
+        "toggle Archived column" => "切换已归档列",
         "filter items" => "过滤工作项",
         "clear filter" => "清除过滤",
         "new item" => "新建工作项",
         "edit item in $EDITOR" => "在 $EDITOR 中编辑",
         "move item (or marked items)" => "移动工作项(或已标记项)",
         "mark / unmark for batch actions" => "标记/取消标记以批量操作",
-        "archive marked items" => "归档已标记项",
+        "archive / restore marked items" => "归档/恢复已标记项",
         "move within the priority group" => "在同一优先级组内移动",
         "start Ready item as tab + agent" => "把 Ready 项作为标签页 + Agent 启动",
         "prompt the item's linked agent" => "向已关联 Agent 发送消息",
@@ -185,6 +187,17 @@ pub fn tr(text: &'static str) -> &'static str {
         "start or plan a sprint" => "开始或计划冲刺",
         "edit the viewed active/planned sprint" => "编辑当前查看的活跃/计划冲刺",
         "close sprint" => "关闭冲刺",
+        "Confirm archive" => "确认归档",
+        "Confirm archiving the marked items?" => "确认归档已标记项?",
+        "{} already in the flow: {}" => "{} 个已进入流程:{}",
+        "Archiving removes them from sprint stats (remaining, WIP, carryover)." => {
+            "归档会使它们退出冲刺统计(剩余点数、WIP、结转)。"
+        }
+        "Cancel and set a final status (Done / Cancelled) instead." => {
+            "请取消并先设置终态(Done / Cancelled)。"
+        }
+        "[y] archive   [n] cancel" => "[y] 归档   [n] 取消",
+        "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "sprint history / all items" => "冲刺历史 / 全部工作项",
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
@@ -281,6 +294,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Close {}?" => "关闭 {}?",
         "{} done item(s) · {} points counted as velocity" => "{} 个已完成项 · {} 点计入速率",
         "{} unfinished item(s) return to the backlog" => "{} 个未完成项返回 Backlog",
+        "{} archived item(s) stay archived ({} points)" => "{} 个已归档项保持归档({} 点)",
         "All items" => "全部工作项",
         "velocity" => "速率",
         "active" => "活跃",
@@ -339,6 +353,8 @@ pub fn tr(text: &'static str) -> &'static str {
         "sprint history closed" => "已关闭冲刺历史",
         "cancelled column shown" => "已显示已取消列",
         "cancelled column hidden" => "已隐藏已取消列",
+        "archived column shown" => "已显示已归档列",
+        "archived column hidden" => "已隐藏已归档列",
         "historical sprint is read-only · V → All items to edit" => {
             "历史冲刺为只读 · 按 V 选择 All items 再编辑"
         }
@@ -463,6 +479,10 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(key) = &view.pending_done {
         draw_done_modal(frame, key, frame.area());
+    }
+
+    if let Some(pending) = &view.pending_archive {
+        draw_archive_modal(frame, pending, frame.area());
     }
 
     if view.help_open {
@@ -800,6 +820,7 @@ fn card_lines(
     if let Some(due) = &item.due_on {
         let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
         let overdue = due.as_str() < today.as_str()
+            && item.archived_at.is_none()
             && !matches!(item.status, Status::Done | Status::Cancelled);
         lines.push(Line::from(Span::styled(
             format!(
@@ -852,7 +873,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
         .split(area);
 
     for (index, column_area) in columns.iter().enumerate() {
-        let status = statuses[index];
+        let column = statuses[index];
         let items = view.items_in_column(index);
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
@@ -865,7 +886,7 @@ fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
             .borders(Borders::ALL)
             .border_style(border_style)
             .title(Span::styled(
-                format!(" {} ({}) ", tr(status.label()), items.len()),
+                format!(" {} ({}) ", tr(column.label()), items.len()),
                 if selected_column {
                     Style::default().fg(accent()).add_modifier(Modifier::BOLD)
                 } else {
@@ -919,14 +940,17 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             view.items
                 .iter()
                 .find(|item| item.id == *id)
-                .is_some_and(|blocker| !matches!(blocker.status, Status::Done | Status::Cancelled))
+                .is_some_and(|blocker| {
+                    blocker.archived_at.is_none()
+                        && !matches!(blocker.status, Status::Done | Status::Cancelled)
+                })
         })
     });
     card_lines(
         item,
         agent_status,
         selected,
-        view.columns()[column] == Status::Cancelled,
+        view.columns()[column].is_dim(),
         open_blockers,
         view.marked.contains(&item.key),
     )
@@ -1024,6 +1048,12 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
         ]));
         lines.push(Line::from(item.title.clone()));
+        if item.archived_at.is_some() {
+            lines.push(Line::from(Span::styled(
+                "archived:    yes · Space + A restores",
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
 
         if let Some(description) = &item.description {
             lines.push(Line::from(format!("description: {description}")));
@@ -1110,6 +1140,7 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(due) = &item.due_on {
             let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
             let overdue = due.as_str() < today.as_str()
+                && item.archived_at.is_none()
                 && !matches!(item.status, Status::Done | Status::Cancelled);
             lines.push(Line::from(Span::styled(
                 format!(
@@ -1483,6 +1514,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("J / K  PgDn / PgUp", "scroll details"),
             ("Home / End", "details top / bottom"),
             ("C", "toggle Cancelled column"),
+            ("H", "toggle Archived column"),
             ("/", "filter items"),
             ("c", "clear filter"),
         ],
@@ -1494,7 +1526,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("e", "edit item in $EDITOR"),
             ("m", "move item (or marked items)"),
             ("Space", "mark / unmark for batch actions"),
-            ("A", "archive marked items"),
+            ("A", "archive / restore marked items"),
             ("[ / ]", "move within the priority group"),
             ("s", "start Ready item as tab + agent"),
             ("p", "prompt the item's linked agent"),
@@ -1857,6 +1889,41 @@ fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
     horizontal[1]
 }
 
+fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
+    let popup = centered_rect_fixed(76, 12, area);
+    frame.render_widget(Clear, popup);
+
+    let active = pending
+        .active
+        .iter()
+        .map(|(key, status)| format!("{key} ({})", status_label(*status)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = Paragraph::new(vec![
+        Line::from(tr("Confirm archiving the marked items?")),
+        Line::from(fill(
+            "{} already in the flow: {}",
+            &[pending.active.len().to_string(), active],
+        )),
+        Line::from(tr(
+            "Archiving removes them from sprint stats (remaining, WIP, carryover).",
+        )),
+        Line::from(tr(
+            "Cancel and set a final status (Done / Cancelled) instead.",
+        )),
+        Line::from(""),
+        Line::from(tr("[y] archive   [n] cancel")),
+    ])
+    .wrap(Wrap { trim: false })
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" {} ", tr("Confirm archive"))),
+    );
+    frame.render_widget(text, popup);
+}
+
 fn draw_done_modal(frame: &mut Frame, key: &str, area: Rect) {
     let popup = centered_rect(56, 24, area);
     frame.render_widget(Clear, popup);
@@ -2161,7 +2228,7 @@ fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
 }
 
 fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
-    let popup = centered_rect_fixed(66, 9, area);
+    let popup = centered_rect_fixed(66, 10, area);
     frame.render_widget(Clear, popup);
 
     let text = Paragraph::new(vec![
@@ -2176,6 +2243,13 @@ fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area
         Line::from(fill(
             "{} unfinished item(s) return to the backlog",
             &[preview.carryover_count.to_string()],
+        )),
+        Line::from(fill(
+            "{} archived item(s) stay archived ({} points)",
+            &[
+                preview.archived_count.to_string(),
+                preview.archived_points.to_string(),
+            ],
         )),
         Line::from(""),
         Line::from(tr("[y] close sprint   [n] cancel")),
@@ -2916,6 +2990,46 @@ mod tests {
     }
 
     #[test]
+    fn renders_archived_column_only_when_enabled() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        let mut archived = view.items[0].clone();
+        archived.id = 3;
+        archived.key = "S-3".to_string();
+        archived.title = "stashed".to_string();
+        archived.archived_at = Some("2026-01-01T00:00:00Z".to_string());
+        view.items.push(archived);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let hidden: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(!hidden.contains("stashed"));
+        assert!(!hidden.contains("Archived"));
+
+        view.show_archived = true;
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(shown.contains("Archived"));
+        assert!(shown.contains("stashed"));
+    }
+
+    #[test]
     fn details_show_event_notes() {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
@@ -3431,6 +3545,8 @@ mod tests {
             done_points: 5,
             done_count: 2,
             carryover_count: 1,
+            archived_count: 1,
+            archived_points: 3,
         });
 
         terminal
@@ -3445,6 +3561,31 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(contents.contains("Close sprint"));
+    }
+
+    #[test]
+    fn renders_archive_confirmation_modal() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_archive = Some(PendingArchive {
+            keys: vec!["S-1".to_string()],
+            active: vec![("S-1".to_string(), Status::Review)],
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Confirm archive"));
+        assert!(contents.contains("Confirm archiving the marked items?"));
+        assert!(contents.contains("S-1 (Review)"));
     }
 
     #[test]

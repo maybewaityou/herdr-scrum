@@ -186,6 +186,7 @@ pub enum KeyAction {
     Standup,
     Planner,
     ToggleCancelled,
+    ToggleArchived,
     Burndown,
 }
 
@@ -220,6 +221,7 @@ pub struct Keymap {
     standup: char,
     planner: char,
     toggle_cancelled: char,
+    toggle_archived: char,
     burndown: char,
 }
 
@@ -255,6 +257,7 @@ impl Default for Keymap {
             standup: 't',
             planner: 'G',
             toggle_cancelled: 'C',
+            toggle_archived: 'H',
             burndown: 'B',
         }
     }
@@ -290,6 +293,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("standup", KeyAction::Standup),
     ("planner", KeyAction::Planner),
     ("toggle_cancelled", KeyAction::ToggleCancelled),
+    ("toggle_archived", KeyAction::ToggleArchived),
     ("burndown", KeyAction::Burndown),
 ];
 
@@ -354,6 +358,7 @@ impl Keymap {
             KeyAction::Standup => self.standup,
             KeyAction::Planner => self.planner,
             KeyAction::ToggleCancelled => self.toggle_cancelled,
+            KeyAction::ToggleArchived => self.toggle_archived,
             KeyAction::Burndown => self.burndown,
         }
     }
@@ -389,6 +394,7 @@ impl Keymap {
             KeyAction::Standup => self.standup = character,
             KeyAction::Planner => self.planner = character,
             KeyAction::ToggleCancelled => self.toggle_cancelled = character,
+            KeyAction::ToggleArchived => self.toggle_archived = character,
             KeyAction::Burndown => self.burndown = character,
         }
     }
@@ -644,6 +650,20 @@ pub struct CloseSprintPreview {
     pub done_points: u32,
     pub done_count: u32,
     pub carryover_count: u32,
+    pub archived_count: u32,
+    pub archived_points: u32,
+}
+
+/// Confirmation shown before archiving work that already entered the flow.
+///
+/// Archiving an active item removes it from sprint accounting (remaining
+/// points, WIP counts and close carryover), so it must be deliberate.
+#[derive(Debug, Clone)]
+pub struct PendingArchive {
+    /// Every marked key; the whole batch is archived on confirm.
+    pub keys: Vec<String>,
+    /// The keys whose status triggered the confirmation.
+    pub active: Vec<(String, Status)>,
 }
 
 /// Which slice of items the board is showing.
@@ -1056,6 +1076,34 @@ pub struct ItemDetailView {
     pub scroll: u16,
 }
 
+/// A rendered board column.
+///
+/// Archived items are orthogonal to workflow status (they keep their last
+/// status while soft-archived), so they get their own bucket instead of a
+/// synthetic `Status` variant that would leak into the state machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardColumn {
+    Status(Status),
+    Archived,
+}
+
+impl BoardColumn {
+    pub fn label(self) -> &'static str {
+        match self {
+            BoardColumn::Status(status) => status.label(),
+            BoardColumn::Archived => "Archived",
+        }
+    }
+
+    /// Dimmed, out-of-flow columns (Cancelled and Archived).
+    pub fn is_dim(self) -> bool {
+        matches!(
+            self,
+            BoardColumn::Status(Status::Cancelled) | BoardColumn::Archived
+        )
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
@@ -1069,11 +1117,14 @@ pub struct BoardView {
     pub filter_mode: bool,
     /// Show the Cancelled column (hidden by default).
     pub show_cancelled: bool,
+    /// Show the Archived column (hidden by default).
+    pub show_archived: bool,
     /// Configured column order; empty means the standard six.
     pub columns: Vec<Status>,
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
+    pub pending_archive: Option<PendingArchive>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
     pub prompt_form: Option<PromptForm>,
@@ -1170,6 +1221,9 @@ impl BoardView {
         if item.status == Status::Blocked {
             lines += 1;
         }
+        if item.archived_at.is_some() {
+            lines += 1;
+        }
         if !item.labels.is_empty() {
             lines += 1;
         }
@@ -1242,15 +1296,19 @@ impl BoardView {
         self.details_scroll = next as u16;
     }
 
-    /// Statuses currently rendered as columns, left to right.
-    pub fn columns(&self) -> Vec<Status> {
-        let mut columns = if self.columns.is_empty() {
+    /// Columns currently rendered, left to right.
+    pub fn columns(&self) -> Vec<BoardColumn> {
+        let statuses = if self.columns.is_empty() {
             Status::BOARD.to_vec()
         } else {
             self.columns.clone()
         };
-        if self.show_cancelled && !columns.contains(&Status::Cancelled) {
-            columns.push(Status::Cancelled);
+        let mut columns: Vec<BoardColumn> = statuses.into_iter().map(BoardColumn::Status).collect();
+        if self.show_cancelled && !columns.contains(&BoardColumn::Status(Status::Cancelled)) {
+            columns.push(BoardColumn::Status(Status::Cancelled));
+        }
+        if self.show_archived {
+            columns.push(BoardColumn::Archived);
         }
         columns
     }
@@ -1258,8 +1316,18 @@ impl BoardView {
     /// Toggle the Cancelled column and keep the selection inside the board.
     pub fn toggle_cancelled(&mut self) {
         self.show_cancelled = !self.show_cancelled;
+        self.clamp_after_column_change();
+    }
+
+    /// Toggle the Archived column and keep the selection inside the board.
+    pub fn toggle_archived(&mut self) {
+        self.show_archived = !self.show_archived;
+        self.clamp_after_column_change();
+    }
+
+    fn clamp_after_column_change(&mut self) {
         if self.selected_col >= self.columns().len() {
-            self.selected_col = self.columns().len() - 1;
+            self.selected_col = self.columns().len().saturating_sub(1);
             self.selected_row = 0;
         }
         self.clamp_selection();
@@ -1267,13 +1335,28 @@ impl BoardView {
     }
 
     pub fn items_in_column(&self, column: usize) -> Vec<&Item> {
-        let Some(status) = self.columns().get(column).copied() else {
+        let Some(column_kind) = self.columns().get(column).copied() else {
             return Vec::new();
         };
-        self.items
-            .iter()
-            .filter(|item| item.status == status && self.matches_filter(item))
-            .collect()
+        match column_kind {
+            BoardColumn::Status(status) => self
+                .items
+                .iter()
+                .filter(|item| {
+                    item.archived_at.is_none() && item.status == status && self.matches_filter(item)
+                })
+                .collect(),
+            BoardColumn::Archived => {
+                let mut items: Vec<&Item> = self
+                    .items
+                    .iter()
+                    .filter(|item| item.archived_at.is_some() && self.matches_filter(item))
+                    .collect();
+                // Most recently archived first.
+                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
+                items
+            }
+        }
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {
@@ -1356,6 +1439,15 @@ fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
         (Status::Blocked, Status::InProgress) => Some(NoteAction::Unblock),
         _ => None,
     }
+}
+
+/// Archiving work that already entered the flow removes it from sprint
+/// accounting, so the TUI asks for confirmation first.
+fn archive_needs_confirmation(status: Status) -> bool {
+    matches!(
+        status,
+        Status::Ready | Status::InProgress | Status::Blocked | Status::Review
+    )
 }
 
 struct StartResult {
@@ -1611,10 +1703,13 @@ impl App {
                 ItemFilter {
                     status: None,
                     sprint: SprintFilter::All,
-                    include_archived: false,
+                    include_archived: self.view.show_archived,
                 },
             )?,
-            SprintView::Sprint(id) => self.store.list_items_for_sprint(self.board.id, id)?,
+            SprintView::Sprint(id) => {
+                self.store
+                    .list_items_for_sprint(self.board.id, id, self.view.show_archived)?
+            }
         };
         self.view.items = items;
         self.view.clamp_selection();
@@ -1705,7 +1800,18 @@ impl App {
         let mut status = if let Some(status) = self.pending_status.take() {
             status
         } else if !has_problems {
-            format!("{} items", self.view.items.len())
+            let archived = self
+                .view
+                .items
+                .iter()
+                .filter(|item| item.archived_at.is_some())
+                .count();
+            let live = self.view.items.len() - archived;
+            if archived > 0 {
+                format!("{live} items · {archived} archived")
+            } else {
+                format!("{live} items")
+            }
         } else {
             problems.join(" | ")
         };
@@ -1780,6 +1886,7 @@ impl App {
             || self.view.prompt_preview.is_some()
             || self.view.pending_unlink.is_some()
             || self.view.pending_done.is_some()
+            || self.view.pending_archive.is_some()
             || self.view.pending_close_sprint.is_some()
             || self.view.move_picker.is_some()
             || self.view.batch_move.is_some()
@@ -1799,6 +1906,28 @@ impl App {
     }
 
     fn run_key_action(&mut self, action: KeyAction) {
+        // Only viewing, marking, toggling columns and the archive/restore
+        // toggle are meaningful on an archived card.
+        if matches!(
+            action,
+            KeyAction::Edit
+                | KeyAction::Move
+                | KeyAction::Start
+                | KeyAction::Prompt
+                | KeyAction::Done
+                | KeyAction::Block
+                | KeyAction::Unblock
+                | KeyAction::Rename
+                | KeyAction::Link
+                | KeyAction::Unlink
+                | KeyAction::Focus
+                | KeyAction::Plan
+                | KeyAction::RankUp
+                | KeyAction::RankDown
+        ) && self.guard_archived_selection()
+        {
+            return;
+        }
         match action {
             KeyAction::NewItem => self.request_new_item(),
             KeyAction::Edit => self.request_edit(),
@@ -1847,6 +1976,30 @@ impl App {
                 } else {
                     super::ui::tr("cancelled column hidden").to_string()
                 });
+            }
+            KeyAction::ToggleArchived => {
+                self.view.toggle_archived();
+                self.view.info(if self.view.show_archived {
+                    super::ui::tr("archived column shown").to_string()
+                } else {
+                    super::ui::tr("archived column hidden").to_string()
+                });
+                // Hiding the column makes archived cards unreachable, so drop
+                // their marks; otherwise the batch actions would see ghosts.
+                if !self.view.show_archived {
+                    let hidden_archived: HashSet<String> = self
+                        .view
+                        .items
+                        .iter()
+                        .filter(|item| item.archived_at.is_some())
+                        .map(|item| item.key.clone())
+                        .collect();
+                    self.view
+                        .marked
+                        .retain(|key| !hidden_archived.contains(key));
+                }
+                // Archived items are only fetched while the column is visible.
+                self.reload_requested = true;
             }
             KeyAction::Burndown => self.open_burndown(),
         }
@@ -2027,6 +2180,22 @@ impl App {
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_done = None;
                     self.view.info("done cancelled".to_string());
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if let Some(pending) = self.view.pending_archive.clone() {
+            match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    self.view.pending_archive = None;
+                    self.apply_archive(pending.keys);
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    self.view.pending_archive = None;
+                    self.view
+                        .info(super::ui::tr("archive cancelled · marks kept").to_string());
                 }
                 _ => {}
             }
@@ -2740,6 +2909,21 @@ impl App {
         false
     }
 
+    /// Archived cards are frozen: restore them (Space + A) before editing.
+    fn guard_archived_selection(&mut self) -> bool {
+        let Some(item) = self.view.selected_item() else {
+            return false;
+        };
+        if item.archived_at.is_none() {
+            return false;
+        }
+        self.view.error(format!(
+            "{} is archived; restore it first (Space · A)",
+            item.key
+        ));
+        true
+    }
+
     fn request_new_item(&mut self) {
         if self.guard_read_only() {
             return;
@@ -3088,7 +3272,11 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+        let Some((key, archived)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.archived_at.is_some()))
+        else {
             self.view
                 .error(super::ui::tr("no item selected").to_string());
             return;
@@ -3100,8 +3288,9 @@ impl App {
             ));
         } else {
             self.view.marked.insert(key.clone());
+            let action = if archived { "A restore" } else { "A archive" };
             self.view.info(format!(
-                "marked {key} · {} marked · m move · A archive · Esc clear",
+                "marked {key} · {} marked · m move · {action} · Esc clear",
                 self.view.marked.len()
             ));
         }
@@ -3124,6 +3313,13 @@ impl App {
             self.view.error(
                 super::ui::tr("some marked items are not visible; reload with r").to_string(),
             );
+            return;
+        }
+        if let Some(archived) = items.iter().find(|item| item.archived_at.is_some()) {
+            self.view.error(format!(
+                "{} is archived; restore it first (Space · A)",
+                archived.key
+            ));
             return;
         }
 
@@ -3217,6 +3413,10 @@ impl App {
         }
     }
 
+    /// Archive marked items, or restore them when they are already archived.
+    ///
+    /// The Archived column doubles as the restore surface: marking an archived
+    /// card and pressing `A` brings it back instead of archiving it again.
     fn archive_marked(&mut self) {
         if self.guard_read_only() {
             return;
@@ -3229,12 +3429,39 @@ impl App {
             return;
         }
 
+        // Restoring is harmless, but archiving work that is already in the
+        // flow changes sprint accounting (remaining, WIP, close carryover).
+        let active: Vec<(String, Status)> = keys
+            .iter()
+            .filter_map(|key| self.view.items.iter().find(|item| &item.key == key))
+            .filter(|item| item.archived_at.is_none() && archive_needs_confirmation(item.status))
+            .map(|item| (item.key.clone(), item.status))
+            .collect();
+        if active.is_empty() {
+            self.apply_archive(keys);
+        } else {
+            self.view.pending_archive = Some(PendingArchive { keys, active });
+        }
+    }
+
+    fn apply_archive(&mut self, keys: Vec<String>) {
         let herdr = Herdr::new();
         let mut archived = 0;
+        let mut restored = 0;
         for key in &keys {
             let Ok(Some(before)) = self.store.get_item(self.board.id, key) else {
                 continue;
             };
+            if before.archived_at.is_some() {
+                match self.store.unarchive_item(self.board.id, key) {
+                    Ok(_) => restored += 1,
+                    Err(error) => {
+                        self.view.error(format!("restore {key}: {error}"));
+                        return;
+                    }
+                }
+                continue;
+            }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
                     clear_item_badges(&herdr, &before);
@@ -3256,7 +3483,13 @@ impl App {
         }
         refresh_workspace_summary(&herdr, &self.store, &self.board);
         self.view.marked.clear();
-        self.view.info(format!("archived {archived} item(s)"));
+        self.view.info(match (archived, restored) {
+            (archived, 0) => format!("archived {archived} item(s)"),
+            (0, restored) => format!("restored {restored} item(s)"),
+            (archived, restored) => {
+                format!("archived {archived} item(s) · restored {restored} item(s)")
+            }
+        });
         self.reload_requested = true;
     }
 
@@ -3713,7 +3946,10 @@ impl App {
 
         // Query the active sprint directly: the board may be showing a
         // historical sprint, whose item list must not affect this preview.
-        let items = match self.store.list_items_for_sprint(self.board.id, sprint.id) {
+        let items = match self
+            .store
+            .list_items_for_sprint(self.board.id, sprint.id, true)
+        {
             Ok(items) => items,
             Err(error) => {
                 self.view.error(format!("close sprint: {error}"));
@@ -3724,6 +3960,8 @@ impl App {
         let mut done_points = 0u32;
         let mut done_count = 0u32;
         let mut carryover_count = 0u32;
+        let mut archived_count = 0u32;
+        let mut archived_points = 0u32;
         for item in &items {
             match item.status {
                 Status::Done => {
@@ -3731,6 +3969,12 @@ impl App {
                     done_points += item.points.unwrap_or(0);
                 }
                 Status::Cancelled => {}
+                // Archived work leaves the sprint as-is; it is not reopened
+                // as backlog, but it is reported so the preview matches close.
+                _ if item.archived_at.is_some() => {
+                    archived_count += 1;
+                    archived_points += item.points.unwrap_or(0);
+                }
                 _ => carryover_count += 1,
             }
         }
@@ -3740,6 +3984,8 @@ impl App {
             done_points,
             done_count,
             carryover_count,
+            archived_count,
+            archived_points,
         });
     }
 
@@ -3755,11 +4001,12 @@ impl App {
 
                 self.view.pending_close_sprint = None;
                 self.view.info(format!(
-                    "closed {}: {} done ({} pts), {} to backlog",
+                    "closed {}: {} done ({} pts), {} to backlog, {} archived",
                     summary.sprint.name,
                     summary.done_count,
                     summary.done_points,
-                    summary.carryover_count
+                    summary.carryover_count,
+                    summary.archived_count
                 ));
                 self.reload_requested = true;
             }
@@ -4271,6 +4518,10 @@ mod tests {
     use super::*;
     use crate::domain::{ItemEvent, ItemKind};
 
+    fn status_columns(statuses: &[Status]) -> Vec<BoardColumn> {
+        statuses.iter().copied().map(BoardColumn::Status).collect()
+    }
+
     fn test_app() -> App {
         let mut store = Store::open_in_memory().expect("in-memory store");
         let board = store
@@ -4593,17 +4844,20 @@ mod tests {
     #[test]
     fn toggling_cancelled_expands_the_board_and_clamps_selection() {
         let mut view = blocked_view();
-        assert_eq!(view.columns(), Status::BOARD.to_vec());
+        assert_eq!(view.columns(), status_columns(&Status::BOARD));
         // The hidden column is safely out of range.
         assert!(view.items_in_column(6).is_empty());
 
         view.toggle_cancelled();
-        assert_eq!(view.columns(), Status::BOARD_WITH_CANCELLED.to_vec());
-        assert_eq!(view.columns()[6], Status::Cancelled);
+        assert_eq!(
+            view.columns(),
+            status_columns(&Status::BOARD_WITH_CANCELLED)
+        );
+        assert_eq!(view.columns()[6], BoardColumn::Status(Status::Cancelled));
 
         view.selected_col = 6;
         view.toggle_cancelled();
-        assert_eq!(view.columns(), Status::BOARD.to_vec());
+        assert_eq!(view.columns(), status_columns(&Status::BOARD));
         assert_eq!(view.selected_col, 5);
         assert_eq!(view.selected_row, 0);
         assert!(view.items_in_column(6).is_empty());
@@ -4929,6 +5183,136 @@ mod tests {
     }
 
     #[test]
+    fn archiving_active_items_asks_for_confirmation() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("active"), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store
+                .move_item(app.board.id, "S-1", status)
+                .expect("move");
+        }
+        load_all_items(&mut app);
+        app.view.selected_col = 4; // Review
+        app.view.selected_row = 0;
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+
+        let pending = app.view.pending_archive.clone().expect("confirmation");
+        assert_eq!(pending.keys, vec!["S-1".to_string()]);
+        assert_eq!(pending.active, vec![("S-1".to_string(), Status::Review)]);
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert!(item.archived_at.is_none());
+
+        // Cancelling keeps the marks so the user can pick another action.
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert!(app.view.pending_archive.is_none());
+        assert!(app.view.marked.contains("S-1"));
+        assert!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .unwrap()
+                .unwrap()
+                .archived_at
+                .is_none()
+        );
+
+        // Confirming archives the batch.
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        assert!(app.view.pending_archive.is_some());
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+        assert!(app.view.pending_archive.is_none());
+        assert!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .unwrap()
+                .unwrap()
+                .archived_at
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn archived_column_lists_soft_archived_items() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("stash me"), None)
+            .expect("item");
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.view.sprint_view = SprintView::All;
+        app.view.toggle_archived();
+        app.view.items = app
+            .store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: true,
+                },
+            )
+            .expect("items");
+
+        let columns = app.view.columns();
+        assert_eq!(columns.last(), Some(&BoardColumn::Archived));
+        let archived = app.view.items_in_column(columns.len() - 1);
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].key, "S-1");
+        // The archived item leaves its workflow column.
+        assert!(
+            app.view
+                .items_in_column(0)
+                .iter()
+                .all(|item| item.key != "S-1")
+        );
+    }
+
+    #[test]
+    fn uppercase_a_restores_marked_archived_items() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("restore me"), None)
+            .expect("item");
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.view.sprint_view = SprintView::All;
+        app.view.toggle_archived();
+        app.view.items = app
+            .store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: true,
+                },
+            )
+            .expect("items");
+        app.view.selected_col = app.view.columns().len() - 1;
+        app.view.selected_row = 0;
+
+        // Frozen cards refuse workflow actions until restored.
+        app.handle_key(KeyCode::Char('d'), KeyModifiers::NONE);
+        assert!(app.view.status_is_error);
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+
+        let item = app
+            .store
+            .get_item(app.board.id, "S-1")
+            .expect("get")
+            .expect("item");
+        assert!(item.archived_at.is_none());
+        assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
     fn db_changes_from_another_connection_are_detected() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("scrum.db");
@@ -5131,6 +5515,39 @@ mod tests {
         assert_eq!(carried.status, Status::Backlog);
         assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
         assert!(app.view.pending_close_sprint.is_none());
+    }
+
+    #[test]
+    fn closing_sprint_reports_archived_items_without_reopening_them() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("archived"), Some(sprint.id))
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+        app.store.archive_item(app.board.id, &item.key).unwrap();
+        load_all_items(&mut app);
+
+        app.request_close_sprint();
+        let preview = app.view.pending_close_sprint.clone().expect("preview");
+        assert_eq!(preview.carryover_count, 0);
+        assert_eq!(preview.archived_count, 1);
+
+        app.confirm_close_sprint();
+        let archived = app
+            .store
+            .get_item(app.board.id, &item.key)
+            .unwrap()
+            .unwrap();
+        assert!(archived.archived_at.is_some());
+        assert_eq!(archived.status, Status::InProgress);
+        assert_eq!(archived.sprint_id, Some(sprint.id));
     }
 
     #[test]
@@ -5424,7 +5841,7 @@ mod tests {
         assert_eq!(sprint.goal.as_deref(), Some("ship it"));
         let items = app
             .store
-            .list_items_for_sprint(app.board.id, sprint.id)
+            .list_items_for_sprint(app.board.id, sprint.id, false)
             .unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Do it");

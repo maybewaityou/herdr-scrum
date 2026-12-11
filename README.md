@@ -244,7 +244,9 @@ herdr-scrum doctor
 
 `item new` joins the active sprint by default (`--sprint auto`); use
 `--sprint backlog` to keep an item in the product backlog. `sprint close`
-returns unfinished sprint items to the backlog and records velocity.
+returns unfinished sprint items to the backlog and records velocity. Archived
+unfinished items are left archived (with their sprint and status intact) and
+reported separately instead of being reopened.
 
 ### Plan a sprint from a file
 
@@ -295,8 +297,8 @@ The board can run the whole sprint loop without the CLI:
   When a sprint is already active the form defaults to plan only; Enter on
   `[ Start sprint ]` or `[ Schedule sprint ]` submits
 - `E` edits the viewed active or planned sprint (name, days, goal)
-- `X` asks for confirmation, then closes the sprint (shows done points and how
-  many unfinished items return to the backlog)
+- `X` asks for confirmation, then closes the sprint (shows done points, how
+  many unfinished items return to the backlog, and how many stay archived)
 - `P` toggles the selected item between the active sprint and the backlog
 - `V` opens sprint history (newest first); ↑/↓ selects, Enter switches the
   board to that sprint (or **All items**), Esc closes. Closed sprints are
@@ -525,7 +527,10 @@ In the TUI, `Space` marks or unmarks the selected card (`✓`); the footer statu
 shows how many are marked. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
 (use `b` for a single item with a reason). `A` archives all marked items and
-releases their managed tabs/badges. `Esc` clears the selection before it quits.
+releases their managed tabs/badges; on an archived card it restores instead.
+Archiving a card that already entered the flow (Ready, In Progress, Blocked or
+Review) asks for confirmation, because it removes the item from sprint
+accounting. `Esc` clears the selection before it quits.
 
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
@@ -674,6 +679,7 @@ TUI item actions mirror the CLI:
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
+| `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
 | `item rank` | `[` / `]` (within the same priority group) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
@@ -684,12 +690,17 @@ TUI item actions mirror the CLI:
 | `item show` | Enter (read-only overlay) |
 | `item list` | Board + `/` filter |
 | `item list --status cancelled` | `C` toggles the Cancelled column |
+| `item list --include-archived` | `H` toggles the Archived column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide
 the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
+
+Archived items work the same way: press `H` to append a dimmed Archived column
+(newest archive first). Archived cards are frozen — workflow actions ask you to
+restore them first — and `A` on a marked archived card unarchives it.
 
 `export` renders the board as Markdown, JSON, CSV or HTML; `--out` writes a
 file. `--include-events` adds the event history to JSON exports.

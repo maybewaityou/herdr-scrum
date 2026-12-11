@@ -8,6 +8,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Archive events now record the previous status (`from review`, …), so
+  historical cleanup stays auditable. `sprint close` reports archived
+  unfinished items separately (count and points) instead of silently dropping
+  them from the summary.
+- TUI: press `H` to show a dimmed Archived column (newest first) and `A` on
+  marked archived cards to restore them. Archived cards are read-only for
+  workflow actions until restored, mirroring the Cancelled column. Archiving
+  items that already entered the flow (Ready/In Progress/Blocked/Review) asks
+  for confirmation because they leave sprint accounting.
 - `workspace_mode = "worktree"`: `item start` creates or reuses a Git worktree
   on branch `scrum/<board-slug>/<item-key>`, opens it as a dedicated Herdr
   workspace, and points the task brief's `{repo_root}` at the checkout.
@@ -15,6 +24,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   removed automatically, and a failed start rolls back only the Herdr surface.
   A board whose `repo_root` is not a Git working tree falls back to the default
   mode and reports a warning instead of failing the start.
+
+### Fixed
+
+- `sprint close` no longer reopens archived unfinished items into the backlog
+  or counts their points back into the closing snapshot; they keep their
+  sprint/status snapshot and stay archived. The TUI close preview and `retro`
+  now use the same archived-item accounting as the actual close.
 
 ## [0.2.0] - 2026-12-11
 

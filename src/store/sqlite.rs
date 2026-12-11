@@ -618,18 +618,20 @@ impl Store {
     }
 
     /// Items assigned to one sprint, including closed sprints. Used by the
-    /// board's history view.
+    /// board's history view. Archived items are excluded unless requested.
     pub fn list_items_for_sprint(
         &self,
         board_id: i64,
         sprint_id: i64,
+        include_archived: bool,
     ) -> Result<Vec<Item>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {ITEM_COLUMNS} FROM item
-             WHERE board_id = ?1 AND sprint_id = ?2 AND archived_at IS NULL
+             WHERE board_id = ?1 AND sprint_id = ?2
+               AND (?3 = 1 OR archived_at IS NULL)
              ORDER BY priority ASC, rank ASC, id ASC"
         ))?;
-        let rows = stmt.query_map(params![board_id, sprint_id], map_item)?;
+        let rows = stmt.query_map(params![board_id, sprint_id, include_archived], map_item)?;
         let mut items = Vec::new();
         for row in rows {
             items.push(row?);
@@ -1448,8 +1450,8 @@ impl Store {
             params![now, item.id],
         )?;
         tx.execute(
-            "INSERT INTO item_event (item_id, at, kind) VALUES (?1, ?2, 'archived')",
-            params![item.id, now],
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'archived', ?3)",
+            params![item.id, now, format!("from {}", item.status.as_str())],
         )?;
         tx.commit()?;
         self.get_item(board_id, key)?
@@ -2263,11 +2265,22 @@ impl Store {
         let carryover: Vec<Item> = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {ITEM_COLUMNS} FROM item
-                 WHERE sprint_id = ?1 AND status NOT IN ('done', 'cancelled')"
+                 WHERE sprint_id = ?1 AND status NOT IN ('done', 'cancelled')
+                   AND archived_at IS NULL"
             ))?;
             let rows = stmt.query_map([sprint.id], map_item)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
+        // Archived work has left the active flow: it stays archived with its
+        // sprint/status snapshot intact instead of being reopened as backlog.
+        // Reported separately so the close summary does not silently drop it.
+        let (archived_count, archived_points): (i64, i64) = tx.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(points), 0) FROM item
+             WHERE sprint_id = ?1 AND archived_at IS NOT NULL
+               AND status NOT IN ('done', 'cancelled')",
+            [sprint.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
 
         let now = now_rfc3339();
         let remaining_points: i64 = carryover
@@ -2329,6 +2342,8 @@ impl Store {
             done_points: done_points.max(0) as u32,
             done_count: done_count.max(0) as u32,
             carryover_count: carryover_keys.len() as u32,
+            archived_count: archived_count.max(0) as u32,
+            archived_points: archived_points.max(0) as u32,
             carryover_keys,
             carryover: released,
         })
@@ -2882,6 +2897,9 @@ pub struct SprintCloseSummary {
     pub done_points: u32,
     pub done_count: u32,
     pub carryover_count: u32,
+    /// Archived unfinished items left untouched in the closed sprint.
+    pub archived_count: u32,
+    pub archived_points: u32,
     pub carryover_keys: Vec<String>,
     /// Items returned to the backlog, captured before their links were
     /// cleared. Used by callers to close managed tabs and clear badges.
@@ -3351,6 +3369,91 @@ mod tests {
             .expect("exists");
         assert_eq!(last.id, sprint.id);
         assert_eq!(last.velocity_points, Some(3));
+    }
+
+    #[test]
+    fn close_sprint_leaves_archived_items_in_place() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 14, Some("ship it"))
+            .expect("sprint");
+
+        let done = store
+            .create_item(board.id, &new_item("done", Some(3)), Some(sprint.id))
+            .expect("done item");
+        let archived = store
+            .create_item(board.id, &new_item("archived", Some(5)), Some(sprint.id))
+            .expect("archived item");
+        let carried = store
+            .create_item(board.id, &new_item("carried", Some(2)), Some(sprint.id))
+            .expect("carried item");
+
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store
+                .move_item(board.id, &done.key, status)
+                .expect("move done item");
+        }
+        store
+            .move_item(board.id, &archived.key, Status::Ready)
+            .expect("ready");
+        let archived = store
+            .move_item(board.id, &archived.key, Status::InProgress)
+            .expect("in progress");
+        store
+            .archive_item(board.id, &archived.key)
+            .expect("archive");
+
+        let summary = store.close_sprint(board.id).expect("close sprint");
+        assert_eq!(summary.done_count, 1);
+        assert_eq!(summary.carryover_keys, vec![carried.key.clone()]);
+        // Archived work does not come back as carryover; it is reported.
+        assert_eq!(summary.archived_count, 1);
+        assert_eq!(summary.archived_points, 5);
+
+        let archived = store
+            .get_item(board.id, &archived.key)
+            .expect("get archived")
+            .expect("archived exists");
+        assert!(archived.archived_at.is_some());
+        assert_eq!(archived.status, Status::InProgress);
+        assert_eq!(archived.sprint_id, Some(sprint.id));
+
+        let carried = store
+            .get_item(board.id, &carried.key)
+            .expect("get carried")
+            .expect("carried exists");
+        assert_eq!(carried.status, Status::Backlog);
+        assert_eq!(carried.sprint_id, None);
+    }
+
+    #[test]
+    fn archive_event_records_the_previous_status() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("review me", Some(1)), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, &item.key, status).expect("move");
+        }
+        store.archive_item(board.id, &item.key).expect("archive");
+
+        let events = store
+            .events_for_board(board.id)
+            .expect("events")
+            .remove(&item.id)
+            .expect("item events");
+        let archived = events
+            .iter()
+            .find(|event| event.kind == "archived")
+            .expect("archived event");
+        assert_eq!(archived.note.as_deref(), Some("from review"));
     }
 
     #[test]

@@ -228,7 +228,7 @@ herdr-scrum boards unarchive demo
 herdr-scrum doctor
 ```
 
-`item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。
+`item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。已归档的未完成项保持归档(保留原冲刺与状态),并在关闭摘要中单独报告,不会被重新打开。
 
 ### 根据文件规划冲刺
 
@@ -265,7 +265,7 @@ herdr-scrum doctor
 
 - `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
 - `E` 编辑当前查看的活跃或计划冲刺(名称、天数、目标)
-- `X` 请求确认后关闭冲刺(显示已完成点数以及有多少未完成工作项返回 Backlog)
+- `X` 请求确认后关闭冲刺(显示已完成点数、有多少未完成工作项返回 Backlog,以及多少项保持归档)
 - `P` 在活跃冲刺与 Backlog 之间切换所选工作项
 - `V` 打开冲刺历史(最新的在前);↑/↓ 选择,Enter 将看板切换到该冲刺(或 **All items**),Esc 关闭。已关闭的冲刺是只读的;活跃与计划冲刺可用 `E` 编辑
 - `G` 打开冲刺规划器(见下文)
@@ -360,7 +360,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板还会监视 SQLite 数据库与 `-wal` 文件的 mtime:其他进程(例如 CLI)写入后约 250ms 内自动刷新。`[ui] refresh_secs` 仍控制 Agent 状态的周期轮询(1–300 秒)。
 
-在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),页脚状态显示标记数量。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`A` 归档所有标记项并释放其托管标签页/徽章。`Esc` 会先清除选择,再决定是否退出。
+在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),页脚状态显示标记数量。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 会先清除选择,再决定是否退出。
 
 `item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
@@ -441,6 +441,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item move` | `m`(只列出合法流转) |
 | `item move --to`(批量) | Space 标记后,`m` 一起移动 |
 | `item archive`(批量) | `A` 归档所有已标记项 |
+| `item unarchive` | `H` 显示 Archived 列,`A` 恢复已标记的归档项 |
 | `item rank` | `[` / `]`(同一优先级组内) |
 | 撤销上一次移动 | `Ctrl-Z`(仅单项移动) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
@@ -451,10 +452,13 @@ TUI 的工作项操作与 CLI 对应:
 | `item show` | Enter(只读浮层) |
 | `item list` | 看板 + `/` 过滤 |
 | `item list --status cancelled` | `C` 切换 Cancelled 列 |
+| `item list --include-archived` | `H` 切换 Archived 列 |
 | `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
 
 已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。
+
+归档项同理:按 `H` 追加一个变暗的 Archived 列(最近归档的排在最前)。归档卡片处于冻结状态,工作流操作会提示先恢复;对已标记的归档卡片按 `A` 即恢复。
 
 `export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。
 

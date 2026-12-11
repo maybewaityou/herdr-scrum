@@ -19,7 +19,9 @@ fn write(args: RetroWriteArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
-    let items = store.list_items_for_sprint(board.id, sprint.id)?;
+    // Include archived items so the completed list matches the velocity that
+    // `sprint close` recorded (archived Done items still count as delivered).
+    let items = store.list_items_for_sprint(board.id, sprint.id, true)?;
     let snapshots = store.list_snapshots(sprint.id)?;
     let content = render_retro(&sprint, &items, &snapshots);
 

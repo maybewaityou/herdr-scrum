@@ -306,6 +306,12 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             summary.carryover_keys.join(", ")
         );
     }
+    if summary.archived_count > 0 {
+        println!(
+            "kept {} archived item(s) archived ({} points)",
+            summary.archived_count, summary.archived_points
+        );
+    }
 
     Ok(())
 }
