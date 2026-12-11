@@ -955,7 +955,7 @@ pub struct RetroWriteArgs {
     #[arg(long)]
     pub sprint: Option<String>,
 
-    /// Output path (default: docs/retro/<sprint-name>.md in the repository)
+    /// Output path (default: `docs/retro/<sprint-name>.md` in the repository)
     #[arg(long)]
     pub out: Option<String>,
 
@@ -1164,7 +1164,7 @@ pub struct SprintReviewArgs {
     #[arg(long, value_name = "TEXT")]
     pub feedback: Vec<String>,
 
-    /// Write to this path instead of docs/review/<sprint>.md
+    /// Write to this path instead of `docs/review/<sprint>.md`
     #[arg(long)]
     pub out: Option<String>,
 

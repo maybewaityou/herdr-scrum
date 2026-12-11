@@ -86,9 +86,7 @@ impl SprintPlan {
     }
 }
 
-/// The planner's instructions. The JSON contract must stay in sync with
-/// [`parse_plan`] and the preview UI. When `workflow` is present, its skill
-/// instructions are embedded and the contract asks for `requirements`.
+/// [`system_prompt_with_context`] without the team's velocity.
 #[cfg(test)]
 pub fn system_prompt_with_skills(
     board: &Board,
@@ -100,8 +98,10 @@ pub fn system_prompt_with_skills(
     system_prompt_with_context(board, today, workflow, backlog, product_goal, None)
 }
 
-/// [`system_prompt_with_skills`] plus the team's recent velocity, used to
-/// size the plan.
+/// The planner's instructions. The JSON contract must stay in sync with
+/// [`parse_plan`] and the preview UI. When `workflow` is present, its skill
+/// instructions are embedded and the contract asks for `requirements`. The
+/// team's recent velocity, when known, is included to size the plan.
 pub fn system_prompt_with_context(
     board: &Board,
     today: Date,

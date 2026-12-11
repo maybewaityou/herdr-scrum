@@ -1237,7 +1237,7 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
 /// The reviewer diff and the finalize merge read the item's branch, so an
 /// uncommitted implementation is invisible to both. The built-in template
 /// inserts it through `{commit_instructions}`; a custom template that omits
-/// the placeholder still gets it appended (see [`build_prompt`]).
+/// the placeholder still gets it appended (see [`build_prompt_with_dod`]).
 const WORKTREE_COMMIT_INSTRUCTION: &str = "\
 - Commit the completed work on the item's branch with a clear message; the review and finalize merge are based on commits, not the working tree. Stage only files that belong to this item.\n";
 
