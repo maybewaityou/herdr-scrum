@@ -405,7 +405,10 @@ uncommitted work are left on disk. This mode never removes a worktree
 automatically: finish with `herdr worktree remove --workspace <id>` (or
 `git worktree remove <path>`) once the work is merged. When running
 `herdr-scrum` from inside a worktree, pin `--board <slug>` or set
-`default_board`, because board resolution uses the worktree's git root.
+`default_board`, because board resolution uses the worktree's git root. If the
+board's `repo_root` is not inside a Git work tree (for example a workspace
+directory holding several repositories), the start falls back to the default
+`shared` mode and reports a warning instead of failing.
 
 Use `--dry-run` to inspect the prompt and labels without changing anything.
 Moving an item back to Ready (or Backlog/Cancelled) clears its link; in shared

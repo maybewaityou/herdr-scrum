@@ -1459,6 +1459,9 @@ impl App {
                             if let Some(error) = outcome.prompt_error {
                                 status.push_str(&format!(" (prompt warning: {error})"));
                             }
+                            if let Some(warning) = outcome.warning {
+                                status.push_str(&format!(" · {warning}"));
+                            }
                             self.pending_status = Some(status);
                             self.pending_select = Some(outcome.key);
                             self.reload_requested = true;
@@ -2980,7 +2983,13 @@ impl App {
             match start_item(&mut self.store, &self.board, &item, &options) {
                 Ok(outcome) => {
                     self.view.prompt_preview = Some(outcome.prompt);
-                    self.view.info("dry run: prompt preview".to_string());
+                    match outcome.warning {
+                        Some(warning) => {
+                            self.view
+                                .info(format!("dry run: prompt preview · {warning}"));
+                        }
+                        None => self.view.info("dry run: prompt preview".to_string()),
+                    }
                 }
                 Err(error) => self.view.error(format!("start: {error}")),
             }
@@ -5162,6 +5171,7 @@ mod tests {
             agent_args: Vec::new(),
             dry_run: false,
             prompt_error: None,
+            warning: None,
         }
     }
 

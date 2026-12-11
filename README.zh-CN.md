@@ -316,7 +316,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。
 
-设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
 

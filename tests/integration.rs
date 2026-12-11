@@ -172,6 +172,18 @@ fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     (script, log)
 }
 
+/// Worktree mode checks `git rev-parse --is-inside-work-tree` before calling
+/// Herdr, so tests that exercise it need a real Git working tree.
+fn git_init(dir: &Path) {
+    let status = Command::new("git")
+        .arg("init")
+        .arg("--quiet")
+        .arg(dir)
+        .status()
+        .expect("run git init");
+    assert!(status.success(), "git init failed in {}", dir.display());
+}
+
 #[test]
 fn doctor_reads_herdr_state_through_a_fake_binary() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -676,6 +688,7 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
     let config = temp.path().join("config");
     let project = temp.path().join("demo-project");
     fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
     fs::create_dir_all(&config).expect("config dir");
     fs::write(
         config.join("config.toml"),
@@ -763,6 +776,94 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
     );
     assert!(
         log_text.contains("tab create --workspace w9"),
+        "log: {log_text}"
+    );
+}
+
+#[test]
+fn m2_start_worktree_mode_falls_back_on_a_non_git_board() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("plain-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"worktree\"\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "fallback me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--json"],
+    );
+
+    assert_eq!(outcome["workspace_mode"], "shared");
+    assert!(outcome["branch"].is_null());
+    assert!(outcome["worktree_path"].is_null());
+    let warning = outcome["warning"].as_str().expect("warning");
+    assert!(warning.contains("needs a Git repository"), "{warning}");
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["workspace_id"], "w9");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(log_text.contains("workspace create"), "log: {log_text}");
+    assert!(!log_text.contains("worktree list"), "log: {log_text}");
+
+    // Badges must treat the fallback item as shared: pane tokens, plus the
+    // board summary, but no per-item tokens on the shared workspace.
+    fs::write(&log, "").expect("clear fake herdr log");
+    let badges = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &["badges"]);
+    assert!(
+        badges.status.success(),
+        "badges failed: {}",
+        String::from_utf8_lossy(&badges.stderr)
+    );
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        log_text
+            .lines()
+            .any(|line| line.starts_with("pane report-metadata") && line.contains("scrum_key=")),
+        "log: {log_text}"
+    );
+    assert!(
+        log_text
+            .lines()
+            .any(|line| line.starts_with("workspace report-metadata")
+                && line.contains("scrum_items=")),
+        "log: {log_text}"
+    );
+    assert!(
+        !log_text.lines().any(|line| {
+            line.starts_with("workspace report-metadata") && line.contains("scrum_key=")
+        }),
         "log: {log_text}"
     );
 }

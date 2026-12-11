@@ -13,6 +13,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   workspace, and points the task brief's `{repo_root}` at the checkout.
   `shared` remains the default; `per-item` is unchanged. Worktrees are never
   removed automatically, and a failed start rolls back only the Herdr surface.
+  A board whose `repo_root` is not a Git working tree falls back to the default
+  mode and reports a warning instead of failing the start.
 
 ## [0.2.0] - 2026-12-11
 

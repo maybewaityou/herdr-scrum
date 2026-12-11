@@ -22,20 +22,32 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
     )?;
     let herdr = Herdr::new();
     let mode = Config::load().workspace_mode();
+    let board = store
+        .board_by_id(board.id)?
+        .unwrap_or_else(|| board.clone());
+    let shared_workspace = board.workspace_id.as_deref();
     let mut count = 0;
 
     for item in &items {
         if item.workspace_id.is_none() && item.pane_id.is_none() {
             continue;
         }
-        refresh_item_badges_in_mode(&herdr, item, mode);
+        // A fallback start (worktree configured on a non-Git board) links the
+        // item to the shared workspace, so treat it as a shared item here.
+        let item_mode = match shared_workspace {
+            Some(shared) if item.workspace_id.as_deref() == Some(shared) => WorkspaceMode::Shared,
+            _ => mode,
+        };
+        refresh_item_badges_in_mode(&herdr, item, item_mode);
         count += 1;
     }
 
-    if mode == WorkspaceMode::Shared {
-        let board = store
-            .board_by_id(board.id)?
-            .unwrap_or_else(|| board.clone());
+    let has_shared_items = shared_workspace.is_some_and(|shared| {
+        items
+            .iter()
+            .any(|item| item.workspace_id.as_deref() == Some(shared))
+    });
+    if mode == WorkspaceMode::Shared || has_shared_items {
         refresh_shared_summary(&herdr, &board, &items);
     }
 
@@ -45,7 +57,18 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
 /// Refresh only the board-level summary written to the shared workspace.
 /// Called after moves, blocks and unlinks so the counts stay current.
 pub fn refresh_workspace_summary(herdr: &Herdr, store: &Store, board: &Board) {
-    if Config::load().workspace_mode() != WorkspaceMode::Shared {
+    refresh_workspace_summary_in_mode(herdr, store, board, Config::load().workspace_mode());
+}
+
+/// [`refresh_workspace_summary`] with an explicit mode, for callers whose
+/// effective mode differs from the configured one (worktree fallback).
+pub fn refresh_workspace_summary_in_mode(
+    herdr: &Herdr,
+    store: &Store,
+    board: &Board,
+    mode: WorkspaceMode,
+) {
+    if mode != WorkspaceMode::Shared {
         return;
     }
     let Ok(items) = store.list_items(
@@ -95,7 +118,7 @@ pub fn refresh_item_badges(herdr: &Herdr, item: &Item) {
     refresh_item_badges_in_mode(herdr, item, mode);
 }
 
-fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) {
+pub(crate) fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) {
     let tokens = badge_tokens(item);
 
     if let Some(pane_id) = item.pane_id.as_deref() {

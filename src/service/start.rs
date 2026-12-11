@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::process::Command;
 
 use anyhow::{Context, anyhow};
 use serde::Serialize;
@@ -6,9 +7,12 @@ use serde::Serialize;
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
+use crate::herdr::client::HerdrError;
 use crate::store::Store;
 
-use super::badges::{clear_item_badges, refresh_item_badges, refresh_workspace_summary};
+use super::badges::{
+    clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary_in_mode,
+};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -51,6 +55,9 @@ pub struct StartOutcome {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub prompt_error: Option<String>,
+    /// Non-fatal notice, for example a worktree start falling back to the
+    /// default mode because the board is not a Git working tree.
+    pub warning: Option<String>,
 }
 
 pub fn start_item(
@@ -78,12 +85,25 @@ pub fn start_item(
         return Err(anyhow!("repository path does not exist: {repo_root}"));
     }
 
+    // A worktree needs a Git working tree. Boards may legitimately point at a
+    // plain directory (for example a workspace containing several repos), so
+    // fall back to the default mode instead of failing the start.
+    let mut effective_mode = options.workspace_mode;
+    let mut warning = None;
+    if effective_mode == WorkspaceMode::Worktree && !is_git_worktree(repo) {
+        effective_mode = WorkspaceMode::default();
+        warning = Some(format!(
+            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
+            effective_mode.as_str()
+        ));
+    }
+
     let tab_label = item_label(item);
-    let workspace_label = match options.workspace_mode {
+    let workspace_label = match effective_mode {
         WorkspaceMode::Shared => shared_workspace_label(board),
         WorkspaceMode::PerItem | WorkspaceMode::Worktree => tab_label.clone(),
     };
-    let branch = match options.workspace_mode {
+    let branch = match effective_mode {
         WorkspaceMode::Worktree => Some(worktree_branch(board, item)),
         WorkspaceMode::Shared | WorkspaceMode::PerItem => None,
     };
@@ -98,7 +118,7 @@ pub fn start_item(
             agent_name: base_agent_name(item),
             workspace_label,
             tab_label,
-            workspace_mode: options.workspace_mode.as_str().to_string(),
+            workspace_mode: effective_mode.as_str().to_string(),
             branch,
             worktree_path: None,
             prompt: build_prompt(
@@ -112,6 +132,7 @@ pub fn start_item(
             agent_args: options.agent_args.clone(),
             dry_run: true,
             prompt_error: None,
+            warning,
         });
     }
 
@@ -139,7 +160,7 @@ pub fn start_item(
 
     let agent_name = agent_name_for(&item, &herdr)?;
 
-    let target = match options.workspace_mode {
+    let target = match effective_mode {
         WorkspaceMode::Shared => {
             let shared = ensure_shared_workspace(store, &herdr, board, repo)?;
             if let Some(seed) = shared.root_tab {
@@ -251,12 +272,8 @@ pub fn start_item(
             return Err(error.into());
         }
     };
-    refresh_item_badges(&herdr, &linked);
-    if options.workspace_mode == WorkspaceMode::Shared {
-        // The shared workspace badge is a board-level summary. The other
-        // items' pane tokens did not change.
-        refresh_workspace_summary(&herdr, store, board);
-    }
+    refresh_item_badges_in_mode(&herdr, &linked, effective_mode);
+    refresh_workspace_summary_in_mode(&herdr, store, board, effective_mode);
 
     Ok(StartOutcome {
         key: item.key.clone(),
@@ -266,13 +283,14 @@ pub fn start_item(
         agent_name,
         workspace_label,
         tab_label,
-        workspace_mode: options.workspace_mode.as_str().to_string(),
+        workspace_mode: effective_mode.as_str().to_string(),
         branch,
         worktree_path: target.worktree_path,
         prompt,
         agent_args: options.agent_args.clone(),
         dry_run: false,
         prompt_error,
+        warning,
     })
 }
 
@@ -442,6 +460,33 @@ fn branch_component(value: &str) -> String {
     }
 }
 
+/// True when `repo` is inside a Git working tree (a bare repository has no
+/// working tree, so worktrees cannot be checked out from it).
+fn is_git_worktree(repo: &Path) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .map(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
+        })
+        .unwrap_or(false)
+}
+
+/// Turn Herdr's `not_git_worktree` failure into an actionable message. A board
+/// may legitimately point at a plain directory, which cannot host worktrees.
+fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
+    if error.to_string().contains("not_git_worktree") {
+        return anyhow!(
+            "worktree mode needs a Git repository, but {} is not a Git working tree; \
+             use a Git-backed board, or set workspace_mode = \"shared\" or \"per-item\"",
+            repo.display()
+        );
+    }
+    anyhow::Error::new(error).context("list herdr worktrees")
+}
+
 /// Create, reopen or reuse the worktree workspace for an item.
 fn worktree_target(
     herdr: &Herdr,
@@ -450,7 +495,12 @@ fn worktree_target(
     branch: &str,
     label: &str,
 ) -> anyhow::Result<StartTarget> {
-    let listed = herdr.worktree_list(repo).context("list herdr worktrees")?;
+    let listed = match herdr.worktree_list(repo) {
+        Ok(listed) => listed,
+        Err(error) => {
+            return Err(worktree_list_failure(repo, error));
+        }
+    };
     if let Some(existing) = listed
         .worktrees
         .into_iter()
@@ -819,6 +869,21 @@ mod tests {
         assert_eq!(worktree_branch(&board(), &item()), "scrum/herdr-scrum/s-12");
         assert_eq!(branch_component("S-12/foo bar"), "s-12-foo-bar");
         assert_eq!(branch_component("///"), "item");
+    }
+
+    #[test]
+    fn non_git_worktree_board_gets_an_actionable_error() {
+        let error = HerdrError::Command {
+            command: "herdr worktree list".to_string(),
+            status: "exit status: 1".to_string(),
+            message:
+                "not_git_worktree: Herdr worktree actions require a path inside a Git work tree"
+                    .to_string(),
+        };
+        let message = worktree_list_failure(Path::new("/tmp/plain"), error).to_string();
+        assert!(message.contains("needs a Git repository"), "{message}");
+        assert!(message.contains("/tmp/plain"), "{message}");
+        assert!(message.contains("workspace_mode"), "{message}");
     }
 
     fn board() -> Board {
