@@ -1,0 +1,606 @@
+//! Input dispatch: mouse, the board keys and the read-only overlays.
+//!
+//! [`App::handle_key`] routes each key to the topmost open overlay first.
+
+use std::collections::HashSet;
+
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
+
+use super::App;
+use super::forms::NoteAction;
+use super::keymap::KeyAction;
+use super::view::{ChatRole, Modal};
+use crate::tui::ui;
+
+impl App {
+    /// Wheel navigation and click-to-select while no modal is open.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.handle_key(KeyCode::Up, KeyModifiers::NONE),
+            MouseEventKind::ScrollDown => self.handle_key(KeyCode::Down, KeyModifiers::NONE),
+            MouseEventKind::ScrollLeft => self.handle_key(KeyCode::Left, KeyModifiers::NONE),
+            MouseEventKind::ScrollRight => self.handle_key(KeyCode::Right, KeyModifiers::NONE),
+            MouseEventKind::Down(MouseButton::Left) if !self.has_modal() => {
+                let Ok((width, height)) = crossterm::terminal::size() else {
+                    return;
+                };
+                let area = Rect::new(0, 0, width, height);
+                if let Some((column, row)) = ui::hit_test(&self.view, area, mouse.column, mouse.row)
+                {
+                    self.view.selected_col = column;
+                    self.view.selected_row = row;
+                    self.view.clamp_selection();
+                    self.view.clamp_details_scroll();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn has_modal(&self) -> bool {
+        self.view.active_modal().is_some()
+    }
+
+    fn run_key_action(&mut self, action: KeyAction) {
+        // Only viewing, marking, toggling columns and the archive/restore
+        // toggle are meaningful on an archived card.
+        if matches!(
+            action,
+            KeyAction::Edit
+                | KeyAction::Move
+                | KeyAction::Start
+                | KeyAction::Review
+                | KeyAction::Prompt
+                | KeyAction::Done
+                | KeyAction::Block
+                | KeyAction::Unblock
+                | KeyAction::Rename
+                | KeyAction::Link
+                | KeyAction::Unlink
+                | KeyAction::Focus
+                | KeyAction::Plan
+                | KeyAction::RankUp
+                | KeyAction::RankDown
+        ) && self.guard_archived_selection()
+        {
+            return;
+        }
+        match action {
+            KeyAction::NewItem => self.request_new_item(),
+            KeyAction::Edit => self.request_edit(),
+            KeyAction::Move => self.open_move_picker(),
+            KeyAction::Start => self.open_start_form(),
+            KeyAction::Review => self.open_review_form(),
+            KeyAction::Prompt => self.open_prompt_form(),
+            KeyAction::Done => self.request_done(),
+            KeyAction::Block => self.open_note_form(NoteAction::Block),
+            KeyAction::Unblock => self.open_note_form(NoteAction::Unblock),
+            KeyAction::Rename => self.open_rename_form(),
+            KeyAction::Link => self.open_link_form(),
+            KeyAction::Unlink => self.open_unlink(),
+            KeyAction::Focus => self.focus_selected_agent(),
+            KeyAction::Plan => self.plan_selected_item(),
+            KeyAction::Archive => self.archive_marked(),
+            KeyAction::RankUp => self.rank_selected(false),
+            KeyAction::RankDown => self.rank_selected(true),
+            KeyAction::Mark => self.toggle_mark(),
+            KeyAction::Filter => {
+                self.view.filter.clear();
+                self.view.filter_mode = true;
+                self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
+            }
+            KeyAction::ClearFilter => {
+                self.view.filter.clear();
+                self.view.clamp_selection();
+                self.view.clamp_details_scroll();
+            }
+            KeyAction::Reload => self.reload_requested = true,
+            KeyAction::Help => {
+                self.view.help_open = true;
+                self.view.help_scroll = 0;
+            }
+            KeyAction::Quit => self.should_quit = true,
+            KeyAction::SprintStart => self.open_sprint_form(),
+            KeyAction::SprintEdit => self.open_sprint_edit_form(),
+            KeyAction::SprintClose => self.request_close_sprint(),
+            KeyAction::SprintHistory => self.open_sprint_history(),
+            KeyAction::Standup => self.open_standup(),
+            KeyAction::Planner => self.open_planner(),
+            KeyAction::ToggleCancelled => {
+                self.view.toggle_cancelled();
+                self.view.info(if self.view.show_cancelled {
+                    ui::tr("cancelled column shown").to_string()
+                } else {
+                    ui::tr("cancelled column hidden").to_string()
+                });
+            }
+            KeyAction::ToggleArchived => {
+                self.view.toggle_archived();
+                self.view.info(if self.view.show_archived {
+                    ui::tr("archived column shown").to_string()
+                } else {
+                    ui::tr("archived column hidden").to_string()
+                });
+                // Hiding the column makes archived cards unreachable, so drop
+                // their marks; otherwise the batch actions would see ghosts.
+                if !self.view.show_archived {
+                    let hidden_archived: HashSet<String> = self
+                        .view
+                        .items
+                        .iter()
+                        .filter(|item| item.archived_at.is_some())
+                        .map(|item| item.key.clone())
+                        .collect();
+                    self.view
+                        .marked
+                        .retain(|key| !hidden_archived.contains(key));
+                }
+                // Archived items are only fetched while the column is visible.
+                self.reload_requested = true;
+            }
+            KeyAction::Burndown => self.open_burndown(),
+            KeyAction::Cfd => self.open_cfd(),
+            KeyAction::Swimlane => self.open_swimlane(),
+            KeyAction::SprintReview => self.open_sprint_review(),
+        }
+    }
+
+    pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        // Ctrl-C quits from anywhere, including every overlay and form.
+        if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
+            self.should_quit = true;
+            return;
+        }
+        // The topmost open overlay owns every key; see `BoardView::open_modals`.
+        match self.view.active_modal() {
+            Some(Modal::PlannerPreview) => self.key_planner_preview(code),
+            Some(Modal::Planner) => self.key_planner(code, modifiers),
+            Some(Modal::Help) => self.key_help(code),
+            Some(Modal::Burndown) => self.key_burndown(code),
+            Some(Modal::Cfd) => self.key_cfd(code),
+            Some(Modal::Swimlane) => self.key_swimlane(code),
+            Some(Modal::SprintReview) => self.key_sprint_review(code),
+            Some(Modal::Standup) => self.key_standup(code),
+            Some(Modal::ItemDetail) => self.key_item_detail(code, modifiers),
+            Some(Modal::PendingDone) => self.key_pending_done(code),
+            Some(Modal::PendingArchive) => self.key_pending_archive(code),
+            Some(Modal::PromptPreview) => self.key_prompt_preview(code),
+            Some(Modal::PendingUnlink) => self.key_pending_unlink(code),
+            Some(Modal::BatchMove) => self.key_batch_move(code),
+            Some(Modal::MovePicker) => self.key_move_picker(code),
+            Some(Modal::Dropdown) => self.key_dropdown(code),
+            Some(Modal::StartForm) => self.key_start_form(code),
+            Some(Modal::LinkForm) => self.key_link_form(code),
+            Some(Modal::PromptForm) => self.key_prompt_form(code),
+            Some(Modal::NoteForm) => self.key_note_form(code),
+            Some(Modal::RenameForm) => self.key_rename_form(code),
+            Some(Modal::NewItem) => self.key_new_item(code),
+            Some(Modal::SprintForm) => self.key_sprint_form(code),
+            Some(Modal::SprintEditForm) => self.key_sprint_edit_form(code),
+            Some(Modal::PendingCloseSprint) => self.key_pending_close_sprint(code),
+            Some(Modal::SprintHistory) => self.key_sprint_history(code),
+            None => self.key_board(code, modifiers),
+        }
+    }
+
+    /// The planner is a full-screen mode; it owns every key while open.
+    fn key_planner_preview(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                self.accept_planner_plan();
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                self.view.planner_preview = None;
+                self.view.planner.note(
+                    ChatRole::Info,
+                    "plan preview closed · refine and press Ctrl+G again".to_string(),
+                );
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
+                if let Some(preview) = &mut self.view.planner_preview {
+                    preview.scroll = preview.scroll.saturating_sub(3);
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+                if let Some(preview) = &mut self.view.planner_preview {
+                    preview.scroll = preview.scroll.saturating_add(3);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn key_planner(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        match code {
+            KeyCode::Esc => self.close_planner(),
+            KeyCode::Char('l') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.clear_planner();
+            }
+            KeyCode::Char('g') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.generate_planner_plan();
+            }
+            KeyCode::Enter => self.submit_planner_message(),
+            KeyCode::Backspace => {
+                self.view.planner.input.pop();
+            }
+            KeyCode::Up | KeyCode::PageUp => {
+                self.view.planner.scroll_back = self.view.planner.scroll_back.saturating_add(3);
+            }
+            KeyCode::Down | KeyCode::PageDown => {
+                self.view.planner.scroll_back = self.view.planner.scroll_back.saturating_sub(3);
+            }
+            KeyCode::Char(character) => self.view.planner.input.push(character),
+            _ => {}
+        }
+    }
+
+    /// The help reference is modal: it owns every key while open so a
+    /// stray shortcut cannot mutate the board behind it.
+    fn key_help(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') => {
+                self.view.help_open = false;
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.view.help_scroll = self.view.help_scroll.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.view.help_scroll = self.view.help_scroll.saturating_add(1);
+            }
+            KeyCode::PageUp => {
+                self.view.help_scroll = self.view.help_scroll.saturating_sub(10);
+            }
+            KeyCode::PageDown => {
+                self.view.help_scroll = self.view.help_scroll.saturating_add(10);
+            }
+            KeyCode::Home => self.view.help_scroll = 0,
+            KeyCode::End => self.view.help_scroll = u16::MAX,
+            _ => {}
+        }
+    }
+
+    fn key_burndown(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.view.burndown = None;
+                self.view.info(ui::tr("burndown closed").to_string());
+            }
+            _ => {}
+        }
+    }
+
+    fn key_cfd(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.view.cfd = None;
+                self.view.info(ui::tr("cfd closed").to_string());
+            }
+            _ => {}
+        }
+    }
+
+    fn key_swimlane(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.view.swimlane = None;
+                self.view.info(ui::tr("swimlane closed").to_string());
+            }
+            KeyCode::Char('g') => {
+                if let Some(swimlane) = self.view.swimlane.as_mut() {
+                    swimlane.group_by = swimlane.group_by.next();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn key_standup(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t') => {
+                self.view.standup = None;
+                self.view.info("standup closed".to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => self.scroll_standup(-3),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => self.scroll_standup(3),
+            KeyCode::Home => {
+                if let Some(standup) = &mut self.view.standup {
+                    standup.scroll = 0;
+                }
+            }
+            KeyCode::Char('r') => self.refresh_standup(),
+            KeyCode::Char('w') => self.write_standup(),
+            _ => {}
+        }
+    }
+
+    /// The detail overlay is read-only, so it only needs closing and
+    /// scrolling; nothing behind it can be mutated.
+    fn key_item_detail(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
+                self.view.item_detail = None;
+                self.view.info("details closed".to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.scroll_item_detail(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.scroll_item_detail(1),
+            KeyCode::PageUp => self.scroll_item_detail(-10),
+            KeyCode::PageDown => self.scroll_item_detail(10),
+            KeyCode::Home => {
+                if let Some(detail) = &mut self.view.item_detail {
+                    detail.scroll = 0;
+                }
+            }
+            KeyCode::End => {
+                if let Some(detail) = &mut self.view.item_detail {
+                    detail.scroll = u16::MAX;
+                }
+            }
+            // Re-snapshot on the reload key so a task that finished in the
+            // background can be read without closing and reopening the
+            // overlay. Background refreshes keep the snapshot stable.
+            KeyCode::Char(character)
+                if !modifiers.contains(KeyModifiers::CONTROL)
+                    && !modifiers.contains(KeyModifiers::ALT)
+                    && self.keymap.action_for(character) == Some(KeyAction::Reload) =>
+            {
+                self.refresh_item_detail(false);
+            }
+            _ => {}
+        }
+    }
+
+    fn key_prompt_preview(&mut self, code: KeyCode) {
+        if matches!(code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+            self.view.prompt_preview = None;
+            self.view.info("dry run preview closed".to_string());
+        }
+    }
+
+    fn key_sprint_history(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('V') => {
+                self.view.sprint_history = None;
+                self.view.info(ui::tr("sprint history closed").to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                let len = self.view.sprints.len() + 1;
+                if let Some(history) = &mut self.view.sprint_history {
+                    history.selected = (history.selected + len - 1) % len;
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let len = self.view.sprints.len() + 1;
+                if let Some(history) = &mut self.view.sprint_history {
+                    history.selected = (history.selected + 1) % len;
+                }
+            }
+            KeyCode::Enter => self.apply_sprint_history_selection(),
+            _ => {}
+        }
+    }
+
+    fn key_filter(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        match code {
+            KeyCode::Enter | KeyCode::Esc => self.view.filter_mode = false,
+            KeyCode::Backspace => {
+                self.view.filter.pop();
+                self.view.clamp_selection();
+                self.view.clamp_details_scroll();
+            }
+            KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.view.filter.clear();
+                self.view.clamp_selection();
+                self.view.clamp_details_scroll();
+            }
+            KeyCode::Char(character) => {
+                self.view.filter.push(character);
+                self.view.clamp_selection();
+                self.view.clamp_details_scroll();
+            }
+            _ => {}
+        }
+    }
+
+    /// Keys on the board itself: the filter prompt, configured shortcuts and
+    /// navigation.
+    fn key_board(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        if self.view.filter_mode {
+            self.key_filter(code, modifiers);
+            return;
+        }
+
+        if let KeyCode::Char(character) = code
+            && !modifiers.contains(KeyModifiers::CONTROL)
+            && !modifiers.contains(KeyModifiers::ALT)
+            && let Some(action) = self.keymap.action_for(character)
+        {
+            self.run_key_action(action);
+            return;
+        }
+
+        match code {
+            KeyCode::Esc if !self.view.marked.is_empty() => {
+                self.view.marked.clear();
+                self.view.info(ui::tr("selection cleared").to_string());
+            }
+            KeyCode::Esc => self.should_quit = true,
+            KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.undo_last_move()
+            }
+            KeyCode::Enter => self.open_item_detail(),
+            KeyCode::Char('J') | KeyCode::PageDown => self.view.scroll_details(3),
+            KeyCode::Char('K') | KeyCode::PageUp => self.view.scroll_details(-3),
+            KeyCode::Home => self.view.details_scroll = 0,
+            KeyCode::End => self.view.details_scroll = self.view.max_details_scroll(),
+            KeyCode::Left | KeyCode::Char('h') => {
+                self.view.selected_col = self.view.selected_col.saturating_sub(1);
+                self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
+            }
+            KeyCode::Right | KeyCode::Char('l') => {
+                self.view.selected_col =
+                    (self.view.selected_col + 1).min(self.view.columns().len().saturating_sub(1));
+                self.view.selected_row = 0;
+                self.view.clamp_details_scroll();
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.view.selected_row = self.view.selected_row.saturating_sub(1);
+                self.view.clamp_details_scroll();
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let len = self.view.items_in_column(self.view.selected_col).len();
+                if len > 0 {
+                    self.view.selected_row = (self.view.selected_row + 1).min(len - 1);
+                }
+                self.view.clamp_details_scroll();
+            }
+            _ => {}
+        }
+    }
+
+    /// Block item mutations while a closed sprint is being browsed.
+    pub(super) fn guard_read_only(&mut self) -> bool {
+        if self.view.read_only() {
+            self.view.error(
+                ui::tr("historical sprint is read-only · V → All items to edit").to_string(),
+            );
+            return true;
+        }
+        false
+    }
+
+    /// Archived cards are frozen: restore them (Space + A) before editing.
+    fn guard_archived_selection(&mut self) -> bool {
+        let Some(item) = self.view.selected_item() else {
+            return false;
+        };
+        if item.archived_at.is_none() {
+            return false;
+        }
+        self.view.error(format!(
+            "{} is archived; restore it first (Space · A)",
+            item.key
+        ));
+        true
+    }
+
+    fn key_sprint_review(&mut self, code: KeyCode) {
+        let Some(view) = &mut self.view.sprint_review else {
+            return;
+        };
+        if let Some(input) = &mut view.feedback_input {
+            match code {
+                KeyCode::Esc => view.feedback_input = None,
+                KeyCode::Enter => {
+                    let text = input.trim().to_string();
+                    view.feedback_input = None;
+                    if !text.is_empty() {
+                        self.add_review_feedback(&text);
+                    }
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(character) => input.push(character),
+                _ => {}
+            }
+            return;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('I') => {
+                self.view.sprint_review = None;
+                self.view.info("sprint review closed".to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
+                view.scroll = view.scroll.saturating_sub(3);
+            }
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+                view.scroll = view.scroll.saturating_add(3);
+            }
+            KeyCode::Home => view.scroll = 0,
+            KeyCode::Char('a') => view.feedback_input = Some(String::new()),
+            KeyCode::Char('w') => self.write_sprint_review(),
+            KeyCode::Char('r') => self.refresh_sprint_review(None),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::view::Modal;
+
+    #[test]
+    fn question_mark_toggles_the_help_overlay() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        assert!(app.view.help_open);
+
+        // While open, help owns the keys: `q` closes it instead of quitting.
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(!app.view.help_open);
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('?'), KeyModifiers::NONE);
+        assert!(app.view.help_open);
+        app.handle_key(KeyCode::Char('?'), KeyModifiers::NONE);
+        assert!(!app.view.help_open);
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn ctrl_c_quits_from_every_overlay() {
+        let mut app = test_app();
+        app.view.pending_done = Some("S-1".to_string());
+        app.handle_key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(app.should_quit, "a confirmation no longer swallows Ctrl-C");
+        assert_eq!(
+            app.view.pending_done.as_deref(),
+            Some("S-1"),
+            "quitting does not answer the confirmation"
+        );
+    }
+
+    #[test]
+    fn the_topmost_overlay_owns_the_keys() {
+        let mut app = test_app();
+        assert_eq!(app.view.active_modal(), None);
+        app.view.pending_done = Some("S-1".to_string());
+        app.view.help_open = true;
+        assert_eq!(
+            app.view.open_modals(),
+            vec![Modal::Help, Modal::PendingDone]
+        );
+
+        // `n` would cancel the Done confirmation; the help overlay on top
+        // swallows it instead, then Esc closes help and reveals the dialog.
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(app.view.pending_done.as_deref(), Some("S-1"));
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), Some(Modal::PendingDone));
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), None);
+    }
+
+    #[test]
+    fn esc_clears_marks_before_quitting() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("marked"), None)
+            .expect("item");
+        app.view = blocked_view();
+        app.view.items[0].key = "S-1".to_string();
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.marked.is_empty());
+        assert!(!app.should_quit);
+    }
+}

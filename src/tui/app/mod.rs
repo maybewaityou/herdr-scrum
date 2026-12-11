@@ -1,0 +1,659 @@
+//! TUI application state and behaviour.
+//!
+//! [`App`] owns the store, the board view and the background workers. Its
+//! behaviour is grouped by concern in the child modules, each adding an
+//! `impl App` block; the view and form state types live in [`view`] and
+//! [`forms`].
+
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use jiff::ZonedDateTime;
+
+use crate::config::Config;
+use crate::domain::{Board, Status};
+use crate::herdr::Herdr;
+use crate::service::moves;
+use crate::service::{
+    StartOutcome, cleanup_finished_rounds, clear_item_badges, refresh_item_badges,
+    refresh_workspace_summary, release_managed_tab,
+};
+use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
+use crate::tui::ui;
+
+mod agents;
+mod form_keys;
+mod forms;
+mod item_moves;
+mod items;
+mod keymap;
+mod keys;
+mod planner;
+mod reports;
+mod sprints;
+mod view;
+
+#[cfg(test)]
+mod test_support;
+
+pub use self::forms::{
+    BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
+    NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, SprintEditField,
+    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+};
+// Only the UI tests name the dropdown target directly.
+#[cfg(test)]
+pub use self::forms::DropdownTarget;
+pub use self::view::{
+    BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
+    SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
+    visible_event_note,
+};
+
+use self::forms::TextEditRequest;
+use self::item_moves::UndoMove;
+use self::keymap::Keymap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnKind {
+    Start,
+    Review,
+    Finalize,
+}
+
+impl SpawnKind {
+    /// Label used on cards, the detail overlay and the status line.
+    pub fn label(self) -> &'static str {
+        match self {
+            SpawnKind::Start => "starting",
+            SpawnKind::Review => "reviewing",
+            SpawnKind::Finalize => "finalizing",
+        }
+    }
+}
+
+struct StartResult {
+    key: String,
+    kind: SpawnKind,
+    /// `None` means the worker performed the Done move itself (no agent was
+    /// needed, for example when finalize has nothing to clean up).
+    outcome: Result<Option<StartOutcome>, String>,
+    /// Non-fatal notices from the move service (DoD, WIP, uncommitted work).
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlannerTurn {
+    Chat,
+    Plan,
+}
+
+struct PlannerResult {
+    /// Results from a cleared conversation are ignored.
+    session: String,
+    turn: PlannerTurn,
+    result: Result<String, String>,
+    /// Whether an installed skill workflow asked for a requirements document.
+    requirements_expected: bool,
+}
+
+pub struct App {
+    pub view: BoardView,
+    pub store: Store,
+    pub board: Board,
+    pub keymap: Keymap,
+    /// Plugin config for every action in this session, re-read on reload.
+    pub config: Config,
+    /// File `reload` re-reads the config from; `None` keeps `config` fixed
+    /// (tests).
+    config_path: Option<std::path::PathBuf>,
+    pub should_quit: bool,
+    pub reload_requested: bool,
+    edit_requested: Option<String>,
+    long_text_request: Option<TextEditRequest>,
+    pending_select: Option<String>,
+    /// Last successful single-item move, for Ctrl-Z.
+    last_move: Option<UndoMove>,
+    /// Item key -> worker operation in flight (also mirrored into
+    /// `view.pending` for immediate card feedback).
+    starting: HashMap<String, SpawnKind>,
+    start_tx: Sender<StartResult>,
+    start_rx: Receiver<StartResult>,
+    planner_tx: Sender<PlannerResult>,
+    planner_rx: Receiver<PlannerResult>,
+    /// Status to show after the next reload (e.g. "started S-1 as claude").
+    pending_status: Option<String>,
+    /// Review/finalize state captured when the detail overlay was opened.
+    /// A reload that changes it refreshes the overlay once, so an async
+    /// `finalized` / `finalize failed` verdict appears without pressing `r`.
+    detail_stamp: Option<String>,
+    last_refresh: Instant,
+    /// Last mtime observed for the SQLite database and its WAL file.
+    db_mtime: Option<std::time::SystemTime>,
+}
+
+/// Board slice shown on launch: the active sprint when one exists, so the
+/// TUI opens on current work, otherwise every item (`All`).
+fn initial_sprint_view(store: &Store, board_id: i64) -> SprintView {
+    store
+        .current_sprint(board_id)
+        .ok()
+        .flatten()
+        .map(|sprint| SprintView::Sprint(sprint.id))
+        .unwrap_or_default()
+}
+
+fn clean_option(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+impl App {
+    /// `config` is the config the command loaded; `reload` keeps it current
+    /// by re-reading the plugin config file.
+    pub fn new(store: Store, board: Board, config: Config) -> Self {
+        let (start_tx, start_rx) = mpsc::channel();
+        let (planner_tx, planner_rx) = mpsc::channel();
+        let mut app = Self {
+            view: BoardView {
+                board_name: board.name.clone(),
+                sprint_view: initial_sprint_view(&store, board.id),
+                ..BoardView::default()
+            },
+            store,
+            board,
+            keymap: Keymap::from_config(&config.keys),
+            config,
+            config_path: Some(crate::config::plugin_config_dir().join("config.toml")),
+            should_quit: false,
+            reload_requested: false,
+            edit_requested: None,
+            long_text_request: None,
+            pending_select: None,
+            last_move: None,
+            starting: HashMap::new(),
+            start_tx,
+            start_rx,
+            planner_tx,
+            planner_rx,
+            pending_status: None,
+            detail_stamp: None,
+            last_refresh: Instant::now(),
+            db_mtime: None,
+        };
+        app.reload();
+        app
+    }
+
+    pub fn refresh_due(&self, interval: Duration) -> bool {
+        self.last_refresh.elapsed() >= interval
+    }
+
+    /// True when another process changed the SQLite database or its WAL.
+    pub fn db_changed(&mut self) -> bool {
+        let stamp = self.db_stamp();
+        let Some(stamp) = stamp else {
+            return false;
+        };
+        if self.db_mtime != Some(stamp) {
+            self.db_mtime = Some(stamp);
+            return true;
+        }
+        false
+    }
+
+    fn db_stamp(&self) -> Option<std::time::SystemTime> {
+        let path = self.store.path()?;
+        let wal = {
+            let mut value = path.as_os_str().to_os_string();
+            value.push("-wal");
+            std::path::PathBuf::from(value)
+        };
+        let mut stamp = None;
+        for candidate in [path.to_path_buf(), wal] {
+            if let Ok(modified) = std::fs::metadata(&candidate).and_then(|meta| meta.modified()) {
+                stamp = Some(stamp.map_or(modified, |current: std::time::SystemTime| {
+                    current.max(modified)
+                }));
+            }
+        }
+        stamp
+    }
+
+    /// Load items for the current `SprintView` (all items or one sprint).
+    fn load_items(&mut self) -> Result<(), StoreError> {
+        let items = match self.view.sprint_view {
+            SprintView::All => self.store.list_items(
+                self.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: self.view.show_archived,
+                },
+            )?,
+            SprintView::Sprint(id) => {
+                self.store
+                    .list_items_for_sprint(self.board.id, id, self.view.show_archived)?
+            }
+        };
+        self.view.items = items;
+        self.view.clamp_selection();
+        self.view.clamp_details_scroll();
+        Ok(())
+    }
+
+    /// Re-read the plugin config so every action until the next reload sees
+    /// one consistent config. A file that stops parsing keeps the previous
+    /// config rather than silently switching to defaults (which would change
+    /// workspace_mode and drop the finalize/DoD gates); the error is returned
+    /// for the status line. Theme, locale, mouse and refresh interval are
+    /// terminal setup and stay as the TUI started.
+    fn reload_config(&mut self) -> Option<String> {
+        let path = self.config_path.as_deref()?;
+        match Config::load_from(path) {
+            Ok(config) => {
+                self.keymap = Keymap::from_config(&config.keys);
+                self.config = config;
+                None
+            }
+            Err(error) => Some(format!("config: {error}; keeping the previous config")),
+        }
+    }
+
+    /// Load the selected item's events into the per-item cache when they are
+    /// not there yet. Called before each draw, so moving the selection costs
+    /// one indexed query and staying on an item costs nothing.
+    pub fn ensure_selected_events(&mut self) -> Result<(), StoreError> {
+        let Some(item_id) = self.view.selected_item().map(|item| item.id) else {
+            return Ok(());
+        };
+        if !self.view.events.contains_key(&item_id) {
+            let events = self.store.events_for_item(item_id)?;
+            self.view.events.insert(item_id, events);
+        }
+        Ok(())
+    }
+
+    pub fn reload(&mut self) {
+        let herdr = Herdr::new();
+        if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
+            self.view.herdr_version = herdr
+                .version()
+                .unwrap_or_else(|error| format!("error: {error}"));
+        }
+
+        let mut problems = Vec::new();
+
+        if let Some(problem) = self.reload_config() {
+            problems.push(problem);
+        }
+
+        match herdr.agents() {
+            Ok(list) => {
+                let mut statuses = HashMap::new();
+                let updates = list
+                    .agents
+                    .iter()
+                    .map(|agent| {
+                        if let (Some(pane_id), Some(status)) = (&agent.pane_id, &agent.agent_status)
+                        {
+                            statuses.insert(pane_id.clone(), status.clone());
+                        }
+                        AgentStateUpdate {
+                            pane_id: agent.pane_id.clone(),
+                            agent_name: agent.name.clone(),
+                            status: agent.status(),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                self.view.agent_status = statuses;
+                match self.store.apply_agent_states(self.board.id, &updates) {
+                    Ok(changes) => {
+                        for change in changes {
+                            if let Ok(Some(item)) = self.store.get_item(self.board.id, &change.key)
+                            {
+                                refresh_item_badges(
+                                    &herdr,
+                                    &self.store,
+                                    &item,
+                                    self.config.workspace_mode(),
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => problems.push(format!("agent sync: {error}")),
+                }
+                if let Err(error) = self.store.abort_stale_reviews(self.board.id, &updates) {
+                    problems.push(format!("review sync: {error}"));
+                }
+                if let Err(error) = self.store.abort_stale_finalizes(self.board.id, &updates) {
+                    problems.push(format!("finalize sync: {error}"));
+                }
+            }
+            Err(error) => {
+                self.view.agent_status.clear();
+                problems.push(format!("agents: {error}"));
+            }
+        }
+
+        match crate::service::flow::enforce_timebox(
+            &mut self.store,
+            &self.board,
+            &self.config,
+            ZonedDateTime::now().date(),
+        ) {
+            Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
+                if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
+                    for item in &summary.carryover {
+                        clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
+                        release_managed_tab(
+                            &herdr,
+                            &self.store,
+                            item,
+                            self.config.workspace_mode(),
+                        );
+                    }
+                }
+                self.pending_status = Some(outcome.message());
+            }
+            // The header shows the overdue state on every frame.
+            Ok(_) => {}
+            Err(error) => problems.push(format!("timebox: {error:#}")),
+        }
+
+        match self.store.current_sprint(self.board.id) {
+            Ok(sprint) => self.view.sprint = sprint,
+            Err(error) => problems.push(format!("sprint: {error}")),
+        }
+
+        match self.store.active_product_goal(self.board.id) {
+            Ok(goal) => self.view.product_goal = goal.map(|goal| goal.text),
+            Err(error) => problems.push(format!("product goal: {error}")),
+        }
+
+        match self.store.list_sprints(self.board.id) {
+            Ok(sprints) => self.view.sprints = sprints,
+            Err(error) => problems.push(format!("sprints: {error}")),
+        }
+
+        if let Err(error) = self.load_items() {
+            problems.push(format!("items: {error}"));
+        }
+        match self.store.current_reviews(self.board.id) {
+            Ok(reviews) => self.view.reviews = reviews,
+            Err(error) => problems.push(format!("reviews: {error}")),
+        }
+        match self.store.current_finalizes(self.board.id) {
+            Ok(finalizes) => self.view.finalizes = finalizes,
+            Err(error) => problems.push(format!("finalizes: {error}")),
+        }
+        self.view.dod.clear();
+        self.view.not_ready.clear();
+        {
+            let config = self.config.clone();
+            if config.dor_for(&self.board.slug).is_active() {
+                for item in self.view.items.iter().filter(|item| {
+                    matches!(item.status, Status::Backlog | Status::Ready)
+                        && item.archived_at.is_none()
+                }) {
+                    if let Ok(problems) =
+                        moves::readiness_problems(&self.store, &self.board, &config, item)
+                        && !problems.is_empty()
+                    {
+                        self.view.not_ready.insert(item.id, problems);
+                    }
+                }
+            }
+            let dod = config.dod_for(&self.board.slug);
+            if !dod.is_empty() {
+                for item in self
+                    .view
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item.status, Status::Review | Status::Done))
+                {
+                    if let Ok(status) = crate::service::dod::dod_status(&self.store, dod, item) {
+                        self.view.dod.insert(item.id, status);
+                    }
+                }
+            }
+        }
+        // Review/finalize tabs outlive their round unless somebody closes
+        // them; do it here (outside those tabs) instead of inside the round's
+        // own command, which would terminate itself.
+        if let Err(error) = cleanup_finished_rounds(&mut self.store, &herdr, &self.board) {
+            problems.push(format!("round cleanup: {error:#}"));
+        }
+        self.view
+            .marked
+            .retain(|key| self.view.items.iter().any(|item| &item.key == key));
+        match self.store.dependencies_for_board(self.board.id) {
+            Ok(dependencies) => self.view.dependencies = dependencies,
+            Err(error) => problems.push(format!("dependencies: {error}")),
+        }
+        // Best effort: the board stays usable if a snapshot cannot be written.
+        let _ = self.store.snapshot_sprint(self.board.id);
+        refresh_workspace_summary(
+            &herdr,
+            &self.store,
+            &self.board,
+            self.config.workspace_mode(),
+        );
+
+        // Events are cached per item and loaded on demand for the selection
+        // (see `ensure_selected_events`); the full board history, including
+        // large captured agent output, is never read on a reload.
+        self.view.events.clear();
+        if let Err(error) = self.ensure_selected_events() {
+            problems.push(format!("events: {error}"));
+        }
+
+        let has_problems = !problems.is_empty();
+        let mut status = if let Some(status) = self.pending_status.take() {
+            status
+        } else if !has_problems {
+            let archived = self
+                .view
+                .items
+                .iter()
+                .filter(|item| item.archived_at.is_some())
+                .count();
+            let live = self.view.items.len() - archived;
+            if archived > 0 {
+                format!("{live} items · {archived} archived")
+            } else {
+                format!("{live} items")
+            }
+        } else {
+            problems.join(" | ")
+        };
+        if !self.starting.is_empty() {
+            let mut pending: Vec<String> = self
+                .starting
+                .iter()
+                .map(|(key, kind)| format!("{} {}", kind.label(), key))
+                .collect();
+            pending.sort_unstable();
+            status.push_str(&format!(" · {}", pending.join(", ")));
+        }
+        if !has_problems {
+            let limits = &self.config.wip_limits;
+            let mut over = Vec::new();
+            for column_status in [Status::InProgress, Status::Review] {
+                if let Some(limit) = limits.limit_for(column_status)
+                    && let Ok(count) = self
+                        .store
+                        .count_items_in_status(self.board.id, column_status)
+                    && count > limit
+                {
+                    over.push(format!(
+                        "{} {count}/{limit}",
+                        ui::status_label(column_status)
+                    ));
+                }
+            }
+            if !over.is_empty() {
+                status.push_str(&format!(" · WIP over: {}", over.join(", ")));
+            }
+        }
+        if has_problems {
+            self.view.error(status);
+        } else {
+            self.view.info(status);
+        }
+        self.view.clamp_selection();
+        if let Some(key) = self.pending_select.take() {
+            self.select_item(&key);
+        }
+        // Keep the optimistic badges in sync with workers that may have died
+        // without sending a result.
+        self.view
+            .pending
+            .retain(|key, _| self.starting.contains_key(key));
+        // An open detail overlay is a snapshot; refresh it once when an async
+        // review/finalize round changes state so the verdict appears in place.
+        if let Some(item_id) = self.view.item_detail.as_ref().map(|detail| detail.item.id) {
+            let stamp = self.detail_stamp_for(item_id);
+            if self.detail_stamp.as_deref() != Some(stamp.as_str()) {
+                self.refresh_item_detail(true);
+            }
+        }
+        self.view.clamp_details_scroll();
+        self.last_refresh = Instant::now();
+        self.db_mtime = self.db_stamp();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::HashMap;
+    use std::sync::mpsc::{self};
+    use std::time::Instant;
+
+    use crate::config::Config;
+    use crate::store::Store;
+    use crate::tui::app::keymap::{KeyAction, Keymap};
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::view::{BoardView, SprintView};
+
+    #[test]
+    fn reload_picks_up_config_edits_and_keeps_the_last_good_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut app = test_app();
+        app.config_path = Some(path.clone());
+
+        std::fs::write(
+            &path,
+            "workspace_mode = \"per-item\"\n[keys]\nreload = \"z\"\n",
+        )
+        .expect("write config");
+        assert_eq!(app.reload_config(), None);
+        assert_eq!(
+            app.config.workspace_mode(),
+            crate::config::WorkspaceMode::PerItem
+        );
+        assert_eq!(app.keymap.action_for('z'), Some(KeyAction::Reload));
+
+        std::fs::write(&path, "workspace_mode = [").expect("write broken config");
+        let problem = app.reload_config().expect("parse error is reported");
+        assert!(problem.contains("keeping the previous config"), "{problem}");
+        assert_eq!(
+            app.config.workspace_mode(),
+            crate::config::WorkspaceMode::PerItem
+        );
+    }
+
+    #[test]
+    fn reload_loads_events_only_for_the_selected_item() {
+        let mut app = test_app();
+        for title in ["first", "second", "third"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        app.reload();
+
+        let selected = app.view.selected_item().expect("selection").id;
+        assert_eq!(
+            app.view.events.keys().copied().collect::<Vec<_>>(),
+            vec![selected],
+            "reload must not read the whole board history"
+        );
+        assert_eq!(app.view.events_for_selected().len(), 1, "created event");
+
+        app.view.selected_row += 1;
+        app.ensure_selected_events().expect("events");
+        assert_eq!(app.view.events.len(), 2, "newly selected item is cached");
+
+        app.reload();
+        assert_eq!(app.view.events.len(), 1, "reload drops the cache");
+    }
+
+    #[test]
+    fn launch_view_follows_the_active_sprint() {
+        let mut store = Store::open_in_memory().expect("in-memory store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        // No active sprint yet: show everything.
+        assert_eq!(initial_sprint_view(&store, board.id), SprintView::All);
+
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        assert_eq!(
+            initial_sprint_view(&store, board.id),
+            SprintView::Sprint(sprint.id)
+        );
+    }
+
+    #[test]
+    fn db_changes_from_another_connection_are_detected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let (start_tx, start_rx) = mpsc::channel();
+        let (planner_tx, planner_rx) = mpsc::channel();
+        let mut app = App {
+            view: BoardView::default(),
+            store,
+            board: board.clone(),
+            keymap: Keymap::default(),
+            config: Config::default(),
+            config_path: None,
+            should_quit: false,
+            reload_requested: false,
+            edit_requested: None,
+            long_text_request: None,
+            pending_select: None,
+            last_move: None,
+            starting: HashMap::new(),
+            start_tx,
+            start_rx,
+            planner_tx,
+            planner_rx,
+            pending_status: None,
+            detail_stamp: None,
+            last_refresh: Instant::now(),
+            db_mtime: None,
+        };
+        app.db_mtime = app.db_stamp();
+
+        let mut other = Store::open(&path).expect("second store");
+        other
+            .create_item(board.id, &sample_new_item("external write"), None)
+            .expect("item");
+
+        assert!(app.db_changed(), "a write from another connection is seen");
+        assert!(!app.db_changed(), "the stamp is updated after detection");
+    }
+}

@@ -1,0 +1,505 @@
+//! Item actions: creating, editing, renaming, linking and notes.
+
+use super::forms::{
+    LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
+    TextEditRequest,
+};
+use super::{App, clean_option};
+use crate::domain::{NewItem, Status, can_transition};
+use crate::herdr::Herdr;
+use crate::service::refresh_item_badges;
+use crate::tui::ui;
+
+/// Moves with blocking semantics reuse the block/unblock note prompts, so a
+/// `m` into Blocked asks for a reason and `m` back to In Progress asks for a
+/// note, matching the `b` / `u` keys.
+pub(super) fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
+    match (from, to) {
+        (_, Status::Blocked) => Some(NoteAction::Block),
+        (Status::Blocked, Status::InProgress) => Some(NoteAction::Unblock),
+        _ => None,
+    }
+}
+
+impl App {
+    pub fn take_edit_request(&mut self) -> Option<String> {
+        self.edit_requested.take()
+    }
+
+    pub fn take_long_text_request(&mut self) -> Option<TextEditRequest> {
+        self.long_text_request.take()
+    }
+
+    pub fn apply_long_text(&mut self, field: NewItemField, text: String) {
+        if let Some(form) = &mut self.view.new_item {
+            form.set_long_text(field, text);
+        }
+    }
+
+    pub(super) fn request_new_item(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        self.view.new_item = Some(NewItemForm::default());
+        self.view.dropdown = None;
+        self.long_text_request = None;
+        self.view.info("new item: type a title".to_string());
+    }
+
+    pub(super) fn open_rename_form(&mut self) {
+        self.view.rename_form = Some(RenameForm {
+            text: self.board.name.clone(),
+        });
+        self.view
+            .info("rename board: type a name (Enter to save)".to_string());
+    }
+
+    pub(super) fn submit_rename(&mut self) {
+        let Some(form) = self.view.rename_form.clone() else {
+            return;
+        };
+        let name = form.text.trim().to_string();
+        if name.is_empty() {
+            self.view.error("rename: name is required".to_string());
+            return;
+        }
+
+        match self.store.rename_board(self.board.id, &name) {
+            Ok(board) => {
+                self.board = board.clone();
+                self.view.board_name = board.name.clone();
+                self.view.rename_form = None;
+                self.view.info(format!("board renamed to {}", board.name));
+            }
+            Err(error) => self.view.error(format!("rename: {error}")),
+        }
+    }
+
+    pub(super) fn open_dropdown(&mut self) {
+        self.view.dropdown = self.view.new_item.as_ref().and_then(|form| form.dropdown());
+    }
+
+    pub(super) fn request_long_text(&mut self) {
+        let Some(form) = &self.view.new_item else {
+            return;
+        };
+        let field = form.field;
+        if !field.is_long_text() {
+            return;
+        }
+        let initial = form.long_text(field).unwrap_or("").to_string();
+        self.long_text_request = Some(TextEditRequest { field, initial });
+    }
+
+    pub(super) fn create_item_from_form(&mut self) {
+        let Some(form) = self.view.new_item.clone() else {
+            return;
+        };
+        let title = form.title.trim().to_string();
+        if title.is_empty() {
+            self.view.error("new item: title is required".to_string());
+            return;
+        }
+
+        let points = match form.points.trim() {
+            "" => None,
+            value => match value.parse::<u32>() {
+                Ok(points) if points <= 100 => Some(points),
+                _ => {
+                    self.view
+                        .error("new item: points must be 0..=100".to_string());
+                    return;
+                }
+            },
+        };
+        let labels = form
+            .labels
+            .split(',')
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_string)
+            .collect();
+
+        let current_sprint = self.store.current_sprint(self.board.id).ok().flatten();
+        let sprint_id = match form.sprint {
+            SprintChoice::Auto => current_sprint.map(|sprint| sprint.id),
+            SprintChoice::Current => match current_sprint {
+                Some(sprint) => Some(sprint.id),
+                None => {
+                    self.view.error("new item: no active sprint".to_string());
+                    return;
+                }
+            },
+            SprintChoice::Backlog => None,
+        };
+        let new = NewItem {
+            kind: form.kind,
+            title: title.clone(),
+            description: clean_option(&form.description),
+            acceptance: clean_option(&form.acceptance),
+            priority: form.priority,
+            points,
+            labels,
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        };
+
+        match self.store.create_item(self.board.id, &new, sprint_id) {
+            Ok(item) => {
+                self.view.new_item = None;
+                self.view.filter.clear();
+                self.view
+                    .info(format!("created {} {}", item.key, item.title));
+                self.pending_select = Some(item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.error(format!("create: {error}")),
+        }
+    }
+
+    pub(super) fn select_item(&mut self, key: &str) {
+        for column in 0..self.view.columns().len() {
+            if let Some(row) = self
+                .view
+                .items_in_column(column)
+                .iter()
+                .position(|item| item.key == key)
+            {
+                self.view.selected_col = column;
+                self.view.selected_row = row;
+                return;
+            }
+        }
+    }
+
+    pub(super) fn request_edit(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
+            self.view.error(ui::tr("no item selected").to_string());
+            return;
+        };
+        self.edit_requested = Some(key);
+    }
+
+    pub(super) fn open_link_form(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(item) = self.view.selected_item() else {
+            self.view.error(ui::tr("no item selected").to_string());
+            return;
+        };
+        self.view.link_form = Some(LinkForm {
+            item_key: item.key.clone(),
+            workspace: item.workspace_id.clone().unwrap_or_default(),
+            tab: item.tab_id.clone().unwrap_or_default(),
+            pane: item.pane_id.clone().unwrap_or_default(),
+            agent: item.agent_name.clone().unwrap_or_default(),
+            field: LinkField::Workspace,
+        });
+    }
+
+    pub(super) fn open_unlink(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(item) = self.view.selected_item() else {
+            self.view.error(ui::tr("no item selected").to_string());
+            return;
+        };
+        let has_link = item.workspace_id.is_some()
+            || item.tab_id.is_some()
+            || item.pane_id.is_some()
+            || item.agent_name.is_some();
+        if !has_link {
+            self.view
+                .error(format!("{} has no link to clear", item.key));
+            return;
+        }
+        self.view.pending_unlink = Some(item.key.clone());
+    }
+
+    pub(super) fn submit_link(&mut self) {
+        let Some(form) = self.view.link_form.clone() else {
+            return;
+        };
+        let workspace = clean_option(&form.workspace);
+        let tab = clean_option(&form.tab);
+        let pane = clean_option(&form.pane);
+        let agent = clean_option(&form.agent);
+        if workspace.is_none() && tab.is_none() && pane.is_none() && agent.is_none() {
+            self.view
+                .error("link: provide at least one field".to_string());
+            return;
+        }
+
+        match self.store.link_item(
+            self.board.id,
+            &form.item_key,
+            workspace.as_deref(),
+            pane.as_deref(),
+            tab.as_deref(),
+            agent.as_deref(),
+        ) {
+            Ok(item) => {
+                refresh_item_badges(
+                    &Herdr::new(),
+                    &self.store,
+                    &item,
+                    self.config.workspace_mode(),
+                );
+                self.view.info(format!("{} link updated", item.key));
+                self.view.link_form = None;
+                self.pending_select = Some(item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => self.view.error(format!("link: {error}")),
+        }
+    }
+
+    pub(super) fn open_note_form(&mut self, action: NoteAction) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some((key, status)) = self
+            .view
+            .selected_item()
+            .map(|item| (item.key.clone(), item.status))
+        else {
+            self.view.error(ui::tr("no item selected").to_string());
+            return;
+        };
+
+        // Reject early instead of opening a prompt that can only fail on submit.
+        let prompt = match action {
+            NoteAction::Block => {
+                if !can_transition(status, Status::Blocked) {
+                    self.view.error(format!(
+                        "{key} is {}; only In Progress or Review can be blocked",
+                        ui::status_label(status)
+                    ));
+                    return;
+                }
+                "block: type a reason (Enter to submit)"
+            }
+            NoteAction::Unblock => {
+                if status != Status::Blocked {
+                    self.view.error(format!(
+                        "{key} is {}; only Blocked items can be unblocked",
+                        ui::status_label(status)
+                    ));
+                    return;
+                }
+                "unblock: type a note (Enter to submit)"
+            }
+        };
+        self.view.note_form = Some(NoteForm {
+            item_key: key,
+            action,
+            text: String::new(),
+        });
+        self.view.info(prompt);
+    }
+
+    pub(super) fn submit_note(&mut self) {
+        let Some(form) = self.view.note_form.clone() else {
+            return;
+        };
+        let note = clean_option(&form.text);
+        let result = match form.action {
+            NoteAction::Block => {
+                self.store
+                    .block_item(self.board.id, &form.item_key, note.as_deref())
+            }
+            NoteAction::Unblock => {
+                self.store
+                    .unblock_item(self.board.id, &form.item_key, note.as_deref())
+            }
+        };
+
+        match result {
+            Ok(item) => {
+                refresh_item_badges(
+                    &Herdr::new(),
+                    &self.store,
+                    &item,
+                    self.config.workspace_mode(),
+                );
+                self.view.info(match form.action {
+                    NoteAction::Block => format!("{} blocked", item.key),
+                    NoteAction::Unblock => format!("{} unblocked", item.key),
+                });
+                self.view.note_form = None;
+                self.pending_select = Some(item.key);
+                self.reload_requested = true;
+            }
+            Err(error) => {
+                let action = match form.action {
+                    NoteAction::Block => "block",
+                    NoteAction::Unblock => "unblock",
+                };
+                self.view.error(format!("{action}: {error}"));
+            }
+        }
+    }
+
+    pub(super) fn focus_selected_agent(&mut self) {
+        let Some(name) = self
+            .view
+            .selected_item()
+            .and_then(|item| item.agent_name.clone())
+        else {
+            self.view
+                .error("selected item has no linked agent".to_string());
+            return;
+        };
+
+        match Herdr::new().agent_focus(&name) {
+            Ok(()) => self.view.info(format!("focused agent {name}")),
+            Err(error) => self.view.error(format!("focus: {error}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    use crate::domain::Status;
+    use crate::tui::app::forms::{NoteAction, RenameForm};
+    use crate::tui::app::test_support::*;
+
+    #[test]
+    fn renaming_the_board_updates_the_header() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Char('R'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.rename_form.as_ref().map(|form| form.text.as_str()),
+            Some("Demo")
+        );
+
+        if let Some(form) = &mut app.view.rename_form {
+            form.text = "  我的新项目  ".to_string();
+        }
+        app.submit_rename();
+
+        assert_eq!(app.view.board_name, "我的新项目");
+        assert_eq!(app.board.name, "我的新项目");
+        assert!(app.view.rename_form.is_none());
+    }
+
+    #[test]
+    fn renaming_rejects_blank_names() {
+        let mut app = test_app();
+        app.view.rename_form = Some(RenameForm {
+            text: "   ".to_string(),
+        });
+
+        app.submit_rename();
+
+        assert_eq!(app.board.name, "Demo");
+        assert!(app.view.rename_form.is_some());
+    }
+
+    #[test]
+    fn blocking_moves_use_the_block_and_unblock_prompts() {
+        assert_eq!(
+            note_action_for_move(Status::InProgress, Status::Blocked),
+            Some(NoteAction::Block)
+        );
+        assert_eq!(
+            note_action_for_move(Status::Review, Status::Blocked),
+            Some(NoteAction::Block)
+        );
+        assert_eq!(
+            note_action_for_move(Status::Blocked, Status::InProgress),
+            Some(NoteAction::Unblock)
+        );
+        assert_eq!(
+            note_action_for_move(Status::InProgress, Status::Review),
+            None
+        );
+    }
+
+    #[test]
+    fn unblock_rejects_items_that_are_not_blocked() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+
+        app.open_note_form(NoteAction::Unblock);
+
+        // No prompt to fill in: the error shows up immediately.
+        assert!(app.view.note_form.is_none());
+        assert!(app.view.status_is_error);
+        assert!(app.view.status.contains("only Blocked items"));
+    }
+
+    #[test]
+    fn block_rejects_statuses_that_cannot_be_blocked() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+
+        app.open_note_form(NoteAction::Block);
+        assert!(app.view.note_form.is_none());
+        assert!(app.view.status_is_error);
+        assert!(app.view.status.contains("can be blocked"));
+
+        // In Progress is workable, so the prompt opens as before.
+        app.store
+            .move_item(app.board.id, &item.key, Status::InProgress)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+        app.open_note_form(NoteAction::Block);
+        assert!(app.view.note_form.is_some());
+        assert!(!app.view.status_is_error);
+    }
+
+    #[test]
+    fn unlink_without_a_link_reports_immediately() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.load_items().unwrap();
+        app.select_item(&item.key);
+
+        app.open_unlink();
+
+        assert!(app.view.pending_unlink.is_none());
+        assert!(app.view.status_is_error);
+        assert!(app.view.status.contains("no link"));
+    }
+}

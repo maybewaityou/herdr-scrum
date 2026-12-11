@@ -1,0 +1,307 @@
+//! Configurable single-key bindings for board actions.
+
+/// Configurable single-character board actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    NewItem,
+    Edit,
+    Move,
+    Start,
+    Review,
+    Prompt,
+    Done,
+    Block,
+    Unblock,
+    Rename,
+    Link,
+    Unlink,
+    Focus,
+    Plan,
+    Archive,
+    RankUp,
+    RankDown,
+    Mark,
+    Filter,
+    ClearFilter,
+    Reload,
+    Help,
+    Quit,
+    SprintStart,
+    SprintEdit,
+    SprintClose,
+    SprintHistory,
+    Standup,
+    Planner,
+    ToggleCancelled,
+    ToggleArchived,
+    Burndown,
+    Cfd,
+    Swimlane,
+    SprintReview,
+}
+
+#[derive(Debug, Clone)]
+pub struct Keymap {
+    new_item: char,
+    edit: char,
+    move_item: char,
+    start: char,
+    review: char,
+    prompt: char,
+    done: char,
+    block: char,
+    unblock: char,
+    rename: char,
+    link: char,
+    unlink: char,
+    focus: char,
+    plan: char,
+    archive: char,
+    rank_up: char,
+    rank_down: char,
+    mark: char,
+    filter: char,
+    clear_filter: char,
+    reload: char,
+    help: char,
+    quit: char,
+    sprint_start: char,
+    sprint_edit: char,
+    sprint_close: char,
+    sprint_history: char,
+    standup: char,
+    planner: char,
+    toggle_cancelled: char,
+    toggle_archived: char,
+    burndown: char,
+    cfd: char,
+    swimlane: char,
+    sprint_review: char,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self {
+            new_item: 'n',
+            edit: 'e',
+            move_item: 'm',
+            start: 's',
+            review: 'v',
+            prompt: 'p',
+            done: 'd',
+            block: 'b',
+            unblock: 'u',
+            rename: 'R',
+            link: 'L',
+            unlink: 'U',
+            focus: 'f',
+            plan: 'P',
+            archive: 'A',
+            rank_up: '[',
+            rank_down: ']',
+            mark: ' ',
+            filter: '/',
+            clear_filter: 'c',
+            reload: 'r',
+            help: '?',
+            quit: 'q',
+            sprint_start: 'S',
+            sprint_edit: 'E',
+            sprint_close: 'X',
+            sprint_history: 'V',
+            standup: 't',
+            planner: 'G',
+            toggle_cancelled: 'C',
+            toggle_archived: 'H',
+            burndown: 'B',
+            cfd: 'F',
+            swimlane: 'W',
+            sprint_review: 'I',
+        }
+    }
+}
+
+const KEY_NAMES: &[(&str, KeyAction)] = &[
+    ("new_item", KeyAction::NewItem),
+    ("edit", KeyAction::Edit),
+    ("move", KeyAction::Move),
+    ("start", KeyAction::Start),
+    ("review", KeyAction::Review),
+    ("prompt", KeyAction::Prompt),
+    ("done", KeyAction::Done),
+    ("block", KeyAction::Block),
+    ("unblock", KeyAction::Unblock),
+    ("rename", KeyAction::Rename),
+    ("link", KeyAction::Link),
+    ("unlink", KeyAction::Unlink),
+    ("focus", KeyAction::Focus),
+    ("plan", KeyAction::Plan),
+    ("archive", KeyAction::Archive),
+    ("rank_up", KeyAction::RankUp),
+    ("rank_down", KeyAction::RankDown),
+    ("mark", KeyAction::Mark),
+    ("filter", KeyAction::Filter),
+    ("clear_filter", KeyAction::ClearFilter),
+    ("reload", KeyAction::Reload),
+    ("help", KeyAction::Help),
+    ("quit", KeyAction::Quit),
+    ("sprint_start", KeyAction::SprintStart),
+    ("sprint_edit", KeyAction::SprintEdit),
+    ("sprint_close", KeyAction::SprintClose),
+    ("sprint_history", KeyAction::SprintHistory),
+    ("standup", KeyAction::Standup),
+    ("planner", KeyAction::Planner),
+    ("toggle_cancelled", KeyAction::ToggleCancelled),
+    ("toggle_archived", KeyAction::ToggleArchived),
+    ("burndown", KeyAction::Burndown),
+    ("cfd", KeyAction::Cfd),
+    ("swimlane", KeyAction::Swimlane),
+    ("sprint_review", KeyAction::SprintReview),
+];
+
+impl Keymap {
+    /// Apply valid single-character overrides from `[keys]`. A character
+    /// already used by another action is ignored, so defaults stay reachable.
+    pub fn from_config(keys: &std::collections::HashMap<String, String>) -> Self {
+        let mut keymap = Self::default();
+        for (name, action) in KEY_NAMES {
+            let Some(value) = keys.get(*name) else {
+                continue;
+            };
+            let mut chars = value.chars();
+            let (Some(character), None) = (chars.next(), chars.next()) else {
+                continue;
+            };
+            if keymap
+                .action_for(character)
+                .is_none_or(|current| current == *action)
+            {
+                keymap.set(*action, character);
+            }
+        }
+        keymap
+    }
+
+    pub fn action_for(&self, character: char) -> Option<KeyAction> {
+        KEY_NAMES
+            .iter()
+            .find(|(_, action)| self.get(*action) == character)
+            .map(|(_, action)| *action)
+    }
+
+    fn get(&self, action: KeyAction) -> char {
+        match action {
+            KeyAction::NewItem => self.new_item,
+            KeyAction::Edit => self.edit,
+            KeyAction::Move => self.move_item,
+            KeyAction::Start => self.start,
+            KeyAction::Review => self.review,
+            KeyAction::Prompt => self.prompt,
+            KeyAction::Done => self.done,
+            KeyAction::Block => self.block,
+            KeyAction::Unblock => self.unblock,
+            KeyAction::Rename => self.rename,
+            KeyAction::Link => self.link,
+            KeyAction::Unlink => self.unlink,
+            KeyAction::Focus => self.focus,
+            KeyAction::Plan => self.plan,
+            KeyAction::Archive => self.archive,
+            KeyAction::RankUp => self.rank_up,
+            KeyAction::RankDown => self.rank_down,
+            KeyAction::Mark => self.mark,
+            KeyAction::Filter => self.filter,
+            KeyAction::ClearFilter => self.clear_filter,
+            KeyAction::Reload => self.reload,
+            KeyAction::Help => self.help,
+            KeyAction::Quit => self.quit,
+            KeyAction::SprintStart => self.sprint_start,
+            KeyAction::SprintEdit => self.sprint_edit,
+            KeyAction::SprintClose => self.sprint_close,
+            KeyAction::SprintHistory => self.sprint_history,
+            KeyAction::Standup => self.standup,
+            KeyAction::Planner => self.planner,
+            KeyAction::ToggleCancelled => self.toggle_cancelled,
+            KeyAction::ToggleArchived => self.toggle_archived,
+            KeyAction::Burndown => self.burndown,
+            KeyAction::Cfd => self.cfd,
+            KeyAction::Swimlane => self.swimlane,
+            KeyAction::SprintReview => self.sprint_review,
+        }
+    }
+
+    fn set(&mut self, action: KeyAction, character: char) {
+        match action {
+            KeyAction::NewItem => self.new_item = character,
+            KeyAction::Edit => self.edit = character,
+            KeyAction::Move => self.move_item = character,
+            KeyAction::Start => self.start = character,
+            KeyAction::Review => self.review = character,
+            KeyAction::Prompt => self.prompt = character,
+            KeyAction::Done => self.done = character,
+            KeyAction::Block => self.block = character,
+            KeyAction::Unblock => self.unblock = character,
+            KeyAction::Rename => self.rename = character,
+            KeyAction::Link => self.link = character,
+            KeyAction::Unlink => self.unlink = character,
+            KeyAction::Focus => self.focus = character,
+            KeyAction::Plan => self.plan = character,
+            KeyAction::Archive => self.archive = character,
+            KeyAction::RankUp => self.rank_up = character,
+            KeyAction::RankDown => self.rank_down = character,
+            KeyAction::Mark => self.mark = character,
+            KeyAction::Filter => self.filter = character,
+            KeyAction::ClearFilter => self.clear_filter = character,
+            KeyAction::Reload => self.reload = character,
+            KeyAction::Help => self.help = character,
+            KeyAction::Quit => self.quit = character,
+            KeyAction::SprintStart => self.sprint_start = character,
+            KeyAction::SprintEdit => self.sprint_edit = character,
+            KeyAction::SprintClose => self.sprint_close = character,
+            KeyAction::SprintHistory => self.sprint_history = character,
+            KeyAction::Standup => self.standup = character,
+            KeyAction::Planner => self.planner = character,
+            KeyAction::ToggleCancelled => self.toggle_cancelled = character,
+            KeyAction::ToggleArchived => self.toggle_archived = character,
+            KeyAction::Burndown => self.burndown = character,
+            KeyAction::Cfd => self.cfd = character,
+            KeyAction::Swimlane => self.swimlane = character,
+            KeyAction::SprintReview => self.sprint_review = character,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    use crate::tui::app::test_support::*;
+
+    #[test]
+    fn custom_keybindings_replace_defaults() {
+        let mut app = test_app();
+        let mut keys = std::collections::HashMap::new();
+        keys.insert("new_item".to_string(), "N".to_string());
+        app.keymap = Keymap::from_config(&keys);
+
+        app.handle_key(KeyCode::Char('N'), KeyModifiers::NONE);
+        assert!(app.view.new_item.is_some(), "the override opens the form");
+
+        app.view.new_item = None;
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert!(
+            app.view.new_item.is_none(),
+            "the old default no longer opens the form"
+        );
+    }
+
+    #[test]
+    fn conflicting_keybindings_keep_the_default() {
+        let mut keys = std::collections::HashMap::new();
+        keys.insert("new_item".to_string(), "e".to_string());
+        let keymap = Keymap::from_config(&keys);
+        assert_eq!(keymap.action_for('e'), Some(KeyAction::Edit));
+        assert_eq!(keymap.action_for('n'), Some(KeyAction::NewItem));
+    }
+}
