@@ -139,7 +139,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 - [ ] **Agent 同步状态机移出 store(M)** —— `apply_agent_states` 在 SQLite 层用原始字符串
   (`"working"`/`"idle"`…)判断流转。抽出纯函数
   `domain::agent_sync_transition(&Item, AgentStatus, now)`,并在 `herdr/dto.rs` 中把状态解析为枚举。
-- [ ] **`start.rs` 目标创建去重(S)** —— `start_item` 与 `request_review` 的 Shared/PerItem
+- [x] **`start.rs` 目标创建去重(S)** —— `start_item` 与 `request_review` 的 Shared/PerItem
   分支几乎相同,与 `create_shared_tab` 重复;合并为一个 `create_target(mode, …)`。
 - [ ] **拆分 `handle_key`(M,机械)** —— `tui/app.rs` 中约 900 行,由约 30 个弹层分支组成。
   拆成 `key_<overlay>` 方法,并引入 `enum Modal` + `active_modal()`,让按键、`has_modal`

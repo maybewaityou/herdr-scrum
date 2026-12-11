@@ -82,39 +82,15 @@ pub fn start_item(
         ));
     }
 
-    let repo_root = board.repo_root.as_deref().ok_or_else(|| {
-        anyhow!(
-            "board {} has no repo_root; open it from a repository",
-            board.slug
-        )
-    })?;
+    let Launch {
+        repo_root,
+        mode: effective_mode,
+        warning,
+        tab_label,
+        workspace_label,
+        branch,
+    } = resolve_launch(board, item, options.workspace_mode, item_label(item))?;
     let repo = Path::new(repo_root);
-    if !repo.is_dir() {
-        return Err(anyhow!("repository path does not exist: {repo_root}"));
-    }
-
-    // A worktree needs a Git working tree. Boards may legitimately point at a
-    // plain directory (for example a workspace containing several repos), so
-    // fall back to the default mode instead of failing the start.
-    let mut effective_mode = options.workspace_mode;
-    let mut warning = None;
-    if effective_mode == WorkspaceMode::Worktree && !is_git_worktree(repo) {
-        effective_mode = WorkspaceMode::default();
-        warning = Some(format!(
-            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
-            effective_mode.as_str()
-        ));
-    }
-
-    let tab_label = item_label(item);
-    let workspace_label = match effective_mode {
-        WorkspaceMode::Shared => shared_workspace_label(board),
-        WorkspaceMode::PerItem | WorkspaceMode::Worktree => tab_label.clone(),
-    };
-    let branch = match effective_mode {
-        WorkspaceMode::Worktree => Some(worktree_branch(board, item)),
-        WorkspaceMode::Shared | WorkspaceMode::PerItem => None,
-    };
     let herdr = Herdr::new();
 
     if options.dry_run {
@@ -171,69 +147,17 @@ pub fn start_item(
 
     let agent_name = agent_name_for(&item, &herdr)?;
 
-    let target = match effective_mode {
-        WorkspaceMode::Shared => {
-            let shared = ensure_shared_workspace(store, &herdr, board, repo)?;
-            if let Some(seed) = shared.root_tab {
-                // The workspace was created for this start, so its root tab is
-                // still empty. Rename it instead of opening a second tab.
-                let _ = herdr.tab_rename(&seed.tab_id, &tab_label);
-                StartTarget {
-                    workspace_id: shared.workspace_id,
-                    tab_id: Some(seed.tab_id),
-                    pane_id: seed.pane_id,
-                    worktree_path: None,
-                    cleanup: StartCleanup::Tab,
-                }
-            } else {
-                let created = herdr
-                    .tab_create(&shared.workspace_id, repo, &tab_label)
-                    .with_context(|| format!("create tab for {}", item.key))?;
-                let tab_id = created.tab.tab_id;
-                let pane_id = created.root_pane.pane_id;
-                if tab_id.is_empty() || pane_id.is_empty() {
-                    let _ = herdr.tab_close(&tab_id);
-                    return Err(anyhow!("herdr returned an incomplete tab/pane id"));
-                }
-                StartTarget {
-                    workspace_id: shared.workspace_id,
-                    tab_id: Some(tab_id),
-                    pane_id,
-                    worktree_path: None,
-                    cleanup: StartCleanup::Tab,
-                }
-            }
-        }
-        WorkspaceMode::PerItem => {
-            let created = herdr
-                .workspace_create(repo, &workspace_label)
-                .with_context(|| format!("create workspace for {}", item.key))?;
-            let workspace_id = created.workspace.workspace_id;
-            let pane_id = created.root_pane.pane_id;
-            let tab_id = created
-                .tab
-                .map(|tab| tab.tab_id)
-                .filter(|tab_id| !tab_id.is_empty())
-                .or_else(|| created.root_pane.tab_id.clone());
-            if workspace_id.is_empty() || pane_id.is_empty() {
-                let _ = herdr.workspace_close(&workspace_id);
-                return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
-            }
-            StartTarget {
-                workspace_id,
-                tab_id,
-                pane_id,
-                worktree_path: None,
-                cleanup: StartCleanup::Workspace,
-            }
-        }
-        WorkspaceMode::Worktree => {
-            let branch = branch
-                .as_deref()
-                .expect("worktree mode always has a branch");
-            worktree_target(&herdr, &item, repo, branch, &workspace_label)?
-        }
-    };
+    let target = create_target(
+        store,
+        &herdr,
+        board,
+        &item,
+        repo,
+        effective_mode,
+        &tab_label,
+        &workspace_label,
+        branch.as_deref(),
+    )?;
 
     // The brief must point at the checkout the agent will work in.
     let prompt_repo = target
@@ -363,36 +287,20 @@ pub fn request_review(
         ));
     }
 
-    let repo_root = board.repo_root.as_deref().ok_or_else(|| {
-        anyhow!(
-            "board {} has no repo_root; open it from a repository",
-            board.slug
-        )
-    })?;
+    let Launch {
+        repo_root,
+        mode: effective_mode,
+        warning,
+        tab_label,
+        workspace_label,
+        branch,
+    } = resolve_launch(
+        board,
+        item,
+        options.workspace_mode,
+        format!("{} · review", item_label(item)),
+    )?;
     let repo = Path::new(repo_root);
-    if !repo.is_dir() {
-        return Err(anyhow!("repository path does not exist: {repo_root}"));
-    }
-
-    let mut effective_mode = options.workspace_mode;
-    let mut warning = None;
-    if effective_mode == WorkspaceMode::Worktree && !is_git_worktree(repo) {
-        effective_mode = WorkspaceMode::default();
-        warning = Some(format!(
-            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
-            effective_mode.as_str()
-        ));
-    }
-
-    let tab_label = format!("{} · review", item_label(item));
-    let workspace_label = match effective_mode {
-        WorkspaceMode::Shared => shared_workspace_label(board),
-        WorkspaceMode::PerItem | WorkspaceMode::Worktree => tab_label.clone(),
-    };
-    let branch = match effective_mode {
-        WorkspaceMode::Worktree => Some(worktree_branch(board, item)),
-        WorkspaceMode::Shared | WorkspaceMode::PerItem => None,
-    };
     let herdr = Herdr::new();
     let token = agent_token();
 
@@ -459,67 +367,17 @@ pub fn request_review(
         ));
     }
 
-    let target = match effective_mode {
-        WorkspaceMode::Shared => {
-            let shared = ensure_shared_workspace(store, &herdr, board, repo)?;
-            if let Some(seed) = shared.root_tab {
-                let _ = herdr.tab_rename(&seed.tab_id, &tab_label);
-                StartTarget {
-                    workspace_id: shared.workspace_id,
-                    tab_id: Some(seed.tab_id),
-                    pane_id: seed.pane_id,
-                    worktree_path: None,
-                    cleanup: StartCleanup::Tab,
-                }
-            } else {
-                let created = herdr
-                    .tab_create(&shared.workspace_id, repo, &tab_label)
-                    .with_context(|| format!("create review tab for {}", item.key))?;
-                let tab_id = created.tab.tab_id;
-                let pane_id = created.root_pane.pane_id;
-                if tab_id.is_empty() || pane_id.is_empty() {
-                    let _ = herdr.tab_close(&tab_id);
-                    return Err(anyhow!("herdr returned an incomplete tab/pane id"));
-                }
-                StartTarget {
-                    workspace_id: shared.workspace_id,
-                    tab_id: Some(tab_id),
-                    pane_id,
-                    worktree_path: None,
-                    cleanup: StartCleanup::Tab,
-                }
-            }
-        }
-        WorkspaceMode::PerItem => {
-            let created = herdr
-                .workspace_create(repo, &workspace_label)
-                .with_context(|| format!("create review workspace for {}", item.key))?;
-            let workspace_id = created.workspace.workspace_id;
-            let pane_id = created.root_pane.pane_id;
-            let tab_id = created
-                .tab
-                .map(|tab| tab.tab_id)
-                .filter(|tab_id| !tab_id.is_empty())
-                .or_else(|| created.root_pane.tab_id.clone());
-            if workspace_id.is_empty() || pane_id.is_empty() {
-                let _ = herdr.workspace_close(&workspace_id);
-                return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
-            }
-            StartTarget {
-                workspace_id,
-                tab_id,
-                pane_id,
-                worktree_path: None,
-                cleanup: StartCleanup::Workspace,
-            }
-        }
-        WorkspaceMode::Worktree => {
-            let branch = branch
-                .as_deref()
-                .expect("worktree mode always has a branch");
-            worktree_target(&herdr, item, repo, branch, &workspace_label)?
-        }
-    };
+    let target = create_target(
+        store,
+        &herdr,
+        board,
+        item,
+        repo,
+        effective_mode,
+        &tab_label,
+        &workspace_label,
+        branch.as_deref(),
+    )?;
 
     let prompt_repo = target
         .worktree_path
@@ -765,6 +623,141 @@ Do not approve while any entry is unmet; reject and explain which entry fails."
     }
 }
 
+/// Where and how an agent launch for an item will run, resolved before any
+/// Herdr call so dry runs and real starts report the same plan.
+struct Launch<'a> {
+    repo_root: &'a str,
+    /// Requested mode, downgraded when worktree mode has no Git repository.
+    mode: WorkspaceMode,
+    warning: Option<String>,
+    tab_label: String,
+    workspace_label: String,
+    /// Worktree branch; `None` outside worktree mode.
+    branch: Option<String>,
+}
+
+fn resolve_launch<'a>(
+    board: &'a Board,
+    item: &Item,
+    requested: WorkspaceMode,
+    tab_label: String,
+) -> anyhow::Result<Launch<'a>> {
+    let repo_root = board.repo_root.as_deref().ok_or_else(|| {
+        anyhow!(
+            "board {} has no repo_root; open it from a repository",
+            board.slug
+        )
+    })?;
+    let repo = Path::new(repo_root);
+    if !repo.is_dir() {
+        return Err(anyhow!("repository path does not exist: {repo_root}"));
+    }
+
+    // A worktree needs a Git working tree. Boards may legitimately point at a
+    // plain directory (for example a workspace containing several repos), so
+    // fall back to the default mode instead of failing the start.
+    let mut mode = requested;
+    let mut warning = None;
+    if mode == WorkspaceMode::Worktree && !is_git_worktree(repo) {
+        mode = WorkspaceMode::default();
+        warning = Some(format!(
+            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
+            mode.as_str()
+        ));
+    }
+
+    let workspace_label = match mode {
+        WorkspaceMode::Shared => shared_workspace_label(board),
+        WorkspaceMode::PerItem | WorkspaceMode::Worktree => tab_label.clone(),
+    };
+    let branch = match mode {
+        WorkspaceMode::Worktree => Some(worktree_branch(board, item)),
+        WorkspaceMode::Shared | WorkspaceMode::PerItem => None,
+    };
+    Ok(Launch {
+        repo_root,
+        mode,
+        warning,
+        tab_label,
+        workspace_label,
+        branch,
+    })
+}
+
+/// Open the Herdr surface an item's agent runs in for `mode`: a tab in the
+/// board's shared workspace, a dedicated workspace, or a worktree workspace.
+#[allow(clippy::too_many_arguments)]
+fn create_target(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    repo: &Path,
+    mode: WorkspaceMode,
+    tab_label: &str,
+    workspace_label: &str,
+    branch: Option<&str>,
+) -> anyhow::Result<StartTarget> {
+    match mode {
+        WorkspaceMode::Shared => create_shared_tab(store, herdr, board, repo, tab_label)
+            .with_context(|| format!("open a tab for {}", item.key)),
+        WorkspaceMode::PerItem => {
+            let created = herdr
+                .workspace_create(repo, workspace_label)
+                .with_context(|| format!("create workspace for {}", item.key))?;
+            let workspace_id = created.workspace.workspace_id;
+            let pane_id = created.root_pane.pane_id;
+            let tab_id = created
+                .tab
+                .map(|tab| tab.tab_id)
+                .filter(|tab_id| !tab_id.is_empty())
+                .or_else(|| created.root_pane.tab_id.clone());
+            if workspace_id.is_empty() || pane_id.is_empty() {
+                let _ = herdr.workspace_close(&workspace_id);
+                return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
+            }
+            Ok(StartTarget {
+                workspace_id,
+                tab_id,
+                pane_id,
+                worktree_path: None,
+                cleanup: StartCleanup::Workspace,
+            })
+        }
+        WorkspaceMode::Worktree => {
+            let branch = branch.expect("worktree mode always has a branch");
+            worktree_target(herdr, item, repo, branch, workspace_label)
+        }
+    }
+}
+
+/// Open a fresh tab in an existing workspace; the tab is what a failed start
+/// closes again.
+fn open_tab(
+    herdr: &Herdr,
+    workspace_id: &str,
+    cwd: &Path,
+    label: &str,
+    worktree_path: Option<String>,
+) -> anyhow::Result<StartTarget> {
+    let created = herdr
+        .tab_create(workspace_id, cwd, label)
+        .with_context(|| format!("create tab {label}"))?;
+    let tab_id = created.tab.tab_id;
+    let pane_id = created.root_pane.pane_id;
+    if tab_id.is_empty() || pane_id.is_empty() {
+        let _ = herdr.tab_close(&tab_id);
+        return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+    }
+    Ok(StartTarget {
+        workspace_id: workspace_id.to_string(),
+        tab_id: Some(tab_id),
+        pane_id,
+        worktree_path,
+        cleanup: StartCleanup::Tab,
+    })
+}
+
 /// What a failed start should close. A worktree checkout is never deleted
 /// here: only the Herdr surface is rolled back, so uncommitted work survives.
 enum StartCleanup {
@@ -903,23 +896,7 @@ pub(crate) fn create_shared_tab(
             cleanup: StartCleanup::Tab,
         });
     }
-
-    let created = herdr
-        .tab_create(&shared.workspace_id, cwd, label)
-        .with_context(|| format!("create tab {label}"))?;
-    let tab_id = created.tab.tab_id;
-    let pane_id = created.root_pane.pane_id;
-    if tab_id.is_empty() || pane_id.is_empty() {
-        let _ = herdr.tab_close(&tab_id);
-        return Err(anyhow!("herdr returned an incomplete tab/pane id"));
-    }
-    Ok(StartTarget {
-        workspace_id: shared.workspace_id,
-        tab_id: Some(tab_id),
-        pane_id,
-        worktree_path: None,
-        cleanup: StartCleanup::Tab,
-    })
+    open_tab(herdr, &shared.workspace_id, cwd, label, None)
 }
 
 /// Create the finalizer's tab.
@@ -946,20 +923,8 @@ pub(crate) fn create_finalize_tab(
     {
         // A worktree workspace may reject a cwd outside its checkout; fall
         // through to the shared workspace instead of failing the finalize.
-        if let Ok(created) = herdr.tab_create(workspace_id, cwd, label) {
-            let tab_id = created.tab.tab_id;
-            let pane_id = created.root_pane.pane_id;
-            if tab_id.is_empty() || pane_id.is_empty() {
-                let _ = herdr.tab_close(&tab_id);
-                return Err(anyhow!("herdr returned an incomplete tab/pane id"));
-            }
-            return Ok(StartTarget {
-                workspace_id: workspace_id.to_string(),
-                tab_id: Some(tab_id),
-                pane_id,
-                worktree_path: None,
-                cleanup: StartCleanup::Tab,
-            });
+        if let Ok(target) = open_tab(herdr, workspace_id, cwd, label, None) {
+            return Ok(target);
         }
     }
     create_shared_tab(store, herdr, board, cwd, label)
@@ -1067,22 +1032,9 @@ fn worktree_target(
         {
             // Reuse the workspace but give this start a fresh shell pane; the
             // previous tab may still hold a finished agent.
-            let created = herdr
-                .tab_create(&workspace_id, Path::new(&path), label)
-                .with_context(|| format!("create tab for {} in {}", item.key, path))?;
-            let tab_id = created.tab.tab_id;
-            let pane_id = created.root_pane.pane_id;
-            if tab_id.is_empty() || pane_id.is_empty() {
-                let _ = herdr.tab_close(&tab_id);
-                return Err(anyhow!("herdr returned an incomplete worktree tab/pane id"));
-            }
-            return Ok(StartTarget {
-                workspace_id,
-                tab_id: Some(tab_id),
-                pane_id,
-                worktree_path: Some(path),
-                cleanup: StartCleanup::Tab,
-            });
+            let cwd = path.clone();
+            return open_tab(herdr, &workspace_id, Path::new(&cwd), label, Some(path))
+                .with_context(|| format!("open worktree {cwd} for {}", item.key));
         }
 
         let opened = herdr
