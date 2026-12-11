@@ -46,6 +46,7 @@ fn start(args: ReviewStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             agent_args,
             dry_run: args.dry_run,
             workspace_mode: config.workspace_mode(),
+            language: config.agent_language(),
         },
     )?;
 
@@ -139,6 +140,7 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
                 agent_kind,
                 agent_args,
                 dry_run: false,
+                language: config.agent_language(),
             },
         )?;
         match started.as_mut() {

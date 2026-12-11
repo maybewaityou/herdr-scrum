@@ -5,7 +5,7 @@ use std::process::Command;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{Config, WorkspaceMode};
+use crate::config::{AgentLanguage, Config, WorkspaceMode};
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -22,8 +22,11 @@ pub struct StartOptions {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub workspace_mode: WorkspaceMode,
-    /// Custom task brief; `None` uses [`DEFAULT_PROMPT_TEMPLATE`].
+    /// Custom task brief; `None` uses the built-in template in
+    /// [`StartOptions::language`].
     pub prompt_template: Option<String>,
+    /// Language for the brief and the agent's replies.
+    pub language: AgentLanguage,
 }
 
 impl Default for StartOptions {
@@ -34,6 +37,7 @@ impl Default for StartOptions {
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
             prompt_template: None,
+            language: AgentLanguage::English,
         }
     }
 }
@@ -128,8 +132,9 @@ pub fn start_item(
                 options
                     .prompt_template
                     .as_deref()
-                    .unwrap_or(DEFAULT_PROMPT_TEMPLATE),
+                    .unwrap_or_else(|| default_prompt_template(&options.language)),
                 effective_mode,
+                &options.language,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -237,8 +242,9 @@ pub fn start_item(
         options
             .prompt_template
             .as_deref()
-            .unwrap_or(DEFAULT_PROMPT_TEMPLATE),
+            .unwrap_or_else(|| default_prompt_template(&options.language)),
         effective_mode,
+        &options.language,
     );
 
     if let Err(error) = herdr.agent_start(
@@ -313,6 +319,8 @@ pub struct ReviewOptions {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub workspace_mode: WorkspaceMode,
+    /// Language for the brief and the reviewer's replies.
+    pub language: AgentLanguage,
 }
 
 impl Default for ReviewOptions {
@@ -322,6 +330,7 @@ impl Default for ReviewOptions {
             agent_args: Vec::new(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
+            language: AgentLanguage::English,
         }
     }
 }
@@ -380,7 +389,14 @@ pub fn request_review(
     let token = agent_token();
 
     if options.dry_run {
-        let prompt = build_review_prompt(item, repo_root, &board.slug, &token, branch.as_deref());
+        let prompt = build_review_prompt(
+            item,
+            repo_root,
+            &board.slug,
+            &token,
+            branch.as_deref(),
+            &options.language,
+        );
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
@@ -500,7 +516,14 @@ pub fn request_review(
         .worktree_path
         .clone()
         .unwrap_or_else(|| repo_root.to_string());
-    let prompt = build_review_prompt(item, &prompt_repo, &board.slug, &token, branch.as_deref());
+    let prompt = build_review_prompt(
+        item,
+        &prompt_repo,
+        &board.slug,
+        &token,
+        branch.as_deref(),
+        &options.language,
+    );
 
     if let Err(error) = herdr.agent_start(
         &reviewer_agent,
@@ -581,23 +604,72 @@ fn build_review_prompt(
     board_slug: &str,
     token: &str,
     branch: Option<&str>,
+    language: &AgentLanguage,
 ) -> String {
-    let acceptance = item.acceptance.as_deref().unwrap_or("(none)");
-    let description = item.description.as_deref().unwrap_or("(none)");
-    let diff_hint = match branch {
-        Some(branch) => format!(
+    let none = if language.is_chinese() {
+        "（无）"
+    } else {
+        "(none)"
+    };
+    let acceptance = item.acceptance.as_deref().unwrap_or(none);
+    let description = item.description.as_deref().unwrap_or(none);
+    let diff_hint = match (language.is_chinese(), branch) {
+        (true, Some(branch)) => format!(
+            "工作位于分支 `{branch}` 上。用 `git log --oneline -20` 和针对分叉点的 `git diff` 检查它。\
+             同时运行 `git status` 和 `git diff HEAD`：未提交的改动不在分支上，也不会被合并，\
+             因此如果实现依赖这些改动，请驳回审核。"
+        ),
+        (true, None) => "用 `git status`、`git diff` 和 `git log` 检查工作区。".to_string(),
+        (false, Some(branch)) => format!(
             "The work is on branch `{branch}`. Inspect it with `git log --oneline -20` and \
              `git diff` against the branch point. Also run `git status` and `git diff HEAD`: \
              uncommitted changes are not on the branch and will not be merged, so reject the \
              review if the implementation depends on them."
         ),
-        None => {
+        (false, None) => {
             "Inspect the working tree with `git status`, `git diff`, and `git log`.".to_string()
         }
     };
 
-    format!(
-        "Review Scrum item {key}: {title}\n\n\
+    let mut prompt = if language.is_chinese() {
+        format!(
+            "审核 Scrum 工作项 {key}：{title}\n\n\
+仓库：{repo_root}\n\
+看板：{board_slug}\n\
+类型：{kind}\n\
+优先级：P{priority}\n\n\
+描述：\n{description}\n\n\
+验收标准：\n{acceptance}\n\n\
+你是一名独立审核者。实现 Agent 已完成工作，工作项当前处于 Review 状态。\n\n\
+规则：\n\
+- 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
+- 对照每条验收标准检查实现。\n\
+- 运行相关的测试或构建命令，并说明你运行了什么。\n\
+- {diff_hint}\n\
+- 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\
+- 不要盲目通过。缺少证据时请驳回，并说明缺少什么。\n\n\
+用下面的命令记录恰好一条结论（token 证明你是审核者）：\n\
+  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
+  herdr-scrum --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
+审核通过后，工作项仍停留在 Review 等待人工接受，除非启用了 review.auto_done。\
+驳回同样停留在 Review，由人决定下一步。\n\n\
+如果无法完成审核，运行：\n\
+  herdr-scrum --board {board_slug} item review cancel {key}\n\n\
+你的最终消息必须总结结论和证据。",
+            key = item.key,
+            title = item.title,
+            kind = item.kind,
+            priority = item.priority,
+            description = description,
+            acceptance = acceptance,
+            repo_root = repo_root,
+            board_slug = board_slug,
+            diff_hint = diff_hint,
+            token = token,
+        )
+    } else {
+        format!(
+            "Review Scrum item {key}: {title}\n\n\
 Repository: {repo_root}\n\
 Board: {board_slug}\n\
 Type: {kind}\n\
@@ -620,17 +692,24 @@ A rejection also leaves it in Review; a human decides the next move.\n\n\
 If you cannot complete the review, run:\n\
   herdr-scrum --board {board_slug} item review cancel {key}\n\n\
 Your final message must summarize the verdict and the evidence.",
-        key = item.key,
-        title = item.title,
-        kind = item.kind,
-        priority = item.priority,
-        description = description,
-        acceptance = acceptance,
-        repo_root = repo_root,
-        board_slug = board_slug,
-        diff_hint = diff_hint,
-        token = token,
-    )
+            key = item.key,
+            title = item.title,
+            kind = item.kind,
+            priority = item.priority,
+            description = description,
+            acceptance = acceptance,
+            repo_root = repo_root,
+            board_slug = board_slug,
+            diff_hint = diff_hint,
+            token = token,
+        )
+    };
+
+    if let Some(directive) = language.reply_directive() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&directive);
+    }
+    prompt
 }
 
 /// What a failed start should close. A worktree checkout is never deleted
@@ -1068,6 +1147,30 @@ Instructions:\n\
 {commit_instructions}- Do not mark the item done yourself. When finished, leave a short summary; a human will review and accept it.\n\
 - If you are blocked, ask a clear question and wait.\n";
 
+/// Chinese counterpart of [`DEFAULT_PROMPT_TEMPLATE`].
+pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
+你正在处理 Scrum 工作项 {key}：{title}\n\n\
+类型：{kind}\n\
+优先级：P{priority}\n\
+点数：{points}\n\
+仓库：{repo_root}\n\n\
+描述：\n{description}\n\n\
+验收标准：\n{acceptance}\n\n\
+要求：\n\
+- 在本仓库中实现该工作项。\n\
+- 运行相关测试。\n\
+{commit_instructions}- 不要自行把工作项标记为完成。完成后留下简短总结；由人工审核并接受。\n\
+- 如果被阻塞，请提出明确的问题并等待。\n";
+
+/// Pick the built-in task brief for a language.
+pub fn default_prompt_template(language: &AgentLanguage) -> &'static str {
+    if language.is_chinese() {
+        DEFAULT_PROMPT_TEMPLATE_ZH
+    } else {
+        DEFAULT_PROMPT_TEMPLATE
+    }
+}
+
 const PROMPT_PLACEHOLDERS: &[&str] = &[
     "key",
     "title",
@@ -1089,13 +1192,35 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
 const WORKTREE_COMMIT_INSTRUCTION: &str = "\
 - Commit the completed work on the item's branch with a clear message; the review and finalize merge are based on commits, not the working tree. Stage only files that belong to this item.\n";
 
-fn build_prompt(item: &Item, repo_root: &str, template: &str, mode: WorkspaceMode) -> String {
+const WORKTREE_COMMIT_INSTRUCTION_ZH: &str = "\
+- 用清晰的提交信息把已完成的工作提交到该工作项的分支上；审核与终结合并基于提交而非工作区。只暂存属于该工作项的文件。\n";
+
+fn worktree_commit_instruction(language: &AgentLanguage) -> &'static str {
+    if language.is_chinese() {
+        WORKTREE_COMMIT_INSTRUCTION_ZH
+    } else {
+        WORKTREE_COMMIT_INSTRUCTION
+    }
+}
+
+fn build_prompt(
+    item: &Item,
+    repo_root: &str,
+    template: &str,
+    mode: WorkspaceMode,
+    language: &AgentLanguage,
+) -> String {
+    let none = if language.is_chinese() {
+        "（无）"
+    } else {
+        "(none)"
+    };
     let points = item
         .points
         .map(|points| points.to_string())
-        .unwrap_or_else(|| "(none)".to_string());
+        .unwrap_or_else(|| none.to_string());
     let commit_instructions = match mode {
-        WorkspaceMode::Worktree => WORKTREE_COMMIT_INSTRUCTION,
+        WorkspaceMode::Worktree => worktree_commit_instruction(language),
         WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
     };
     let values = [
@@ -1107,15 +1232,11 @@ fn build_prompt(item: &Item, repo_root: &str, template: &str, mode: WorkspaceMod
         ("repo_root", repo_root.to_string()),
         (
             "description",
-            item.description
-                .clone()
-                .unwrap_or_else(|| "(none)".to_string()),
+            item.description.clone().unwrap_or_else(|| none.to_string()),
         ),
         (
             "acceptance",
-            item.acceptance
-                .clone()
-                .unwrap_or_else(|| "(none)".to_string()),
+            item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
         ("commit_instructions", commit_instructions.to_string()),
     ];
@@ -1124,9 +1245,18 @@ fn build_prompt(item: &Item, repo_root: &str, template: &str, mode: WorkspaceMod
     // in worktree mode would make the item impossible to review or merge. The
     // check is on the expanded prompt so placing the placeholder (or writing
     // the exact instruction) never duplicates it.
-    if mode == WorkspaceMode::Worktree && !prompt.contains(WORKTREE_COMMIT_INSTRUCTION) {
-        prompt.push_str("\nCommit requirement:\n");
-        prompt.push_str(WORKTREE_COMMIT_INSTRUCTION);
+    let commit_instruction = worktree_commit_instruction(language);
+    if mode == WorkspaceMode::Worktree && !prompt.contains(commit_instruction) {
+        prompt.push_str(if language.is_chinese() {
+            "\n提交要求：\n"
+        } else {
+            "\nCommit requirement:\n"
+        });
+        prompt.push_str(commit_instruction);
+    }
+    if let Some(directive) = language.reply_directive() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&directive);
     }
     prompt
 }
@@ -1228,6 +1358,7 @@ mod tests {
             "/tmp/repo",
             DEFAULT_PROMPT_TEMPLATE,
             WorkspaceMode::Shared,
+            &AgentLanguage::English,
         );
         assert!(prompt.contains("S-12"));
         assert!(prompt.contains("Fix login timeout"));
@@ -1238,12 +1369,55 @@ mod tests {
     }
 
     #[test]
+    fn chinese_prompt_uses_the_localized_template_and_directive() {
+        let prompt = build_prompt(
+            &item(),
+            "/tmp/repo",
+            DEFAULT_PROMPT_TEMPLATE_ZH,
+            WorkspaceMode::Worktree,
+            &AgentLanguage::Chinese,
+        );
+        assert!(prompt.contains("你正在处理 Scrum 工作项 S-12"));
+        assert!(prompt.contains("不要自行把工作项标记为完成"));
+        assert!(prompt.contains("只暂存属于该工作项的文件"));
+        assert!(prompt.contains("请使用简体中文"));
+    }
+
+    #[test]
+    fn custom_brief_in_chinese_gets_the_language_directive() {
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            "处理 {key}",
+            WorkspaceMode::Shared,
+            &AgentLanguage::Chinese,
+        );
+        assert!(prompt.starts_with("处理 S-12"));
+        assert!(prompt.contains("请使用简体中文"));
+    }
+
+    #[test]
+    fn unsupported_language_keeps_the_english_brief_with_a_directive() {
+        let language = AgentLanguage::Other("Japanese".to_string());
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            DEFAULT_PROMPT_TEMPLATE,
+            WorkspaceMode::Shared,
+            &language,
+        );
+        assert!(prompt.contains("You are working on Scrum item"));
+        assert!(prompt.contains("Use Japanese"));
+    }
+
+    #[test]
     fn worktree_prompt_requires_a_commit() {
         let prompt = build_prompt(
             &item(),
             "/tmp/repo",
             DEFAULT_PROMPT_TEMPLATE,
             WorkspaceMode::Worktree,
+            &AgentLanguage::English,
         );
         assert!(prompt.contains("Commit the completed work on the item's branch"));
     }
@@ -1255,6 +1429,7 @@ mod tests {
             "/repo",
             "Do the thing for {key}",
             WorkspaceMode::Worktree,
+            &AgentLanguage::English,
         );
         assert!(prompt.contains("Do the thing for S-12"));
         assert_eq!(prompt.matches("Commit the completed work").count(), 1);
@@ -1268,6 +1443,7 @@ mod tests {
             "/repo",
             "Do {key}.\n{commit_instructions}Then report.",
             WorkspaceMode::Worktree,
+            &AgentLanguage::English,
         );
         assert_eq!(prompt.matches("Commit the completed work").count(), 1);
         assert!(!prompt.contains("Commit requirement:"));
@@ -1280,6 +1456,7 @@ mod tests {
             "/repo",
             "Do the thing for {key}",
             WorkspaceMode::Shared,
+            &AgentLanguage::English,
         );
         assert!(!prompt.contains("Commit the completed work"));
         assert!(!prompt.contains("Commit requirement:"));
@@ -1290,7 +1467,13 @@ mod tests {
         let template =
             "{key}|{title}|{kind}|{priority}|{points}|{repo_root}|{description}|{acceptance}";
         assert_eq!(
-            build_prompt(&item(), "/repo", template, WorkspaceMode::Shared),
+            build_prompt(
+                &item(),
+                "/repo",
+                template,
+                WorkspaceMode::Shared,
+                &AgentLanguage::English
+            ),
             "S-12|Fix login timeout|task|2|3|/repo|Session expires too early.|Users stay signed in for 24h."
         );
     }
@@ -1302,6 +1485,7 @@ mod tests {
             "/repo",
             "hello {nope} {key}",
             WorkspaceMode::Shared,
+            &AgentLanguage::English,
         );
         assert_eq!(prompt, "hello {nope} S-12");
         assert_eq!(
@@ -1321,10 +1505,20 @@ mod tests {
                 &item,
                 "/r",
                 "{points}/{description}/{acceptance}",
-                WorkspaceMode::Shared
+                WorkspaceMode::Shared,
+                &AgentLanguage::English
             ),
             "(none)/(none)/(none)"
         );
+        let zh = build_prompt(
+            &item,
+            "/r",
+            "{points}/{description}/{acceptance}",
+            WorkspaceMode::Shared,
+            &AgentLanguage::Chinese,
+        );
+        assert!(zh.starts_with("（无）/（无）/（无）"), "{zh}");
+        assert!(zh.contains("请使用简体中文"));
     }
 
     #[test]

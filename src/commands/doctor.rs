@@ -33,6 +33,7 @@ pub fn run() -> anyhow::Result<()> {
                 Ok(None) => println!("start prompt template: default"),
                 Err(error) => println!("start prompt template: ERROR {error}"),
             }
+            println!("agent language: {}", config.agent_language().label());
         }
         Err(error) => println!("config: ERROR {error}"),
     }

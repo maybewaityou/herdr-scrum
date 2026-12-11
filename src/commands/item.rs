@@ -430,6 +430,7 @@ fn maybe_start_finalize(
             agent_kind,
             agent_args,
             dry_run: false,
+            language: config.agent_language(),
         },
     )?;
     let Some(outcome) = outcome else {
@@ -522,6 +523,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             dry_run: args.dry_run,
             workspace_mode,
             prompt_template,
+            language: config.agent_language(),
         },
     )?;
 

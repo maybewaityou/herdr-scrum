@@ -464,6 +464,7 @@ to every start, including the TUI `s` flow:
 ```toml
 default_agent_kind = "claude"
 workspace_mode = "shared"   # shared | per-item | worktree
+agent_language = "en"       # briefs and agent replies: en | zh | any language name
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
@@ -473,6 +474,16 @@ claude = ["--dangerously-skip-permissions"]
 that a shell function such as `cc () { claude "$@" --dangerously-skip-permissions; }`
 is not an executable, so herdr cannot launch it by name; the `agent_args`
 equivalent is what makes `cc`-style launches work.
+
+`agent_language` controls the language of every agent-facing brief (`item
+start`, `item review start`, and the finalize gate) and asks the agent to
+narrate, write `--note` text, and summarize in that language. `en` (default)
+and `zh` use built-in localized briefs; any other non-empty value (for example
+`"Japanese"`) keeps the English brief and appends an explicit instruction to
+answer in that language. Commands, code, identifiers, and command output are
+left untouched. This setting is independent of `[ui] locale`, which only
+localizes the TUI. A custom `[start] prompt_template` remains authoritative but
+still gets the language instruction appended.
 
 The task brief is built from a template. Set inline text or a file (not both)
 in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:

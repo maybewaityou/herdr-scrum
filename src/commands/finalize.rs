@@ -54,6 +54,7 @@ fn start(args: FinalizeStartArgs, board_arg: Option<&str>) -> anyhow::Result<()>
             agent_kind,
             agent_args,
             dry_run: args.dry_run,
+            language: config.agent_language(),
         },
     )?
     .ok_or_else(|| {

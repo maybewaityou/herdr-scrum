@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `agent_language` selects the language used for every agent-facing brief
+  (`item start`, `item review start`, and the finalize gate) and asks the agent
+  to narrate, write `--note` text, and summarize in that language. `en`
+  (default) and `zh` use built-in localized briefs; any other non-empty value
+  keeps the English brief and appends an explicit instruction to answer in that
+  language. It is independent of `[ui] locale`, which only localizes the TUI.
+  A custom `[start] prompt_template` stays authoritative but still receives the
+  language instruction.
 - In `worktree` mode the built-in task brief now asks the implementing agent to
   commit its work on the item's branch (staging only the item's files) before
   reporting completion; the reviewer diff and the finalize merge only see

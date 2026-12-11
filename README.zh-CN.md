@@ -345,12 +345,15 @@ Herdr 支持按类型设置原生 Agent 参数。在插件配置(`$HERDR_PLUGIN_
 ```toml
 default_agent_kind = "claude"
 workspace_mode = "shared"   # shared | per-item | worktree
+agent_language = "zh"       # 简报与 Agent 回复语言:en | zh | 任意语言名
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
 ```
 
 CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `cc () { claude "$@" --dangerously-skip-permissions; }` 这样的 shell 函数并不是可执行文件,herdr 无法按名称启动它;`agent_args` 的等价配置才能让 `cc` 这类启动方式生效。
+
+`agent_language` 控制所有面向 Agent 的任务简介(`item start`、`item review start` 与 finalize 门禁)的语言,并指示 Agent 用该语言进行过程说明、填写 `--note`、给出最终总结。`en`(默认)与 `zh` 使用内置本地化简报;其它任意非空值(例如 `"Japanese"`)保持英文简报并追加明确的输出语言指令。命令、代码、标识符与命令输出保持原样。它与 `[ui] locale` 相互独立——后者只本地化 TUI 界面。自定义 `[start] prompt_template` 仍以你的模板为准,但同样会追加该语言指令。
 
 任务简介由模板生成。在 `[start]` 中设置内联文本或文件路径(二选一);未知占位符会原样保留,`doctor` 会列出它们:
 

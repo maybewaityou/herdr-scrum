@@ -69,12 +69,74 @@ impl WorkspaceMode {
     }
 }
 
+/// Language used for agent-facing briefs and for the agent's replies.
+///
+/// `en` (default) and `zh` have built-in briefs. Any other non-empty value is
+/// treated as a free-form language name: the brief stays English but carries
+/// an explicit instruction to answer in that language. This is independent of
+/// `[ui] locale`, which only localizes the TUI chrome.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AgentLanguage {
+    #[default]
+    English,
+    Chinese,
+    Other(String),
+}
+
+impl AgentLanguage {
+    /// Parse `agent_language`. Unset or blank means English.
+    pub fn parse(value: Option<&str>) -> Self {
+        let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Self::English;
+        };
+        match value.to_ascii_lowercase().as_str() {
+            "en" | "eng" | "english" | "en-us" | "en_us" | "en-gb" | "en_gb" => Self::English,
+            "zh" | "zh-cn" | "zh_cn" | "zh-hans" | "zh_hans" | "chinese" | "中文" | "简体中文" => {
+                Self::Chinese
+            }
+            _ => Self::Other(value.to_string()),
+        }
+    }
+
+    pub fn is_chinese(&self) -> bool {
+        matches!(self, Self::Chinese)
+    }
+
+    /// Short human-readable label (`en`, `zh`, or the configured name).
+    pub fn label(&self) -> &str {
+        match self {
+            Self::English => "en",
+            Self::Chinese => "zh",
+            Self::Other(name) => name,
+        }
+    }
+
+    /// Instruction appended to a brief so the agent narrates and answers in the
+    /// configured language. `None` for English, the built-in brief language.
+    pub fn reply_directive(&self) -> Option<String> {
+        match self {
+            Self::English => None,
+            Self::Chinese => Some(
+                "请使用简体中文进行所有过程说明、备注（--note）和最终总结；命令、代码、标识符与命令输出保持原样。"
+                    .to_string(),
+            ),
+            Self::Other(name) => Some(format!(
+                "Use {name} for all explanations, notes (--note), and the final summary. \
+                 Keep commands, code, identifiers, and command output unchanged."
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub default_board: Option<String>,
     pub default_sprint_days: Option<u32>,
     pub default_agent_kind: Option<String>,
+    /// Language used for agent briefs and replies: `en` (default), `zh`, or
+    /// any free-form language name. Independent of `[ui] locale`.
+    pub agent_language: Option<String>,
     /// `"shared"` (default), `"per-item"` or `"worktree"`.
     pub workspace_mode: Option<String>,
     /// Native arguments passed to the agent binary, keyed by Herdr agent kind.
@@ -617,6 +679,11 @@ impl Config {
             .unwrap_or_default()
     }
 
+    /// Language used for built-in agent briefs and expected agent replies.
+    pub fn agent_language(&self) -> AgentLanguage {
+        AgentLanguage::parse(self.agent_language.as_deref())
+    }
+
     /// Reviewer kind for a review round: `[review] agent`, then
     /// `default_agent_kind`, then `claude`. An explicit `--agent` on the CLI
     /// or the TUI dropdown overrides this default.
@@ -916,6 +983,47 @@ mod tests {
         assert_eq!(config.finalize.agent(), Some("codex"));
         assert_eq!(config.finalize.base_branch.as_deref(), Some("main"));
         assert_eq!(config.finalize.merge_args(), vec!["--squash"]);
+    }
+
+    #[test]
+    fn agent_language_defaults_to_english_and_parses() {
+        assert_eq!(Config::default().agent_language(), AgentLanguage::English);
+        assert_eq!(AgentLanguage::parse(Some("  ")), AgentLanguage::English);
+
+        let cases = [
+            ("en", AgentLanguage::English),
+            ("English", AgentLanguage::English),
+            ("zh", AgentLanguage::Chinese),
+            ("zh-CN", AgentLanguage::Chinese),
+            ("中文", AgentLanguage::Chinese),
+            ("Japanese", AgentLanguage::Other("Japanese".to_string())),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(AgentLanguage::parse(Some(value)), expected, "{value}");
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "agent_language = \"zh\"\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.agent_language(), AgentLanguage::Chinese);
+    }
+
+    #[test]
+    fn agent_language_directive_matches_the_language() {
+        assert!(AgentLanguage::English.reply_directive().is_none());
+        assert!(
+            AgentLanguage::Chinese
+                .reply_directive()
+                .expect("chinese")
+                .contains("中文")
+        );
+        assert!(
+            AgentLanguage::Other("Japanese".to_string())
+                .reply_directive()
+                .expect("other")
+                .contains("Japanese")
+        );
     }
 
     #[test]

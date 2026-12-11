@@ -4,7 +4,7 @@ use std::process::Command;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::FinalizeConfig;
+use crate::config::{AgentLanguage, FinalizeConfig};
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::start::{
@@ -19,6 +19,8 @@ pub struct FinalizeOptions {
     pub agent_kind: String,
     pub agent_args: Vec<String>,
     pub dry_run: bool,
+    /// Language for the brief and the finalizer's replies.
+    pub language: AgentLanguage,
 }
 
 /// The worktree/source information collected before starting a finalizer.
@@ -160,7 +162,7 @@ pub fn request_finalize(
         &format!("finalize-{}", item.key.to_ascii_lowercase()),
         &herdr,
     )?;
-    let prompt = build_finalize_prompt(board, item, &target, config, &token);
+    let prompt = build_finalize_prompt(board, item, &target, config, &token, &options.language);
 
     if options.dry_run {
         return Ok(Some(StartOutcome {
@@ -415,9 +417,15 @@ fn build_finalize_prompt(
     target: &FinalizeTarget,
     config: &FinalizeConfig,
     token: &str,
+    language: &AgentLanguage,
 ) -> String {
-    let acceptance = item.acceptance.as_deref().unwrap_or("(none)");
-    let description = item.description.as_deref().unwrap_or("(none)");
+    let none = if language.is_chinese() {
+        "（无）"
+    } else {
+        "(none)"
+    };
+    let acceptance = item.acceptance.as_deref().unwrap_or(none);
+    let description = item.description.as_deref().unwrap_or(none);
     let merge = match (
         target.branch.as_deref(),
         target.base_ref.as_deref(),
@@ -425,27 +433,83 @@ fn build_finalize_prompt(
     ) {
         (Some(branch), Some(base), worktree) => {
             let args = config.merge_args().join(" ");
-            let worktree = worktree.unwrap_or("(not reported)");
-            format!(
-                "The item's checkout is {worktree} on branch `{branch}`.\n\
+            let worktree = worktree.unwrap_or(if language.is_chinese() {
+                "（未报告）"
+            } else {
+                "(not reported)"
+            });
+            if language.is_chinese() {
+                format!(
+                    "该工作项的检出目录是 {worktree}，位于分支 `{branch}` 上。\n\
+在 {source} 中把它合并到 `{base}`。先检出基础分支：\n\
+  git -C {source} checkout {base}\n\
+  git -C {source} merge {args} {branch}\n\
+finish 命令会校验 `{branch}` 是 `{base}` 的祖先，因此请使用合并（而不是 squash 或 cherry-pick）。不要推送，也不要使用 `--force`。",
+                    source = target.source.display(),
+                    args = args,
+                    branch = branch,
+                    base = base,
+                )
+            } else {
+                format!(
+                    "The item's checkout is {worktree} on branch `{branch}`.\n\
 Merge it into `{base}` in {source}. Start by checking out the base branch:\n\
   git -C {source} checkout {base}\n\
   git -C {source} merge {args} {branch}\n\
 The finish command verifies that `{branch}` is an ancestor of `{base}`, so use a merge \
 (not a squash or cherry-pick). Do not push and do not use `--force`.",
-                source = target.source.display(),
-                args = args,
-                branch = branch,
-                base = base,
-            )
+                    source = target.source.display(),
+                    args = args,
+                    branch = branch,
+                    base = base,
+                )
+            }
         }
+        _ if language.is_chinese() => "没有可合并的关联 worktree 分支。请验证结果后继续；\
+finish 命令只会关闭实现工作区/标签页/Agent。"
+            .to_string(),
         _ => "There is no linked worktree branch to merge. Verify the result and continue; \
 the finish command only closes the implementation workspace/tab/agent."
             .to_string(),
     };
 
-    format!(
-        "Finalize Scrum item {key}: {title}\n\n\
+    let mut prompt = if language.is_chinese() {
+        format!(
+            "完成 Scrum 工作项 {key}：{title}\n\n\
+源检出：{source}\n\
+仓库：{repo}\n\
+看板：{board}\n\
+类型：{kind}\n\
+优先级：P{priority}\n\n\
+描述：\n{description}\n\n\
+验收标准：\n{acceptance}\n\n\
+你是完成者（finalizer）。人工已从 Review 接受了该工作项，因此只有你的合并与清理成功，它才能进入 Done。\n\n\
+{merge}\n\n\
+规则：\n\
+- 只在本地合并。不要推送、不要改写历史、不要强制合并。\n\
+- 如果合并冲突，只在解决方式显然时解决，否则停止并记录失败。\n\
+- 合并后运行相关测试或构建命令。\n\
+- 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
+成功时，用以下命令记录完成：\n\
+  herdr-scrum --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
+如果合并或测试失败，让工作项留在 Review 并记录原因：\n\
+  herdr-scrum --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
+finish 命令会校验合并、移除 Git worktree、关闭实现工作区/标签页/Agent，之后才会把工作项移到 Done。",
+            key = item.key,
+            title = item.title,
+            kind = item.kind,
+            priority = item.priority,
+            description = description,
+            acceptance = acceptance,
+            source = target.source.display(),
+            repo = target.repo.display(),
+            board = board.slug,
+            merge = merge,
+            token = token,
+        )
+    } else {
+        format!(
+            "Finalize Scrum item {key}: {title}\n\n\
 Source checkout: {source}\n\
 Repository: {repo}\n\
 Board: {board}\n\
@@ -468,18 +532,25 @@ If the merge or tests fail, leave the item in Review and record why:\n\
   herdr-scrum --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
 The finish command verifies the merge, removes the Git worktree, closes the implementation \
 workspace/tab/agent, and only then moves the item to Done.",
-        key = item.key,
-        title = item.title,
-        kind = item.kind,
-        priority = item.priority,
-        description = description,
-        acceptance = acceptance,
-        source = target.source.display(),
-        repo = target.repo.display(),
-        board = board.slug,
-        merge = merge,
-        token = token,
-    )
+            key = item.key,
+            title = item.title,
+            kind = item.kind,
+            priority = item.priority,
+            description = description,
+            acceptance = acceptance,
+            source = target.source.display(),
+            repo = target.repo.display(),
+            board = board.slug,
+            merge = merge,
+            token = token,
+        )
+    };
+
+    if let Some(directive) = language.reply_directive() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&directive);
+    }
+    prompt
 }
 
 fn item_label(item: &Item) -> String {

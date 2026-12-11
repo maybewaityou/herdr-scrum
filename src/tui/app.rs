@@ -3306,12 +3306,14 @@ impl App {
             dry_run: form.dry_run,
             workspace_mode,
             prompt_template,
+            language: config.agent_language(),
         };
         let review_options = ReviewOptions {
             agent_kind,
             agent_args,
             dry_run: form.dry_run,
             workspace_mode,
+            language: config.agent_language(),
         };
 
         if form.dry_run {
@@ -3429,6 +3431,7 @@ impl App {
                         agent_kind: agent_kind.clone(),
                         agent_args: config.agent_args_for(&agent_kind),
                         dry_run: false,
+                        language: config.agent_language(),
                     };
                     if let Some(outcome) =
                         request_finalize(&mut store, &board, &item, &config.finalize, &options)?

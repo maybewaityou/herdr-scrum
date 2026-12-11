@@ -577,6 +577,7 @@ default_board = "demo"        # board used when --board is omitted
 default_sprint_days = 14
 default_agent_kind = "claude"
 workspace_mode = "shared"     # shared | per-item | worktree
+agent_language = "en"         # briefs and agent replies: en | zh | any language name
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
@@ -600,6 +601,13 @@ command = "my-notifier"   # optional; defaults to osascript/notify-send
 ```
 
 `sprint_planner` configures the TUI requirements chat; agents do not need it.
+
+`agent_language` selects the language of the briefs sent by `item start`,
+`item review start`, and the finalize gate, and asks the agent to narrate,
+write `--note` text, and summarize in that language. `en` (default) and `zh`
+are built in; any other value keeps the English brief and adds an instruction
+to answer in that language. `[ui] locale` is separate and only localizes the
+TUI.
 
 ## Troubleshooting
 
