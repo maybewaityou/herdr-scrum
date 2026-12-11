@@ -128,7 +128,42 @@ fn write(args: RetroWriteArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let items = store.list_items_for_sprint(board.id, sprint.id, true)?;
     let snapshots = store.list_snapshots(sprint.id)?;
     let actions = improvement_items(&store, board.id)?;
-    let content = render_retro(&sprint, &items, &snapshots, &actions);
+    let events = store.events_for_board(board.id)?;
+    let impediments = crate::service::flow::impediments(
+        &items,
+        &events,
+        jiff::Timestamp::now(),
+        Some(&sprint.starts_on),
+        Some(&format!("{}T23:59:59Z", sprint.ends_on)),
+    );
+    let mut content = render_retro(&sprint, &items, &snapshots, &actions);
+    if !impediments.is_empty() {
+        let total: i64 = impediments.iter().map(|item| item.hours).sum();
+        let mut section = format!(
+            "\n## Impediments\n\n{} blocked period(s), {} in total:\n\n",
+            impediments.len(),
+            crate::service::flow::format_age(total)
+        );
+        for impediment in &impediments {
+            section.push_str(&format!(
+                "- {} {} — {} by {}{}\n",
+                impediment.key,
+                impediment.title,
+                crate::service::flow::format_age(impediment.hours),
+                impediment.raised_by,
+                impediment
+                    .reason
+                    .as_deref()
+                    .map(|reason| format!(": {reason}"))
+                    .unwrap_or_default()
+            ));
+        }
+        // Before the reflection sections so it frames the discussion.
+        match content.find("\n## What went well") {
+            Some(index) => content.insert_str(index, &section),
+            None => content.push_str(&section),
+        }
+    }
 
     let path = match args.out.as_deref() {
         Some(path) => PathBuf::from(path),
@@ -380,6 +415,9 @@ mod tests {
             goal_met: None,
             goal_note: None,
             goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
         }
     }
 

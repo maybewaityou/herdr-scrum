@@ -814,6 +814,40 @@ pub enum ReportCommand {
     Velocity(ReportVelocityArgs),
     /// Show lead and cycle times for Done items
     Cycle(ReportCycleArgs),
+    /// List in-flight items by how long they have sat in their status
+    Aging(ReportAgingArgs),
+    /// List blocked periods with reasons and durations
+    Impediments(ReportImpedimentsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReportAgingArgs {
+    /// Flag items older than this many hours in their status (default 48)
+    #[arg(long, default_value_t = 48)]
+    pub hours: i64,
+
+    /// Only list flagged items
+    #[arg(long)]
+    pub stale: bool,
+
+    #[arg(long, value_enum, default_value_t = ReportFormat::Md)]
+    pub format: ReportFormat,
+
+    #[arg(long)]
+    pub out: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportImpedimentsArgs {
+    /// Limit to this sprint's dates (default: the whole board history)
+    #[arg(long, value_name = "NAME")]
+    pub sprint: Option<String>,
+
+    #[arg(long, value_enum, default_value_t = ReportFormat::Md)]
+    pub format: ReportFormat,
+
+    #[arg(long)]
+    pub out: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -1106,6 +1140,18 @@ pub enum SprintCommand {
     Close(SprintCloseArgs),
     /// Sprint Review: write the Increment summary and record feedback
     Review(SprintReviewArgs),
+    /// Cancel the active sprint (its goal became obsolete); not counted in velocity
+    Cancel(SprintCancelArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SprintCancelArgs {
+    /// Why the sprint is cancelled
+    #[arg(long)]
+    pub reason: String,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

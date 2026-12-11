@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
-    BlockedBy, Board, CfdPoint, DodCheckResult, DodVerdict, DomainError, FinalizeState,
+    BlockedBy, Board, CfdPoint, DodCheckResult, DodVerdict, DomainError, EventKind, FinalizeState,
     GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
     MAX_SPRINT_DAYS, NewItem, ProductGoal, ProductGoalState, ReviewState, ReviewVerdict, Sprint,
     SprintSnapshot, SprintState, Status, TransitionError, can_transition, ensure_transition,
@@ -345,9 +345,10 @@ impl Store {
                    (board_id, name, goal, starts_on, ends_on, state, velocity_points,
                     created_at, closed_at, requirements_path, capacity_points,
                     committed_points, goal_met, goal_note, goal_items_done,
-                    goal_items_total)
+                    goal_items_total, cancel_reason, scope_added_points,
+                    scope_removed_points)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                         ?16)",
+                         ?16, ?17, ?18, ?19)",
                 params![
                     board_id,
                     sprint.name,
@@ -364,7 +365,10 @@ impl Store {
                     sprint.goal_met.map(GoalOutcome::as_str),
                     sprint.goal_note,
                     sprint.goal_progress.map(|progress| progress.done),
-                    sprint.goal_progress.map(|progress| progress.total)
+                    sprint.goal_progress.map(|progress| progress.total),
+                    sprint.cancel_reason,
+                    sprint.scope_added_points,
+                    sprint.scope_removed_points
                 ],
             )?;
             sprint_ids.insert(sprint.id, tx.last_insert_rowid());
@@ -687,6 +691,14 @@ impl Store {
              VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
             params![id, now, new.title.trim()],
         )?;
+        if let Some(sprint_id) = sprint_id {
+            let name: String = tx.query_row(
+                "SELECT name FROM sprint WHERE id = ?1",
+                [sprint_id],
+                |row| row.get(0),
+            )?;
+            record_scope_event(&tx, id, EventKind::AddedToSprint, sprint_id, &name, &now)?;
+        }
 
         tx.commit()?;
         self.get_item(board_id, &key)?
@@ -1252,15 +1264,25 @@ impl Store {
             "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
             params![sprint_id, now, item.id],
         )?;
-        let note = match &sprint_name {
-            Some(name) => format!("added to sprint {name}"),
-            None => "returned to backlog".to_string(),
-        };
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, note)
-             VALUES (?1, ?2, 'planned', ?3)",
-            params![item.id, now, note],
-        )?;
+        if item.sprint_id != sprint_id {
+            if let Some(previous) = item.sprint_id {
+                let previous_name: String =
+                    tx.query_row("SELECT name FROM sprint WHERE id = ?1", [previous], |row| {
+                        row.get(0)
+                    })?;
+                record_scope_event(
+                    &tx,
+                    item.id,
+                    EventKind::RemovedFromSprint,
+                    previous,
+                    &previous_name,
+                    &now,
+                )?;
+            }
+            if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
+                record_scope_event(&tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
+            }
+        }
 
         tx.commit()?;
         self.get_item(board_id, key)?
@@ -1282,7 +1304,7 @@ impl Store {
             &item,
             Status::Blocked,
             Some(BlockedBy::Human),
-            "blocked",
+            EventKind::Blocked,
             reason,
         )?;
         tx.commit()?;
@@ -1303,7 +1325,14 @@ impl Store {
             return Err(StoreError::ItemNotBlocked(item.status));
         }
         ensure_transition(item.status, Status::InProgress)?;
-        apply_transition(&tx, &item, Status::InProgress, None, "unblocked", note)?;
+        apply_transition(
+            &tx,
+            &item,
+            Status::InProgress,
+            None,
+            EventKind::Unblocked,
+            note,
+        )?;
         let link_present = item.workspace_id.is_some()
             || item.pane_id.is_some()
             || item.tab_id.is_some()
@@ -1608,7 +1637,7 @@ impl Store {
                         &item,
                         Status::Review,
                         None,
-                        "agent_sync",
+                        EventKind::AgentSync,
                         Some("agent exited"),
                     )?;
                     changes.push(AgentSyncChange {
@@ -1680,7 +1709,14 @@ impl Store {
                 continue;
             }
 
-            apply_transition(&tx, &item, target, blocked_by, "agent_sync", Some(note))?;
+            apply_transition(
+                &tx,
+                &item,
+                target,
+                blocked_by,
+                EventKind::AgentSync,
+                Some(note),
+            )?;
             changes.push(AgentSyncChange {
                 key: item.key.clone(),
                 from: item.status,
@@ -1974,7 +2010,8 @@ impl Store {
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
                  FROM sprint
                  WHERE board_id = ?1 AND name = ?2
                  ORDER BY id DESC LIMIT 1",
@@ -1992,7 +2029,8 @@ impl Store {
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'planned'
                  ORDER BY id ASC LIMIT 1",
@@ -2013,7 +2051,7 @@ impl Store {
             .sprint_by_id(sprint_id)?
             .filter(|sprint| sprint.board_id == board_id)
             .ok_or_else(|| StoreError::SprintNotFound(sprint_id.to_string()))?;
-        if sprint.state == SprintState::Closed {
+        if sprint.state.is_finished() {
             return Err(StoreError::SprintClosed(sprint.name));
         }
 
@@ -2106,7 +2144,8 @@ impl Store {
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2123,7 +2162,8 @@ impl Store {
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
                  FROM sprint WHERE id = ?1",
                 [id],
                 map_sprint,
@@ -2138,7 +2178,8 @@ impl Store {
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'closed'
                  ORDER BY closed_at DESC, id DESC LIMIT 1",
@@ -2154,7 +2195,8 @@ impl Store {
             "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                     velocity_points, created_at, closed_at,
                     requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
              FROM sprint WHERE board_id = ?1 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([board_id], map_sprint)?;
@@ -2439,14 +2481,49 @@ impl Store {
         goal_met: Option<GoalOutcome>,
         goal_note: Option<&str>,
     ) -> Result<SprintCloseSummary, StoreError> {
-        let goal_note = clean_text(goal_note);
+        self.end_sprint(
+            board_id,
+            SprintEnd::Close {
+                goal_met,
+                goal_note,
+            },
+        )
+    }
+
+    /// Cancel the active sprint: unfinished work returns to the backlog and
+    /// the sprint is not counted in velocity.
+    pub fn cancel_sprint(
+        &mut self,
+        board_id: i64,
+        reason: &str,
+    ) -> Result<SprintCloseSummary, StoreError> {
+        if reason.trim().is_empty() {
+            return Err(StoreError::CancelReasonRequired);
+        }
+        self.end_sprint(board_id, SprintEnd::Cancel { reason })
+    }
+
+    fn end_sprint(
+        &mut self,
+        board_id: i64,
+        end: SprintEnd<'_>,
+    ) -> Result<SprintCloseSummary, StoreError> {
+        let (goal_met, goal_note, cancel_reason) = match end {
+            SprintEnd::Close {
+                goal_met,
+                goal_note,
+            } => (goal_met, clean_text(goal_note), None),
+            SprintEnd::Cancel { reason } => (None, None, clean_text(Some(reason))),
+        };
+        let cancelled = cancel_reason.is_some();
         let tx = self.write_tx()?;
         let sprint = tx
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
-                        goal_items_done, goal_items_total
+                        goal_items_done, goal_items_total, cancel_reason,
+                        scope_added_points, scope_removed_points
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2473,6 +2550,7 @@ impl Store {
             [sprint.id],
             |row| row.get(0),
         )?;
+        let (scope_added, scope_removed) = scope_changes(&tx, &sprint)?;
         let (goal_done, goal_total): (i64, i64) = tx.query_row(
             "SELECT COALESCE(SUM(status = 'done'), 0), COUNT(*) FROM item
              WHERE sprint_id = ?1 AND goal_item = 1 AND status != 'cancelled'
@@ -2535,10 +2613,15 @@ impl Store {
                  WHERE id = ?2",
                 params![now, item_id],
             )?;
+            let kind = if cancelled {
+                EventKind::SprintCancelled
+            } else {
+                EventKind::SprintClosed
+            };
             tx.execute(
                 "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-                 VALUES (?1, ?2, 'sprint_closed', ?3, 'backlog', ?4)",
-                params![item_id, now, status.as_str(), sprint.name],
+                 VALUES (?1, ?2, ?3, ?4, 'backlog', ?5)",
+                params![item_id, now, kind.as_str(), status.as_str(), sprint.name],
             )?;
             if status == Status::Review {
                 end_review_visit(&tx, item_id, &now, "closed by sprint close")?;
@@ -2546,21 +2629,34 @@ impl Store {
             carryover_keys.push(key);
         }
 
+        let state = if cancelled {
+            SprintState::Cancelled
+        } else {
+            SprintState::Closed
+        };
+        // A cancelled sprint delivered no committed Increment, so it records
+        // no velocity; its Done items keep the sprint for history.
+        let velocity = (!cancelled).then_some(done_points);
         tx.execute(
             "UPDATE sprint
-             SET state = 'closed', velocity_points = ?1, committed_points = ?2,
+             SET state = ?9, velocity_points = ?1, committed_points = ?2,
                  closed_at = ?3, goal_met = ?5, goal_note = ?6,
-                 goal_items_done = ?7, goal_items_total = ?8
+                 goal_items_done = ?7, goal_items_total = ?8, cancel_reason = ?10,
+                 scope_added_points = ?11, scope_removed_points = ?12
              WHERE id = ?4",
             params![
-                done_points,
+                velocity,
                 committed_points,
                 now,
                 sprint.id,
                 goal_met.map(GoalOutcome::as_str),
                 goal_note,
                 goal_done,
-                goal_total
+                goal_total,
+                state.as_str(),
+                cancel_reason,
+                scope_added,
+                scope_removed
             ],
         )?;
         tx.commit()?;
@@ -2576,6 +2672,8 @@ impl Store {
             carryover_count: carryover_keys.len() as u32,
             archived_count: archived_count.max(0) as u32,
             archived_points: archived_points.max(0) as u32,
+            scope_added_points: scope_added.max(0) as u32,
+            scope_removed_points: scope_removed.max(0) as u32,
             carryover_keys,
             carryover: released,
         })
@@ -2771,9 +2869,10 @@ impl Store {
         &mut self,
         board_id: i64,
         key: &str,
-        kind: &str,
+        kind: EventKind,
         note: Option<&str>,
     ) -> Result<ItemEvent, StoreError> {
+        let kind = kind.as_str();
         let item = self
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
@@ -2824,6 +2923,27 @@ impl Store {
             events.entry(event.item_id).or_default().push(event);
         }
         Ok(events)
+    }
+
+    /// Test helper: move a sprint's dates (and its scope events) into the past.
+    #[cfg(test)]
+    pub fn backdate_sprint(
+        &mut self,
+        sprint_id: i64,
+        starts_on: &str,
+        ends_on: &str,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE sprint SET starts_on = ?1, ends_on = ?2 WHERE id = ?3",
+            params![starts_on, ends_on, sprint_id],
+        )?;
+        self.conn.execute(
+            "UPDATE item_event SET at = ?1
+             WHERE kind = 'added_to_sprint'
+               AND json_extract(payload_json, '$.sprint_id') = ?2",
+            params![format!("{starts_on}T09:00:00Z"), sprint_id],
+        )?;
+        Ok(())
     }
 
     /// Test helper: backdate `updated_at` so the settle grace has elapsed
@@ -2942,8 +3062,8 @@ impl Store {
         )?;
 
         let kind = match verdict {
-            ReviewVerdict::Approved => "review_approved",
-            ReviewVerdict::Rejected => "review_rejected",
+            ReviewVerdict::Approved => EventKind::ReviewApproved,
+            ReviewVerdict::Rejected => EventKind::ReviewRejected,
         };
         if verdict == ReviewVerdict::Approved && auto_done {
             apply_transition(&tx, &item, Status::Done, None, kind, Some(&event_note))?;
@@ -2955,7 +3075,7 @@ impl Store {
                 "INSERT INTO item_event
                    (item_id, at, kind, from_status, to_status, note)
                  VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
-                params![item.id, now, kind, event_note],
+                params![item.id, now, kind.as_str(), event_note],
             )?;
         }
         tx.commit()?;
@@ -3257,7 +3377,7 @@ impl Store {
             &item,
             Status::Done,
             None,
-            "finalized",
+            EventKind::Finalized,
             Some(&event_note),
         )?;
         tx.commit()?;
@@ -3535,7 +3655,7 @@ fn move_in_tx(
     ensure_transition(item.status, to)?;
 
     let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
-    apply_transition(tx, &item, to, blocked_by, "moved", None)?;
+    apply_transition(tx, &item, to, blocked_by, EventKind::Moved, None)?;
     // A link belongs to the current run. Leaving the active flow (or
     // reopening an accepted item) must drop it, otherwise the next start is
     // rejected as "already linked" for a workspace that is long gone.
@@ -3565,9 +3685,10 @@ fn apply_transition(
     item: &Item,
     to: Status,
     blocked_by: Option<BlockedBy>,
-    event_kind: &str,
+    event_kind: EventKind,
     note: Option<&str>,
 ) -> Result<(), StoreError> {
+    let event_kind = event_kind.as_str();
     let now = now_rfc3339();
     let blocked_by = blocked_by.map(BlockedBy::as_str);
     let completed_at = (to == Status::Done).then(|| now.clone());
@@ -3822,7 +3943,7 @@ fn closed_sprint_name(conn: &Connection, item: &Item) -> Result<Option<String>, 
     };
     Ok(conn
         .query_row(
-            "SELECT name FROM sprint WHERE id = ?1 AND state = 'closed'",
+            "SELECT name FROM sprint WHERE id = ?1 AND state IN ('closed', 'cancelled')",
             [sprint_id],
             |row| row.get(0),
         )
@@ -3869,6 +3990,9 @@ fn rehome_from_closed_sprint(
         "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'planned', ?3)",
         params![item.id, now, note],
     )?;
+    if let Some((id, name)) = &active {
+        record_scope_event(tx, item.id, EventKind::AddedToSprint, *id, name, now)?;
+    }
     Ok(())
 }
 
@@ -3992,6 +4116,13 @@ fn map_sprint(row: &Row<'_>) -> rusqlite::Result<Sprint> {
             }),
             _ => None,
         },
+        cancel_reason: row.get("cancel_reason")?,
+        scope_added_points: row
+            .get::<_, Option<i64>>("scope_added_points")?
+            .map(|points| points.max(0) as u32),
+        scope_removed_points: row
+            .get::<_, Option<i64>>("scope_removed_points")?
+            .map(|points| points.max(0) as u32),
     })
 }
 
@@ -4033,6 +4164,14 @@ fn insert_plan_items(
         |row| row.get(0),
     )?;
 
+    let sprint_name: Option<String> = match sprint_id {
+        Some(id) => Some(
+            tx.query_row("SELECT name FROM sprint WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })?,
+        ),
+        None => None,
+    };
     let mut keys = Vec::with_capacity(items.len());
     for (offset, new) in items.iter().enumerate() {
         let key = format!("S-{}", next + offset as i64);
@@ -4076,6 +4215,9 @@ fn insert_plan_items(
              VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
             params![id, now, new.title.trim()],
         )?;
+        if let (Some(sprint_id), Some(name)) = (sprint_id, &sprint_name) {
+            record_scope_event(tx, id, EventKind::AddedToSprint, sprint_id, name, now)?;
+        }
         keys.push(key);
     }
 
@@ -4107,10 +4249,13 @@ fn assign_reused_items(
             "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
             params![sprint_id, now, item.id],
         )?;
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, note)
-             VALUES (?1, ?2, 'planned', ?3)",
-            params![item.id, now, format!("added to sprint {sprint_name}")],
+        record_scope_event(
+            tx,
+            item.id,
+            EventKind::AddedToSprint,
+            sprint_id,
+            sprint_name,
+            now,
         )?;
     }
     Ok(())
@@ -4281,12 +4426,84 @@ pub struct SprintCloseSummary {
     /// Archived unfinished items left untouched in the closed sprint.
     pub archived_count: u32,
     pub archived_points: u32,
+    /// Points that joined the sprint after its first day.
+    pub scope_added_points: u32,
+    /// Points that left the sprint (back to the backlog) after its first day.
+    pub scope_removed_points: u32,
     pub carryover_keys: Vec<String>,
     /// Items returned to the backlog, captured before their links were
     /// cleared. Used by callers to close managed tabs and clear badges.
     /// Not part of the `sprint close --json` contract.
     #[serde(skip)]
     pub carryover: Vec<Item>,
+}
+
+enum SprintEnd<'a> {
+    Close {
+        goal_met: Option<GoalOutcome>,
+        goal_note: Option<&'a str>,
+    },
+    Cancel {
+        reason: &'a str,
+    },
+}
+
+/// Points added to and removed from `sprint` after its first day, from the
+/// `added_to_sprint` / `removed_from_sprint` events (matched by sprint id).
+///
+/// Additions count items still in the sprint (not cancelled); removals count
+/// items that left and did not come back. Work added on the first day is
+/// part of Sprint Planning, not a scope change.
+fn scope_changes(conn: &Connection, sprint: &Sprint) -> Result<(i64, i64), StoreError> {
+    let added: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(i.points), 0) FROM item i
+         WHERE i.sprint_id = ?1 AND i.status != 'cancelled'
+           AND EXISTS (
+             SELECT 1 FROM item_event e
+             WHERE e.item_id = i.id AND e.kind = 'added_to_sprint'
+               AND json_extract(e.payload_json, '$.sprint_id') = ?1
+               AND substr(e.at, 1, 10) > ?2
+           )",
+        params![sprint.id, sprint.starts_on],
+        |row| row.get(0),
+    )?;
+    let removed: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(i.points), 0) FROM item i
+         WHERE (i.sprint_id IS NULL OR i.sprint_id != ?1)
+           AND EXISTS (
+             SELECT 1 FROM item_event e
+             WHERE e.item_id = i.id AND e.kind = 'removed_from_sprint'
+               AND json_extract(e.payload_json, '$.sprint_id') = ?1
+               AND substr(e.at, 1, 10) > ?2
+           )",
+        params![sprint.id, sprint.starts_on],
+        |row| row.get(0),
+    )?;
+    Ok((added, removed))
+}
+
+/// Record that an item joined or left a sprint. The sprint id lives in the
+/// payload so scope accounting survives a sprint rename.
+fn record_scope_event(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    kind: EventKind,
+    sprint_id: i64,
+    sprint_name: &str,
+    now: &str,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            item_id,
+            now,
+            kind.as_str(),
+            sprint_name,
+            serde_json::json!({ "sprint_id": sprint_id }).to_string()
+        ],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -4316,6 +4533,9 @@ pub enum StoreError {
 
     #[error("the board has no active Product Goal")]
     NoActiveProductGoal,
+
+    #[error("a cancelled sprint needs a reason (--reason)")]
+    CancelReasonRequired,
 
     #[error("board slug already exists: {0}")]
     BoardSlugExists(String),
@@ -4487,6 +4707,42 @@ fn day_of(stamp: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_event_kind_literal_in_store_sql_is_known() {
+        // Event inserts that spell the kind inside the SQL text must use a
+        // kind `EventKind` knows, so reports and the UI can rely on it.
+        let source = include_str!("sqlite.rs");
+        let mut checked = 0;
+        for (index, _) in source.match_indices("INSERT INTO item_event") {
+            let statement = &source[index
+                ..source[index..]
+                    .find(';')
+                    .map_or(source.len(), |end| index + end)];
+            let Some(values) = statement.find("VALUES") else {
+                continue;
+            };
+            let values = &statement[values..];
+            // The kind is the third value: (?1, ?2, '<kind>', ...).
+            let mut parts = values.splitn(4, ',');
+            let (_, _, third) = (parts.next(), parts.next(), parts.next());
+            if let Some(kind) = third
+                .map(str::trim)
+                .and_then(|value| value.strip_prefix('\''))
+            {
+                let kind = &kind[..kind.find('\'').unwrap_or(kind.len())];
+                assert!(
+                    EventKind::parse(kind).is_some(),
+                    "unknown event kind literal `{kind}` in store SQL"
+                );
+                checked += 1;
+            }
+        }
+        assert!(
+            checked >= 10,
+            "expected to check the SQL event kinds, saw {checked}"
+        );
+    }
 
     fn store() -> Store {
         Store::open_in_memory().expect("in-memory store")
@@ -4880,6 +5136,120 @@ mod tests {
         ] {
             store.move_item(board_id, key, status).expect("move");
         }
+    }
+
+    #[test]
+    fn close_records_mid_sprint_scope_changes() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        let planned = store
+            .create_item(board.id, &new_item("planned", Some(3)), Some(sprint.id))
+            .unwrap();
+        let dropped = store
+            .create_item(board.id, &new_item("dropped", Some(2)), Some(sprint.id))
+            .unwrap();
+        // Planning happened on day one; everything after that is a change.
+        store
+            .backdate_sprint(sprint.id, "2026-01-01", "2026-01-07")
+            .unwrap();
+        let added = store
+            .create_item(board.id, &new_item("urgent", Some(5)), Some(sprint.id))
+            .unwrap();
+        store.set_item_sprint(board.id, &dropped.key, None).unwrap();
+        walk_to_done(&mut store, board.id, &planned.key);
+
+        let events = store.events_for_item(added.id).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.is(EventKind::AddedToSprint))
+        );
+        let events = store.events_for_item(dropped.id).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.is(EventKind::RemovedFromSprint))
+        );
+
+        let summary = store.close_sprint(board.id).unwrap();
+        assert_eq!(summary.scope_added_points, 5);
+        assert_eq!(summary.scope_removed_points, 2);
+        assert_eq!(summary.sprint.scope_added_points, Some(5));
+        assert_eq!(summary.sprint.committed_points, Some(8));
+    }
+
+    #[test]
+    fn cancelling_a_sprint_returns_work_and_records_no_velocity() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        let done = store
+            .create_item(board.id, &new_item("done", Some(3)), Some(sprint.id))
+            .unwrap();
+        let open = store
+            .create_item(board.id, &new_item("open", Some(2)), Some(sprint.id))
+            .unwrap();
+        walk_to_done(&mut store, board.id, &done.key);
+
+        assert!(matches!(
+            store.cancel_sprint(board.id, "  "),
+            Err(StoreError::CancelReasonRequired)
+        ));
+        let summary = store.cancel_sprint(board.id, "pivot").unwrap();
+        assert_eq!(summary.sprint.state, SprintState::Cancelled);
+        assert_eq!(summary.sprint.velocity_points, None);
+        assert_eq!(summary.sprint.cancel_reason.as_deref(), Some("pivot"));
+        assert_eq!(summary.carryover_keys, vec![open.key.clone()]);
+        let open = store.get_item(board.id, &open.key).unwrap().unwrap();
+        assert_eq!(open.sprint_id, None);
+        let events = store.events_for_item(open.id).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.is(EventKind::SprintCancelled))
+        );
+        assert!(store.current_sprint(board.id).unwrap().is_none());
+        // A new sprint can start right away.
+        store.start_sprint(board.id, "s2", 7, None).unwrap();
+        // Edits to the cancelled sprint are refused like a closed one.
+        assert!(
+            store
+                .update_sprint(board.id, sprint.id, &SprintEdit::default())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn overdue_sprints_are_reported_or_auto_closed() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        store
+            .backdate_sprint(sprint.id, "2026-01-01", "2026-01-07")
+            .unwrap();
+        let today: Date = "2026-01-10".parse().unwrap();
+        let config = crate::config::Config::default();
+        let outcome = crate::service::flow::enforce_timebox(&mut store, &board, &config, today)
+            .unwrap()
+            .expect("overdue");
+        assert!(
+            outcome.message().contains("3 day(s) ago"),
+            "{}",
+            outcome.message()
+        );
+        assert!(store.current_sprint(board.id).unwrap().is_some());
+
+        let mut config = crate::config::Config::default();
+        config.sprint.auto_close = true;
+        let outcome = crate::service::flow::enforce_timebox(&mut store, &board, &config, today)
+            .unwrap()
+            .expect("closed");
+        assert!(matches!(
+            outcome,
+            crate::service::flow::TimeboxOutcome::Closed(_)
+        ));
+        assert!(store.current_sprint(board.id).unwrap().is_none());
     }
 
     #[test]

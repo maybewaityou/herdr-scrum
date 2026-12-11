@@ -1,13 +1,14 @@
 use anyhow::{Context, anyhow};
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 
 use crate::cli::{
-    ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs, ReportFormat,
-    ReportSnapshotArgs, ReportVelocityArgs,
+    ReportAgingArgs, ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs, ReportFormat,
+    ReportImpedimentsArgs, ReportSnapshotArgs, ReportVelocityArgs,
 };
 use crate::commands::context::resolve_board;
-use crate::domain::{CfdPoint, GoalOutcome, Sprint, SprintSnapshot, SprintState, Status};
-use crate::store::{ItemTiming, Store};
+use crate::domain::{CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status};
+use crate::service::flow;
+use crate::store::{ItemFilter, ItemTiming, SprintFilter, Store};
 
 pub fn run(args: ReportArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     match args.command {
@@ -16,6 +17,8 @@ pub fn run(args: ReportArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ReportCommand::Cfd(args) => cfd(args, board_arg),
         ReportCommand::Velocity(args) => velocity(args, board_arg),
         ReportCommand::Cycle(args) => cycle(args, board_arg),
+        ReportCommand::Aging(args) => aging(args, board_arg),
+        ReportCommand::Impediments(args) => impediments(args, board_arg),
     }
 }
 
@@ -178,6 +181,102 @@ fn cycle(args: ReportCycleArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     write_output(&output, args.out.as_deref())
 }
 
+fn board_items(store: &Store, board_id: i64, include_archived: bool) -> anyhow::Result<Vec<Item>> {
+    Ok(store.list_items(
+        board_id,
+        ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived,
+        },
+    )?)
+}
+
+fn aging(args: ReportAgingArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let items = board_items(&store, board.id, false)?;
+    let events = store.events_for_board(board.id)?;
+    let mut aging = flow::wip_aging(&items, &events, Timestamp::now(), args.hours.max(1));
+    if args.stale {
+        aging.retain(|item| item.stale);
+    }
+    let output = match args.format {
+        ReportFormat::Json => serde_json::to_string_pretty(&serde_json::json!({
+            "threshold_hours": args.hours,
+            "items": aging,
+        }))?,
+        ReportFormat::Md => render_aging(&aging, args.hours),
+    };
+    write_output(&output, args.out.as_deref())
+}
+
+fn render_aging(aging: &[flow::AgingItem], threshold: i64) -> String {
+    let mut out = String::from("# WIP aging\n\n");
+    if aging.is_empty() {
+        out.push_str("_Nothing in progress, blocked or in review._\n");
+        return out;
+    }
+    let stale = aging.iter().filter(|item| item.stale).count();
+    out.push_str(&format!(
+        "{} in-flight item(s); {stale} older than {}.\n\n",
+        aging.len(),
+        flow::format_age(threshold)
+    ));
+    out.push_str("| Item | Status | Age | Since | Agent |\n|---|---|---:|---|---|\n");
+    for item in aging {
+        out.push_str(&format!(
+            "| {}{} {} | {} | {} | {} | {} |\n",
+            if item.stale { "⚠ " } else { "" },
+            item.key,
+            item.title,
+            item.status.label(),
+            flow::format_age(item.age_hours),
+            item.since.get(..16).unwrap_or(&item.since),
+            item.agent.as_deref().unwrap_or("-"),
+        ));
+    }
+    out
+}
+
+fn impediments(args: ReportImpedimentsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let sprint = match args.sprint.as_deref() {
+        Some(name) => Some(
+            store
+                .sprint_by_name(board.id, name)?
+                .ok_or_else(|| anyhow!("sprint not found: {name}"))?,
+        ),
+        None => None,
+    };
+    let items = board_items(&store, board.id, true)?;
+    let events = store.events_for_board(board.id)?;
+    let since = sprint.as_ref().map(|sprint| sprint.starts_on.clone());
+    let until = sprint
+        .as_ref()
+        .map(|sprint| format!("{}T23:59:59Z", sprint.ends_on));
+    let found = flow::impediments(
+        &items,
+        &events,
+        Timestamp::now(),
+        since.as_deref(),
+        until.as_deref(),
+    );
+    let title = sprint
+        .as_ref()
+        .map(|sprint| sprint.name.clone())
+        .unwrap_or_else(|| board.slug.clone());
+    let output = match args.format {
+        ReportFormat::Json => serde_json::to_string_pretty(&serde_json::json!({
+            "scope": title,
+            "impediments": found,
+        }))?,
+        ReportFormat::Md => flow::render_impediments_markdown(&title, &found),
+    };
+    write_output(&output, args.out.as_deref())
+}
+
 fn write_output(output: &str, out: Option<&str>) -> anyhow::Result<()> {
     match out {
         Some(path) => {
@@ -195,8 +294,10 @@ fn render_velocity(sprints: &[Sprint]) -> String {
     }
 
     let mut out = String::from("# Velocity\n\n");
-    out.push_str("| Sprint | Start | End | Committed | Done | Completion | Goal |\n");
-    out.push_str("|---|---|---|---:|---:|---:|---|\n");
+    out.push_str(
+        "| Sprint | Start | End | Committed | Done | Completion | Scope change | Goal |\n",
+    );
+    out.push_str("|---|---|---|---:|---:|---:|---:|---|\n");
     let mut done_total = 0u32;
     let mut counted = 0u32;
     for sprint in sprints {
@@ -219,9 +320,13 @@ fn render_velocity(sprints: &[Sprint]) -> String {
             (None, Some(_)) => "not recorded".to_string(),
             (None, None) => "-".to_string(),
         };
+        let scope = match (sprint.scope_added_points, sprint.scope_removed_points) {
+            (None, None) => "-".to_string(),
+            (added, removed) => format!("+{} / -{}", added.unwrap_or(0), removed.unwrap_or(0)),
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} |\n",
-            sprint.name, sprint.starts_on, sprint.ends_on, committed, done, completion, goal
+            "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            sprint.name, sprint.starts_on, sprint.ends_on, committed, done, completion, scope, goal
         ));
     }
     out.push_str("\nDone:\n\n");
@@ -243,6 +348,10 @@ fn render_velocity(sprints: &[Sprint]) -> String {
             "\nAverage velocity: {average} points over {counted} sprint(s).\n"
         ));
     }
+    out.push_str(
+        "Committed is the final scope at close; *Scope change* is work added (+) or returned to \
+         the backlog (-) after the sprint's first day.\n",
+    );
     let recorded: Vec<_> = sprints
         .iter()
         .filter_map(|sprint| sprint.goal_met)
@@ -354,12 +463,15 @@ fn render_markdown(sprint: &Sprint, snapshots: &[SprintSnapshot]) -> String {
         return out;
     }
 
-    out.push_str("| Day | Remaining | Done |\n");
-    out.push_str("|---|---:|---:|\n");
+    out.push_str("| Day | Remaining | Done | Scope |\n");
+    out.push_str("|---|---:|---:|---:|\n");
     for snapshot in snapshots {
         out.push_str(&format!(
-            "| {} | {} | {} |\n",
-            snapshot.day, snapshot.remaining_points, snapshot.done_points
+            "| {} | {} | {} | {} |\n",
+            snapshot.day,
+            snapshot.remaining_points,
+            snapshot.done_points,
+            snapshot.remaining_points + snapshot.done_points
         ));
     }
 
@@ -393,6 +505,49 @@ fn render_markdown(sprint: &Sprint, snapshots: &[SprintSnapshot]) -> String {
             bar.into_iter().collect::<String>()
         ));
     }
+
+    // Burnup: done work climbing toward the scope line. A rising scope line
+    // is work added mid-sprint, not slower delivery.
+    out.push_str("\nBurnup (= done, + scope):\n\n");
+    let scope_max = snapshots
+        .iter()
+        .map(|snapshot| snapshot.remaining_points + snapshot.done_points)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    for snapshot in snapshots {
+        let scope = snapshot.remaining_points + snapshot.done_points;
+        let done = usize::try_from(u64::from(snapshot.done_points) * 40 / u64::from(scope_max))
+            .unwrap_or(40);
+        let scope_column =
+            usize::try_from(u64::from(scope) * 40 / u64::from(scope_max)).unwrap_or(40);
+        let bar: String = (0..40)
+            .map(|index| {
+                if index < done {
+                    '='
+                } else if scope_column > 0 && index == scope_column - 1 {
+                    '+'
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        out.push_str(&format!(
+            "{}  {:>3}/{:<3} |{}|\n",
+            snapshot.day, snapshot.done_points, scope, bar
+        ));
+    }
+    if let (Some(first), Some(last)) = (snapshots.first(), snapshots.last()) {
+        let first_scope = first.remaining_points + first.done_points;
+        let last_scope = last.remaining_points + last.done_points;
+        if last_scope != first_scope {
+            out.push_str(&format!(
+                "\nScope changed by {:+} points since {}.\n",
+                i64::from(last_scope) - i64::from(first_scope),
+                first.day
+            ));
+        }
+    }
     out
 }
 
@@ -419,6 +574,9 @@ mod tests {
             goal_met: None,
             goal_note: None,
             goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
         }
     }
 

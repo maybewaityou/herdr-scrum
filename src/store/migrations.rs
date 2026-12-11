@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -98,6 +98,17 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 18 {
         conn.execute_batch(SCHEMA_V18)?;
+        conn.pragma_update(None, "user_version", 18)?;
+    }
+
+    if version < 19 {
+        widen_check(
+            conn,
+            "sprint",
+            "CHECK(state IN ('planned','active','closed'))",
+            "CHECK(state IN ('planned','active','closed','cancelled'))",
+        )?;
+        add_columns(conn, SCHEMA_V19_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -526,3 +537,11 @@ CREATE TABLE IF NOT EXISTS product_goal (
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_product_goal
   ON product_goal(board_id) WHERE state = 'active';
 "#;
+
+/// v19 (M11) lets a sprint be cancelled (rebuilds `sprint` to widen its state
+/// CHECK) and records mid-sprint scope changes frozen at close.
+const SCHEMA_V19_COLUMNS: &[(&str, &str, &str)] = &[
+    ("sprint", "cancel_reason", "TEXT"),
+    ("sprint", "scope_added_points", "INTEGER"),
+    ("sprint", "scope_removed_points", "INTEGER"),
+];

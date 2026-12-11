@@ -8,6 +8,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `sprint cancel --reason` ends the active sprint early: unfinished items
+  return to the backlog (`sprint_cancelled` events), Done items stay, and the
+  sprint (state `cancelled`) is excluded from velocity and forecasts.
+- Scope changes: `added_to_sprint` / `removed_from_sprint` events; sprint close
+  freezes mid-sprint `scope_added_points` / `scope_removed_points`, shown by
+  `sprint close` and as a *Scope change* column in `report velocity`.
+  `report burndown` adds a scope column and a burnup chart, and the TUI
+  burndown draws a scope line.
+- Timebox: overdue active sprints are flagged in the TUI header and by `sync`
+  (`--watch` repeats hourly); `[sprint] auto_close = true` closes them.
+- Forecast: `sprint start` suggests a capacity from recent velocity
+  (`[sprint] forecast_sprints`, default 3) and the planner sizes plans to it.
+- `report aging` lists in-flight work by time in status; `report impediments`
+  turns block/unblock events into an impediment log, which also feeds the
+  standup blockers (reason and age) and a retro *Impediments* section.
+
 - Product Goal: `boards goal set|show|achieve|abandon` keeps one active goal
   per board plus history (included in backups). The TUI header shows it, the
   sprint planner is asked to serve it, and `sprint review` reports it.
@@ -151,6 +167,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `review.auto_done`. The TUI now reports WIP warnings on moves like the CLI.
 - Schema v16 adds `item.goal_item`, `item_review.dod_json` and the sprint goal
   outcome columns. Newer migrations add columns idempotently.
+- Schema v19 rebuilds `sprint` to accept the `cancelled` state and adds
+  `cancel_reason`, `scope_added_points` and `scope_removed_points`.
+- Event kinds are a typed `EventKind` in code (the column stays text); a test
+  keeps the store's SQL literals in sync with it.
+- `standup` blocker notes now read `blocked by human for 2d: <reason>`.
 - Schema v18 adds the `product_goal` table.
 - Schema v17 rebuilds the `item` table to accept the `improvement` kind (using
   SQLite's documented table-rebuild procedure) and adds

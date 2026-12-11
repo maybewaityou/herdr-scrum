@@ -170,6 +170,8 @@ pub struct Config {
     pub dor: DorConfig,
     /// Sprint Review / Increment options.
     pub sprint_review: SprintReviewConfig,
+    /// Sprint timebox behaviour.
+    pub sprint: SprintConfig,
     /// Per-board overrides keyed by board slug.
     ///
     /// ```toml
@@ -235,6 +237,25 @@ impl DodConfig {
             );
         }
         problems
+    }
+}
+
+/// Sprint timebox options.
+///
+/// An active sprint past its end date is reported by the TUI and `sync`;
+/// `auto_close = true` closes it there instead (the goal outcome stays
+/// unrecorded and can be read from the review).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct SprintConfig {
+    pub auto_close: bool,
+    /// Closed sprints averaged for the capacity suggestion (default 3).
+    pub forecast_sprints: Option<usize>,
+}
+
+impl SprintConfig {
+    pub fn forecast_sprints(&self) -> usize {
+        self.forecast_sprints.unwrap_or(3).clamp(1, 20)
     }
 }
 

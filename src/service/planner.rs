@@ -89,12 +89,26 @@ impl SprintPlan {
 /// The planner's instructions. The JSON contract must stay in sync with
 /// [`parse_plan`] and the preview UI. When `workflow` is present, its skill
 /// instructions are embedded and the contract asks for `requirements`.
+#[cfg(test)]
 pub fn system_prompt_with_skills(
     board: &Board,
     today: Date,
     workflow: Option<&SkillWorkflow>,
     backlog: &[Item],
     product_goal: Option<&str>,
+) -> String {
+    system_prompt_with_context(board, today, workflow, backlog, product_goal, None)
+}
+
+/// [`system_prompt_with_skills`] plus the team's recent velocity, used to
+/// size the plan.
+pub fn system_prompt_with_context(
+    board: &Board,
+    today: Date,
+    workflow: Option<&SkillWorkflow>,
+    backlog: &[Item],
+    product_goal: Option<&str>,
+    forecast: Option<&super::flow::VelocityForecast>,
 ) -> String {
     let repo = board.repo_root.as_deref().unwrap_or("(unknown)");
     let mut prompt = format!(
@@ -119,6 +133,15 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
             "\n## Product Goal\n{goal}\n\
              Propose a sprint goal and items that move the product toward this goal; \
              say so when the user's request does not serve it.\n"
+        ));
+    }
+
+    if let Some(forecast) = forecast {
+        prompt.push_str(&format!(
+            "\n## Capacity\nRecent velocity: {} points per sprint on average over the last {} \
+             closed sprint(s) (range {}–{}). Size the plan to about that many points and say so \
+             when the user asks for more.\n",
+            forecast.average_points, forecast.sprints, forecast.min_points, forecast.max_points
         ));
     }
 

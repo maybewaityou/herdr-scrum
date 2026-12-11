@@ -13,7 +13,7 @@ use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{DorConfig, SprintPlannerConfig};
-use crate::domain::{Board, Item, ItemKind, NewItem};
+use crate::domain::{Board, EventKind, Item, ItemKind, NewItem};
 use crate::store::{ItemEdit, Store};
 
 use super::planner::{PlannerError, new_session_id, run_turn};
@@ -239,7 +239,12 @@ pub fn apply_refinement(
         spent_minutes: None,
     };
     let updated = store.update_item(board.id, &item.key, &edit)?;
-    store.record_item_event(board.id, &item.key, "refined", refinement.notes.as_deref())?;
+    store.record_item_event(
+        board.id,
+        &item.key,
+        EventKind::Refined,
+        refinement.notes.as_deref(),
+    )?;
 
     let mut children = Vec::new();
     for child in &refinement.split {

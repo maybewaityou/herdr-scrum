@@ -142,14 +142,35 @@ pub fn build_standup_report(
         .collect::<Vec<_>>();
     today.sort_by(|a, b| a.key.cmp(&b.key));
 
+    // The impediment log gives each open block its reason and how long it
+    // has been standing, which is what the Daily Scrum needs to act on.
+    let open_impediments = super::flow::impediments(items, events, now, None, None);
     let mut blockers = items
         .iter()
         .filter(|item| item.status == Status::Blocked)
         .map(|item| {
-            let note = match item.blocked_by {
-                Some(BlockedBy::Human) => Some("blocked by human".to_string()),
-                Some(BlockedBy::Agent) => Some("blocked by agent".to_string()),
+            let by = match item.blocked_by {
+                Some(BlockedBy::Human) => Some("blocked by human"),
+                Some(BlockedBy::Agent) => Some("blocked by agent"),
                 None => None,
+            };
+            let open = open_impediments
+                .iter()
+                .find(|impediment| impediment.key == item.key && impediment.to.is_none());
+            let note = match (by, open) {
+                (by, Some(open)) => {
+                    let mut note = format!(
+                        "{} for {}",
+                        by.unwrap_or("blocked"),
+                        super::flow::format_age(open.hours)
+                    );
+                    if let Some(reason) = &open.reason {
+                        note.push_str(&format!(": {reason}"));
+                    }
+                    Some(note)
+                }
+                (Some(by), None) => Some(by.to_string()),
+                (None, None) => None,
             };
             standup_item(item, agent_status, note)
         })

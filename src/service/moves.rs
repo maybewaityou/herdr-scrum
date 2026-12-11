@@ -9,7 +9,7 @@
 use anyhow::anyhow;
 
 use crate::config::Config;
-use crate::domain::{Board, DodCheckResult, Enforce, Item, Status};
+use crate::domain::{Board, DodCheckResult, Enforce, EventKind, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -210,7 +210,7 @@ fn dor_gate(
         store.record_item_event(
             board.id,
             &item.key,
-            "dor_bypassed",
+            EventKind::DorBypassed,
             Some(&format!(
                 "moved to Ready with --force; {}",
                 problems.join(", ")
@@ -283,7 +283,7 @@ fn dod_gate(
         store.record_item_event(
             board.id,
             &item.key,
-            "dod_bypassed",
+            EventKind::DodBypassed,
             Some("moved to Done with --force; Definition of Done not checked"),
         )?;
         outcome.warnings.push(format!(
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(outcome.items[0].status, Status::Done);
         assert!(outcome.warnings.iter().any(|w| w.contains("bypassed")));
         let events = store.events_for_item(item.id).unwrap();
-        assert!(events.iter().any(|event| event.kind == "dod_bypassed"));
+        assert!(events.iter().any(|event| event.is(EventKind::DodBypassed)));
     }
 
     #[test]
@@ -636,7 +636,7 @@ mod tests {
         .expect("forced");
         assert_eq!(forced.items[0].status, Status::Ready);
         let events = store.events_for_item(item.id).unwrap();
-        assert!(events.iter().any(|event| event.kind == "dor_bypassed"));
+        assert!(events.iter().any(|event| event.is(EventKind::DorBypassed)));
     }
 
     #[test]

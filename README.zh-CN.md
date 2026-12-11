@@ -179,7 +179,8 @@ herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "下一轮" --capac
 herdr-scrum sprint start --from-planned sprint-2
 herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "新目标" --capacity 16
 herdr-scrum sprint current      # 同时显示上次速率与下一个计划冲刺
-herdr-scrum sprint close
+herdr-scrum sprint close --goal-met partial --goal-note "export slipped"
+herdr-scrum sprint cancel --reason "priorities changed"   # not counted in velocity
 
 # 预览,然后根据 agent 写好的 JSON 计划创建冲刺
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
@@ -209,6 +210,8 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 # 速率、前置时间与周期时间
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
+herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
 # 回顾模板(docs/retro/<冲刺名>.md)
 herdr-scrum retro write --sprint sprint-1
@@ -430,6 +433,23 @@ enforce = "block"
 - `doctor` 会报告空条目、重复条目、`block` 却没有任何校验命令,以及指向不存在看板的覆盖配置。
 
 启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
+
+### 冲刺时间盒、范围与流动
+
+- **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
+- **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
+- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次)。配置
+
+  ```toml
+  [sprint]
+  auto_close = true      # 由 sync / TUI 自动关闭超期冲刺
+  # forecast_sprints = 3 # 预测时平均的已关闭冲刺数
+  ```
+
+  后会直接自动关闭超期冲刺。
+- **预测**:`sprint start` 会打印最近已关闭冲刺的平均速率并建议作为容量(`--json` → `forecast`);冲刺规划器也会按此规模给出计划。
+- **WIP 老化**:`report aging [--hours 48] [--stale]` 按在当前状态停留的时长列出 In Progress、Blocked 与 Review 中的工作项。
+- **障碍日志**:`report impediments [--sprint NAME]` 把每次阻塞与解除配对:原因、由谁提出(人/Agent)、持续时长与解决说明。`standup` 会显示每个未解除阻塞的原因与时长,`retro write` 会增加本冲刺的 *Impediments* 小节。
 
 ### 产品目标(Product Goal)
 

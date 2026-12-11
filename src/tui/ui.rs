@@ -11,7 +11,7 @@ use ratatui::widgets::{
 
 use crate::domain::{
     DodEntryStatus, DodStatus, FinalizeState, GoalOutcome, Item, ItemEvent, ItemFinalize,
-    ItemReview, ReviewState, Sprint, SprintState, Status,
+    ItemReview, ReviewState, Sprint, SprintSnapshot, SprintState, Status,
 };
 use crate::service::StandupItem;
 use crate::tui::app::{
@@ -211,6 +211,8 @@ pub fn tr(text: &'static str) -> &'static str {
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
+        "overdue {}d · X to close" => "已超期 {} 天 · 按 X 关闭",
+        "scope" => "范围",
         "not ready" => "未就绪",
         "Sprint Review" => "冲刺评审",
         "feedback" => "反馈",
@@ -802,10 +804,16 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         .filter(|sprint| sprint.state == SprintState::Active)
         .and_then(|sprint| sprint.days_left(ZonedDateTime::now().date()))
         .is_some_and(|days| days <= 1);
-    let sprint_label = if sprint_ending {
-        format!("⚠ {sprint_label}")
-    } else {
-        sprint_label
+    let overdue = viewed_sprint
+        .and_then(|sprint| crate::service::flow::days_overdue(sprint, ZonedDateTime::now().date()));
+    let sprint_ending = sprint_ending || overdue.is_some();
+    let sprint_label = match overdue {
+        Some(days) => format!(
+            "⚠ {sprint_label} · {}",
+            fill("overdue {}d · X to close", &[days.to_string()])
+        ),
+        None if sprint_ending => format!("⚠ {sprint_label}"),
+        None => sprint_label,
     };
     let sprint_style = if sprint_ending {
         Style::default()
@@ -2836,23 +2844,29 @@ fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
     // Plot against the sprint's real dates so a day without a snapshot leaves
     // a real gap instead of being squeezed out of the line.
     let range = burndown.sprint.date_range();
-    let data: Vec<(f64, f64)> = match range {
-        Some((start, _)) => burndown
-            .snapshots
-            .iter()
-            .filter_map(|snapshot| {
-                let day: Date = snapshot.day.parse().ok()?;
-                let offset = i64::from((day - start).get_days());
-                Some((offset as f64, f64::from(snapshot.remaining_points)))
-            })
-            .collect(),
-        None => burndown
-            .snapshots
-            .iter()
-            .enumerate()
-            .map(|(index, snapshot)| (index as f64, f64::from(snapshot.remaining_points)))
-            .collect(),
+    let series = |value: fn(&SprintSnapshot) -> u32| -> Vec<(f64, f64)> {
+        match range {
+            Some((start, _)) => burndown
+                .snapshots
+                .iter()
+                .filter_map(|snapshot| {
+                    let day: Date = snapshot.day.parse().ok()?;
+                    let offset = i64::from((day - start).get_days());
+                    Some((offset as f64, f64::from(value(snapshot))))
+                })
+                .collect(),
+            None => burndown
+                .snapshots
+                .iter()
+                .enumerate()
+                .map(|(index, snapshot)| (index as f64, f64::from(value(snapshot))))
+                .collect(),
+        }
     };
+    let data = series(|snapshot| snapshot.remaining_points);
+    // Scope (remaining + done): a rising line is work added mid-sprint, which
+    // the remaining line alone would make look like slower delivery.
+    let scope = series(|snapshot| snapshot.remaining_points + snapshot.done_points);
     let days = burndown
         .sprint
         .total_days()
@@ -2873,7 +2887,7 @@ fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
         burndown
             .snapshots
             .iter()
-            .map(|snapshot| snapshot.remaining_points)
+            .map(|snapshot| snapshot.remaining_points + snapshot.done_points)
             .max()
             .unwrap_or(0)
             .max(ideal_total)
@@ -2916,6 +2930,14 @@ fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
                 .data(&ideal),
         );
     }
+    datasets.push(
+        Dataset::default()
+            .name(tr("scope"))
+            .marker(Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Yellow))
+            .data(&scope),
+    );
     datasets.push(
         Dataset::default()
             .name(tr("remaining"))
@@ -4049,6 +4071,9 @@ mod tests {
             goal_met: None,
             goal_note: None,
             goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
         }
     }
 
@@ -4671,6 +4696,9 @@ mod tests {
             goal_met: None,
             goal_note: None,
             goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
         }];
         view.sprint_history = Some(SprintHistory { selected: 1 });
         view.sprint_view = SprintView::Sprint(1);
@@ -4712,6 +4740,9 @@ mod tests {
                 goal_met: None,
                 goal_note: None,
                 goal_progress: None,
+                cancel_reason: None,
+                scope_added_points: None,
+                scope_removed_points: None,
             })
             .collect();
         // Entry 0 is "All items", so 60 selects the last sprint.

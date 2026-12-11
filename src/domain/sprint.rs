@@ -18,6 +18,8 @@ pub enum SprintState {
     Planned,
     Active,
     Closed,
+    /// Ended early because its goal became obsolete; not counted in velocity.
+    Cancelled,
 }
 
 impl SprintState {
@@ -26,6 +28,7 @@ impl SprintState {
             SprintState::Planned => "planned",
             SprintState::Active => "active",
             SprintState::Closed => "closed",
+            SprintState::Cancelled => "cancelled",
         }
     }
 
@@ -34,8 +37,14 @@ impl SprintState {
             "planned" => Some(SprintState::Planned),
             "active" => Some(SprintState::Active),
             "closed" => Some(SprintState::Closed),
+            "cancelled" => Some(SprintState::Cancelled),
             _ => None,
         }
+    }
+
+    /// Closed or cancelled: the sprint is over and read-only.
+    pub fn is_finished(self) -> bool {
+        matches!(self, SprintState::Closed | SprintState::Cancelled)
     }
 }
 
@@ -149,6 +158,15 @@ pub struct Sprint {
     /// Goal-item progress frozen when the sprint closed.
     #[serde(default)]
     pub goal_progress: Option<GoalProgress>,
+    /// Why the sprint was cancelled.
+    #[serde(default)]
+    pub cancel_reason: Option<String>,
+    /// Points added to / removed from the sprint after its first day, frozen
+    /// at close.
+    #[serde(default)]
+    pub scope_added_points: Option<u32>,
+    #[serde(default)]
+    pub scope_removed_points: Option<u32>,
 }
 
 /// One day's burndown point for a sprint.

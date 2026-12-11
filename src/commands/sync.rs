@@ -1,21 +1,25 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
+use jiff::ZonedDateTime;
 
 use crate::cli::SyncArgs;
 use crate::commands::context::resolve_board;
 use crate::config::{BackupConfig, Config, NotificationsConfig};
-use crate::domain::{Board, Status};
+use crate::domain::{Board, EventKind, Status};
 use crate::herdr::Herdr;
+use crate::service::flow::{TimeboxOutcome, enforce_timebox};
 use crate::service::{
-    auto_backup, cleanup_finished_rounds, notify_change, refresh_board_badges, truncate_output,
-    uncommitted_review_warning,
+    auto_backup, cleanup_finished_rounds, clear_item_badges, notify_change, refresh_board_badges,
+    release_managed_tab, truncate_output, uncommitted_review_warning,
 };
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_INTERVAL: Duration = Duration::from_secs(3600);
+/// How often `sync --watch` repeats the overdue-sprint reminder.
+const TIMEBOX_REMINDER_EVERY: Duration = Duration::from_secs(3600);
 
 pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
@@ -42,6 +46,9 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let outcome = sync_once(&mut store, &board)?;
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
+    }
+    if let Some(timebox) = &outcome.timebox {
+        eprintln!("warning: {}", timebox.message());
     }
     if let Err(error) = auto_backup(&store, &board, &config.backup) {
         eprintln!("backup: {error}");
@@ -71,6 +78,8 @@ struct SyncOutcome {
     aborted_finalizes: Vec<String>,
     /// Non-fatal notices, for example uncommitted worktree changes entering Review.
     warnings: Vec<String>,
+    /// The active sprint ran past its timebox (or was auto-closed).
+    timebox: Option<TimeboxOutcome>,
 }
 
 fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
@@ -109,15 +118,31 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
         warnings.push(format!("round cleanup: {error:#}"));
     }
-    let badged = refresh_board_badges(store, board)?;
-    // Best effort: a snapshot failure must not break agent syncing.
+    // Best effort: a snapshot failure must not break agent syncing. Taken
+    // before a timebox auto-close so the last day is recorded.
     let _ = store.snapshot_sprint(board.id);
+    let timebox = match enforce_timebox(store, board, &Config::load(), ZonedDateTime::now().date())
+    {
+        Ok(timebox) => timebox,
+        Err(error) => {
+            warnings.push(format!("timebox: {error:#}"));
+            None
+        }
+    };
+    if let Some(TimeboxOutcome::Closed(summary)) = &timebox {
+        for item in &summary.carryover {
+            clear_item_badges(&herdr, store, item);
+            release_managed_tab(&herdr, store, item);
+        }
+    }
+    let badged = refresh_board_badges(store, board)?;
     Ok(SyncOutcome {
         changes,
         badged,
         aborted_reviews,
         aborted_finalizes,
         warnings,
+        timebox,
     })
 }
 
@@ -140,11 +165,28 @@ fn watch(
         );
     }
 
+    // An overdue sprint is a standing reminder, not a per-poll message.
+    let mut last_timebox_reminder: Option<std::time::Instant> = None;
     loop {
         match sync_once(store, board) {
             Ok(outcome) => {
                 for warning in &outcome.warnings {
                     eprintln!("warning: {warning}");
+                }
+                match &outcome.timebox {
+                    Some(TimeboxOutcome::Closed(_)) => {
+                        eprintln!("warning: {}", outcome.timebox.as_ref().unwrap().message());
+                        last_timebox_reminder = None;
+                    }
+                    Some(overdue) => {
+                        let due = last_timebox_reminder
+                            .is_none_or(|at| at.elapsed() >= TIMEBOX_REMINDER_EVERY);
+                        if due {
+                            eprintln!("warning: {}", overdue.message());
+                            last_timebox_reminder = Some(std::time::Instant::now());
+                        }
+                    }
+                    None => last_timebox_reminder = None,
                 }
                 if let Err(error) = auto_backup(store, board, backup) {
                     eprintln!("backup: {error}");
@@ -200,9 +242,12 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
                 if output.is_empty() {
                     continue;
                 }
-                if let Err(error) =
-                    store.record_item_event(board.id, &change.key, "agent_output", Some(&output))
-                {
+                if let Err(error) = store.record_item_event(
+                    board.id,
+                    &change.key,
+                    EventKind::AgentOutput,
+                    Some(&output),
+                ) {
                     eprintln!("capture {}: {error}", change.key);
                 }
             }

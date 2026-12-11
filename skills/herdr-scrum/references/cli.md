@@ -244,9 +244,10 @@ and note are recorded as events.
 | `sprint start --from-planned NAME [--capacity P] [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |
 | `sprint schedule [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Create a planned sprint without activating it |
 | `sprint edit [--sprint NAME] [--name N] [--days N] [--goal G\|--clear-goal] [--capacity P\|--clear-capacity] [--json]` | Edit the active (or a named planned) sprint |
+| `sprint cancel --reason TEXT [--json]` | Cancel the active sprint; unfinished items return to Backlog; no velocity |
 | `sprint close [--goal-met yes\|partial\|no [--goal-note TEXT]] [--json]` | Close the sprint, record whether the Sprint Goal was met; unfinished items return to Backlog |
 
-Starting, scheduling, editing or closing a sprint is a human decision. Read
+Starting, scheduling, editing, closing or cancelling a sprint is a human decision. Read
 `sprint current` freely; run the others only when the user explicitly asks.
 
 `sprint current --json` shapes:
@@ -372,6 +373,8 @@ in one SQLite transaction.
 | `report cfd [--sprint NAME] [--format md\|json] [--out FILE]` | Cumulative flow: items per status per day |
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
+| `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status |
+| `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
 | `retro write [--sprint NAME] [--out FILE] [--force] [--edit] [--json]` | Write a retrospective Markdown template |
 | `retro add-action [--sprint NAME] TEXT [--priority N] [--points N] [--accept TEXT] [--json]` | Record a retrospective action as an `improvement` backlog item |
 | `retro actions [--all] [--json]` | List retrospective action items (open by default) |

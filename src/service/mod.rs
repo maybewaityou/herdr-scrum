@@ -4,6 +4,7 @@ pub mod cleanup;
 pub mod dod;
 pub mod edit;
 pub mod finalize;
+pub mod flow;
 pub mod increment;
 pub mod moves;
 pub mod notify;
@@ -27,7 +28,7 @@ pub use moves::{MoveOptions, MoveOutcome, move_many, move_one};
 pub use notify::notify_change;
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,
-    save_requirements_doc, system_prompt_with_skills, validate_requirements_document,
+    save_requirements_doc, validate_requirements_document,
 };
 pub use prompt::{prompt_item, truncate_output};
 pub use skills::detect_workflow;

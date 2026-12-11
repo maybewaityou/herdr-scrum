@@ -195,7 +195,8 @@ herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "next up" --capacit
 herdr-scrum sprint start --from-planned sprint-2
 herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "new goal" --capacity 16
 herdr-scrum sprint current      # also shows last velocity and the next planned sprint
-herdr-scrum sprint close
+herdr-scrum sprint close --goal-met partial --goal-note "export slipped"
+herdr-scrum sprint cancel --reason "priorities changed"   # not counted in velocity
 
 # Preview, then create a sprint from a JSON plan written by an agent
 herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
@@ -225,6 +226,8 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 # Velocity, lead time and cycle time
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
+herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
 # Retrospective template (docs/retro/<sprint>.md) and tracked action items
 herdr-scrum retro write --sprint sprint-1
@@ -578,6 +581,40 @@ enforce = "block"
 
 The TUI refuses batch Done while DoD checks are enabled, so checks always run
 in the background for one item at a time.
+
+### Sprint timebox, scope and flow
+
+- **Cancel**: `sprint cancel --reason "..."` ends the active sprint early when
+  its goal became obsolete. Unfinished work returns to the backlog (with a
+  `sprint_cancelled` event), Done work stays with the sprint, and the sprint
+  records no velocity, so forecasts and `report velocity` ignore it.
+- **Scope changes**: joining or leaving a sprint is logged as
+  `added_to_sprint` / `removed_from_sprint` events. Closing a sprint freezes
+  the points added or removed after its first day (`scope_added_points`,
+  `scope_removed_points`); `sprint close` prints them and `report velocity`
+  shows a *Scope change* column next to *Committed* (the final scope).
+  Burndowns gain a scope column and a burnup chart (`report burndown`; the TUI
+  `B` chart adds a scope line), so added work is not mistaken for slow work.
+- **Timebox**: an active sprint past its end date is flagged in the TUI header
+  (`overdue Nd · X to close`) and by `sync` (`sync --watch` repeats it
+  hourly). With
+
+  ```toml
+  [sprint]
+  auto_close = true      # close overdue sprints from sync / the TUI
+  # forecast_sprints = 3 # closed sprints averaged for forecasts
+  ```
+
+  the overdue sprint is closed automatically instead.
+- **Forecast**: `sprint start` prints the average velocity of the last closed
+  sprints and suggests it as capacity (`--json` → `forecast`), and the sprint
+  planner is told to size the plan to it.
+- **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress,
+  Blocked and Review items by how long they have sat in their status.
+- **Impediments**: `report impediments [--sprint NAME]` pairs every block with
+  its unblock: reason, who raised it (human/agent), duration and resolution.
+  `standup` shows each open block's reason and age, and `retro write` adds an
+  *Impediments* section for the sprint.
 
 ### Product Goal
 

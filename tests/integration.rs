@@ -1505,7 +1505,10 @@ fn m3_standup_reports_sections() {
     assert_eq!(report["yesterday"][0]["key"], "S-1");
     assert_eq!(report["today"][0]["key"], "S-2");
     assert_eq!(report["blockers"][0]["key"], "S-3");
-    assert_eq!(report["blockers"][0]["note"], "blocked by human");
+    assert_eq!(
+        report["blockers"][0]["note"],
+        "blocked by human for 0h: need API key"
+    );
 
     let markdown_path = temp.path().join("standup.md");
     let output = scrum_with_fake(
@@ -6177,4 +6180,178 @@ fn item_estimate_collects_independent_estimates() {
     assert_eq!(estimates["spread"]["diverges"], false);
     // Estimating never writes the points.
     assert!(estimates["current_points"].is_null());
+}
+
+// ---------------------------------------------------------------------------
+// M11: cancellation, scope, forecast, aging and impediments
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cancelled_sprints_return_work_and_stay_out_of_velocity() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "shipped", "--points", "5", "--json"],
+    );
+    walk_to_review(&state, &config, &project, "S-1");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "done", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+
+    let started = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s2", "--json"],
+    );
+    assert_eq!(started["forecast"]["average_points"], 5);
+    let text = scrum(&state, &config, &project, &["sprint", "current"]);
+    assert!(text.status.success());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "half done", "--points", "3", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "ready", "--json"],
+    );
+    let missing = scrum(&state, &config, &project, &["sprint", "cancel"]);
+    assert!(!missing.status.success(), "--reason is required");
+    let cancelled = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "cancel",
+            "--reason",
+            "priorities changed",
+            "--json",
+        ],
+    );
+    assert_eq!(cancelled["sprint"]["state"], "cancelled");
+    assert_eq!(cancelled["sprint"]["cancel_reason"], "priorities changed");
+    assert!(cancelled["sprint"]["velocity_points"].is_null());
+    assert_eq!(cancelled["carryover_keys"][0], "S-2");
+
+    let velocity = scrum(&state, &config, &project, &["report", "velocity"]);
+    let velocity = String::from_utf8_lossy(&velocity.stdout);
+    assert!(velocity.contains("| s1 |"), "{velocity}");
+    assert!(!velocity.contains("| s2 |"), "{velocity}");
+}
+
+#[test]
+fn aging_and_impediment_reports_read_the_event_log() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "slow", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "block",
+            "S-1",
+            "--reason",
+            "waiting for credentials",
+            "--json",
+        ],
+    );
+
+    let aging = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "aging", "--format", "json"],
+    );
+    assert_eq!(aging["items"][0]["key"], "S-1");
+    assert_eq!(aging["items"][0]["status"], "blocked");
+    assert_eq!(aging["items"][0]["stale"], false);
+
+    let impediments = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "report",
+            "impediments",
+            "--sprint",
+            "s1",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(impediments["impediments"][0]["key"], "S-1");
+    assert_eq!(
+        impediments["impediments"][0]["reason"],
+        "waiting for credentials"
+    );
+    assert!(impediments["impediments"][0]["to"].is_null());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "unblock", "S-1", "--note", "got them", "--json"],
+    );
+    let markdown = scrum(&state, &config, &project, &["report", "impediments"]);
+    let markdown = String::from_utf8_lossy(&markdown.stdout);
+    assert!(markdown.contains("got them"), "{markdown}");
+    assert!(markdown.contains("0 still open"), "{markdown}");
+
+    scrum(&state, &config, &project, &["report", "snapshot"]);
+    let burndown = scrum(&state, &config, &project, &["report", "burndown"]);
+    let burndown = String::from_utf8_lossy(&burndown.stdout);
+    assert!(burndown.contains("| Scope |"), "{burndown}");
+    assert!(burndown.contains("Burnup"), "{burndown}");
 }

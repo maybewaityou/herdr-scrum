@@ -4,15 +4,15 @@ use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
 
 use crate::cli::{
-    SprintArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs, SprintEditArgs,
-    SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
+    SprintArgs, SprintCancelArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs,
+    SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::Status;
 use crate::herdr::Herdr;
-use crate::service::increment;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
+use crate::service::{flow, increment};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
 pub fn run(args: SprintArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -23,7 +23,55 @@ pub fn run(args: SprintArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         SprintCommand::Current(args) => current(args, board_arg),
         SprintCommand::Close(args) => close(args, board_arg),
         SprintCommand::Review(args) => review(args, board_arg),
+        SprintCommand::Cancel(args) => cancel(args, board_arg),
     }
+}
+
+fn cancel(args: SprintCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let summary = store.cancel_sprint(board.id, &args.reason)?;
+    release_carryover(&store, &board, &summary.carryover);
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(());
+    }
+    println!(
+        "cancelled {}: {}",
+        summary.sprint.name,
+        summary.sprint.cancel_reason.as_deref().unwrap_or("-")
+    );
+    if summary.carryover_keys.is_empty() {
+        println!("no unfinished items");
+    } else {
+        println!(
+            "returned {} unfinished item(s) to the backlog: {}",
+            summary.carryover_count,
+            summary.carryover_keys.join(", ")
+        );
+    }
+    if summary.done_count > 0 {
+        println!(
+            "{} done item(s) ({} points) stay with the sprint; a cancelled sprint is not counted in velocity",
+            summary.done_count, summary.done_points
+        );
+    }
+    Ok(())
+}
+
+/// Best effort: ending a sprint must succeed even when Herdr is down.
+fn release_carryover(
+    store: &Store,
+    board: &crate::domain::Board,
+    carryover: &[crate::domain::Item],
+) {
+    let herdr = Herdr::new();
+    for item in carryover {
+        clear_item_badges(&herdr, store, item);
+        release_managed_tab(&herdr, store, item);
+    }
+    refresh_workspace_summary(&herdr, store, board);
 }
 
 fn review(args: SprintReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -137,9 +185,22 @@ fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         Some(capacity) => store.set_sprint_capacity(board.id, sprint.id, Some(capacity))?,
         None => sprint,
     };
+    let config = Config::load();
+    let forecast = flow::velocity_forecast(
+        &store.list_sprints(board.id)?,
+        config.sprint.forecast_sprints(),
+    );
+    let committed: u32 = store
+        .list_items_for_sprint(board.id, sprint.id, false)?
+        .iter()
+        .filter(|item| item.status != Status::Cancelled)
+        .filter_map(|item| item.points)
+        .sum();
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&sprint)?);
+        let mut payload = serde_json::to_value(&sprint)?;
+        payload["forecast"] = serde_json::to_value(forecast)?;
+        println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
         let days = sprint.total_days().unwrap_or(0);
         println!(
@@ -149,9 +210,36 @@ fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         if let Some(goal) = &sprint.goal {
             println!("goal: {goal}");
         }
+        print_forecast(forecast, sprint.capacity_points, committed);
     }
 
     Ok(())
+}
+
+/// Suggest a capacity from recent velocity and flag overcommitment.
+fn print_forecast(forecast: Option<flow::VelocityForecast>, capacity: Option<u32>, committed: u32) {
+    let Some(forecast) = forecast else {
+        return;
+    };
+    println!(
+        "forecast: {} points/sprint (last {} closed: {}–{})",
+        forecast.average_points, forecast.sprints, forecast.min_points, forecast.max_points
+    );
+    match capacity {
+        None => println!(
+            "suggested capacity: {} (set it with `sprint edit --capacity {}`)",
+            forecast.average_points, forecast.average_points
+        ),
+        Some(capacity) if capacity > forecast.max_points => {
+            println!("note: capacity {capacity} is above every recent sprint's velocity")
+        }
+        Some(_) => {}
+    }
+    if committed > forecast.max_points {
+        println!(
+            "note: {committed} points are already planned, above every recent sprint's velocity"
+        );
+    }
 }
 
 fn schedule(args: SprintScheduleArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -381,13 +469,7 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     };
 
-    let herdr = Herdr::new();
-    for item in &summary.carryover {
-        // Best effort: closing a sprint must succeed even when Herdr is down.
-        clear_item_badges(&herdr, &store, item);
-        release_managed_tab(&herdr, &store, item);
-    }
-    refresh_workspace_summary(&herdr, &store, &board);
+    release_carryover(&store, &board, &summary.carryover);
 
     if args.json {
         let mut payload = serde_json::to_value(&summary)?;
@@ -409,6 +491,12 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     }
     if progress.total > 0 {
         println!("goal items:  {}/{} done", progress.done, progress.total);
+    }
+    if summary.scope_added_points > 0 || summary.scope_removed_points > 0 {
+        println!(
+            "scope change: +{} / -{} points after the first day",
+            summary.scope_added_points, summary.scope_removed_points
+        );
     }
     match summary.sprint.goal_met {
         Some(outcome) => {

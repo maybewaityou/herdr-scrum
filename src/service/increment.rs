@@ -12,8 +12,8 @@ use serde::Serialize;
 
 use crate::config::{Config, SprintReviewConfig};
 use crate::domain::{
-    Board, DodStatus, FinalizeState, GoalProgress, Item, ItemKind, NewItem, Sprint, SprintState,
-    Status,
+    Board, DodStatus, EventKind, FinalizeState, GoalProgress, Item, ItemKind, NewItem, Sprint,
+    SprintState, Status,
 };
 use crate::store::Store;
 
@@ -212,7 +212,7 @@ fn exclusion_reason(
         .unwrap_or(0);
     if events[last_review_entry..]
         .iter()
-        .any(|event| event.kind == "dod_bypassed")
+        .any(|event| event.is(EventKind::DodBypassed))
     {
         return Ok(Some(
             "accepted with --force; the Definition of Done was not checked".to_string(),
@@ -591,6 +591,9 @@ mod tests {
             goal_met: None,
             goal_note: None,
             goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
         };
         assert_eq!(tag_name(&config, &sprint), "sprint/Sprint-12--login");
         sprint.name = "..".to_string();

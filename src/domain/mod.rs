@@ -13,7 +13,7 @@ pub use board::Board;
 pub use dod::{
     DodCheckResult, DodEntryStatus, DodItem, DodStatus, DodVerdict, Enforce, parse_dod_verdicts,
 };
-pub use event::ItemEvent;
+pub use event::{EventKind, ItemEvent};
 pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use product_goal::{ProductGoal, ProductGoalState};

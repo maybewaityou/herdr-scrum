@@ -3,6 +3,8 @@
 > 基线:`0.2.0 / M7+`(commit `30632e3`),撰写于 2026-12-11。
 > 对照标准:[Scrum Guide 2020](scrum-guide-2020.zh-CN.md)。
 > 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
+> 进展(2026-12-11):M8–M11 已全部完成(分支 `feat/scrum-roadmap`);第 2 节「现状对照」保留为基线记录,
+> 第 5 节列出尚未处理的技术债。
 
 ## 1. 定位
 
@@ -111,12 +113,12 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 ### M11:完整性与度量
 
-- [ ] **冲刺取消**:`sprint cancel --reason "..."`,新增 `SprintState::Cancelled`;未完成项回 Backlog,不计入速率。
-- [ ] **范围变更**:记录 `added_to_sprint` / `removed_from_sprint` 事件;燃尽图增加范围线(burnup);关闭摘要报告中途新增点数。
-- [ ] **时间盒**:过期冲刺在 TUI 与 `sync --watch` 中持续提醒;可选 `[sprint] auto_close = true`。
-- [ ] **预测**:`sprint start` / 规划器提示近 N 个冲刺平均速率作为容量建议。
-- [ ] **WIP 老化**:`report aging` 列出在 In Progress / Review 停留过久的项。
-- [ ] **障碍日志**(可选):Blocked 原因结构化、记录持续时长,在站会与回顾中汇总。
+- [x] **冲刺取消**:`sprint cancel --reason "..."`,新增 `SprintState::Cancelled`;未完成项回 Backlog,不计入速率。
+- [x] **范围变更**:记录 `added_to_sprint` / `removed_from_sprint` 事件;燃尽图增加范围线(burnup);关闭摘要报告中途新增点数。
+- [x] **时间盒**:过期冲刺在 TUI 与 `sync --watch` 中持续提醒;可选 `[sprint] auto_close = true`。
+- [x] **预测**:`sprint start` / 规划器提示近 N 个冲刺平均速率作为容量建议。
+- [x] **WIP 老化**:`report aging` 列出在 In Progress / Review 停留过久的项。
+- [x] **障碍日志**(可选):Blocked 原因结构化、记录持续时长,在站会与回顾中汇总。
 
 ## 5. 技术债(重构计划)
 
@@ -142,10 +144,12 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 - [ ] **拆分 `handle_key`(M,机械)** —— `tui/app.rs` 中约 900 行,由约 30 个弹层分支组成。
   拆成 `key_<overlay>` 方法,并引入 `enum Modal` + `active_modal()`,让按键、`has_modal`
   与绘制共用同一优先级顺序;Ctrl-C 在顶部统一处理一次。
-- [ ] **事件类型枚举(S)** —— 事件 `kind` 是散落在约 20 处 SQL 中的字符串字面量。报表不依赖它
+- [x] **事件类型枚举(S)** —— 事件 `kind` 是散落在约 20 处 SQL 中的字符串字面量。报表不依赖它
   (只用于展示),风险低;可在 M11 新增 `added_to_sprint` 等事件时一并引入 `EventKind`。
-- [ ] **「承诺点数」语义(设计)** —— `committed_points` 在关闭时按冲刺最终范围计算,包含冲刺中途
+- [x] **「承诺点数」语义(设计)** —— `committed_points` 在关闭时按冲刺最终范围计算,包含冲刺中途
   加入的项,因此速率报告中的「完成率」并非相对 Sprint Planning 时的预测。与 M11「范围变更」一起设计。
+  **已定**:`committed_points` 保持「最终范围」语义(兼容旧数据),另冻结 `scope_added_points` /
+  `scope_removed_points`(冲刺第一天之后的变更);Sprint Planning 时的承诺 ≈ 最终范围 − 新增 + 移出。
 
 ## 6. 暂不规划
 

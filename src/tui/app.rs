@@ -9,8 +9,7 @@ use ratatui::layout::Rect;
 use crate::config::Config;
 use crate::domain::{
     Board, CfdPoint, DodStatus, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind,
-    ItemReview, NewItem, Sprint, SprintSnapshot, SprintState, Status, allowed_transitions,
-    can_transition,
+    ItemReview, NewItem, Sprint, SprintSnapshot, Status, allowed_transitions, can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::moves;
@@ -19,7 +18,7 @@ use crate::service::{
     StartOutcome, attach_sprint_goal, build_standup_report, cleanup_finished_rounds,
     clear_item_badges, detect_workflow, move_many, move_one, parse_plan, prompt_item,
     refresh_item_badges, refresh_workspace_summary, release_managed_tab, render_standup_markdown,
-    request_review, run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
+    request_review, run_turn, save_requirements_doc, start_item,
 };
 use crate::store::{
     AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
@@ -1261,7 +1260,7 @@ impl BoardView {
                 .sprints
                 .iter()
                 .find(|sprint| sprint.id == id)
-                .map(|sprint| sprint.state == SprintState::Closed)
+                .map(|sprint| sprint.state.is_finished())
                 .unwrap_or(true),
             SprintView::All => false,
         }
@@ -1906,6 +1905,26 @@ impl App {
                 self.view.agent_status.clear();
                 problems.push(format!("agents: {error}"));
             }
+        }
+
+        match crate::service::flow::enforce_timebox(
+            &mut self.store,
+            &self.board,
+            &Config::load(),
+            ZonedDateTime::now().date(),
+        ) {
+            Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
+                if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
+                    for item in &summary.carryover {
+                        clear_item_badges(&herdr, &self.store, item);
+                        release_managed_tab(&herdr, &self.store, item);
+                    }
+                }
+                self.pending_status = Some(outcome.message());
+            }
+            // The header shows the overdue state on every frame.
+            Ok(_) => {}
+            Err(error) => problems.push(format!("timebox: {error:#}")),
         }
 
         match self.store.current_sprint(self.board.id) {
@@ -4327,9 +4346,9 @@ impl App {
                 .error("sprint not found; press r to reload".to_string());
             return;
         };
-        if sprint.state == SprintState::Closed {
+        if sprint.state.is_finished() {
             self.view
-                .error(format!("{} is closed and read-only", sprint.name));
+                .error(format!("{} is {} and read-only", sprint.name, sprint.state));
             return;
         }
 
@@ -4596,18 +4615,23 @@ impl App {
             .unwrap_or_default();
 
         let product_goal = self.view.product_goal.clone();
+        let forecast = crate::service::flow::velocity_forecast(
+            &self.view.sprints,
+            config.sprint.forecast_sprints(),
+        );
         let result_session = session.clone();
         let tx = self.planner_tx.clone();
         std::thread::spawn(move || {
             // Detection walks the skill directories, so keep it off the UI
             // thread along with the rest of the planner turn.
             let workflow = detect_workflow(planner.skills);
-            let system = system_prompt_with_skills(
+            let system = crate::service::planner::system_prompt_with_context(
                 &board,
                 today,
                 workflow.as_ref(),
                 &backlog,
                 product_goal.as_deref(),
+                forecast.as_ref(),
             );
             let result = run_turn(&planner, &session, &system, &cwd, &message)
                 .map_err(|error| format!("{error}"));
@@ -7108,9 +7132,10 @@ mod tests {
         assert_eq!(standup.report.yesterday[0].key, reviewed.key);
         assert_eq!(standup.report.today[0].key, working.key);
         assert_eq!(standup.report.blockers[0].key, blocked.key);
+        // The impediment log adds how long the block has stood and why.
         assert_eq!(
             standup.report.blockers[0].note.as_deref(),
-            Some("blocked by human")
+            Some("blocked by human for 0h: need API key")
         );
         assert!(!app.view.status_is_error);
     }

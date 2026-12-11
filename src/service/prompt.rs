@@ -1,7 +1,7 @@
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::domain::Board;
+use crate::domain::{Board, EventKind};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -56,7 +56,8 @@ pub fn prompt_item(
         .with_context(|| format!("send prompt to agent {agent}"))?;
 
     let preview = preview(message);
-    if let Err(error) = store.record_item_event(board.id, key, "prompted", Some(&preview)) {
+    if let Err(error) = store.record_item_event(board.id, key, EventKind::Prompted, Some(&preview))
+    {
         return Err(anyhow!(
             "prompt was delivered to {agent}, but recording the event failed: {error}"
         ));
@@ -69,7 +70,12 @@ pub fn prompt_item(
             Ok(output) => {
                 let output = truncate_output(&output);
                 if !output.is_empty() {
-                    match store.record_item_event(board.id, key, "agent_output", Some(&output)) {
+                    match store.record_item_event(
+                        board.id,
+                        key,
+                        EventKind::AgentOutput,
+                        Some(&output),
+                    ) {
                         Ok(_) => captured = Some(output),
                         Err(error) => {
                             capture_error = Some(format!("record agent output: {error}"));

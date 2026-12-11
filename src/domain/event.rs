@@ -12,3 +12,171 @@ pub struct ItemEvent {
     pub to_status: Option<Status>,
     pub note: Option<String>,
 }
+
+impl ItemEvent {
+    /// The typed kind, or `None` for a kind this version does not know
+    /// (for example one written by a newer build).
+    pub fn event_kind(&self) -> Option<EventKind> {
+        EventKind::parse(&self.kind)
+    }
+
+    pub fn is(&self, kind: EventKind) -> bool {
+        self.kind == kind.as_str()
+    }
+}
+
+/// Every event kind written to `item_event.kind`.
+///
+/// The column stays a string so older databases and backups keep working;
+/// code writes and compares kinds through this enum. A store test checks that
+/// every kind literal in the store's SQL is listed here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    Created,
+    Edited,
+    Moved,
+    /// Legacy sprint membership change (before `added_to_sprint`).
+    Planned,
+    AddedToSprint,
+    RemovedFromSprint,
+    SprintClosed,
+    SprintCancelled,
+    Started,
+    Linked,
+    Unlinked,
+    Ranked,
+    Archived,
+    Unarchived,
+    MovedToBoard,
+    ParentChanged,
+    DependencyAdded,
+    DependencyRemoved,
+    Blocked,
+    Unblocked,
+    AgentSync,
+    AgentOutput,
+    Prompted,
+    ReviewRequested,
+    ReviewApproved,
+    ReviewRejected,
+    ReviewCancelled,
+    ReviewAborted,
+    FinalizeRequested,
+    FinalizeCancelled,
+    FinalizeAborted,
+    FinalizeFailed,
+    Finalized,
+    DodChecked,
+    DodBypassed,
+    DorBypassed,
+    Refined,
+}
+
+impl EventKind {
+    pub const ALL: [EventKind; 37] = [
+        EventKind::Created,
+        EventKind::Edited,
+        EventKind::Moved,
+        EventKind::Planned,
+        EventKind::AddedToSprint,
+        EventKind::RemovedFromSprint,
+        EventKind::SprintClosed,
+        EventKind::SprintCancelled,
+        EventKind::Started,
+        EventKind::Linked,
+        EventKind::Unlinked,
+        EventKind::Ranked,
+        EventKind::Archived,
+        EventKind::Unarchived,
+        EventKind::MovedToBoard,
+        EventKind::ParentChanged,
+        EventKind::DependencyAdded,
+        EventKind::DependencyRemoved,
+        EventKind::Blocked,
+        EventKind::Unblocked,
+        EventKind::AgentSync,
+        EventKind::AgentOutput,
+        EventKind::Prompted,
+        EventKind::ReviewRequested,
+        EventKind::ReviewApproved,
+        EventKind::ReviewRejected,
+        EventKind::ReviewCancelled,
+        EventKind::ReviewAborted,
+        EventKind::FinalizeRequested,
+        EventKind::FinalizeCancelled,
+        EventKind::FinalizeAborted,
+        EventKind::FinalizeFailed,
+        EventKind::Finalized,
+        EventKind::DodChecked,
+        EventKind::DodBypassed,
+        EventKind::DorBypassed,
+        EventKind::Refined,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventKind::Created => "created",
+            EventKind::Edited => "edited",
+            EventKind::Moved => "moved",
+            EventKind::Planned => "planned",
+            EventKind::AddedToSprint => "added_to_sprint",
+            EventKind::RemovedFromSprint => "removed_from_sprint",
+            EventKind::SprintClosed => "sprint_closed",
+            EventKind::SprintCancelled => "sprint_cancelled",
+            EventKind::Started => "started",
+            EventKind::Linked => "linked",
+            EventKind::Unlinked => "unlinked",
+            EventKind::Ranked => "ranked",
+            EventKind::Archived => "archived",
+            EventKind::Unarchived => "unarchived",
+            EventKind::MovedToBoard => "moved_to_board",
+            EventKind::ParentChanged => "parent_changed",
+            EventKind::DependencyAdded => "dependency_added",
+            EventKind::DependencyRemoved => "dependency_removed",
+            EventKind::Blocked => "blocked",
+            EventKind::Unblocked => "unblocked",
+            EventKind::AgentSync => "agent_sync",
+            EventKind::AgentOutput => "agent_output",
+            EventKind::Prompted => "prompted",
+            EventKind::ReviewRequested => "review_requested",
+            EventKind::ReviewApproved => "review_approved",
+            EventKind::ReviewRejected => "review_rejected",
+            EventKind::ReviewCancelled => "review_cancelled",
+            EventKind::ReviewAborted => "review_aborted",
+            EventKind::FinalizeRequested => "finalize_requested",
+            EventKind::FinalizeCancelled => "finalize_cancelled",
+            EventKind::FinalizeAborted => "finalize_aborted",
+            EventKind::FinalizeFailed => "finalize_failed",
+            EventKind::Finalized => "finalized",
+            EventKind::DodChecked => "dod_checked",
+            EventKind::DodBypassed => "dod_bypassed",
+            EventKind::DorBypassed => "dor_bypassed",
+            EventKind::Refined => "refined",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        EventKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+    }
+}
+
+impl std::fmt::Display for EventKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_round_trip() {
+        for kind in EventKind::ALL {
+            assert_eq!(EventKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(EventKind::parse("nope"), None);
+    }
+}

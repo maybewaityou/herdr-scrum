@@ -1,0 +1,467 @@
+//! Flow health: the sprint timebox, velocity-based forecasts, WIP aging and
+//! the impediment log. Everything here is derived from sprints, items and
+//! the event log; nothing is stored separately.
+
+use std::collections::HashMap;
+
+use jiff::{Timestamp, civil::Date};
+use serde::Serialize;
+
+use crate::config::Config;
+use crate::domain::{BlockedBy, Board, EventKind, Item, ItemEvent, Sprint, SprintState, Status};
+use crate::store::{SprintCloseSummary, Store};
+
+// ---------------------------------------------------------------------------
+// Timebox
+// ---------------------------------------------------------------------------
+
+/// Days the sprint has run past its last day (`None` while within its
+/// timebox or when it is not active).
+pub fn days_overdue(sprint: &Sprint, today: Date) -> Option<i64> {
+    if sprint.state != SprintState::Active {
+        return None;
+    }
+    let (_, end) = sprint.date_range()?;
+    let days = i64::from((today - end).get_days());
+    (days > 0).then_some(days)
+}
+
+pub enum TimeboxOutcome {
+    /// The active sprint ran past its end date.
+    Overdue { sprint: String, days: i64 },
+    /// `[sprint] auto_close` closed it.
+    Closed(Box<SprintCloseSummary>),
+}
+
+impl TimeboxOutcome {
+    pub fn message(&self) -> String {
+        match self {
+            TimeboxOutcome::Overdue { sprint, days } => format!(
+                "sprint {sprint} ended {days} day(s) ago; hold the Sprint Review and close it \
+                 (`herdr-scrum sprint close`)"
+            ),
+            TimeboxOutcome::Closed(summary) => format!(
+                "sprint {} passed its timebox and was closed automatically ({} done, {} returned to the backlog)",
+                summary.sprint.name, summary.done_count, summary.carryover_count
+            ),
+        }
+    }
+}
+
+/// Check the active sprint's timebox; with `[sprint] auto_close = true` an
+/// overdue sprint is closed (its goal outcome stays unrecorded).
+pub fn enforce_timebox(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    today: Date,
+) -> anyhow::Result<Option<TimeboxOutcome>> {
+    let Some(sprint) = store.current_sprint(board.id)? else {
+        return Ok(None);
+    };
+    let Some(days) = days_overdue(&sprint, today) else {
+        return Ok(None);
+    };
+    if config.sprint.auto_close {
+        let summary = store.close_sprint_with_goal(board.id, None, None)?;
+        return Ok(Some(TimeboxOutcome::Closed(Box::new(summary))));
+    }
+    Ok(Some(TimeboxOutcome::Overdue {
+        sprint: sprint.name,
+        days,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Forecast
+// ---------------------------------------------------------------------------
+
+/// Average velocity of the most recent `last` closed sprints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VelocityForecast {
+    pub average_points: u32,
+    pub sprints: usize,
+    pub min_points: u32,
+    pub max_points: u32,
+}
+
+/// `sprints` newest first, as `list_sprints` returns them. Cancelled sprints
+/// do not count.
+pub fn velocity_forecast(sprints: &[Sprint], last: usize) -> Option<VelocityForecast> {
+    let recent: Vec<u32> = sprints
+        .iter()
+        .filter(|sprint| sprint.state == SprintState::Closed)
+        .filter_map(|sprint| sprint.velocity_points)
+        .take(last)
+        .collect();
+    if recent.is_empty() {
+        return None;
+    }
+    let total: u32 = recent.iter().sum();
+    Some(VelocityForecast {
+        average_points: total / recent.len() as u32,
+        sprints: recent.len(),
+        min_points: *recent.iter().min().unwrap_or(&0),
+        max_points: *recent.iter().max().unwrap_or(&0),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// WIP aging
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgingItem {
+    pub key: String,
+    pub title: String,
+    pub status: Status,
+    pub since: String,
+    pub age_hours: i64,
+    pub stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// When the item entered its current status: the last event that moved it
+/// there, else its last update.
+fn entered_status(item: &Item, events: &[ItemEvent]) -> String {
+    events
+        .iter()
+        .rev()
+        .find(|event| {
+            event.to_status == Some(item.status)
+                && event.from_status.is_some_and(|from| from != item.status)
+        })
+        .map(|event| event.at.clone())
+        .unwrap_or_else(|| item.updated_at.clone())
+}
+
+/// In-flight items (In Progress, Blocked, Review) ordered oldest first;
+/// `stale` marks the ones older than `threshold_hours`.
+pub fn wip_aging(
+    items: &[Item],
+    events: &HashMap<i64, Vec<ItemEvent>>,
+    now: Timestamp,
+    threshold_hours: i64,
+) -> Vec<AgingItem> {
+    let mut aging: Vec<AgingItem> = items
+        .iter()
+        .filter(|item| {
+            item.archived_at.is_none()
+                && matches!(
+                    item.status,
+                    Status::InProgress | Status::Blocked | Status::Review
+                )
+        })
+        .map(|item| {
+            let since = entered_status(item, events.get(&item.id).map_or(&[], Vec::as_slice));
+            let age_hours = since
+                .parse::<Timestamp>()
+                .map(|at| (now.as_second() - at.as_second()) / 3600)
+                .unwrap_or(0)
+                .max(0);
+            AgingItem {
+                key: item.key.clone(),
+                title: item.title.clone(),
+                status: item.status,
+                since,
+                age_hours,
+                stale: age_hours >= threshold_hours,
+                agent: item.agent_name.clone(),
+            }
+        })
+        .collect();
+    aging.sort_by(|a, b| {
+        b.age_hours
+            .cmp(&a.age_hours)
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    aging
+}
+
+pub fn format_age(hours: i64) -> String {
+    if hours >= 48 {
+        format!("{}d {}h", hours / 24, hours % 24)
+    } else {
+        format!("{hours}h")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Impediments
+// ---------------------------------------------------------------------------
+
+/// One stretch of time an item spent Blocked.
+#[derive(Debug, Clone, Serialize)]
+pub struct Impediment {
+    pub key: String,
+    pub title: String,
+    pub reason: Option<String>,
+    /// `human` or `agent`.
+    pub raised_by: &'static str,
+    pub from: String,
+    /// `None` while still blocked.
+    pub to: Option<String>,
+    pub hours: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+}
+
+/// Blocked periods from the event log, overlapping `[since, until]` when
+/// given, newest first.
+pub fn impediments(
+    items: &[Item],
+    events: &HashMap<i64, Vec<ItemEvent>>,
+    now: Timestamp,
+    since: Option<&str>,
+    until: Option<&str>,
+) -> Vec<Impediment> {
+    let mut found = Vec::new();
+    for item in items {
+        let Some(item_events) = events.get(&item.id) else {
+            continue;
+        };
+        let mut open: Option<&ItemEvent> = None;
+        for event in item_events {
+            let enters = event.to_status == Some(Status::Blocked)
+                && event.from_status != Some(Status::Blocked);
+            let leaves = event.from_status == Some(Status::Blocked)
+                && event.to_status.is_some_and(|to| to != Status::Blocked);
+            if enters {
+                open = Some(event);
+            } else if leaves && let Some(start) = open.take() {
+                found.push(period(item, start, Some(event), now));
+            }
+        }
+        if let Some(start) = open {
+            found.push(period(item, start, None, now));
+        }
+    }
+    found.retain(|impediment| {
+        let ends = impediment.to.as_deref().unwrap_or("9999");
+        since.is_none_or(|since| ends >= since)
+            && until.is_none_or(|until| impediment.from.as_str() <= until)
+    });
+    found.sort_by(|a, b| b.from.cmp(&a.from));
+    found
+}
+
+fn period(item: &Item, start: &ItemEvent, end: Option<&ItemEvent>, now: Timestamp) -> Impediment {
+    let raised_by = match start.event_kind() {
+        Some(EventKind::AgentSync) => BlockedBy::Agent.as_str(),
+        _ => BlockedBy::Human.as_str(),
+    };
+    let end_at = end
+        .and_then(|event| event.at.parse::<Timestamp>().ok())
+        .unwrap_or(now);
+    let hours = start
+        .at
+        .parse::<Timestamp>()
+        .map(|at| (end_at.as_second() - at.as_second()) / 3600)
+        .unwrap_or(0)
+        .max(0);
+    Impediment {
+        key: item.key.clone(),
+        title: item.title.clone(),
+        reason: start.note.clone().filter(|note| !note.trim().is_empty()),
+        raised_by,
+        from: start.at.clone(),
+        to: end.map(|event| event.at.clone()),
+        hours,
+        resolution: end.and_then(|event| event.note.clone()),
+    }
+}
+
+pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> String {
+    let mut out = format!("# Impediments · {title}\n\n");
+    if impediments.is_empty() {
+        out.push_str("_No blocked periods recorded._\n");
+        return out;
+    }
+    let open = impediments.iter().filter(|item| item.to.is_none()).count();
+    let total_hours: i64 = impediments.iter().map(|item| item.hours).sum();
+    out.push_str(&format!(
+        "{} blocked period(s), {} still open, {} blocked in total.\n\n",
+        impediments.len(),
+        open,
+        format_age(total_hours)
+    ));
+    out.push_str("| Item | Raised by | From | Duration | Reason | Resolution |\n");
+    out.push_str("|---|---|---|---:|---|---|\n");
+    for item in impediments {
+        out.push_str(&format!(
+            "| {} {} | {} | {} | {}{} | {} | {} |\n",
+            item.key,
+            item.title,
+            item.raised_by,
+            item.from.get(..10).unwrap_or(&item.from),
+            format_age(item.hours),
+            if item.to.is_none() { " (open)" } else { "" },
+            item.reason.as_deref().unwrap_or("-"),
+            item.resolution.as_deref().unwrap_or("-"),
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(
+        id: i64,
+        at: &str,
+        kind: &str,
+        from: Option<Status>,
+        to: Option<Status>,
+        note: Option<&str>,
+    ) -> ItemEvent {
+        ItemEvent {
+            id,
+            item_id: 1,
+            at: at.to_string(),
+            kind: kind.to_string(),
+            from_status: from,
+            to_status: to,
+            note: note.map(str::to_string),
+        }
+    }
+
+    fn item(status: Status) -> Item {
+        serde_json::from_value(serde_json::json!({
+            "id": 1, "board_id": 1, "key": "S-1", "kind": "task", "title": "work",
+            "description": null, "acceptance": null, "status": status,
+            "priority": 3, "points": 3, "sprint_id": null, "workspace_id": null,
+            "pane_id": null, "tab_id": null, "agent_name": null, "blocked_by": null,
+            "labels": [], "external_ref": null, "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-01T00:00:00Z", "completed_at": null
+        }))
+        .expect("item")
+    }
+
+    #[test]
+    fn impediments_pair_block_and_unblock_events() {
+        let events = HashMap::from([(
+            1,
+            vec![
+                event(
+                    1,
+                    "2026-12-01T00:00:00Z",
+                    "moved",
+                    Some(Status::Ready),
+                    Some(Status::InProgress),
+                    None,
+                ),
+                event(
+                    2,
+                    "2026-12-02T00:00:00Z",
+                    "blocked",
+                    Some(Status::InProgress),
+                    Some(Status::Blocked),
+                    Some("waiting on API key"),
+                ),
+                event(
+                    3,
+                    "2026-12-03T12:00:00Z",
+                    "unblocked",
+                    Some(Status::Blocked),
+                    Some(Status::InProgress),
+                    Some("key arrived"),
+                ),
+                event(
+                    4,
+                    "2026-12-04T00:00:00Z",
+                    "agent_sync",
+                    Some(Status::InProgress),
+                    Some(Status::Blocked),
+                    Some("agent asked a question"),
+                ),
+            ],
+        )]);
+        let now: Timestamp = "2026-12-05T00:00:00Z".parse().unwrap();
+        let found = impediments(&[item(Status::Blocked)], &events, now, None, None);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].raised_by, "agent");
+        assert!(found[0].to.is_none());
+        assert_eq!(found[0].hours, 24);
+        assert_eq!(found[1].reason.as_deref(), Some("waiting on API key"));
+        assert_eq!(found[1].resolution.as_deref(), Some("key arrived"));
+        assert_eq!(found[1].hours, 36);
+
+        let windowed = impediments(
+            &[item(Status::Blocked)],
+            &events,
+            now,
+            Some("2026-12-03T13:00:00Z"),
+            None,
+        );
+        assert_eq!(windowed.len(), 1);
+        let markdown = render_impediments_markdown("s1", &found);
+        assert!(markdown.contains("1 still open"), "{markdown}");
+    }
+
+    #[test]
+    fn aging_uses_the_last_entry_into_the_status() {
+        let events = HashMap::from([(
+            1,
+            vec![event(
+                1,
+                "2026-12-01T00:00:00Z",
+                "moved",
+                Some(Status::Ready),
+                Some(Status::InProgress),
+                None,
+            )],
+        )]);
+        let now: Timestamp = "2026-12-04T06:00:00Z".parse().unwrap();
+        let aging = wip_aging(&[item(Status::InProgress)], &events, now, 48);
+        assert_eq!(aging[0].age_hours, 78);
+        assert!(aging[0].stale);
+        assert_eq!(format_age(aging[0].age_hours), "3d 6h");
+        assert!(wip_aging(&[item(Status::Done)], &events, now, 48).is_empty());
+    }
+
+    #[test]
+    fn forecast_averages_recent_closed_sprints() {
+        let sprint = |state, velocity| Sprint {
+            id: 1,
+            board_id: 1,
+            name: "s".to_string(),
+            goal: None,
+            starts_on: "2026-12-01".to_string(),
+            ends_on: "2026-12-14".to_string(),
+            state,
+            velocity_points: velocity,
+            created_at: String::new(),
+            closed_at: None,
+            requirements_path: None,
+            capacity_points: None,
+            committed_points: None,
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
+        };
+        let sprints = vec![
+            sprint(SprintState::Active, None),
+            sprint(SprintState::Closed, Some(10)),
+            sprint(SprintState::Cancelled, Some(1)),
+            sprint(SprintState::Closed, Some(14)),
+            sprint(SprintState::Closed, Some(30)),
+        ];
+        let forecast = velocity_forecast(&sprints, 2).unwrap();
+        assert_eq!(forecast.average_points, 12);
+        assert_eq!((forecast.min_points, forecast.max_points), (10, 14));
+        assert!(velocity_forecast(&sprints[..1], 3).is_none());
+
+        let mut active = sprint(SprintState::Active, None);
+        active.ends_on = "2026-12-10".to_string();
+        assert_eq!(
+            days_overdue(&active, "2026-12-12".parse().unwrap()),
+            Some(2)
+        );
+        assert_eq!(days_overdue(&active, "2026-12-10".parse().unwrap()), None);
+    }
+}
