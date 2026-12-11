@@ -134,7 +134,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 - [x] **配置按操作加载一次(M)** —— `Config::load()` 有约 33 处调用,每次重新解析 TOML;
   TUI 的主题/键位启动时加载一次,而 WIP/finalize/workspace_mode 每次实时读取,语义不一致。
   改为每个操作(以及每次 reload)加载一次并向下传 `&Config`。
-- [ ] **TUI reload 成本(S–M)** —— 每次 reload 都通过 `events_for_board` 加载全部事件历史
+- [x] **TUI reload 成本(S–M)** —— 每次 reload 都通过 `events_for_board` 加载全部事件历史
   (包括 `agent_output` 大字段)。改为只加载所选工作项的事件,或做增量缓存。
 - [x] **Agent 同步状态机移出 store(M)** —— `apply_agent_states` 在 SQLite 层用原始字符串
   (`"working"`/`"idle"`…)判断流转。抽出纯函数

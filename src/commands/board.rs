@@ -85,6 +85,8 @@ fn run_loop(
             app.reload();
         }
 
+        // Best effort: the details panel shows no events rather than failing.
+        let _ = app.ensure_selected_events();
         terminal.draw(|frame| ui::draw(frame, &app.view))?;
 
         if app.refresh_due(refresh) {

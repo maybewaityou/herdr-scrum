@@ -1155,6 +1155,8 @@ pub struct BoardView {
     pub product_goal: Option<String>,
     pub sprint: Option<Sprint>,
     pub items: Vec<Item>,
+    /// Per-item event cache; holds the selected item (and items selected
+    /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
     /// Latest review round per item id, shown on Review cards.
@@ -1876,6 +1878,20 @@ impl App {
         }
     }
 
+    /// Load the selected item's events into the per-item cache when they are
+    /// not there yet. Called before each draw, so moving the selection costs
+    /// one indexed query and staying on an item costs nothing.
+    pub fn ensure_selected_events(&mut self) -> Result<(), StoreError> {
+        let Some(item_id) = self.view.selected_item().map(|item| item.id) else {
+            return Ok(());
+        };
+        if !self.view.events.contains_key(&item_id) {
+            let events = self.store.events_for_item(item_id)?;
+            self.view.events.insert(item_id, events);
+        }
+        Ok(())
+    }
+
     pub fn reload(&mut self) {
         let herdr = Herdr::new();
         if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
@@ -2042,9 +2058,12 @@ impl App {
             self.config.workspace_mode(),
         );
 
-        match self.store.events_for_board(self.board.id) {
-            Ok(events) => self.view.events = events,
-            Err(error) => problems.push(format!("events: {error}")),
+        // Events are cached per item and loaded on demand for the selection
+        // (see `ensure_selected_events`); the full board history, including
+        // large captured agent output, is never read on a reload.
+        self.view.events.clear();
+        if let Err(error) = self.ensure_selected_events() {
+            problems.push(format!("events: {error}"));
         }
 
         let has_problems = !problems.is_empty();
@@ -5087,6 +5106,9 @@ impl App {
                 .error(super::ui::tr("no item selected").to_string());
             return;
         };
+        if let Err(error) = self.ensure_selected_events() {
+            self.view.error(format!("events: {error}"));
+        }
         let events = self.view.events.get(&item.id).cloned().unwrap_or_default();
         let stamp = self.detail_stamp_for(item.id);
         self.view.item_detail = Some(ItemDetailView {
@@ -5577,6 +5599,32 @@ mod tests {
             app.config.workspace_mode(),
             crate::config::WorkspaceMode::PerItem
         );
+    }
+
+    #[test]
+    fn reload_loads_events_only_for_the_selected_item() {
+        let mut app = test_app();
+        for title in ["first", "second", "third"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        app.reload();
+
+        let selected = app.view.selected_item().expect("selection").id;
+        assert_eq!(
+            app.view.events.keys().copied().collect::<Vec<_>>(),
+            vec![selected],
+            "reload must not read the whole board history"
+        );
+        assert_eq!(app.view.events_for_selected().len(), 1, "created event");
+
+        app.view.selected_row += 1;
+        app.ensure_selected_events().expect("events");
+        assert_eq!(app.view.events.len(), 2, "newly selected item is cached");
+
+        app.reload();
+        assert_eq!(app.view.events.len(), 1, "reload drops the cache");
     }
 
     #[test]
