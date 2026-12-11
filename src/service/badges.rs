@@ -84,7 +84,7 @@ pub fn refresh_after_link_change(herdr: &Herdr, before: &Item, after: &Item) {
     if before.pane_id != after.pane_id {
         clear_pane_badges(herdr, before);
     }
-    if mode == WorkspaceMode::PerItem && before.workspace_id != after.workspace_id {
+    if mode.is_dedicated() && before.workspace_id != after.workspace_id {
         clear_workspace_badges(herdr, before);
     }
     refresh_item_badges_in_mode(herdr, after, mode);
@@ -103,7 +103,7 @@ fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) 
     }
     // In shared mode the workspace badge is a board summary, so individual
     // items must not overwrite it with their own state.
-    if mode == WorkspaceMode::PerItem
+    if mode.is_dedicated()
         && let Some(workspace_id) = item.workspace_id.as_deref()
     {
         let _ = herdr.workspace_report_metadata(workspace_id, &token_refs(&tokens));
@@ -113,7 +113,7 @@ fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) 
 pub fn clear_item_badges(herdr: &Herdr, item: &Item) {
     let mode = Config::load().workspace_mode();
     clear_pane_badges(herdr, item);
-    if mode == WorkspaceMode::PerItem {
+    if mode.is_dedicated() {
         clear_workspace_badges(herdr, item);
     }
 }

@@ -12,7 +12,8 @@
 - 冲刺时间盒、速率、每日站会、冲刺关闭(未完成工作项返回 Backlog)
 - 将工作项关联到 Herdr 工作区 / 标签页 / 窗格 / Agent
 - 将工作项作为标签页启动到看板的共享 Herdr 工作区 + 编码 Agent
-  (默认每个看板一个工作区;`per-item` 模式仍为每个工作项创建独立工作区)
+  (默认每个看板一个工作区;`per-item` 为每个工作项创建独立工作区,
+  `worktree` 则为每个工作项提供独立的 Git 检出)
 - Agent 状态会回传到看板,但 **Done 必须由人工确认**
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
   Herdr 侧边栏中可见
@@ -313,7 +314,11 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 `item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。在默认的 `shared` 模式下,它会把看板绑定到一个名为 `<board name> · scrum` 的 Herdr 工作区,为工作项打开一个标签页(标签为 `[S-12] title`),在该标签页中启动 Agent,发送生成的任务简介,并把工作项关联到工作区/标签页/窗格/Agent。之后的启动会复用同一工作区并再开一个标签页,于是项目的所有 Agent 都在一起。工作区创建后,其根标签页会被重命名并用于第一个工作项,避免留下空标签页。如果共享工作区已被关闭,下次启动会重新创建它;并发的首次启动会通过 SQLite 原子化解决(竞争失败的一方会关闭自己重复创建的工作区)。
 
-在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
+在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。
+
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。
+
+使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
 
 TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立即关闭,Agent 启动期间看板保持响应,页脚显示 `starting S-1 …` 直到关联落地。对已在启动中的工作项再次按 Start 会被忽略,SQLite 的关联步骤也会拒绝第二次启动,作为最后一道防线。
 
@@ -321,7 +326,7 @@ Herdr 支持按类型设置原生 Agent 参数。在插件配置(`$HERDR_PLUGIN_
 
 ```toml
 default_agent_kind = "claude"
-workspace_mode = "shared"   # 或 "per-item"
+workspace_mode = "shared"   # shared | per-item | worktree
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
@@ -417,7 +422,7 @@ command = "my-notifier"
 
 在 TUI 中,`t` 会把同一份报告作为可滚动浮层打开,覆盖整个看板(而不只是当前视图中的冲刺)。`↑`/`↓`、`j`/`k` 和 PageUp/PageDown 滚动;`r` 根据最新看板状态重建快照,`w` 把 `standup-YYYY-MM-DD.md` 写到仓库根目录旁(若看板没有仓库,则写到当前工作目录)。Esc 或 `t` 关闭。
 
-`sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
+`sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
 
 `item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 应用,Esc 退出,`c` 清空。
 

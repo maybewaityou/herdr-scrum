@@ -5,7 +5,10 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use super::dto::{Agent, AgentList, AgentResult, TabCreated, WorkspaceCreated, WorkspaceList};
+use super::dto::{
+    Agent, AgentList, AgentResult, TabCreated, WorkspaceCreated, WorkspaceList, WorktreeCreated,
+    WorktreeList,
+};
 use crate::config;
 
 /// Read-only calls answer quickly; a wedged server must not freeze the TUI.
@@ -18,7 +21,9 @@ fn timeout_for(args: &[&str]) -> Duration {
     let action = args.get(1).copied();
     let long = matches!(
         (args.first().copied(), action),
-        (Some("agent"), Some("start" | "prompt")) | (Some("workspace" | "tab"), Some("create"))
+        (Some("agent"), Some("start" | "prompt"))
+            | (Some("workspace" | "tab"), Some("create"))
+            | (Some("worktree"), Some("create" | "open"))
     );
     if long { WRITE_TIMEOUT } else { READ_TIMEOUT }
 }
@@ -109,6 +114,57 @@ impl Herdr {
             workspace_id,
             "--cwd",
             &cwd,
+            "--label",
+            label,
+            "--no-focus",
+        ])
+    }
+
+    /// List the Git worktrees known for the repository at `cwd`.
+    pub fn worktree_list(&self, cwd: &Path) -> Result<WorktreeList, HerdrError> {
+        let cwd = cwd.to_string_lossy().to_string();
+        self.run_json(&["worktree", "list", "--cwd", &cwd])
+    }
+
+    /// Create a worktree checkout and open it as a Herdr workspace.
+    ///
+    /// When `branch` already exists locally, Herdr checks it out instead of
+    /// creating a new branch from `HEAD`.
+    pub fn worktree_create(
+        &self,
+        cwd: &Path,
+        branch: &str,
+        label: &str,
+    ) -> Result<WorktreeCreated, HerdrError> {
+        let cwd = cwd.to_string_lossy().to_string();
+        self.run_json(&[
+            "worktree",
+            "create",
+            "--cwd",
+            &cwd,
+            "--branch",
+            branch,
+            "--label",
+            label,
+            "--no-focus",
+        ])
+    }
+
+    /// Open an existing worktree checkout as a workspace.
+    pub fn worktree_open(
+        &self,
+        cwd: &Path,
+        path: &str,
+        label: &str,
+    ) -> Result<WorktreeCreated, HerdrError> {
+        let cwd = cwd.to_string_lossy().to_string();
+        self.run_json(&[
+            "worktree",
+            "open",
+            "--cwd",
+            &cwd,
+            "--path",
+            path,
             "--label",
             label,
             "--no-focus",

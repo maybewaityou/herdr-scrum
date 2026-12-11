@@ -508,7 +508,7 @@ in a loop.
 default_board = "demo"        # board used when --board is omitted
 default_sprint_days = 14
 default_agent_kind = "claude"
-workspace_mode = "shared"     # or "per-item"
+workspace_mode = "shared"     # shared | per-item | worktree
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]

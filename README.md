@@ -17,8 +17,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 - Sprint timebox, velocity, daily standup, sprint close (unfinished items return to Backlog)
 - Link a work item to a Herdr workspace / tab / pane / agent
 - Start an item as a tab in the board's shared Herdr workspace + coding agent
-  (one workspace per board by default; `per-item` mode still creates a
-  workspace per item)
+  (one workspace per board by default; `per-item` creates a dedicated
+  workspace per item and `worktree` gives each item its own Git checkout)
 - Agent status flows back to the board, but **Done requires human confirmation**
 - Pane metadata badges per tab, plus a workspace-level summary, so task state
   is visible in the Herdr sidebar
@@ -392,11 +392,26 @@ through SQLite (the loser closes its duplicate workspace).
 
 Set `workspace_mode = "per-item"` in the plugin config to keep the old
 behaviour: every start creates a dedicated workspace and no tab is tracked
-separately. Use `--dry-run` to inspect the prompt and labels without changing
-anything. Moving an item back to Ready (or Backlog/Cancelled) clears its link;
-in shared mode the managed tab is also closed. A stale link whose agent no
-longer exists is cleared automatically instead of blocking the next start. In
-the TUI the Agent field is a dropdown of herdr's supported kinds: Enter/Space
+separately.
+
+Set `workspace_mode = "worktree"` to give every item an isolated Git checkout.
+The first start creates (or checks out) a branch named
+`scrum/<board-slug>/<item-key>`, opens the worktree as a dedicated Herdr
+workspace grouped with the repository workspace, and runs the agent there; the
+task brief's `{repo_root}` points at the worktree path. Restarting the same
+item reuses its worktree by branch instead of creating another checkout, and a
+failed start only closes the Herdr tab/workspace — the checkout and any
+uncommitted work are left on disk. This mode never removes a worktree
+automatically: finish with `herdr worktree remove --workspace <id>` (or
+`git worktree remove <path>`) once the work is merged. When running
+`herdr-scrum` from inside a worktree, pin `--board <slug>` or set
+`default_board`, because board resolution uses the worktree's git root.
+
+Use `--dry-run` to inspect the prompt and labels without changing anything.
+Moving an item back to Ready (or Backlog/Cancelled) clears its link; in shared
+mode the managed tab is also closed. A stale link whose agent no longer exists
+is cleared automatically instead of blocking the next start. In the TUI the
+Agent field is a dropdown of herdr's supported kinds: Enter/Space
 opens it, ↑/↓ or j/k selects, Enter confirms. A `default_agent_kind` that is not
 in the built-in list is still offered first so custom values stay selectable.
 
@@ -413,7 +428,7 @@ to every start, including the TUI `s` flow:
 
 ```toml
 default_agent_kind = "claude"
-workspace_mode = "shared"   # or "per-item"
+workspace_mode = "shared"   # shared | per-item | worktree
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
@@ -622,8 +637,8 @@ working directory when the board has no repo). Esc or `t` closes it.
 `sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,
 `scrum_points` and `scrum_sprint` tokens on each linked tab's pane. In shared
 mode the workspace itself carries a summary instead: `scrum_items`,
-`scrum_working`, `scrum_blocked` and `scrum_review`. In per-item mode the
-item tokens stay on its dedicated workspace. Herdr rejects dotted token keys,
+`scrum_working`, `scrum_blocked` and `scrum_review`. In per-item and worktree
+modes the item tokens stay on its dedicated workspace. Herdr rejects dotted token keys,
 so the names use underscores. Add the custom tokens to your sidebar config,
 for example `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`.
 The `startup` hook reapplies badges to every board after a server restart.

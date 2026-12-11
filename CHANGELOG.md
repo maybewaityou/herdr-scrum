@@ -6,6 +6,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `workspace_mode = "worktree"`: `item start` creates or reuses a Git worktree
+  on branch `scrum/<board-slug>/<item-key>`, opens it as a dedicated Herdr
+  workspace, and points the task brief's `{repo_root}` at the checkout.
+  `shared` remains the default; `per-item` is unchanged. Worktrees are never
+  removed automatically, and a failed start rolls back only the Herdr surface.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

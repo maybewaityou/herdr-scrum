@@ -92,6 +92,38 @@ case "$1" in
         ;;
     esac
     ;;
+  worktree)
+    case "$2" in
+      list)
+        if [ -f "$state/worktree_path" ]; then
+          path=$(cat "$state/worktree_path")
+          branch=$(cat "$state/worktree_branch")
+          label=$(cat "$state/worktree_label")
+          ws=$(cat "$state/worktree_workspace" 2>/dev/null || echo "")
+          if [ -n "$ws" ]; then open="\"$ws\""; else open="null"; fi
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}]}}\n' "$path" "$branch" "$label" "$open"
+        else
+          echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[]}}'
+        fi
+        ;;
+      create|open)
+        branch=$(flag_value --branch "$@")
+        if [ -z "$branch" ]; then branch=$(cat "$state/worktree_branch" 2>/dev/null || echo ""); fi
+        path=$(flag_value --path "$@")
+        if [ -z "$path" ]; then path="$state/wt-checkout"; fi
+        label=$(flag_value --label "$@")
+        printf '%s' "$branch" > "$state/worktree_branch"
+        printf '%s' "$path" > "$state/worktree_path"
+        printf '%s' "$label" > "$state/worktree_label"
+        printf 'w9' > "$state/worktree_workspace"
+        printf '{"id":"cli:worktree:create","result":{"type":"worktree_created","workspace":{"workspace_id":"w9","label":"demo"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","tab_id":"w9:t1"},"worktree":{"path":"%s","branch":"%s","label":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}}}\n' "$path" "$branch" "$label"
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected worktree command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
   agent)
     case "$2" in
       list)
@@ -635,6 +667,104 @@ fn m2_start_dry_run_does_not_call_herdr() {
     );
     assert_eq!(shown["item"]["status"], "ready");
     assert!(shown["item"]["agent_name"].is_null());
+}
+
+#[test]
+fn m2_start_worktree_mode_creates_then_reuses_checkout() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"worktree\"\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "worktree me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let outcome = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--json"],
+    );
+
+    assert_eq!(outcome["workspace_mode"], "worktree");
+    assert_eq!(outcome["branch"], "scrum/demo-project/s-1");
+    let worktree_path = temp.path().join("herdr.log.state/wt-checkout");
+    assert_eq!(outcome["worktree_path"], worktree_path.to_str().unwrap());
+    assert_eq!(outcome["workspace_id"], "w9");
+    assert!(
+        outcome["prompt"]
+            .as_str()
+            .expect("prompt")
+            .contains(worktree_path.to_str().unwrap())
+    );
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        log_text.contains("worktree create --cwd"),
+        "log: {log_text}"
+    );
+    assert!(
+        log_text.contains("--branch scrum/demo-project/s-1"),
+        "log: {log_text}"
+    );
+    assert!(!log_text.contains("workspace create"), "log: {log_text}");
+    // Worktree workspaces are dedicated, so item badges go to the workspace.
+    assert!(
+        log_text.contains("workspace report-metadata w9"),
+        "log: {log_text}"
+    );
+
+    // Restarting the same item must reuse the checkout instead of creating a
+    // second worktree for the same branch.
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    let second = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--json"],
+    );
+    assert_eq!(second["workspace_mode"], "worktree");
+    assert_eq!(second["workspace_id"], "w9");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    assert_eq!(
+        log_text.matches("worktree create").count(),
+        1,
+        "log: {log_text}"
+    );
+    assert!(
+        log_text.contains("tab create --workspace w9"),
+        "log: {log_text}"
+    );
 }
 
 #[test]

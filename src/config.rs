@@ -35,17 +35,21 @@ pub enum ConfigError {
 ///
 /// `Shared` keeps one workspace per board and opens one tab per item.
 /// `PerItem` creates a dedicated workspace for every started item.
+/// `Worktree` creates (or reuses) a Git worktree per item, opens it as a
+/// dedicated workspace, and runs the agent inside that checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceMode {
     #[default]
     Shared,
     PerItem,
+    Worktree,
 }
 
 impl WorkspaceMode {
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "per-item" | "per_item" | "peritem" | "per_item_workspace" => Self::PerItem,
+            "worktree" | "work-tree" | "git-worktree" | "git_worktree" => Self::Worktree,
             _ => Self::Shared,
         }
     }
@@ -54,7 +58,14 @@ impl WorkspaceMode {
         match self {
             Self::Shared => "shared",
             Self::PerItem => "per-item",
+            Self::Worktree => "worktree",
         }
+    }
+
+    /// True when every item gets its own workspace, so per-item badges can be
+    /// published on that workspace instead of a board-level summary.
+    pub fn is_dedicated(self) -> bool {
+        matches!(self, Self::PerItem | Self::Worktree)
     }
 }
 
@@ -64,7 +75,7 @@ pub struct Config {
     pub default_board: Option<String>,
     pub default_sprint_days: Option<u32>,
     pub default_agent_kind: Option<String>,
-    /// `"shared"` (default) or `"per-item"`.
+    /// `"shared"` (default), `"per-item"` or `"worktree"`.
     pub workspace_mode: Option<String>,
     /// Native arguments passed to the agent binary, keyed by Herdr agent kind.
     ///
@@ -756,6 +767,23 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
         assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn workspace_mode_parses_aliases_and_dedicated_modes() {
+        for value in ["worktree", "work-tree", "git-worktree", "git_worktree"] {
+            assert_eq!(
+                WorkspaceMode::parse(value),
+                WorkspaceMode::Worktree,
+                "{value}"
+            );
+        }
+        assert_eq!(WorkspaceMode::parse("per-item"), WorkspaceMode::PerItem);
+        assert_eq!(WorkspaceMode::parse("bogus"), WorkspaceMode::Shared);
+
+        assert!(!WorkspaceMode::Shared.is_dedicated());
+        assert!(WorkspaceMode::PerItem.is_dedicated());
+        assert!(WorkspaceMode::Worktree.is_dedicated());
     }
 
     #[test]

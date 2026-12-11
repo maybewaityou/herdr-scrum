@@ -455,6 +455,9 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             println!("agent args: {}", outcome.agent_args.join(" "));
         }
         println!("mode: {}", outcome.workspace_mode);
+        if let Some(branch) = &outcome.branch {
+            println!("branch: {branch}");
+        }
         println!("workspace label: {}", outcome.workspace_label);
         println!("tab label:       {}", outcome.tab_label);
         println!("prompt:\n{}", outcome.prompt);
@@ -466,6 +469,12 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         println!("agent args: {}", outcome.agent_args.join(" "));
     }
     println!("mode:      {}", outcome.workspace_mode);
+    if let Some(branch) = &outcome.branch {
+        println!("branch:    {branch}");
+    }
+    if let Some(path) = &outcome.worktree_path {
+        println!("worktree:  {path}");
+    }
     println!(
         "workspace: {}",
         outcome.workspace_id.as_deref().unwrap_or("-")

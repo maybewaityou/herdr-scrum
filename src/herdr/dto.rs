@@ -40,6 +40,48 @@ pub struct Worktree {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
+pub struct WorktreeList {
+    pub r#type: String,
+    pub source: Option<WorktreeSource>,
+    pub worktrees: Vec<WorktreeEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorktreeSource {
+    pub repo_key: Option<String>,
+    pub repo_name: Option<String>,
+    pub repo_root: Option<String>,
+    pub source_checkout_path: Option<String>,
+    pub source_workspace_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorktreeEntry {
+    pub path: String,
+    pub branch: Option<String>,
+    pub label: Option<String>,
+    pub open_workspace_id: Option<String>,
+    pub is_linked_worktree: bool,
+    pub is_bare: bool,
+    pub is_detached: bool,
+    pub is_prunable: bool,
+}
+
+/// Response shared by `worktree create` and `worktree open`.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorktreeCreated {
+    pub workspace: Workspace,
+    pub tab: Option<TabInfo>,
+    pub root_pane: Option<PaneRef>,
+    pub worktree: Option<WorktreeEntry>,
+    pub already_open: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
 pub struct AgentList {
     pub r#type: String,
     pub agents: Vec<Agent>,

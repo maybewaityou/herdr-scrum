@@ -5156,6 +5156,8 @@ mod tests {
             workspace_label: "demo · scrum".to_string(),
             tab_label: "[S-1] task".to_string(),
             workspace_mode: "shared".to_string(),
+            branch: None,
+            worktree_path: None,
             prompt: "do the work".to_string(),
             agent_args: Vec::new(),
             dry_run: false,
