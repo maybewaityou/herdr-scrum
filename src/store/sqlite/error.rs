@@ -1,0 +1,182 @@
+//! Errors returned by the store.
+
+use crate::domain::{DomainError, MAX_SPRINT_DAYS, SprintState, Status, TransitionError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("domain error: {0}")]
+    Domain(#[from] DomainError),
+
+    #[error("transition error: {0}")]
+    Transition(#[from] TransitionError),
+
+    #[error("board not found: {0}")]
+    BoardNotFound(String),
+
+    #[error(
+        "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"
+    )]
+    ActiveProductGoalExists(String),
+
+    #[error("the board has no active Product Goal")]
+    NoActiveProductGoal,
+
+    #[error("a cancelled sprint needs a reason (--reason)")]
+    CancelReasonRequired,
+
+    #[error("board slug already exists: {0}")]
+    BoardSlugExists(String),
+
+    #[error("backup version {0} is not supported (expected 1)")]
+    UnsupportedBackupVersion(u32),
+
+    #[error("backup contains no items")]
+    EmptyBackup,
+
+    #[error("duplicate item key in backup: {0}")]
+    DuplicateItemKey(String),
+
+    #[error("item {key} references sprint id {sprint_id} that is not in the backup")]
+    UnknownSprintReference { key: String, sprint_id: i64 },
+
+    #[error("backup events reference an unknown item key: {0}")]
+    UnknownEventItem(String),
+
+    #[error("backup has more than one active sprint")]
+    MultipleActiveSprints,
+
+    #[error("backup has duplicate sprint id: {0}")]
+    DuplicateSprintId(i64),
+
+    #[error("board name must not be empty")]
+    EmptyBoardName,
+
+    #[error("item not found: {0}")]
+    ItemNotFound(String),
+
+    #[error("item must be Ready before starting (currently {0})")]
+    ItemNotReady(Status),
+
+    #[error("item must be in Review before reviewing (currently {0})")]
+    ItemNotInReview(Status),
+
+    #[error("item {0} has a pending finalize; finish or cancel it before starting a review")]
+    PendingFinalizeBlocksReview(String),
+
+    #[error("item {0} already has a pending review")]
+    ReviewAlreadyPending(String),
+
+    #[error("item {0} has no pending review")]
+    ReviewNotFound(String),
+
+    #[error("review token for {0} does not match the reviewer's token")]
+    ReviewTokenMismatch(String),
+
+    #[error("item {0} cannot be reviewed by its own implementing agent")]
+    ReviewSelfAgent(String),
+
+    #[error("item {0} has a pending agent review; finish or cancel it before finalizing")]
+    PendingReviewBlocksFinalize(String),
+
+    #[error("item {0} already has a pending finalize")]
+    FinalizeAlreadyPending(String),
+
+    #[error("item {0} has no pending finalize")]
+    FinalizeNotFound(String),
+
+    #[error("finalize token for {0} does not match the finalizer's token")]
+    FinalizeTokenMismatch(String),
+
+    #[error("item must be Blocked before unblocking (currently {0})")]
+    ItemNotBlocked(Status),
+
+    #[error("cannot move a {0} item between sprints and backlog")]
+    ItemNotPlannable(Status),
+
+    #[error("no items to move")]
+    NoItemsToMove,
+
+    #[error("cannot rank {1} relative to {0}: different status or priority")]
+    RankMismatch(String, String),
+
+    #[error("rank anchor not found in the same list: {0}")]
+    RankAnchorMissing(String),
+
+    #[error("item {0} cannot be its own parent")]
+    ParentSelf(String),
+
+    #[error("parenting {0} under {1} would create a cycle")]
+    ParentCycle(String, String),
+
+    #[error("backup item {key} references parent id {parent_id} that is not in the backup")]
+    UnknownParentReference { key: String, parent_id: i64 },
+
+    #[error("backup item hierarchy contains a cycle at {0}")]
+    BackupParentCycle(String),
+
+    #[error("due date must be YYYY-MM-DD: {0}")]
+    InvalidDueDate(String),
+
+    #[error("source and target boards are the same")]
+    SameBoardTransfer,
+
+    #[error("target board {0} is archived; unarchive it first")]
+    BoardArchived(String),
+
+    #[error("item {0} is archived; unarchive it first")]
+    ItemArchived(String),
+
+    #[error("item {0} cannot depend on itself")]
+    DependencySelf(String),
+
+    #[error("dependency would create a cycle: {0} already depends on {1}")]
+    DependencyCycle(String, String),
+
+    #[error("{0} is not blocked by {1}")]
+    DependencyNotFound(String, String),
+
+    #[error("backup dependency references an unknown item: {0}")]
+    UnknownDependencyItem(String),
+
+    #[error("duplicate dependency in backup: {0} -> {1}")]
+    DuplicateDependency(String, String),
+
+    #[error("no active sprint on board {0}")]
+    NoActiveSprint(i64),
+
+    #[error("an active sprint already exists: {0}")]
+    ActiveSprintExists(String),
+
+    #[error("sprint length must be 1..={max} days (a Scrum sprint lasts one month or less), got {0}", max = MAX_SPRINT_DAYS)]
+    InvalidSprintDays(u32),
+
+    #[error("invalid dates on sprint {0}")]
+    InvalidSprintDates(String),
+
+    #[error("sprint not found: {0}")]
+    SprintNotFound(String),
+
+    #[error("sprint {0} is closed and cannot be edited")]
+    SprintClosed(String),
+
+    #[error("sprint {0} is {1}, not planned")]
+    SprintNotPlanned(String, SprintState),
+
+    #[error("a sprint named {0} already exists")]
+    SprintNameExists(String),
+
+    #[error("sprint name must not be empty")]
+    EmptySprintName,
+
+    #[error("a sprint plan must contain at least one item")]
+    EmptySprintPlan,
+}

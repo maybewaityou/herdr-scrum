@@ -1,0 +1,817 @@
+//! Review rounds run by a reviewer agent on items in Review.
+
+use std::collections::HashMap;
+
+use jiff::Timestamp;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+
+use super::agents::{AgentStateUpdate, clear_link};
+use super::error::StoreError;
+use super::finalize::pending_finalize;
+use super::items::query_item;
+use super::transitions::apply_transition;
+use super::{Store, clean_text, now_rfc3339};
+use crate::domain::{DodVerdict, EventKind, Item, ItemReview, ReviewState, ReviewVerdict, Status};
+
+const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
+                              reviewer_tab, token, base_ref, head_ref, requested_at, state, note, \
+                              finished_at, dod_json";
+
+const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.reviewer_pane, \
+                                        r.reviewer_workspace, r.reviewer_tab, r.token, r.base_ref, \
+                                        r.head_ref, r.requested_at, r.state, r.note, r.finished_at, \
+                                        r.dod_json";
+
+/// The link data created when a reviewer agent is started for an item.
+#[derive(Debug, Clone)]
+pub struct NewReview<'a> {
+    pub board_id: i64,
+    pub key: &'a str,
+    pub reviewer_agent: &'a str,
+    pub reviewer_pane: Option<&'a str>,
+    pub reviewer_workspace: Option<&'a str>,
+    pub reviewer_tab: Option<&'a str>,
+    pub token: &'a str,
+    pub base_ref: Option<&'a str>,
+    pub head_ref: Option<&'a str>,
+}
+
+/// The result of recording a reviewer verdict.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewOutcome {
+    pub review: ItemReview,
+    pub item: Item,
+}
+
+/// A reviewer that has not checked in yet is protected from the stale-review
+/// reaper for the same settle window used by agent sync.
+pub const REVIEW_SETTLE_GRACE_SECS: i64 = 20;
+
+/// End the item's Review visit: cancel pending review/finalize rounds and
+/// mark every round of the visit superseded.
+///
+/// A review or finalize belongs to the Review column, so any path that takes
+/// an item out of Review (a move, a sprint close carryover) must call this.
+/// Rounds are stamped superseded because the item may come back to Review
+/// after rework, and only rounds requested during *that* later visit may
+/// surface as the active verdict (see `latest_review`).
+pub(super) fn end_review_visit(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    now: &str,
+    note: &str,
+) -> Result<(), StoreError> {
+    for table in ["item_review", "item_finalize"] {
+        tx.execute(
+            &format!(
+                "UPDATE {table}
+                 SET state = 'cancelled', finished_at = ?1, note = COALESCE(note, ?3)
+                 WHERE item_id = ?2 AND state = 'pending'"
+            ),
+            params![now, item_id, note],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE {table} SET superseded_at = ?1
+                 WHERE item_id = ?2 AND superseded_at IS NULL"
+            ),
+            params![now, item_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn pending_review(
+    conn: &Connection,
+    item_id: i64,
+) -> Result<Option<ItemReview>, StoreError> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {REVIEW_COLUMNS} FROM item_review
+                 WHERE item_id = ?1 AND state = 'pending'"
+            ),
+            [item_id],
+            map_review,
+        )
+        .optional()?)
+}
+
+/// Latest round that still describes the item's current state.
+///
+/// While the item is in Review, only rounds requested during the current visit
+/// count: leaving Review stamps `superseded_at` on the previous visit's
+/// rounds, so an old verdict cannot reappear before a new round starts.
+/// Outside Review the latest round is returned as context, so the details
+/// panel can keep showing the verdict that sent the item here.
+fn latest_review(conn: &Connection, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {REVIEW_COLUMNS} FROM item_review
+                 WHERE item_id = ?1
+                   AND ((SELECT status FROM item WHERE id = ?1) <> 'review'
+                        OR superseded_at IS NULL)
+                 ORDER BY id DESC LIMIT 1"
+            ),
+            [item_id],
+            map_review,
+        )
+        .optional()?)
+}
+
+fn map_review(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
+    let state: String = row.get("state")?;
+    Ok(ItemReview {
+        id: row.get("id")?,
+        item_id: row.get("item_id")?,
+        reviewer_agent: row.get("reviewer_agent")?,
+        reviewer_pane: row.get("reviewer_pane")?,
+        reviewer_workspace: row.get("reviewer_workspace")?,
+        reviewer_tab: row.get("reviewer_tab")?,
+        token: row.get("token")?,
+        base_ref: row.get("base_ref")?,
+        head_ref: row.get("head_ref")?,
+        requested_at: row.get("requested_at")?,
+        state: ReviewState::parse(&state).unwrap_or(ReviewState::Cancelled),
+        note: row.get("note")?,
+        finished_at: row.get("finished_at")?,
+        dod: row
+            .get::<_, Option<String>>("dod_json")?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
+    })
+}
+
+/// `map_review` reads columns by name; the qualified form has the same names,
+/// so the join in `abort_stale_reviews` can reuse it.
+fn map_review_qualified(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
+    map_review(row)
+}
+
+impl Store {
+    /// Record a reviewer agent started for an item in Review.
+    ///
+    /// The reviewer may not be the implementing agent, and an item can have
+    /// only one pending review at a time.
+    pub fn start_review(&mut self, request: NewReview<'_>) -> Result<ItemReview, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, request.board_id, request.key)?
+            .ok_or_else(|| StoreError::ItemNotFound(request.key.to_string()))?;
+        if item.status != Status::Review {
+            return Err(StoreError::ItemNotInReview(item.status));
+        }
+        if item.archived_at.is_some() {
+            return Err(StoreError::ItemArchived(item.key.clone()));
+        }
+        if pending_finalize(&tx, item.id)?.is_some() {
+            return Err(StoreError::PendingFinalizeBlocksReview(item.key.clone()));
+        }
+        // Agent names are the stable identity. A pane can be reused after the
+        // implementing agent exits, so comparing panes would reject a valid
+        // review in that case.
+        if item.agent_name.as_deref() == Some(request.reviewer_agent) {
+            return Err(StoreError::ReviewSelfAgent(item.key.clone()));
+        }
+        if pending_review(&tx, item.id)?.is_some() {
+            return Err(StoreError::ReviewAlreadyPending(item.key.clone()));
+        }
+
+        let now = now_rfc3339();
+        tx.execute(
+            "INSERT INTO item_review
+               (item_id, reviewer_agent, reviewer_pane, reviewer_workspace,
+                reviewer_tab, token, base_ref, head_ref, requested_at, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending')",
+            params![
+                item.id,
+                request.reviewer_agent,
+                request.reviewer_pane,
+                request.reviewer_workspace,
+                request.reviewer_tab,
+                request.token,
+                request.base_ref,
+                request.head_ref,
+                now
+            ],
+        )?;
+        let review_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3)",
+            params![item.id, now, format!("reviewer {}", request.reviewer_agent)],
+        )?;
+        tx.commit()?;
+
+        self.review_by_id(review_id)?
+            .ok_or_else(|| StoreError::ReviewNotFound(request.key.to_string()))
+    }
+
+    /// Record a reviewer verdict.
+    ///
+    /// `auto_done` is the `review.auto_done` policy: when set, an approval
+    /// moves the item Review -> Done. Otherwise the item stays in Review and a
+    /// human accepts it with the existing `d` / `item move ... done` path.
+    /// A rejection never changes status; it leaves the note for a human.
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_review(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        verdict: ReviewVerdict,
+        note: Option<&str>,
+        token: &str,
+        auto_done: bool,
+        dod: &[DodVerdict],
+    ) -> Result<ReviewOutcome, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let review = pending_review(&tx, item.id)?
+            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))?;
+        if review.token != token {
+            return Err(StoreError::ReviewTokenMismatch(key.to_string()));
+        }
+        if item.status != Status::Review {
+            return Err(StoreError::ItemNotInReview(item.status));
+        }
+
+        let now = now_rfc3339();
+        let note = clean_text(note);
+        let event_note = match note.as_deref() {
+            Some(note) => format!("reviewer {}: {note}", review.reviewer_agent),
+            None => format!("reviewer {}", review.reviewer_agent),
+        };
+        let state = verdict.state();
+        let dod_json = if dod.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(dod)?)
+        };
+        tx.execute(
+            "UPDATE item_review SET state = ?1, note = ?2, finished_at = ?3, dod_json = ?4
+             WHERE id = ?5 AND state = 'pending'",
+            params![state.as_str(), note, now, dod_json, review.id],
+        )?;
+
+        let kind = match verdict {
+            ReviewVerdict::Approved => EventKind::ReviewApproved,
+            ReviewVerdict::Rejected => EventKind::ReviewRejected,
+        };
+        if verdict == ReviewVerdict::Approved && auto_done {
+            apply_transition(&tx, &item, Status::Done, None, kind, Some(&event_note))?;
+            // Auto-done is the same terminal accept as a human move to Done:
+            // the implementation link ends with the Review visit.
+            clear_link(&tx, item.id)?;
+        } else {
+            tx.execute(
+                "INSERT INTO item_event
+                   (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
+                params![item.id, now, kind.as_str(), event_note],
+            )?;
+        }
+        tx.commit()?;
+
+        let review = self
+            .review_by_id(review.id)?
+            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))?;
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        Ok(ReviewOutcome { review, item })
+    }
+
+    /// Cancel a pending review without a verdict.
+    pub fn cancel_review(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        note: Option<&str>,
+    ) -> Result<ItemReview, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let review = pending_review(&tx, item.id)?
+            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))?;
+
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item_review SET state = 'cancelled', note = ?1, finished_at = ?2
+             WHERE id = ?3 AND state = 'pending'",
+            params![clean_text(note), now, review.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'review_cancelled', 'review', 'review', ?3)",
+            params![
+                item.id,
+                now,
+                clean_text(note).unwrap_or_else(|| "review cancelled".to_string())
+            ],
+        )?;
+        tx.commit()?;
+
+        self.review_by_id(review.id)?
+            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))
+    }
+
+    /// Latest review round for an item, pending or finished.
+    ///
+    /// In Review this is scoped to the current visit: a round from an earlier
+    /// visit is superseded and not returned, even though it stays in
+    /// [`Store::reviews_for_item`] history. Outside Review the latest round is
+    /// returned so callers can still show the last verdict as context.
+    pub fn current_review(&self, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
+        latest_review(&self.conn, item_id)
+    }
+
+    /// Every review round for an item, oldest first.
+    pub fn reviews_for_item(&self, item_id: i64) -> Result<Vec<ItemReview>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {REVIEW_COLUMNS} FROM item_review
+             WHERE item_id = ?1 ORDER BY id ASC"
+        ))?;
+        let rows = stmt.query_map([item_id], map_review)?;
+        let mut reviews = Vec::new();
+        for row in rows {
+            reviews.push(row?);
+        }
+        Ok(reviews)
+    }
+
+    /// Latest review per item for one board, keyed by item id.
+    ///
+    /// Like [`Store::current_review`], an item in Review only reports a round
+    /// from the current visit; a finished round from an earlier visit stays in
+    /// history but is not painted on the board.
+    pub fn current_reviews(&self, board_id: i64) -> Result<HashMap<i64, ItemReview>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
+             JOIN item i ON i.id = r.item_id
+             WHERE i.board_id = ?1
+               AND (i.status <> 'review' OR r.superseded_at IS NULL)
+               AND r.id = (
+                 SELECT MAX(r2.id) FROM item_review r2 WHERE r2.item_id = r.item_id
+               )"
+        ))?;
+        let rows = stmt.query_map([board_id], map_review)?;
+        let mut reviews = HashMap::new();
+        for row in rows {
+            let review = row?;
+            reviews.insert(review.item_id, review);
+        }
+        Ok(reviews)
+    }
+
+    /// Finished review rounds whose reviewer tab has not been closed yet.
+    ///
+    /// `reviewer_tab` is runtime bookkeeping, not history: the cleanup pass
+    /// closes the tab and then nulls it, so a released round never comes back
+    /// here on the next reload.
+    pub fn reviews_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemReview>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
+             JOIN item i ON i.id = r.item_id
+             WHERE i.board_id = ?1
+               AND r.state <> 'pending'
+               AND r.reviewer_tab IS NOT NULL
+             ORDER BY r.id ASC"
+        ))?;
+        let rows = stmt.query_map([board_id], map_review)?;
+        let mut reviews = Vec::new();
+        for row in rows {
+            reviews.push(row?);
+        }
+        Ok(reviews)
+    }
+
+    /// Forget a reviewer tab after it was closed (or was already gone).
+    pub fn clear_review_tab(&self, review_id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_review SET reviewer_tab = NULL WHERE id = ?1",
+            [review_id],
+        )?;
+        Ok(())
+    }
+
+    /// Cancel pending reviews whose reviewer agent has disappeared.
+    ///
+    /// Herdr only lists live agents, so a reviewer that exits without calling
+    /// `item review finish` would otherwise leave the item permanently locked
+    /// out of a second review round. Freshly requested reviews are protected
+    /// by a settle window while the agent boots.
+    pub fn abort_stale_reviews(
+        &mut self,
+        board_id: i64,
+        live: &[AgentStateUpdate],
+    ) -> Result<Vec<String>, StoreError> {
+        let pending: Vec<(i64, String, ItemReview)> = {
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT i.key, {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
+                 JOIN item i ON i.id = r.item_id
+                 WHERE i.board_id = ?1 AND r.state = 'pending'"
+            ))?;
+            let rows = stmt.query_map([board_id], |row| {
+                Ok((row.get::<_, String>(0)?, map_review_qualified(row)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .map(|(key, review)| (review.item_id, key, review))
+                .collect()
+        };
+
+        let now = Timestamp::now();
+        let now_text = now_rfc3339();
+        let mut aborted = Vec::new();
+        for (item_id, key, review) in pending {
+            let fresh = review
+                .requested_at
+                .parse::<Timestamp>()
+                .map(|at| now.duration_since(at).as_secs() < REVIEW_SETTLE_GRACE_SECS)
+                .unwrap_or(true);
+            if fresh {
+                continue;
+            }
+            let alive = live.iter().any(|update| {
+                (review.reviewer_pane.is_some()
+                    && update.pane_id.as_deref() == review.reviewer_pane.as_deref())
+                    || update.agent_name.as_deref() == Some(review.reviewer_agent.as_str())
+            });
+            if alive {
+                continue;
+            }
+
+            let tx = self.write_tx()?;
+            tx.execute(
+                "UPDATE item_review SET state = 'cancelled', note = 'reviewer exited', finished_at = ?1
+                 WHERE item_id = ?2 AND state = 'pending'",
+                params![now_text, item_id],
+            )?;
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, 'review_aborted', 'review', 'review', ?3)",
+                params![
+                    item_id,
+                    now_text,
+                    format!(
+                        "reviewer {} exited without a verdict",
+                        review.reviewer_agent
+                    )
+                ],
+            )?;
+            tx.commit()?;
+            aborted.push(key);
+        }
+        Ok(aborted)
+    }
+
+    fn review_by_id(&self, id: i64) -> Result<Option<ItemReview>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {REVIEW_COLUMNS} FROM item_review WHERE id = ?1"),
+                [id],
+                map_review,
+            )
+            .optional()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::{ReviewState, ReviewVerdict, Status};
+    use crate::store::sqlite::error::StoreError;
+    use crate::store::sqlite::test_support::*;
+
+    #[test]
+    fn review_approval_keeps_the_item_in_review_by_default() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "needs review");
+        let review = start_test_review(&mut store, board.id, &item.key);
+        assert_eq!(review.state, ReviewState::Pending);
+
+        let outcome = store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Approved,
+                Some("tests pass"),
+                "secret-token",
+                false,
+                &[],
+            )
+            .expect("finish");
+        assert_eq!(outcome.review.state, ReviewState::Approved);
+        assert_eq!(outcome.item.status, Status::Review);
+
+        let events = store.events_for_item(item.id).expect("events");
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "review_approved" && event.note.is_some()),
+            "missing review_approved event: {events:?}"
+        );
+
+        // The human gate is unchanged: Review -> Done still works.
+        let done = store
+            .move_item(board.id, &item.key, Status::Done)
+            .expect("human accept");
+        assert_eq!(done.status, Status::Done);
+    }
+
+    #[test]
+    fn done_clears_the_implementation_link() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "accept me");
+        assert!(item.workspace_id.is_some());
+
+        let done = store
+            .move_item(board.id, &item.key, Status::Done)
+            .expect("human accept");
+        assert!(done.workspace_id.is_none());
+        assert!(done.pane_id.is_none());
+        assert!(done.tab_id.is_none());
+        assert!(done.agent_name.is_none());
+    }
+
+    #[test]
+    fn finished_reviews_expose_their_tab_until_cleared() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "cleanup review");
+        let review = start_test_review(&mut store, board.id, &item.key);
+        store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Approved,
+                None,
+                "secret-token",
+                false,
+                &[],
+            )
+            .expect("finish");
+
+        let open = store.reviews_with_open_tabs(board.id).expect("open tabs");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].reviewer_tab.as_deref(), Some("w10:t1"));
+
+        store.clear_review_tab(review.id).expect("clear tab");
+        assert!(store.reviews_with_open_tabs(board.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn auto_done_accepts_an_approved_review() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "auto done");
+        start_test_review(&mut store, board.id, &item.key);
+
+        let outcome = store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Approved,
+                Some("looks good"),
+                "secret-token",
+                true,
+                &[],
+            )
+            .expect("finish");
+        assert_eq!(outcome.review.state, ReviewState::Approved);
+        assert_eq!(outcome.item.status, Status::Done);
+        assert!(outcome.item.completed_at.is_some());
+    }
+
+    #[test]
+    fn rejection_keeps_the_item_in_review_with_a_note() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "reject me");
+        start_test_review(&mut store, board.id, &item.key);
+
+        let outcome = store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Rejected,
+                Some("missing timeout test"),
+                "secret-token",
+                true,
+                &[],
+            )
+            .expect("finish");
+        assert_eq!(outcome.review.state, ReviewState::Rejected);
+        assert_eq!(outcome.item.status, Status::Review);
+        assert!(outcome.review.note.as_deref().unwrap().contains("timeout"));
+
+        let events = store.events_for_item(item.id).expect("events");
+        let rejected = events
+            .iter()
+            .find(|event| event.kind == "review_rejected")
+            .expect("review_rejected event");
+        assert!(rejected.note.as_deref().unwrap().contains("review-s-1"));
+    }
+
+    #[test]
+    fn finish_requires_the_reviewer_token() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "token guarded");
+        start_test_review(&mut store, board.id, &item.key);
+
+        let error = store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Approved,
+                None,
+                "wrong-token",
+                true,
+                &[],
+            )
+            .expect_err("wrong token must fail");
+        assert!(
+            matches!(error, StoreError::ReviewTokenMismatch(_)),
+            "unexpected error: {error}"
+        );
+        let review = store
+            .current_review(item.id)
+            .unwrap()
+            .expect("current review");
+        assert_eq!(review.state, ReviewState::Pending);
+    }
+
+    #[test]
+    fn review_rejects_self_review_and_a_second_pending_round() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "self review");
+
+        let error = store
+            .start_review(NewReview {
+                board_id: board.id,
+                key: &item.key,
+                reviewer_agent: "scrum-s-1",
+                reviewer_pane: Some("w11:p1"),
+                reviewer_workspace: Some("w11"),
+                reviewer_tab: None,
+                token: "t1",
+                base_ref: None,
+                head_ref: None,
+            })
+            .expect_err("self review must fail");
+        assert!(
+            matches!(error, StoreError::ReviewSelfAgent(_)),
+            "unexpected error: {error}"
+        );
+
+        start_test_review(&mut store, board.id, &item.key);
+        let error = store
+            .start_review(NewReview {
+                board_id: board.id,
+                key: &item.key,
+                reviewer_agent: "review-s-1-2",
+                reviewer_pane: Some("w11:p1"),
+                reviewer_workspace: Some("w11"),
+                reviewer_tab: None,
+                token: "t2",
+                base_ref: None,
+                head_ref: None,
+            })
+            .expect_err("second pending review must fail");
+        assert!(
+            matches!(error, StoreError::ReviewAlreadyPending(_)),
+            "unexpected error: {error}"
+        );
+
+        store
+            .cancel_review(board.id, &item.key, Some("retry"))
+            .expect("cancel");
+        start_test_review(&mut store, board.id, &item.key);
+    }
+
+    #[test]
+    fn leaving_review_cancels_the_pending_round() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "move away");
+        start_test_review(&mut store, board.id, &item.key);
+
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("changes requested");
+        let review = store.current_review(item.id).unwrap().unwrap();
+        assert_eq!(review.state, ReviewState::Cancelled);
+    }
+
+    #[test]
+    fn a_finished_round_from_an_earlier_review_visit_is_not_current() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "rework after rejection");
+        start_test_review(&mut store, board.id, &item.key);
+        store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Rejected,
+                Some("missing tests"),
+                "secret-token",
+                false,
+                &[],
+            )
+            .expect("reject");
+
+        // Request changes and send the item back through the flow. Coming back
+        // to Review must not resurrect the rejection before a new round starts.
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("changes requested");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("back to ready");
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("restart");
+        store
+            .move_item(board.id, &item.key, Status::Review)
+            .expect("finish work");
+
+        assert!(store.current_review(item.id).unwrap().is_none());
+        assert!(
+            !store
+                .current_reviews(board.id)
+                .unwrap()
+                .contains_key(&item.id)
+        );
+        // The old round is still available as history.
+        assert_eq!(store.reviews_for_item(item.id).unwrap().len(), 1);
+
+        let review = start_test_review(&mut store, board.id, &item.key);
+        let current = store.current_review(item.id).unwrap().expect("new round");
+        assert_eq!(current.id, review.id);
+        assert_eq!(store.reviews_for_item(item.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_disappeared_reviewer_aborts_the_pending_round() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "gone reviewer");
+        start_test_review(&mut store, board.id, &item.key);
+
+        // Backdate the request so the settle grace has elapsed.
+        store
+            .conn
+            .execute(
+                "UPDATE item_review SET requested_at = '2026-01-01T00:00:00Z' WHERE item_id = ?1",
+                [item.id],
+            )
+            .expect("backdate review");
+
+        let aborted = store
+            .abort_stale_reviews(board.id, &[])
+            .expect("abort stale");
+        assert_eq!(aborted, vec![item.key.clone()]);
+        let review = store.current_review(item.id).unwrap().unwrap();
+        assert_eq!(review.state, ReviewState::Cancelled);
+        assert_eq!(review.note.as_deref(), Some("reviewer exited"));
+
+        let events = store.events_for_item(item.id).expect("events");
+        assert!(events.iter().any(|event| event.kind == "review_aborted"));
+    }
+
+    #[test]
+    fn requesting_a_review_requires_review_status() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("not ready for review", None), None)
+            .expect("item");
+
+        let error = store
+            .start_review(NewReview {
+                board_id: board.id,
+                key: &item.key,
+                reviewer_agent: "review-s-1",
+                reviewer_pane: None,
+                reviewer_workspace: None,
+                reviewer_tab: None,
+                token: "t",
+                base_ref: None,
+                head_ref: None,
+            })
+            .expect_err("backlog item must not be reviewable");
+        assert!(
+            matches!(error, StoreError::ItemNotInReview(Status::Backlog)),
+            "unexpected error: {error}"
+        );
+    }
+}

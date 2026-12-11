@@ -1,0 +1,1079 @@
+//! Work items: creation, queries, moves, ranking, edits, transfer and archiving.
+
+use std::collections::HashSet;
+use std::str::FromStr;
+
+use jiff::civil::Date;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::agents::clear_link;
+use super::error::StoreError;
+use super::sprint_close::record_scope_event;
+use super::sprint_plan::insert_plan_items;
+use super::sprints::SprintFilter;
+use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
+use super::{Store, clean_text, now_rfc3339};
+use crate::domain::{BlockedBy, DomainError, EventKind, Item, ItemKind, NewItem, Status};
+
+pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
+                            priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
+                            blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
+                            archived_at, rank, parent_id, due_on, estimate_minutes,
+                            spent_minutes, awaiting_agent_work, goal_item";
+
+/// Qualified form for queries that join another table with overlapping column
+/// names (for example `item_dependency.created_at`).
+pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kind, item.title, \
+                                      item.description, item.acceptance, item.status, \
+                                      item.priority, item.points, item.sprint_id, \
+                                      item.workspace_id, item.pane_id, item.tab_id, \
+                                      item.agent_name, item.blocked_by, item.labels, \
+                                      item.external_ref, item.created_at, item.updated_at, \
+                                      item.completed_at, item.archived_at, item.rank, \
+                                      item.parent_id, item.due_on, item.estimate_minutes, \
+                                      item.spent_minutes, item.awaiting_agent_work, \
+                                      item.goal_item";
+
+/// Where an item should move inside its status + priority group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReorderTarget {
+    Top,
+    Before(String),
+    After(String),
+}
+
+pub(super) fn query_item(
+    conn: &Connection,
+    board_id: i64,
+    key: &str,
+) -> rusqlite::Result<Option<Item>> {
+    conn.query_row(
+        &format!("SELECT {ITEM_COLUMNS} FROM item WHERE board_id = ?1 AND key = ?2"),
+        params![board_id, key],
+        map_item,
+    )
+    .optional()
+}
+
+pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
+    let kind: String = row.get("kind")?;
+    let status: String = row.get("status")?;
+    let labels = row
+        .get::<_, Option<String>>("labels")?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let blocked_by = row
+        .get::<_, Option<String>>("blocked_by")?
+        .and_then(|value| BlockedBy::parse(&value));
+
+    Ok(Item {
+        id: row.get("id")?,
+        board_id: row.get("board_id")?,
+        key: row.get("key")?,
+        kind: ItemKind::from_str(&kind).unwrap_or_default(),
+        title: row.get("title")?,
+        description: row.get("description")?,
+        acceptance: row.get("acceptance")?,
+        status: Status::from_str(&status).unwrap_or(Status::Backlog),
+        priority: row.get::<_, i64>("priority")? as u8,
+        points: row.get::<_, Option<i64>>("points")?.map(|p| p as u32),
+        sprint_id: row.get("sprint_id")?,
+        workspace_id: row.get("workspace_id")?,
+        pane_id: row.get("pane_id")?,
+        tab_id: row.get("tab_id")?,
+        agent_name: row.get("agent_name")?,
+        blocked_by,
+        labels,
+        external_ref: row.get("external_ref")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        completed_at: row.get("completed_at")?,
+        archived_at: row.get("archived_at")?,
+        rank: row.get("rank")?,
+        parent_id: row.get("parent_id")?,
+        due_on: row.get("due_on")?,
+        estimate_minutes: row
+            .get::<_, Option<i64>>("estimate_minutes")?
+            .map(|minutes| minutes.max(0) as u32),
+        spent_minutes: row
+            .get::<_, Option<i64>>("spent_minutes")?
+            .map(|minutes| minutes.max(0) as u32),
+        awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
+        goal_item: row.get::<_, i64>("goal_item")? != 0,
+    })
+}
+
+pub(super) fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    value
+        .parse::<Date>()
+        .map_err(|_| StoreError::InvalidDueDate(value.to_string()))?;
+    Ok(Some(value.to_string()))
+}
+
+#[derive(Debug, Clone)]
+pub struct ItemEdit {
+    pub title: String,
+    pub kind: ItemKind,
+    pub priority: u8,
+    pub points: Option<u32>,
+    pub description: Option<String>,
+    pub acceptance: Option<String>,
+    pub labels: Vec<String>,
+    pub external_ref: Option<String>,
+    /// `None` keeps the current value; `Some(None)` clears it.
+    pub due_on: Option<Option<String>>,
+    pub estimate_minutes: Option<Option<u32>>,
+    pub spent_minutes: Option<Option<u32>>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ItemFilter {
+    pub status: Option<Status>,
+    pub sprint: SprintFilter,
+    /// Include soft-archived items (normally hidden).
+    pub include_archived: bool,
+}
+
+impl Store {
+    pub fn create_item(
+        &mut self,
+        board_id: i64,
+        new: &NewItem,
+        sprint_id: Option<i64>,
+    ) -> Result<Item, StoreError> {
+        new.validate()?;
+
+        let tx = self.write_tx()?;
+        let next: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(key, 3) AS INTEGER)), 0) + 1
+             FROM item
+             WHERE board_id = ?1 AND key LIKE 'S-%'",
+            [board_id],
+            |row| row.get(0),
+        )?;
+        let key = format!("S-{next}");
+        let now = now_rfc3339();
+        let labels = serde_json::to_string(&new.labels)?;
+
+        tx.execute(
+            "INSERT INTO item
+               (board_id, key, kind, title, description, acceptance, status, priority, points,
+                sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
+                external_ref, created_at, updated_at, completed_at,
+                due_on, estimate_minutes, spent_minutes, goal_item)
+             VALUES
+               (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
+                ?9, ?10, ?11, ?12, ?13, NULL, ?14, ?15,
+                ?16, ?16, NULL, ?17, ?18, ?19, ?20)",
+            params![
+                board_id,
+                key,
+                new.kind.as_str(),
+                new.title.trim(),
+                new.description.as_deref(),
+                new.acceptance.as_deref(),
+                new.priority,
+                new.points,
+                sprint_id,
+                new.workspace_id.as_deref(),
+                new.pane_id.as_deref(),
+                new.tab_id.as_deref(),
+                new.agent_name.as_deref(),
+                labels,
+                new.external_ref.as_deref(),
+                now,
+                validate_due_on(new.due_on.as_deref())?,
+                new.estimate_minutes,
+                new.spent_minutes,
+                new.goal_item,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
+            params![id, now, new.title.trim()],
+        )?;
+        if let Some(sprint_id) = sprint_id {
+            let name: String = tx.query_row(
+                "SELECT name FROM sprint WHERE id = ?1",
+                [sprint_id],
+                |row| row.get(0),
+            )?;
+            record_scope_event(&tx, id, EventKind::AddedToSprint, sprint_id, &name, &now)?;
+        }
+
+        tx.commit()?;
+        self.get_item(board_id, &key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key))
+    }
+
+    pub fn get_item(&self, board_id: i64, key: &str) -> Result<Option<Item>, StoreError> {
+        Ok(query_item(&self.conn, board_id, key)?)
+    }
+
+    pub fn list_items(&self, board_id: i64, filter: ItemFilter) -> Result<Vec<Item>, StoreError> {
+        let current_sprint_id = self.current_sprint(board_id)?.map(|sprint| sprint.id);
+        let sprint_mode = match filter.sprint {
+            SprintFilter::All => "all",
+            SprintFilter::Backlog => "backlog",
+            SprintFilter::Current => "current",
+        };
+        let status = filter.status.map(Status::as_str);
+
+        let sql = format!(
+            "SELECT {ITEM_COLUMNS}
+             FROM item
+             WHERE board_id = ?1
+               AND (?2 IS NULL OR status = ?2)
+               AND (?3 = 'all'
+                    OR (?3 = 'backlog' AND sprint_id IS NULL)
+                    OR (?3 = 'current' AND sprint_id = ?4))
+               AND (?5 = 1 OR archived_at IS NULL)
+             ORDER BY priority ASC, rank ASC, id ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            params![
+                board_id,
+                status,
+                sprint_mode,
+                current_sprint_id,
+                filter.include_archived
+            ],
+            map_item,
+        )?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    /// Items assigned to one sprint, including closed sprints. Used by the
+    /// board's history view. Archived items are excluded unless requested.
+    pub fn list_items_for_sprint(
+        &self,
+        board_id: i64,
+        sprint_id: i64,
+        include_archived: bool,
+    ) -> Result<Vec<Item>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS} FROM item
+             WHERE board_id = ?1 AND sprint_id = ?2
+               AND (?3 = 1 OR archived_at IS NULL)
+             ORDER BY priority ASC, rank ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map(params![board_id, sprint_id, include_archived], map_item)?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    pub fn move_item(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        move_in_tx(&tx, board_id, key, to)?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Move several items in one transaction. Duplicate keys are ignored.
+    pub fn move_items(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        to: Status,
+    ) -> Result<Vec<Item>, StoreError> {
+        if keys.is_empty() {
+            return Err(StoreError::NoItemsToMove);
+        }
+
+        let tx = self.write_tx()?;
+        let mut seen = HashSet::new();
+        for key in keys {
+            if seen.insert(key.as_str()) {
+                move_in_tx(&tx, board_id, key, to)?;
+            }
+        }
+        tx.commit()?;
+
+        let mut items = Vec::with_capacity(keys.len());
+        let mut seen = HashSet::new();
+        for key in keys {
+            if seen.insert(key)
+                && let Some(item) = self.get_item(board_id, key)?
+            {
+                items.push(item);
+            }
+        }
+        Ok(items)
+    }
+
+    /// Reorder an item inside its status + priority group.
+    pub fn reorder_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        target: ReorderTarget,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+        let mut group: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, key FROM item
+                 WHERE board_id = ?1 AND status = ?2 AND priority = ?3
+                   AND archived_at IS NULL
+                 ORDER BY rank ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(
+                params![board_id, item.status.as_str(), item.priority],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        group.retain(|(id, _)| *id != item.id);
+
+        let anchor = match &target {
+            ReorderTarget::Top => None,
+            ReorderTarget::Before(anchor) | ReorderTarget::After(anchor) => Some(anchor.as_str()),
+        };
+        if let Some(anchor) = anchor {
+            if anchor == item.key {
+                return Ok(item);
+            }
+            let anchor_item = query_item(&tx, board_id, anchor)?
+                .ok_or_else(|| StoreError::ItemNotFound(anchor.to_string()))?;
+            if anchor_item.status != item.status || anchor_item.priority != item.priority {
+                return Err(StoreError::RankMismatch(
+                    anchor.to_string(),
+                    item.key.clone(),
+                ));
+            }
+        }
+
+        let index = match &target {
+            ReorderTarget::Top => 0,
+            ReorderTarget::Before(anchor) => group
+                .iter()
+                .position(|(_, key)| key.as_str() == anchor)
+                .ok_or_else(|| StoreError::RankAnchorMissing(anchor.clone()))?,
+            ReorderTarget::After(anchor) => group
+                .iter()
+                .position(|(_, key)| key.as_str() == anchor)
+                .map(|index| index + 1)
+                .ok_or_else(|| StoreError::RankAnchorMissing(anchor.clone()))?,
+        };
+        group.insert(index, (item.id, item.key.clone()));
+
+        for (rank, (id, _)) in group.iter().enumerate() {
+            tx.execute(
+                "UPDATE item SET rank = ?1 WHERE id = ?2",
+                params![rank as i64, id],
+            )?;
+        }
+
+        let note = match &target {
+            ReorderTarget::Top => "moved to top".to_string(),
+            ReorderTarget::Before(anchor) => format!("moved before {anchor}"),
+            ReorderTarget::After(anchor) => format!("moved after {anchor}"),
+        };
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'ranked', ?3)",
+            params![item.id, now_rfc3339(), note],
+        )?;
+        tx.commit()?;
+
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub(super) fn get_item_by_id(
+        &self,
+        board_id: i64,
+        id: i64,
+    ) -> Result<Option<Item>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ITEM_COLUMNS} FROM item WHERE board_id = ?1 AND id = ?2"),
+                params![board_id, id],
+                map_item,
+            )
+            .optional()?)
+    }
+
+    /// Copy or move an item into another board.
+    ///
+    /// Links, events, dependencies and hierarchy are not copied. A move
+    /// archives the source item and records `moved_to_board`, keeping its
+    /// history on the source board.
+    pub fn transfer_item(
+        &mut self,
+        source_board_id: i64,
+        target_board_id: i64,
+        key: &str,
+        copy: bool,
+    ) -> Result<Item, StoreError> {
+        if source_board_id == target_board_id {
+            return Err(StoreError::SameBoardTransfer);
+        }
+        let target_board = self
+            .board_by_id(target_board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(target_board_id.to_string()))?;
+        if target_board.archived_at.is_some() {
+            return Err(StoreError::BoardArchived(target_board.slug));
+        }
+
+        let tx = self.write_tx()?;
+        let source = query_item(&tx, source_board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if source.archived_at.is_some() {
+            return Err(StoreError::ItemArchived(source.key));
+        }
+
+        let new = NewItem {
+            kind: source.kind,
+            title: source.title.clone(),
+            description: source.description.clone(),
+            acceptance: source.acceptance.clone(),
+            priority: source.priority,
+            points: source.points,
+            labels: source.labels.clone(),
+            external_ref: source.external_ref.clone(),
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: source.due_on.clone(),
+            estimate_minutes: source.estimate_minutes,
+            spent_minutes: source.spent_minutes,
+            goal_item: false,
+        };
+        new.validate()?;
+
+        let now = now_rfc3339();
+        let keys = insert_plan_items(&tx, target_board_id, None, std::slice::from_ref(&new), &now)?;
+        let target_key = keys
+            .into_iter()
+            .next()
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+        if !copy {
+            tx.execute(
+                "UPDATE item
+                 SET archived_at = ?1, updated_at = ?1,
+                     workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL
+                 WHERE id = ?2",
+                params![now, source.id],
+            )?;
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, note)
+                 VALUES (?1, ?2, 'moved_to_board', ?3)",
+                params![
+                    source.id,
+                    now,
+                    format!("moved to board {}", target_board.slug)
+                ],
+            )?;
+        }
+        tx.commit()?;
+
+        self.get_item(target_board_id, &target_key)?
+            .ok_or_else(|| StoreError::ItemNotFound(target_key))
+    }
+
+    pub fn update_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        edit: &ItemEdit,
+    ) -> Result<Item, StoreError> {
+        let title = edit.title.trim();
+        if title.is_empty() {
+            return Err(DomainError::EmptyTitle.into());
+        }
+        if !(1..=5).contains(&edit.priority) {
+            return Err(DomainError::InvalidPriority.into());
+        }
+        if let Some(points) = edit.points
+            && points > 100
+        {
+            return Err(DomainError::InvalidPoints.into());
+        }
+
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let now = now_rfc3339();
+        let labels = serde_json::to_string(&edit.labels)?;
+        let description = clean_text(edit.description.as_deref());
+        let acceptance = clean_text(edit.acceptance.as_deref());
+        let due_on = match &edit.due_on {
+            Some(value) => validate_due_on(value.as_deref())?,
+            None => item.due_on.clone(),
+        };
+        let estimate_minutes = match edit.estimate_minutes {
+            Some(value) => value,
+            None => item.estimate_minutes,
+        };
+        let spent_minutes = match edit.spent_minutes {
+            Some(value) => value,
+            None => item.spent_minutes,
+        };
+
+        tx.execute(
+            "UPDATE item
+             SET title = ?1, kind = ?2, priority = ?3, points = ?4,
+                 description = ?5, acceptance = ?6, labels = ?7,
+                 external_ref = ?8, updated_at = ?9,
+                 due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12
+             WHERE id = ?13",
+            params![
+                title,
+                edit.kind.as_str(),
+                edit.priority,
+                edit.points,
+                description,
+                acceptance,
+                labels,
+                edit.external_ref.as_deref(),
+                now,
+                due_on,
+                estimate_minutes,
+                spent_minutes,
+                item.id
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
+            params![item.id, now, item.status.as_str()],
+        )?;
+
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Move an item into the active sprint, or back to the backlog with
+    /// `sprint_id = None`. Done and cancelled items are historical, so they
+    /// cannot be replanned.
+    pub fn set_item_sprint(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        sprint_id: Option<i64>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if matches!(item.status, Status::Done | Status::Cancelled) {
+            return Err(StoreError::ItemNotPlannable(item.status));
+        }
+
+        let sprint_name = match sprint_id {
+            Some(id) => {
+                let name = tx
+                    .query_row(
+                        "SELECT name FROM sprint
+                         WHERE id = ?1 AND board_id = ?2 AND state = 'active'",
+                        params![id, board_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                Some(name.ok_or(StoreError::NoActiveSprint(board_id))?)
+            }
+            None => None,
+        };
+
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![sprint_id, now, item.id],
+        )?;
+        if item.sprint_id != sprint_id {
+            if let Some(previous) = item.sprint_id {
+                let previous_name: String =
+                    tx.query_row("SELECT name FROM sprint WHERE id = ?1", [previous], |row| {
+                        row.get(0)
+                    })?;
+                record_scope_event(
+                    &tx,
+                    item.id,
+                    EventKind::RemovedFromSprint,
+                    previous,
+                    &previous_name,
+                    &now,
+                )?;
+            }
+            if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
+                record_scope_event(&tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
+            }
+        }
+
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Hide an item from normal lists without deleting its history.
+    pub fn archive_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.archived_at.is_some() {
+            return Ok(item);
+        }
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item SET archived_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'archived', ?3)",
+            params![item.id, now, format!("from {}", item.status.as_str())],
+        )?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    pub fn unarchive_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.archived_at.is_none() {
+            return Ok(item);
+        }
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item SET archived_at = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind) VALUES (?1, ?2, 'unarchived')",
+            params![item.id, now],
+        )?;
+        // Archived in-flight work skips the carryover of `close_sprint`. If
+        // its sprint closed meanwhile, apply that carryover now instead of
+        // reviving it inside a closed sprint.
+        if !is_terminal(item.status)
+            && let Some(closed) = closed_sprint_name(&tx, &item)?
+        {
+            tx.execute(
+                "UPDATE item
+                 SET sprint_id = NULL, status = 'backlog', blocked_by = NULL
+                 WHERE id = ?1",
+                params![item.id],
+            )?;
+            clear_link(&tx, item.id)?;
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, 'sprint_closed', ?3, 'backlog', ?4)",
+                params![item.id, now, item.status.as_str(), closed],
+            )?;
+        }
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::{BlockedBy, DomainError, ItemKind, Status};
+    use crate::store::sqlite::Store;
+    use crate::store::sqlite::error::StoreError;
+    use crate::store::sqlite::sprints::SprintFilter;
+    use crate::store::sqlite::test_support::*;
+
+    #[test]
+    fn creates_items_with_sequential_keys() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let first = store
+            .create_item(board.id, &new_item("first", Some(3)), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", Some(5)), None)
+            .expect("second");
+
+        assert_eq!(first.key, "S-1");
+        assert_eq!(second.key, "S-2");
+        assert_eq!(first.status, Status::Backlog);
+        assert_eq!(first.labels, vec!["test".to_string()]);
+    }
+
+    #[test]
+    fn enforces_state_machine() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("story", Some(3)), None)
+            .expect("item");
+
+        assert!(matches!(
+            store.move_item(board.id, &item.key, Status::InProgress),
+            Err(StoreError::Transition(_))
+        ));
+
+        let item = store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        let item = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("in progress");
+        let item = store
+            .move_item(board.id, &item.key, Status::Blocked)
+            .expect("blocked");
+        assert_eq!(item.blocked_by, Some(BlockedBy::Human));
+
+        let item = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("unblocked");
+        assert_eq!(item.blocked_by, None);
+
+        let item = store
+            .move_item(board.id, &item.key, Status::Review)
+            .expect("review");
+        let item = store
+            .move_item(board.id, &item.key, Status::Done)
+            .expect("done");
+        assert_eq!(item.status, Status::Done);
+        assert!(item.completed_at.is_some());
+    }
+
+    #[test]
+    fn archive_event_records_the_previous_status() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("review me", Some(1)), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, &item.key, status).expect("move");
+        }
+        store.archive_item(board.id, &item.key).expect("archive");
+
+        let events = store
+            .events_for_board(board.id)
+            .expect("events")
+            .remove(&item.id)
+            .expect("item events");
+        let archived = events
+            .iter()
+            .find(|event| event.kind == "archived")
+            .expect("archived event");
+        assert_eq!(archived.note.as_deref(), Some("from review"));
+    }
+
+    #[test]
+    fn archives_and_unarchives_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("archive me", Some(1)), None)
+            .expect("item");
+
+        let filter = |include_archived| ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived,
+        };
+        assert_eq!(store.list_items(board.id, filter(false)).unwrap().len(), 1);
+
+        let archived = store.archive_item(board.id, &item.key).expect("archive");
+        assert!(archived.archived_at.is_some());
+        assert!(
+            store
+                .list_items(board.id, filter(false))
+                .unwrap()
+                .is_empty(),
+            "archived items are hidden by default"
+        );
+        assert_eq!(store.list_items(board.id, filter(true)).unwrap().len(), 1);
+        assert!(
+            store.get_item(board.id, &item.key).unwrap().is_some(),
+            "archived items are still addressable by key"
+        );
+        assert!(
+            store
+                .events_for_item(item.id)
+                .unwrap()
+                .iter()
+                .any(|event| event.kind == "archived")
+        );
+
+        let unarchived = store
+            .unarchive_item(board.id, &item.key)
+            .expect("unarchive");
+        assert!(unarchived.archived_at.is_none());
+        assert_eq!(store.list_items(board.id, filter(false)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn moves_items_in_one_transaction() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", None), None)
+            .expect("second");
+
+        let moved = store
+            .move_items(
+                board.id,
+                &[first.key.clone(), second.key.clone(), first.key.clone()],
+                Status::Ready,
+            )
+            .expect("bulk move");
+        assert_eq!(moved.len(), 2);
+        assert!(moved.iter().all(|item| item.status == Status::Ready));
+
+        // A bad transition rolls the whole batch back.
+        let third = store
+            .create_item(board.id, &new_item("third", None), None)
+            .expect("third");
+        let done = store
+            .create_item(board.id, &new_item("done", None), None)
+            .expect("done");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store
+                .move_item(board.id, &done.key, status)
+                .expect("finish");
+        }
+        let error = store
+            .move_items(
+                board.id,
+                &[third.key.clone(), done.key.clone()],
+                Status::Ready,
+            )
+            .expect_err("done -> ready is invalid");
+        assert!(matches!(error, StoreError::Transition(_)));
+        assert_eq!(
+            store
+                .get_item(board.id, &third.key)
+                .expect("get")
+                .expect("item")
+                .status,
+            Status::Backlog,
+            "the rollback restores earlier items"
+        );
+    }
+
+    #[test]
+    fn reorders_items_inside_a_priority_group() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("first");
+        let second = store
+            .create_item(board.id, &new_item("second", None), None)
+            .expect("second");
+        let third = store
+            .create_item(board.id, &new_item("third", None), None)
+            .expect("third");
+        store
+            .move_items(
+                board.id,
+                &[first.key.clone(), second.key.clone(), third.key.clone()],
+                Status::Ready,
+            )
+            .expect("ready");
+
+        let keys = |store: &Store| {
+            store
+                .list_items(
+                    board.id,
+                    ItemFilter {
+                        status: Some(Status::Ready),
+                        sprint: SprintFilter::All,
+                        include_archived: false,
+                    },
+                )
+                .expect("items")
+                .into_iter()
+                .map(|item| item.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(&store),
+            vec![first.key.clone(), second.key.clone(), third.key.clone()]
+        );
+
+        store
+            .reorder_item(board.id, &third.key, ReorderTarget::Top)
+            .expect("top");
+        assert_eq!(
+            keys(&store),
+            vec![third.key.clone(), first.key.clone(), second.key.clone()]
+        );
+
+        store
+            .reorder_item(
+                board.id,
+                &third.key,
+                ReorderTarget::After(second.key.clone()),
+            )
+            .expect("after");
+        assert_eq!(
+            keys(&store),
+            vec![first.key.clone(), second.key.clone(), third.key.clone()]
+        );
+
+        store
+            .move_item(board.id, &first.key, Status::Backlog)
+            .expect("back to backlog");
+        assert!(matches!(
+            store.reorder_item(
+                board.id,
+                &third.key,
+                ReorderTarget::After(first.key.clone())
+            ),
+            Err(StoreError::RankMismatch(_, _))
+        ));
+    }
+
+    #[test]
+    fn creates_items_with_due_and_time_tracking() {
+        let mut store = store();
+        let board = board(&mut store);
+        let mut new = new_item("timed", Some(2));
+        new.due_on = Some("2027-01-15".to_string());
+        new.estimate_minutes = Some(90);
+        new.spent_minutes = Some(30);
+
+        let item = store.create_item(board.id, &new, None).expect("create");
+        assert_eq!(item.due_on.as_deref(), Some("2027-01-15"));
+        assert_eq!(item.estimate_minutes, Some(90));
+        assert_eq!(item.spent_minutes, Some(30));
+
+        let mut invalid = new_item("bad due", None);
+        invalid.due_on = Some("tomorrow".to_string());
+        assert!(matches!(
+            store.create_item(board.id, &invalid, None),
+            Err(StoreError::InvalidDueDate(_))
+        ));
+    }
+
+    #[test]
+    fn transfers_items_between_boards() {
+        let mut store = store();
+        let source_board = store
+            .get_or_create_board("source", "Source", None)
+            .expect("source board");
+        let target_board = store
+            .get_or_create_board("target", "Target", None)
+            .expect("target board");
+        let item = store
+            .create_item(source_board.id, &new_item("transfer me", Some(3)), None)
+            .expect("item");
+
+        let copied = store
+            .transfer_item(source_board.id, target_board.id, &item.key, true)
+            .expect("copy");
+        assert_eq!(copied.title, item.title);
+        assert_eq!(copied.points, Some(3));
+        assert_eq!(copied.sprint_id, None);
+        assert!(
+            store
+                .get_item(source_board.id, &item.key)
+                .expect("source")
+                .expect("item")
+                .archived_at
+                .is_none(),
+            "a copy leaves the source visible"
+        );
+
+        let moved = store
+            .transfer_item(source_board.id, target_board.id, &item.key, false)
+            .expect("move");
+        assert_eq!(moved.title, item.title);
+        let source = store
+            .get_item(source_board.id, &item.key)
+            .expect("source")
+            .expect("item");
+        assert!(source.archived_at.is_some(), "a move archives the source");
+        assert!(matches!(
+            store.transfer_item(source_board.id, source_board.id, &item.key, true),
+            Err(StoreError::SameBoardTransfer)
+        ));
+    }
+
+    #[test]
+    fn updates_item_fields() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("original", Some(1)), None)
+            .expect("item");
+
+        let edit = ItemEdit {
+            title: "updated title".to_string(),
+            kind: ItemKind::Bug,
+            priority: 1,
+            points: Some(8),
+            description: Some("new description".to_string()),
+            acceptance: Some("new acceptance".to_string()),
+            labels: vec!["a".to_string(), "b".to_string()],
+            external_ref: None,
+            due_on: Some(Some("2027-01-15".to_string())),
+            estimate_minutes: Some(Some(90)),
+            spent_minutes: Some(Some(45)),
+        };
+        let updated = store
+            .update_item(board.id, &item.key, &edit)
+            .expect("update");
+        assert_eq!(updated.title, "updated title");
+        assert_eq!(updated.kind, ItemKind::Bug);
+        assert_eq!(updated.due_on.as_deref(), Some("2027-01-15"));
+        assert_eq!(updated.estimate_minutes, Some(90));
+        assert_eq!(updated.spent_minutes, Some(45));
+        assert_eq!(updated.priority, 1);
+        assert_eq!(updated.points, Some(8));
+        assert_eq!(updated.description.as_deref(), Some("new description"));
+        assert_eq!(updated.acceptance.as_deref(), Some("new acceptance"));
+        assert_eq!(updated.labels, vec!["a".to_string(), "b".to_string()]);
+
+        let events = store.events_for_item(item.id).expect("events");
+        assert_eq!(events.last().expect("event").kind, "edited");
+
+        let invalid = ItemEdit {
+            title: "  ".to_string(),
+            ..edit.clone()
+        };
+        assert!(matches!(
+            store.update_item(board.id, &item.key, &invalid),
+            Err(StoreError::Domain(DomainError::EmptyTitle))
+        ));
+
+        let invalid_due = ItemEdit {
+            due_on: Some(Some("not-a-date".to_string())),
+            ..edit
+        };
+        assert!(matches!(
+            store.update_item(board.id, &item.key, &invalid_due),
+            Err(StoreError::InvalidDueDate(_))
+        ));
+    }
+}

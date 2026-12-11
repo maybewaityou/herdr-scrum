@@ -1,0 +1,326 @@
+//! Validating and restoring a board from a backup payload.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use rusqlite::params;
+
+use super::error::StoreError;
+use super::relations::ItemDependency;
+use super::{Store, now_rfc3339};
+use crate::domain::{
+    BlockedBy, Board, GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint,
+    SprintState, Status,
+};
+
+/// A backup payload prepared for insertion into a fresh board.
+///
+/// A backup file carries database ids only so it is self-describing; restore
+/// ignores them and remaps every reference to the ids SQLite assigns.
+#[derive(Debug, Clone)]
+pub struct RestorePayload {
+    pub board_slug: String,
+    pub board_name: String,
+    pub board_repo_root: Option<String>,
+    pub sprints: Vec<Sprint>,
+    pub items: Vec<Item>,
+    /// Events keyed by item key.
+    pub events: BTreeMap<String, Vec<ItemEvent>>,
+    /// Dependencies use item keys so a backup stays self-describing.
+    pub dependencies: Vec<ItemDependency>,
+    /// Product Goals, in any order; at most one may be active.
+    pub product_goals: Vec<ProductGoal>,
+}
+
+impl Store {
+    /// Validate a backup payload without writing anything.
+    ///
+    /// `restore` runs this for `--dry-run` and again before opening its
+    /// transaction, so an invalid file never leaves a partial board behind.
+    pub fn validate_restore(&self, payload: &RestorePayload) -> Result<(), StoreError> {
+        if payload.items.is_empty() {
+            return Err(StoreError::EmptyBackup);
+        }
+        if self.board_by_slug(&payload.board_slug)?.is_some() {
+            return Err(StoreError::BoardSlugExists(payload.board_slug.clone()));
+        }
+
+        let mut sprint_ids = HashSet::with_capacity(payload.sprints.len());
+        for sprint in &payload.sprints {
+            if !sprint_ids.insert(sprint.id) {
+                return Err(StoreError::DuplicateSprintId(sprint.id));
+            }
+        }
+        let active_sprints = payload
+            .sprints
+            .iter()
+            .filter(|sprint| sprint.state == SprintState::Active)
+            .count();
+        if active_sprints > 1 {
+            return Err(StoreError::MultipleActiveSprints);
+        }
+
+        let mut item_keys = HashSet::with_capacity(payload.items.len());
+        for item in &payload.items {
+            if !item_keys.insert(item.key.clone()) {
+                return Err(StoreError::DuplicateItemKey(item.key.clone()));
+            }
+            if let Some(sprint_id) = item.sprint_id
+                && !sprint_ids.contains(&sprint_id)
+            {
+                return Err(StoreError::UnknownSprintReference {
+                    key: item.key.clone(),
+                    sprint_id,
+                });
+            }
+        }
+
+        for key in payload.events.keys() {
+            if !item_keys.contains(key) {
+                return Err(StoreError::UnknownEventItem(key.clone()));
+            }
+        }
+
+        let item_ids: HashSet<i64> = payload.items.iter().map(|item| item.id).collect();
+        let mut parents: HashMap<i64, i64> = HashMap::new();
+        for item in &payload.items {
+            let Some(parent_id) = item.parent_id else {
+                continue;
+            };
+            if parent_id == item.id {
+                return Err(StoreError::ParentSelf(item.key.clone()));
+            }
+            if !item_ids.contains(&parent_id) {
+                return Err(StoreError::UnknownParentReference {
+                    key: item.key.clone(),
+                    parent_id,
+                });
+            }
+            parents.insert(item.id, parent_id);
+        }
+        for item in &payload.items {
+            let mut seen = HashSet::new();
+            let mut current = parents.get(&item.id).copied();
+            while let Some(id) = current {
+                if id == item.id || !seen.insert(id) {
+                    return Err(StoreError::BackupParentCycle(item.key.clone()));
+                }
+                current = parents.get(&id).copied();
+            }
+        }
+
+        let mut dependencies = HashSet::new();
+        for dependency in &payload.dependencies {
+            if dependency.blocker_key == dependency.blocked_key {
+                return Err(StoreError::DependencySelf(dependency.blocker_key.clone()));
+            }
+            for key in [&dependency.blocker_key, &dependency.blocked_key] {
+                if !item_keys.contains(key) {
+                    return Err(StoreError::UnknownDependencyItem(key.clone()));
+                }
+            }
+            if !dependencies.insert((
+                dependency.blocker_key.clone(),
+                dependency.blocked_key.clone(),
+            )) {
+                return Err(StoreError::DuplicateDependency(
+                    dependency.blocker_key.clone(),
+                    dependency.blocked_key.clone(),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Insert a validated payload into a brand-new board in one transaction.
+    ///
+    /// Sprints, items and events are inserted in their recorded order. Old ids
+    /// are ignored except as keys while building the remap tables.
+    pub fn restore_board(&mut self, payload: &RestorePayload) -> Result<Board, StoreError> {
+        self.validate_restore(payload)?;
+
+        let now = now_rfc3339();
+        let tx = self.write_tx()?;
+
+        tx.execute(
+            "INSERT INTO board (slug, name, repo_root, workspace_id, created_at, archived_at)
+             VALUES (?1, ?2, ?3, NULL, ?4, NULL)",
+            params![
+                payload.board_slug,
+                payload.board_name,
+                payload.board_repo_root,
+                now
+            ],
+        )?;
+        let board_id = tx.last_insert_rowid();
+
+        let mut sprint_ids = HashMap::with_capacity(payload.sprints.len());
+        for sprint in &payload.sprints {
+            tx.execute(
+                "INSERT INTO sprint
+                   (board_id, name, goal, starts_on, ends_on, state, velocity_points,
+                    created_at, closed_at, requirements_path, capacity_points,
+                    committed_points, goal_met, goal_note, goal_items_done,
+                    goal_items_total, cancel_reason, scope_added_points,
+                    scope_removed_points)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                         ?16, ?17, ?18, ?19)",
+                params![
+                    board_id,
+                    sprint.name,
+                    sprint.goal,
+                    sprint.starts_on,
+                    sprint.ends_on,
+                    sprint.state.as_str(),
+                    sprint.velocity_points,
+                    sprint.created_at,
+                    sprint.closed_at,
+                    sprint.requirements_path,
+                    sprint.capacity_points,
+                    sprint.committed_points,
+                    sprint.goal_met.map(GoalOutcome::as_str),
+                    sprint.goal_note,
+                    sprint.goal_progress.map(|progress| progress.done),
+                    sprint.goal_progress.map(|progress| progress.total),
+                    sprint.cancel_reason,
+                    sprint.scope_added_points,
+                    sprint.scope_removed_points
+                ],
+            )?;
+            sprint_ids.insert(sprint.id, tx.last_insert_rowid());
+        }
+
+        let mut item_ids = HashMap::with_capacity(payload.items.len());
+        for item in &payload.items {
+            let sprint_id = item
+                .sprint_id
+                .map(|old_id| {
+                    sprint_ids.get(&old_id).copied().ok_or_else(|| {
+                        StoreError::UnknownSprintReference {
+                            key: item.key.clone(),
+                            sprint_id: old_id,
+                        }
+                    })
+                })
+                .transpose()?;
+            let labels = serde_json::to_string(&item.labels)?;
+
+            tx.execute(
+                "INSERT INTO item
+                   (board_id, key, kind, title, description, acceptance, status, priority,
+                    points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
+                    labels, external_ref, created_at, updated_at, completed_at,
+                    archived_at, rank, due_on, estimate_minutes, spent_minutes,
+                    awaiting_agent_work, goal_item)
+                 VALUES
+                   (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                    ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                    ?19, ?20, ?21, 0, ?22)",
+                params![
+                    board_id,
+                    item.key,
+                    item.kind.as_str(),
+                    item.title,
+                    item.description,
+                    item.acceptance,
+                    item.status.as_str(),
+                    item.priority,
+                    item.points,
+                    sprint_id,
+                    item.blocked_by.map(BlockedBy::as_str),
+                    labels,
+                    item.external_ref,
+                    item.created_at,
+                    item.updated_at,
+                    item.completed_at,
+                    item.archived_at,
+                    item.rank,
+                    item.due_on,
+                    item.estimate_minutes,
+                    item.spent_minutes,
+                    item.goal_item
+                ],
+            )?;
+            item_ids.insert(item.key.clone(), tx.last_insert_rowid());
+        }
+
+        for item in &payload.items {
+            let item_id = item_ids[&item.key];
+            if let Some(events) = payload.events.get(&item.key) {
+                for event in events {
+                    tx.execute(
+                        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            item_id,
+                            event.at,
+                            event.kind,
+                            event.from_status.map(Status::as_str),
+                            event.to_status.map(Status::as_str),
+                            event.note
+                        ],
+                    )?;
+                }
+            }
+        }
+
+        for item in &payload.items {
+            let Some(parent_id) = item.parent_id else {
+                continue;
+            };
+            let parent = payload
+                .items
+                .iter()
+                .find(|candidate| candidate.id == parent_id)
+                .ok_or_else(|| StoreError::UnknownParentReference {
+                    key: item.key.clone(),
+                    parent_id,
+                })?;
+            tx.execute(
+                "UPDATE item SET parent_id = ?1 WHERE id = ?2",
+                params![item_ids[&parent.key], item_ids[&item.key]],
+            )?;
+        }
+
+        let mut goals: Vec<&ProductGoal> = payload.product_goals.iter().collect();
+        goals.sort_by_key(|goal| goal.id);
+        let mut active_seen = false;
+        for goal in goals {
+            // A malformed backup with two active goals keeps the oldest active.
+            let state = if goal.state == ProductGoalState::Active && active_seen {
+                ProductGoalState::Abandoned
+            } else {
+                goal.state
+            };
+            active_seen |= state == ProductGoalState::Active;
+            tx.execute(
+                "INSERT INTO product_goal (board_id, text, state, created_at, closed_at, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    board_id,
+                    goal.text,
+                    state.as_str(),
+                    goal.created_at,
+                    goal.closed_at,
+                    goal.note
+                ],
+            )?;
+        }
+
+        for dependency in &payload.dependencies {
+            tx.execute(
+                "INSERT INTO item_dependency (blocker_id, blocked_id, created_at)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    item_ids[&dependency.blocker_key],
+                    item_ids[&dependency.blocked_key],
+                    now
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        self.board_by_id(board_id)?
+            .ok_or_else(|| StoreError::BoardNotFound(payload.board_slug.clone()))
+    }
+}

@@ -1,0 +1,312 @@
+//! Applying status transitions inside a transaction, including the side
+//! effects of leaving or re-entering a sprint.
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::agents::clear_link;
+use super::error::StoreError;
+use super::items::query_item;
+use super::now_rfc3339;
+use super::reviews::end_review_visit;
+use super::sprint_close::record_scope_event;
+use crate::domain::{BlockedBy, EventKind, Item, Status, ensure_transition};
+
+/// One human-initiated move inside an open transaction.
+pub(super) fn move_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    to: Status,
+) -> Result<(), StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    ensure_transition(item.status, to)?;
+
+    let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
+    apply_transition(tx, &item, to, blocked_by, EventKind::Moved, None)?;
+    // A link belongs to the current run. Leaving the active flow (or
+    // reopening an accepted item) must drop it, otherwise the next start is
+    // rejected as "already linked" for a workspace that is long gone.
+    if clears_link_on_move(item.status, to) {
+        clear_link(tx, item.id)?;
+        return Ok(());
+    }
+
+    // Sending linked work back to In Progress is a rework request: the agent
+    // has not picked it up yet, so its stale idle/done must not bounce the
+    // item straight back to Review.
+    let link_present = item.workspace_id.is_some()
+        || item.pane_id.is_some()
+        || item.tab_id.is_some()
+        || item.agent_name.is_some();
+    if to == Status::InProgress && link_present {
+        tx.execute(
+            "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
+            params![item.id],
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_transition(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    to: Status,
+    blocked_by: Option<BlockedBy>,
+    event_kind: EventKind,
+    note: Option<&str>,
+) -> Result<(), StoreError> {
+    let event_kind = event_kind.as_str();
+    let now = now_rfc3339();
+    let blocked_by = blocked_by.map(BlockedBy::as_str);
+    let completed_at = (to == Status::Done).then(|| now.clone());
+
+    tx.execute(
+        "UPDATE item
+         SET status = ?1, blocked_by = ?2, completed_at = ?3, updated_at = ?4,
+             awaiting_agent_work = 0
+         WHERE id = ?5",
+        params![to.as_str(), blocked_by, completed_at, now, item.id],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            item.id,
+            now,
+            event_kind,
+            item.status.as_str(),
+            to.as_str(),
+            note
+        ],
+    )?;
+
+    if is_terminal(item.status) && !is_terminal(to) {
+        rehome_from_closed_sprint(tx, item, to, &now)?;
+    }
+
+    // Any transition out of Review (human accept, changes requested, block,
+    // cancel) ends the visit's review and finalize rounds.
+    if item.status == Status::Review && to != Status::Review {
+        end_review_visit(tx, item.id, &now, "closed by item move")?;
+    }
+
+    Ok(())
+}
+
+/// Moving back into the queue or cancelling ends a run. Reopening an accepted
+/// item also starts a new run, so the old agent link is meaningless.
+fn clears_link_on_move(from: Status, to: Status) -> bool {
+    // Done is a terminal accept: the implementation tab/agent belongs to the
+    // Review run that just ended, so the link must not outlive it.
+    matches!(
+        to,
+        Status::Backlog | Status::Ready | Status::Done | Status::Cancelled
+    ) || (from == Status::Done && to == Status::InProgress)
+}
+
+pub(super) fn is_terminal(status: Status) -> bool {
+    matches!(status, Status::Done | Status::Cancelled)
+}
+
+/// Name of the item's sprint when that sprint has already closed.
+pub(super) fn closed_sprint_name(
+    conn: &Connection,
+    item: &Item,
+) -> Result<Option<String>, StoreError> {
+    let Some(sprint_id) = item.sprint_id else {
+        return Ok(None);
+    };
+    Ok(conn
+        .query_row(
+            "SELECT name FROM sprint WHERE id = ?1 AND state IN ('closed', 'cancelled')",
+            [sprint_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Re-plan work that leaves Done/Cancelled after its sprint closed.
+///
+/// A closed sprint only holds finished or dropped work: `close_sprint` sends
+/// everything else back to the backlog. Reopening or restoring an item there
+/// would otherwise leave it in flight inside a sprint nobody looks at again,
+/// so it joins the active sprint (when it is back in the flow) or the product
+/// backlog instead. The closed sprint keeps the velocity it recorded.
+fn rehome_from_closed_sprint(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    to: Status,
+    now: &str,
+) -> Result<(), StoreError> {
+    let Some(closed) = closed_sprint_name(tx, item)? else {
+        return Ok(());
+    };
+    let active: Option<(i64, String)> = if to == Status::Backlog {
+        None
+    } else {
+        tx.query_row(
+            "SELECT id, name FROM sprint
+             WHERE board_id = ?1 AND state = 'active'
+             ORDER BY id DESC LIMIT 1",
+            [item.board_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+    };
+    let note = match &active {
+        Some((_, name)) => format!("added to sprint {name} (reopened from closed sprint {closed})"),
+        None => format!("returned to backlog (reopened from closed sprint {closed})"),
+    };
+    tx.execute(
+        "UPDATE item SET sprint_id = ?1 WHERE id = ?2",
+        params![active.as_ref().map(|(id, _)| *id), item.id],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'planned', ?3)",
+        params![item.id, now, note],
+    )?;
+    if let Some((id, name)) = &active {
+        record_scope_event(tx, item.id, EventKind::AddedToSprint, *id, name, now)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::domain::Status;
+    use crate::store::sqlite::items::ItemFilter;
+    use crate::store::sqlite::sprints::SprintFilter;
+    use crate::store::sqlite::test_support::*;
+
+    #[test]
+    fn reopening_done_work_from_a_closed_sprint_joins_the_active_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint 1");
+        let item = store
+            .create_item(board.id, &new_item("shipped", Some(3)), Some(first.id))
+            .expect("item");
+        walk_to_done(&mut store, board.id, &item.key);
+        store.close_sprint(board.id).expect("close sprint 1");
+        let second = store
+            .start_sprint(board.id, "sprint-2", 7, None)
+            .expect("sprint 2");
+
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+
+        assert_eq!(reopened.status, Status::InProgress);
+        assert_eq!(reopened.sprint_id, Some(second.id));
+        // The closed sprint keeps the velocity it recorded at close.
+        let first = store.sprint_by_id(first.id).expect("get").expect("sprint");
+        assert_eq!(first.velocity_points, Some(3));
+    }
+
+    #[test]
+    fn reopening_done_work_without_an_active_sprint_returns_it_to_the_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("shipped", Some(3)), Some(sprint.id))
+            .expect("item");
+        walk_to_done(&mut store, board.id, &item.key);
+        store.close_sprint(board.id).expect("close");
+
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+
+        assert_eq!(reopened.sprint_id, None);
+    }
+
+    #[test]
+    fn done_work_in_the_active_sprint_stays_there_when_reopened() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("shipped", Some(3)), Some(sprint.id))
+            .expect("item");
+        walk_to_done(&mut store, board.id, &item.key);
+
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+
+        assert_eq!(reopened.sprint_id, Some(sprint.id));
+    }
+
+    #[test]
+    fn restoring_cancelled_work_from_a_closed_sprint_lands_in_the_product_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("dropped", Some(2)), Some(sprint.id))
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Cancelled)
+            .expect("cancel");
+        store.close_sprint(board.id).expect("close");
+        store
+            .start_sprint(board.id, "sprint-2", 7, None)
+            .expect("sprint 2");
+
+        let restored = store
+            .move_items(board.id, std::slice::from_ref(&item.key), Status::Backlog)
+            .expect("restore")
+            .remove(0);
+
+        assert_eq!(restored.status, Status::Backlog);
+        assert_eq!(restored.sprint_id, None);
+        let backlog = store
+            .list_items(
+                board.id,
+                ItemFilter {
+                    sprint: SprintFilter::Backlog,
+                    ..ItemFilter::default()
+                },
+            )
+            .expect("backlog");
+        assert!(backlog.iter().any(|candidate| candidate.key == item.key));
+    }
+
+    #[test]
+    fn unarchiving_in_flight_work_from_a_closed_sprint_returns_it_to_the_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("parked", Some(5)), Some(sprint.id))
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("in progress");
+        store.archive_item(board.id, &item.key).expect("archive");
+        store.close_sprint(board.id).expect("close");
+
+        let restored = store
+            .unarchive_item(board.id, &item.key)
+            .expect("unarchive");
+
+        assert_eq!(restored.archived_at, None);
+        assert_eq!(restored.status, Status::Backlog);
+        assert_eq!(restored.sprint_id, None);
+    }
+}
