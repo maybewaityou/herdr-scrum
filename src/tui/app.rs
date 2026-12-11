@@ -1441,15 +1441,6 @@ fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
     }
 }
 
-/// Archiving work that already entered the flow removes it from sprint
-/// accounting, so the TUI asks for confirmation first.
-fn archive_needs_confirmation(status: Status) -> bool {
-    matches!(
-        status,
-        Status::Ready | Status::InProgress | Status::Blocked | Status::Review
-    )
-}
-
 struct StartResult {
     key: String,
     outcome: Result<StartOutcome, String>,
@@ -3434,7 +3425,7 @@ impl App {
         let active: Vec<(String, Status)> = keys
             .iter()
             .filter_map(|key| self.view.items.iter().find(|item| &item.key == key))
-            .filter(|item| item.archived_at.is_none() && archive_needs_confirmation(item.status))
+            .filter(|item| item.archived_at.is_none() && item.status.is_in_flight())
             .map(|item| (item.key.clone(), item.status))
             .collect();
         if active.is_empty() {
@@ -3448,13 +3439,27 @@ impl App {
         let herdr = Herdr::new();
         let mut archived = 0;
         let mut restored = 0;
+        let mut restored_from_closed = 0;
         for key in &keys {
             let Ok(Some(before)) = self.store.get_item(self.board.id, key) else {
                 continue;
             };
             if before.archived_at.is_some() {
                 match self.store.unarchive_item(self.board.id, key) {
-                    Ok(_) => restored += 1,
+                    Ok(item) => {
+                        // A closed sprint will not show up under "current", so
+                        // tell the user where the restored item actually went.
+                        if item.sprint_id.is_some_and(|id| {
+                            self.store
+                                .sprint_by_id(id)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|sprint| sprint.state == SprintState::Closed)
+                        }) {
+                            restored_from_closed += 1;
+                        }
+                        restored += 1;
+                    }
                     Err(error) => {
                         self.view.error(format!("restore {key}: {error}"));
                         return;
@@ -3483,13 +3488,19 @@ impl App {
         }
         refresh_workspace_summary(&herdr, &self.store, &self.board);
         self.view.marked.clear();
-        self.view.info(match (archived, restored) {
+        let mut message = match (archived, restored) {
             (archived, 0) => format!("archived {archived} item(s)"),
             (0, restored) => format!("restored {restored} item(s)"),
             (archived, restored) => {
                 format!("archived {archived} item(s) · restored {restored} item(s)")
             }
-        });
+        };
+        if restored_from_closed > 0 {
+            message.push_str(&format!(
+                " · {restored_from_closed} from closed sprint(s); move to the active sprint to continue"
+            ));
+        }
+        self.view.info(message);
         self.reload_requested = true;
     }
 
@@ -5548,6 +5559,69 @@ mod tests {
         assert!(archived.archived_at.is_some());
         assert_eq!(archived.status, Status::InProgress);
         assert_eq!(archived.sprint_id, Some(sprint.id));
+    }
+
+    #[test]
+    fn sprint_view_includes_archived_items_when_the_column_is_shown() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("archived"), Some(sprint.id))
+            .unwrap();
+        app.store.archive_item(app.board.id, &item.key).unwrap();
+
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+        app.view.toggle_archived();
+        app.load_items().unwrap();
+
+        assert_eq!(app.view.items.len(), 1);
+        let columns = app.view.columns();
+        assert_eq!(columns.last(), Some(&BoardColumn::Archived));
+        let archived = app.view.items_in_column(columns.len() - 1);
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].key, item.key);
+    }
+
+    #[test]
+    fn restoring_an_item_from_a_closed_sprint_warns() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("archived"), Some(sprint.id))
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.store.archive_item(app.board.id, &item.key).unwrap();
+        app.store.close_sprint(app.board.id).unwrap();
+
+        app.view.toggle_archived();
+        app.view.items = app
+            .store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: true,
+                },
+            )
+            .unwrap();
+        app.view.selected_col = app.view.columns().len() - 1;
+        app.view.selected_row = 0;
+
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+
+        assert!(app.view.status.contains("closed sprint"));
+        let restored = app
+            .store
+            .get_item(app.board.id, &item.key)
+            .unwrap()
+            .unwrap();
+        assert!(restored.archived_at.is_none());
     }
 
     #[test]

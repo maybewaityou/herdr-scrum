@@ -62,6 +62,18 @@ impl Status {
             Status::Cancelled => "Cancelled",
         }
     }
+
+    /// Work that already entered the flow.
+    ///
+    /// Archiving such an item removes it from sprint accounting (remaining
+    /// points, WIP counts and close carryover), so both the CLI and the TUI
+    /// flag it before the action runs.
+    pub fn is_in_flight(self) -> bool {
+        matches!(
+            self,
+            Status::Ready | Status::InProgress | Status::Blocked | Status::Review
+        )
+    }
 }
 
 impl fmt::Display for Status {
@@ -91,3 +103,23 @@ impl FromStr for Status {
 #[derive(Debug, thiserror::Error)]
 #[error("unknown status: {0}")]
 pub struct ParseStatusError(pub String);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_flight_statuses_cover_work_that_entered_the_flow() {
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Blocked,
+            Status::Review,
+        ] {
+            assert!(status.is_in_flight(), "{status:?}");
+        }
+        for status in [Status::Backlog, Status::Done, Status::Cancelled] {
+            assert!(!status.is_in_flight(), "{status:?}");
+        }
+    }
+}

@@ -11,7 +11,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Archive events now record the previous status (`from review`, …), so
   historical cleanup stays auditable. `sprint close` reports archived
   unfinished items separately (count and points) instead of silently dropping
-  them from the summary.
+  them from the summary. `item archive` prints a warning when the item is
+  Ready/In Progress/Blocked/Review, and the TUI says when a restored item
+  belongs to a closed sprint (move it to the active sprint to continue).
 - TUI: press `H` to show a dimmed Archived column (newest first) and `A` on
   marked archived cards to restore them. Archived cards are read-only for
   workflow actions until restored, mirroring the Cancelled column. Archiving

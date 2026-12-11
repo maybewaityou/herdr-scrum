@@ -3433,6 +3433,43 @@ mod tests {
     }
 
     #[test]
+    fn archived_done_items_still_count_as_velocity() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("delivered", Some(5)), Some(sprint.id))
+            .expect("item");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, &item.key, status).expect("move");
+        }
+        store.archive_item(board.id, &item.key).expect("archive");
+
+        let summary = store.close_sprint(board.id).expect("close");
+        assert_eq!(summary.done_count, 1);
+        assert_eq!(summary.done_points, 5);
+        assert_eq!(summary.archived_count, 0);
+        assert_eq!(summary.sprint.velocity_points, Some(5));
+
+        // Restoring a delivered item keeps it attached to the closed sprint.
+        let restored = store.unarchive_item(board.id, &item.key).expect("restore");
+        assert_eq!(restored.status, Status::Done);
+        assert_eq!(restored.sprint_id, Some(sprint.id));
+        let last = store
+            .last_closed_sprint(board.id)
+            .expect("last closed sprint")
+            .expect("exists");
+        assert_eq!(last.velocity_points, Some(5));
+    }
+
+    #[test]
     fn archive_event_records_the_previous_status() {
         let mut store = store();
         let board = board(&mut store);

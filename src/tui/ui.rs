@@ -1893,12 +1893,20 @@ fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
     let popup = centered_rect_fixed(76, 12, area);
     frame.render_widget(Clear, popup);
 
-    let active = pending
+    // Keep the dialog predictable: long mark batches would otherwise push the
+    // key hints out of a fixed-height popup.
+    const SHOWN: usize = 3;
+    let mut active = pending
         .active
         .iter()
+        .take(SHOWN)
         .map(|(key, status)| format!("{key} ({})", status_label(*status)))
         .collect::<Vec<_>>()
         .join(", ");
+    let remaining = pending.active.len().saturating_sub(SHOWN);
+    if remaining > 0 {
+        active.push_str(&format!(" +{remaining} more"));
+    }
     let text = Paragraph::new(vec![
         Line::from(tr("Confirm archiving the marked items?")),
         Line::from(fill(
@@ -3586,6 +3594,33 @@ mod tests {
         assert!(contents.contains("Confirm archive"));
         assert!(contents.contains("Confirm archiving the marked items?"));
         assert!(contents.contains("S-1 (Review)"));
+    }
+
+    #[test]
+    fn archive_confirmation_truncates_long_batches() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_archive = Some(PendingArchive {
+            keys: (1..=5).map(|n| format!("S-{n}")).collect(),
+            active: (1..=5)
+                .map(|n| (format!("S-{n}"), Status::Review))
+                .collect(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("S-3 (Review)"));
+        assert!(contents.contains("+2 more"));
+        assert!(contents.contains("[y] archive"));
     }
 
     #[test]

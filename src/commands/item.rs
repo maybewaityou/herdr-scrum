@@ -805,7 +805,18 @@ fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> any
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
     let mut item = if archive {
-        store.archive_item(board.id, &args.key)?
+        let before = store.get_item(board.id, &args.key)?;
+        let item = store.archive_item(board.id, &args.key)?;
+        if let Some(before) = before.filter(|item| item.archived_at.is_none())
+            && before.status.is_in_flight()
+        {
+            eprintln!(
+                "warning: {} was {}; archiving removes it from sprint stats",
+                before.key,
+                before.status.as_str()
+            );
+        }
+        item
     } else {
         store.unarchive_item(board.id, &args.key)?
     };
