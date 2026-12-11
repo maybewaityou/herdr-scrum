@@ -2646,6 +2646,11 @@ impl Store {
     }
 
     /// Latest review round for an item, pending or finished.
+    ///
+    /// In Review this is scoped to the current visit: a round from an earlier
+    /// visit is superseded and not returned, even though it stays in
+    /// [`Store::reviews_for_item`] history. Outside Review the latest round is
+    /// returned so callers can still show the last verdict as context.
     pub fn current_review(&self, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
         latest_review(&self.conn, item_id)
     }
@@ -2665,11 +2670,16 @@ impl Store {
     }
 
     /// Latest review per item for one board, keyed by item id.
+    ///
+    /// Like [`Store::current_review`], an item in Review only reports a round
+    /// from the current visit; a finished round from an earlier visit stays in
+    /// history but is not painted on the board.
     pub fn current_reviews(&self, board_id: i64) -> Result<HashMap<i64, ItemReview>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
              JOIN item i ON i.id = r.item_id
              WHERE i.board_id = ?1
+               AND (i.status <> 'review' OR r.superseded_at IS NULL)
                AND r.id = (
                  SELECT MAX(r2.id) FROM item_review r2 WHERE r2.item_id = r.item_id
                )"
@@ -2959,6 +2969,9 @@ impl Store {
     }
 
     /// Latest finalize round for an item, pending or finished.
+    ///
+    /// Scoped to the current Review visit while the item is in Review, like
+    /// [`Store::current_review`]; older rounds remain in the history.
     pub fn current_finalize(&self, item_id: i64) -> Result<Option<ItemFinalize>, StoreError> {
         latest_finalize(&self.conn, item_id)
     }
@@ -2978,6 +2991,9 @@ impl Store {
     }
 
     /// Latest finalize per item for one board, keyed by item id.
+    ///
+    /// Scoped to the current Review visit the same way as review rounds: a
+    /// finalize from an earlier visit is history, not the live state.
     pub fn current_finalizes(
         &self,
         board_id: i64,
@@ -2986,6 +3002,7 @@ impl Store {
             "SELECT {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1
+               AND (i.status <> 'review' OR f.superseded_at IS NULL)
                AND f.id = (
                  SELECT MAX(f2.id) FROM item_finalize f2 WHERE f2.item_id = f.item_id
                )"
@@ -3118,6 +3135,9 @@ fn apply_transition(
 
     // A review or finalize belongs to the Review column. Any transition out
     // of it (human accept, changes requested, block, cancel) ends the round.
+    // Rounds of this visit are also stamped as superseded: the item may come
+    // back to Review after rework, and only rounds requested during *that*
+    // later visit may surface as the active verdict (see `latest_review`).
     if item.status == Status::Review && to != Status::Review {
         tx.execute(
             "UPDATE item_review
@@ -3131,6 +3151,16 @@ fn apply_transition(
              SET state = 'cancelled', finished_at = ?1,
                  note = COALESCE(note, 'closed by item move')
              WHERE item_id = ?2 AND state = 'pending'",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "UPDATE item_review SET superseded_at = ?1
+             WHERE item_id = ?2 AND superseded_at IS NULL",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "UPDATE item_finalize SET superseded_at = ?1
+             WHERE item_id = ?2 AND superseded_at IS NULL",
             params![now, item.id],
         )?;
     }
@@ -3151,12 +3181,22 @@ fn pending_review(conn: &Connection, item_id: i64) -> Result<Option<ItemReview>,
         .optional()?)
 }
 
+/// Latest round that still describes the item's current state.
+///
+/// While the item is in Review, only rounds requested during the current visit
+/// count: leaving Review stamps `superseded_at` on the previous visit's
+/// rounds, so an old verdict cannot reappear before a new round starts.
+/// Outside Review the latest round is returned as context, so the details
+/// panel can keep showing the verdict that sent the item here.
 fn latest_review(conn: &Connection, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
     Ok(conn
         .query_row(
             &format!(
                 "SELECT {REVIEW_COLUMNS} FROM item_review
-                 WHERE item_id = ?1 ORDER BY id DESC LIMIT 1"
+                 WHERE item_id = ?1
+                   AND ((SELECT status FROM item WHERE id = ?1) <> 'review'
+                        OR superseded_at IS NULL)
+                 ORDER BY id DESC LIMIT 1"
             ),
             [item_id],
             map_review,
@@ -3207,7 +3247,10 @@ fn latest_finalize(conn: &Connection, item_id: i64) -> Result<Option<ItemFinaliz
         .query_row(
             &format!(
                 "SELECT {FINALIZE_COLUMNS} FROM item_finalize
-                 WHERE item_id = ?1 ORDER BY id DESC LIMIT 1"
+                 WHERE item_id = ?1
+                   AND ((SELECT status FROM item WHERE id = ?1) <> 'review'
+                        OR superseded_at IS NULL)
+                 ORDER BY id DESC LIMIT 1"
             ),
             [item_id],
             map_finalize,
@@ -6015,6 +6058,82 @@ mod tests {
             .expect("changes requested");
         let review = store.current_review(item.id).unwrap().unwrap();
         assert_eq!(review.state, ReviewState::Cancelled);
+    }
+
+    #[test]
+    fn a_finished_round_from_an_earlier_review_visit_is_not_current() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "rework after rejection");
+        start_test_review(&mut store, board.id, &item.key);
+        store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Rejected,
+                Some("missing tests"),
+                "secret-token",
+                false,
+            )
+            .expect("reject");
+
+        // Request changes and send the item back through the flow. Coming back
+        // to Review must not resurrect the rejection before a new round starts.
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("changes requested");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("back to ready");
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("restart");
+        store
+            .move_item(board.id, &item.key, Status::Review)
+            .expect("finish work");
+
+        assert!(store.current_review(item.id).unwrap().is_none());
+        assert!(
+            !store
+                .current_reviews(board.id)
+                .unwrap()
+                .contains_key(&item.id)
+        );
+        // The old round is still available as history.
+        assert_eq!(store.reviews_for_item(item.id).unwrap().len(), 1);
+
+        let review = start_test_review(&mut store, board.id, &item.key);
+        let current = store.current_review(item.id).unwrap().expect("new round");
+        assert_eq!(current.id, review.id);
+        assert_eq!(store.reviews_for_item(item.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_finalize_from_an_earlier_review_visit_is_not_current() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "reopened after finalize");
+        start_test_finalize(&mut store, board.id, &item.key);
+        store
+            .finish_finalize(board.id, &item.key, "finalize-token", Some("merged"))
+            .expect("finish");
+
+        // Reopening a Done item and returning it to Review starts a new visit.
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+        store
+            .move_item(board.id, &item.key, Status::Review)
+            .expect("back to review");
+
+        assert!(store.current_finalize(item.id).unwrap().is_none());
+        assert!(
+            !store
+                .current_finalizes(board.id)
+                .unwrap()
+                .contains_key(&item.id)
+        );
+        assert_eq!(store.finalizes_for_item(item.id).unwrap().len(), 1);
     }
 
     #[test]

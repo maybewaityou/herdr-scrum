@@ -72,10 +72,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A review or finalize round now belongs to one Review visit. When an item
+  leaves Review its rounds are marked superseded, so after rework sends the
+  item back through Ready/In Progress into Review, the previous rejection (or
+  approval) no longer reappears as the current verdict before a new round
+  starts. The rounds stay in `item review show` history; the board, the
+  details panel and `--json` `current` report only the current visit.
 - TUI cards no longer keep showing a stale review verdict (`agent rejected`,
   `agent approved`, ...) after the item leaves Review. The badge belongs to the
-  Review column; `item review show` and the details panel still expose every
-  round.
+  Review column; `item review show` keeps the round as history, and the details
+  panel still shows the last verdict once the item has left Review.
 - `sprint close` no longer reopens archived unfinished items into the backlog
   or counts their points back into the closing snapshot; they keep their
   sprint/status snapshot and stay archived. The TUI close preview and `retro`

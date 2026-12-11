@@ -617,7 +617,10 @@ approved` but leaves it in Review for the human unless `[review] auto_done` is
 enabled. A rejection leaves the note on the item and also keeps it in Review.
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
-verdict. The TUI uses `v` on a Review card for the same start flow;
+verdict. A round belongs to one Review visit: leaving Review supersedes the
+verdict, so an item that goes back through Ready/In Progress for rework does
+not show the previous rejection again when it returns to Review. Earlier rounds
+remain in `item review show` history. The TUI uses `v` on a Review card for the same start flow;
 `[review] agent` chooses the kind pre-selected there (falling back to
 `default_agent_kind`, then `claude`), and the dropdown can still change it per
 review.

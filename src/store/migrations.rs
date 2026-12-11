@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -67,6 +67,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 13 {
         conn.execute_batch(SCHEMA_V13)?;
+        conn.pragma_update(None, "user_version", 13)?;
+    }
+
+    if version < 14 {
+        conn.execute_batch(SCHEMA_V14)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -266,4 +271,50 @@ CREATE TABLE item_finalize (
 CREATE INDEX idx_finalize_item ON item_finalize(item_id, id);
 CREATE UNIQUE INDEX one_pending_finalize
   ON item_finalize(item_id) WHERE state = 'pending';
+"#;
+
+/// v14 scopes review and finalize rounds to one Review visit.
+///
+/// A finished round used to stay "current" forever: after rework sent an item
+/// from Review back through Ready/In Progress, the previous rejection was
+/// shown again as soon as the item reached Review, before a new round had even
+/// started. Leaving Review now stamps `superseded_at` on every round of that
+/// visit, so a round only describes the visit it was requested in. The
+/// migration backfills existing databases from the event log: any round
+/// requested before the item last entered Review is superseded.
+const SCHEMA_V14: &str = r#"
+ALTER TABLE item_review ADD COLUMN superseded_at TEXT;
+ALTER TABLE item_finalize ADD COLUMN superseded_at TEXT;
+
+UPDATE item_review
+SET superseded_at = (
+  SELECT MAX(e.at) FROM item_event e
+  WHERE e.item_id = item_review.item_id
+    AND e.to_status = 'review'
+    AND e.from_status IS NOT NULL
+    AND e.from_status <> 'review'
+)
+WHERE requested_at < (
+  SELECT MAX(e.at) FROM item_event e
+  WHERE e.item_id = item_review.item_id
+    AND e.to_status = 'review'
+    AND e.from_status IS NOT NULL
+    AND e.from_status <> 'review'
+);
+
+UPDATE item_finalize
+SET superseded_at = (
+  SELECT MAX(e.at) FROM item_event e
+  WHERE e.item_id = item_finalize.item_id
+    AND e.to_status = 'review'
+    AND e.from_status IS NOT NULL
+    AND e.from_status <> 'review'
+)
+WHERE requested_at < (
+  SELECT MAX(e.at) FROM item_event e
+  WHERE e.item_id = item_finalize.item_id
+    AND e.to_status = 'review'
+    AND e.from_status IS NOT NULL
+    AND e.from_status <> 'review'
+);
 "#;

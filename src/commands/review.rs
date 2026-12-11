@@ -220,7 +220,10 @@ fn show(args: ReviewShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let reviews = store.reviews_for_item(item.id)?;
-    let current = reviews.last().cloned();
+    // `current` follows the board/UI semantics: while the item is in Review it
+    // is the round of this visit (or none), not a superseded earlier verdict.
+    // `reviews` still carries every round as history.
+    let current = store.current_review(item.id)?;
 
     if args.json {
         println!(
