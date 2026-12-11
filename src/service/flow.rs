@@ -268,7 +268,30 @@ fn period(item: &Item, start: &ItemEvent, end: Option<&ItemEvent>, now: Timestam
         from: start.at.clone(),
         to: end.map(|event| event.at.clone()),
         hours,
-        resolution: end.and_then(|event| event.note.clone()),
+        resolution: end.and_then(resolution),
+    }
+}
+
+/// How a block ended, in words: the unblock note, or what took the item out
+/// of Blocked when it was not an explicit unblock.
+fn resolution(event: &ItemEvent) -> Option<String> {
+    match event.event_kind() {
+        Some(EventKind::SprintClosed) => Some(format!(
+            "returned to the backlog when sprint {} closed",
+            event.note.as_deref().unwrap_or("?")
+        )),
+        Some(EventKind::SprintCancelled) => Some(format!(
+            "returned to the backlog when sprint {} was cancelled",
+            event.note.as_deref().unwrap_or("?")
+        )),
+        Some(EventKind::AgentSync) if event.note.is_none() => {
+            Some("the agent resumed work".to_string())
+        }
+        _ => event
+            .note
+            .clone()
+            .filter(|note| !note.trim().is_empty())
+            .or_else(|| event.to_status.map(|to| format!("moved to {}", to.label()))),
     }
 }
 
