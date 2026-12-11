@@ -16,7 +16,7 @@ use crate::domain::{
 use crate::service::StandupItem;
 use crate::tui::app::{
     BatchMovePicker, BoardView, BurndownView, CfdView, ChatRole, CloseSprintPreview, Dropdown,
-    ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
+    ItemDetailView, LinkField, LinkForm, Modal, MovePicker, NewItemField, NewItemForm, NoteAction,
     NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SpawnKind, SprintEditField,
     SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView,
     SprintView, StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
@@ -464,108 +464,138 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     draw_details(frame, view, chunks[2]);
     draw_footer(frame, chunks[3]);
 
-    if let Some(detail) = &view.item_detail {
-        draw_item_detail(frame, view, detail, frame.area());
+    // Paint bottom-up so the overlay that owns the keyboard is on top.
+    for modal in view.open_modals().into_iter().rev() {
+        draw_modal(frame, view, modal);
     }
+}
 
-    if let Some(prompt) = &view.prompt_preview {
-        draw_prompt_preview(frame, prompt, frame.area());
-    }
-
-    if let Some(key) = &view.pending_unlink {
-        draw_unlink_modal(frame, key, frame.area());
-    }
-
-    if let Some(picker) = &view.move_picker {
-        draw_move_picker(frame, picker, frame.area());
-    }
-
-    if let Some(picker) = &view.batch_move {
-        draw_batch_move_picker(frame, picker, frame.area());
-    }
-
-    if let Some(form) = &view.start_form {
-        draw_start_form(frame, form, frame.area());
-    }
-
-    if let Some(form) = &view.link_form {
-        draw_link_form(frame, form, frame.area());
-    }
-
-    if let Some(form) = &view.note_form {
-        draw_note_form(frame, form, frame.area());
-    }
-
-    if let Some(form) = &view.prompt_form {
-        draw_prompt_form(frame, form, frame.area());
-    }
-
-    if let Some(form) = &view.rename_form {
-        draw_rename_form(frame, form, frame.area());
-    }
-
-    if let Some(form) = &view.sprint_form {
-        draw_sprint_form(frame, form, frame.area());
-    }
-
-    if let Some(form) = &view.sprint_edit_form {
-        draw_sprint_edit_form(frame, form, frame.area());
-    }
-
-    if let Some(preview) = &view.pending_close_sprint {
-        draw_close_sprint_modal(frame, preview, frame.area());
-    }
-
-    if let Some(history) = &view.sprint_history {
-        draw_sprint_history(
-            frame,
-            history,
-            &view.sprints,
-            view.sprint_view,
-            frame.area(),
-        );
-    }
-
-    if let Some(form) = &view.new_item {
-        draw_new_item_modal(frame, form, frame.area());
-    }
-
-    if let Some(dropdown) = &view.dropdown {
-        draw_dropdown(frame, dropdown, frame.area());
-    }
-
-    if let Some(standup) = &view.standup {
-        draw_standup(frame, standup, frame.area());
-    }
-    if let Some(review) = &view.sprint_review {
-        draw_sprint_review(frame, review, frame.area());
-    }
-
-    if let Some(burndown) = &view.burndown {
-        draw_burndown(frame, burndown, frame.area());
-    }
-    if let Some(cfd) = &view.cfd {
-        draw_cfd(frame, cfd, frame.area());
-    }
-    if let Some(swimlane) = &view.swimlane {
-        draw_swimlane(frame, swimlane, frame.area());
-    }
-
-    if let Some(key) = &view.pending_done {
-        let item = view.items.iter().find(|item| &item.key == key);
-        let approved = item
-            .and_then(|item| view.reviews.get(&item.id))
-            .is_some_and(|review| review.state == ReviewState::Approved);
-        let dod = item.and_then(|item| view.dod.get(&item.id));
-        draw_done_modal(frame, key, approved, dod, frame.area());
-    }
-
-    if let Some(pending) = &view.pending_archive {
-        draw_archive_modal(frame, pending, frame.area());
-    }
-
-    if view.help_open {
-        draw_help(frame, view.help_scroll, frame.area());
+fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
+    let area = frame.area();
+    match modal {
+        // Full-screen; drawn by `draw` before the board.
+        Modal::Planner | Modal::PlannerPreview => {}
+        Modal::ItemDetail => {
+            if let Some(detail) = &view.item_detail {
+                draw_item_detail(frame, view, detail, area);
+            }
+        }
+        Modal::PromptPreview => {
+            if let Some(prompt) = &view.prompt_preview {
+                draw_prompt_preview(frame, prompt, area);
+            }
+        }
+        Modal::PendingUnlink => {
+            if let Some(key) = &view.pending_unlink {
+                draw_unlink_modal(frame, key, area);
+            }
+        }
+        Modal::MovePicker => {
+            if let Some(picker) = &view.move_picker {
+                draw_move_picker(frame, picker, area);
+            }
+        }
+        Modal::BatchMove => {
+            if let Some(picker) = &view.batch_move {
+                draw_batch_move_picker(frame, picker, area);
+            }
+        }
+        Modal::StartForm => {
+            if let Some(form) = &view.start_form {
+                draw_start_form(frame, form, area);
+            }
+        }
+        Modal::LinkForm => {
+            if let Some(form) = &view.link_form {
+                draw_link_form(frame, form, area);
+            }
+        }
+        Modal::NoteForm => {
+            if let Some(form) = &view.note_form {
+                draw_note_form(frame, form, area);
+            }
+        }
+        Modal::PromptForm => {
+            if let Some(form) = &view.prompt_form {
+                draw_prompt_form(frame, form, area);
+            }
+        }
+        Modal::RenameForm => {
+            if let Some(form) = &view.rename_form {
+                draw_rename_form(frame, form, area);
+            }
+        }
+        Modal::SprintForm => {
+            if let Some(form) = &view.sprint_form {
+                draw_sprint_form(frame, form, area);
+            }
+        }
+        Modal::SprintEditForm => {
+            if let Some(form) = &view.sprint_edit_form {
+                draw_sprint_edit_form(frame, form, area);
+            }
+        }
+        Modal::PendingCloseSprint => {
+            if let Some(preview) = &view.pending_close_sprint {
+                draw_close_sprint_modal(frame, preview, area);
+            }
+        }
+        Modal::SprintHistory => {
+            if let Some(history) = &view.sprint_history {
+                draw_sprint_history(frame, history, &view.sprints, view.sprint_view, area);
+            }
+        }
+        Modal::NewItem => {
+            if let Some(form) = &view.new_item {
+                draw_new_item_modal(frame, form, area);
+            }
+        }
+        Modal::Dropdown => {
+            if let Some(dropdown) = &view.dropdown {
+                draw_dropdown(frame, dropdown, area);
+            }
+        }
+        Modal::Standup => {
+            if let Some(standup) = &view.standup {
+                draw_standup(frame, standup, area);
+            }
+        }
+        Modal::SprintReview => {
+            if let Some(review) = &view.sprint_review {
+                draw_sprint_review(frame, review, area);
+            }
+        }
+        Modal::Burndown => {
+            if let Some(burndown) = &view.burndown {
+                draw_burndown(frame, burndown, area);
+            }
+        }
+        Modal::Cfd => {
+            if let Some(cfd) = &view.cfd {
+                draw_cfd(frame, cfd, area);
+            }
+        }
+        Modal::Swimlane => {
+            if let Some(swimlane) = &view.swimlane {
+                draw_swimlane(frame, swimlane, area);
+            }
+        }
+        Modal::PendingDone => {
+            if let Some(key) = &view.pending_done {
+                let item = view.items.iter().find(|item| &item.key == key);
+                let approved = item
+                    .and_then(|item| view.reviews.get(&item.id))
+                    .is_some_and(|review| review.state == ReviewState::Approved);
+                let dod = item.and_then(|item| view.dod.get(&item.id));
+                draw_done_modal(frame, key, approved, dod, area);
+            }
+        }
+        Modal::PendingArchive => {
+            if let Some(pending) = &view.pending_archive {
+                draw_archive_modal(frame, pending, area);
+            }
+        }
+        Modal::Help => draw_help(frame, view.help_scroll, area),
     }
 }
 

@@ -3,8 +3,8 @@
 > 基线:`0.2.0 / M7+`(commit `30632e3`),撰写于 2026-12-11。
 > 对照标准:[Scrum Guide 2020](scrum-guide-2020.zh-CN.md)。
 > 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
-> 进展(2026-12-11):M8–M11 已全部完成(分支 `feat/scrum-roadmap`);第 2 节「现状对照」保留为基线记录,
-> 第 5 节列出尚未处理的技术债。
+> 进展(2026-12-11):M8–M11 与第 5 节的技术债已全部完成(分支 `feat/scrum-roadmap`);
+> 第 2 节「现状对照」保留为基线记录。
 
 ## 1. 定位
 
@@ -141,7 +141,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
   `domain::agent_sync_transition(&Item, AgentStatus, now)`,并在 `herdr/dto.rs` 中把状态解析为枚举。
 - [x] **`start.rs` 目标创建去重(S)** —— `start_item` 与 `request_review` 的 Shared/PerItem
   分支几乎相同,与 `create_shared_tab` 重复;合并为一个 `create_target(mode, …)`。
-- [ ] **拆分 `handle_key`(M,机械)** —— `tui/app.rs` 中约 900 行,由约 30 个弹层分支组成。
+- [x] **拆分 `handle_key`(M,机械)** —— `tui/app.rs` 中约 900 行,由约 30 个弹层分支组成。
   拆成 `key_<overlay>` 方法,并引入 `enum Modal` + `active_modal()`,让按键、`has_modal`
   与绘制共用同一优先级顺序;Ctrl-C 在顶部统一处理一次。
 - [x] **事件类型枚举(S)** —— 事件 `kind` 是散落在约 20 处 SQL 中的字符串字面量。报表不依赖它

@@ -160,6 +160,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The plugin config is loaded once per operation and passed down instead of
+  being re-parsed on every lookup. The TUI re-reads it on each reload (and
+  `sync --watch` on each poll), so `workspace_mode`, WIP limits, gates and key
+  bindings follow edits without a restart; a config that stops parsing keeps
+  the last good one and reports the error instead of falling back to defaults.
+  Theme, locale, mouse and refresh interval still apply at TUI startup.
+- The TUI no longer reads the whole board's event history (including captured
+  agent output) on every reload; the selected item's events are loaded on
+  demand.
+- `Ctrl-C` quits the TUI from every overlay, including the Done, archive and
+  dry-run preview dialogs that used to ignore it. Overlays are drawn in the
+  same order that decides which one receives keys, so the overlay on top is
+  always the one that reacts.
+- Agent sync rules moved out of the SQLite store into
+  `domain::agent_sync_transition`, and Herdr agent statuses are parsed into
+  an `AgentStatus` enum.
 - Every status move now goes through one service (`service::moves`):
   dependency guards, the DoD gate, the finalize gate, WIP and uncommitted-work
   warnings and the Herdr badge/tab side effects are shared by CLI single and
