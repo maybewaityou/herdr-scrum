@@ -3,14 +3,17 @@ use jiff::ZonedDateTime;
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
-    ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemRankArgs,
-    ItemShowArgs, ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemEstimateArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs,
+    ItemRankArgs, ItemRefineArgs, ItemShowArgs, ItemStartArgs, ItemTransferArgs, ItemUnblockArgs,
+    ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::dod::dod_status;
+use crate::service::moves::readiness_problems;
+use crate::service::refine;
 use crate::service::{
     MoveOptions, StartOptions, clear_item_badges, edit_item_interactive, move_many, move_one,
     prompt_item, refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
@@ -38,7 +41,198 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Unarchive(args) => archive(args, board_arg, false),
         ItemCommand::Rank(args) => rank(args, board_arg),
         ItemCommand::Transfer(args) => transfer(args, board_arg),
+        ItemCommand::Refine(args) => refine_item(args, board_arg),
+        ItemCommand::Estimate(args) => estimate_item(args, board_arg),
     }
+}
+
+fn planner_cwd(board: &crate::domain::Board) -> std::path::PathBuf {
+    board
+        .repo_root
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+fn refine_item(args: ItemRefineArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let config = Config::load();
+
+    let refinement = match args.from.as_deref() {
+        Some(path) => refine::parse_refinement(&read_prompt_file(path)?)?,
+        None => {
+            let product_goal = store.active_product_goal(board.id)?.map(|goal| goal.text);
+            let system = refine::refine_system_prompt(
+                &board,
+                &item,
+                config.dor_for(&board.slug),
+                product_goal.as_deref(),
+            );
+            if !args.json {
+                eprintln!("asking the planner to refine {}…", item.key);
+            }
+            refine::request_refinement(&config.sprint_planner, &system, &planner_cwd(&board))?
+        }
+    };
+
+    let apply =
+        args.apply || (!args.json && confirm("apply this refinement? [y/N] ", &refinement, &item)?);
+    if !apply {
+        if args.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "key": item.key,
+                    "applied": false,
+                    "refinement": refinement,
+                }))?
+            );
+        } else {
+            println!(
+                "not applied; save the JSON (`--json`) and re-run with `--from FILE --apply` to write it"
+            );
+        }
+        return Ok(());
+    }
+
+    let (updated, children) = refine::apply_refinement(&mut store, &board, &item, &refinement)?;
+    refresh_item_badges(&Herdr::new(), &store, &updated);
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "key": updated.key,
+                "applied": true,
+                "refinement": refinement,
+                "item": updated,
+                "children": children,
+            }))?
+        );
+    } else {
+        print_item(&updated);
+        for child in &children {
+            println!("  split → {} {}", child.key, child.title);
+        }
+        let problems = readiness_problems(&store, &board, &config, &updated)?;
+        if !problems.is_empty() {
+            println!("  still not ready: {}", problems.join(", "));
+        }
+    }
+    Ok(())
+}
+
+/// Show the proposal and ask on a terminal; never prompts without one.
+fn confirm(question: &str, refinement: &refine::Refinement, item: &Item) -> anyhow::Result<bool> {
+    println!("refinement for {} {}", item.key, item.title);
+    if let Some(points) = refinement.points {
+        println!("  points:      {} → {points}", item.points_label());
+    }
+    if let Some(acceptance) = &refinement.acceptance {
+        println!("  acceptance:\n{}", indent(acceptance));
+    }
+    if let Some(description) = &refinement.description {
+        println!("  description (only if missing):\n{}", indent(description));
+    }
+    for child in &refinement.split {
+        let points = child
+            .points
+            .map(|points| format!(" ({points}pt)"))
+            .unwrap_or_default();
+        println!("  split:       {}{points}", child.title);
+    }
+    if let Some(notes) = &refinement.notes {
+        println!("  notes:       {notes}");
+    }
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    print!("{question}");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+fn indent(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("    {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn estimate_item(args: ItemEstimateArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let config = Config::load();
+    let system = refine::estimate_system_prompt(&board, &item);
+    if !args.json {
+        eprintln!(
+            "asking {} independent estimator(s) about {}…",
+            args.runs, item.key
+        );
+    }
+    let estimates = refine::run_estimates(
+        &config.sprint_planner,
+        &system,
+        &planner_cwd(&board),
+        usize::from(args.runs),
+    );
+    let spread = refine::spread(&estimates);
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "key": item.key,
+                "current_points": item.points,
+                "estimates": estimates,
+                "spread": spread,
+            }))?
+        );
+        return Ok(());
+    }
+    for estimate in &estimates {
+        match (estimate.points, &estimate.error) {
+            (Some(points), _) => println!(
+                "  #{} {points:>3}pt  {}",
+                estimate.run,
+                estimate.rationale.as_deref().unwrap_or("")
+            ),
+            (None, Some(error)) => println!("  #{} failed: {error}", estimate.run),
+            (None, None) => println!("  #{} no estimate", estimate.run),
+        }
+    }
+    match spread {
+        Some(spread) => {
+            println!(
+                "range {}–{} · median {}{}",
+                spread.min,
+                spread.max,
+                spread.median,
+                if spread.diverges {
+                    " · estimates diverge: discuss the differences before deciding"
+                } else {
+                    ""
+                }
+            );
+            println!(
+                "you decide: `herdr-scrum item edit {} --points N`",
+                item.key
+            );
+        }
+        None => println!("no estimator produced a number"),
+    }
+    Ok(())
 }
 
 fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -162,6 +356,16 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
                 .is_some_and(|due| due < today.as_str())
         });
     }
+    if args.not_ready {
+        let config = Config::load();
+        let mut kept = Vec::new();
+        for item in items {
+            if !readiness_problems(&store, &board, &config, &item)?.is_empty() {
+                kept.push(item);
+            }
+        }
+        items = kept;
+    }
     if let Some(limit) = args.limit {
         items.truncate(limit);
     }
@@ -206,11 +410,18 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let config = Config::load();
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
+    let dor = if config.dor_for(&board.slug).is_active() {
+        let problems = readiness_problems(&store, &board, &config, &item)?;
+        Some(serde_json::json!({ "ready": problems.is_empty(), "problems": problems }))
+    } else {
+        None
+    };
 
     if args.json {
         let payload = serde_json::json!({
             "item": item,
             "dod": dod,
+            "dor": dor,
             "events": events,
             "dependencies": {
                 "blocked_by": blocked_by.iter().map(|item| &item.key).collect::<Vec<_>>(),
@@ -240,6 +451,14 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     }
     if item.goal_item {
         println!("  sprint goal: yes");
+    }
+    if let Some(problems) = dor
+        .as_ref()
+        .and_then(|dor| dor["problems"].as_array())
+        .filter(|problems| !problems.is_empty())
+    {
+        let problems: Vec<&str> = problems.iter().filter_map(|value| value.as_str()).collect();
+        println!("  not ready:   {}", problems.join(", "));
     }
     if item.archived_at.is_some() {
         println!("  archived:    yes");

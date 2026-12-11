@@ -3,6 +3,7 @@ pub mod dod;
 pub mod event;
 pub mod finalize;
 pub mod item;
+pub mod product_goal;
 pub mod review;
 pub mod sprint;
 pub mod state_machine;
@@ -15,6 +16,7 @@ pub use dod::{
 pub use event::ItemEvent;
 pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
+pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, Sprint, SprintSnapshot, SprintState,

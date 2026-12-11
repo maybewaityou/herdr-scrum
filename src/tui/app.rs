@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -1031,53 +1030,8 @@ impl PlannerView {
     }
 }
 
-/// Claude Code and Oh My Pi require a lowercase UUID as the session
-/// identifier, so the planner's conversation id is a UUID v4.
 fn new_planner_session() -> String {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let mut bytes = [0u8; 16];
-    let random = std::fs::File::open("/dev/urandom").and_then(|mut file| {
-        use std::io::Read;
-        file.read_exact(&mut bytes)
-    });
-    if random.is_err() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos() as u64)
-            .unwrap_or(0);
-        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let mut state =
-            nanos ^ ((std::process::id() as u64) << 32) ^ sequence ^ 0x9e37_79b9_7f4a_7c15;
-        for chunk in bytes.chunks_mut(8) {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            chunk.copy_from_slice(&state.to_le_bytes()[..chunk.len()]);
-        }
-    }
-
-    // RFC 4122 version 4 (random) and variant 10xx.
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
+    crate::service::planner::new_session_id()
 }
 
 #[derive(Debug, Clone)]
@@ -1198,6 +1152,8 @@ impl BoardColumn {
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
+    /// Active Product Goal text, shown in the header.
+    pub product_goal: Option<String>,
     pub sprint: Option<Sprint>,
     pub items: Vec<Item>,
     pub events: HashMap<i64, Vec<ItemEvent>>,
@@ -1208,6 +1164,8 @@ pub struct BoardView {
     pub finalizes: HashMap<i64, ItemFinalize>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
+    /// Unmet Definition of Ready rules per Backlog/Ready item id.
+    pub not_ready: HashMap<i64, Vec<String>>,
     /// Item key -> operation currently being spawned in the background.
     ///
     /// Unlike `reviews`/`finalizes` (which only appear after the worker has
@@ -1955,6 +1913,11 @@ impl App {
             Err(error) => problems.push(format!("sprint: {error}")),
         }
 
+        match self.store.active_product_goal(self.board.id) {
+            Ok(goal) => self.view.product_goal = goal.map(|goal| goal.text),
+            Err(error) => problems.push(format!("product goal: {error}")),
+        }
+
         match self.store.list_sprints(self.board.id) {
             Ok(sprints) => self.view.sprints = sprints,
             Err(error) => problems.push(format!("sprints: {error}")),
@@ -1972,8 +1935,22 @@ impl App {
             Err(error) => problems.push(format!("finalizes: {error}")),
         }
         self.view.dod.clear();
+        self.view.not_ready.clear();
         {
             let config = Config::load();
+            if config.dor_for(&self.board.slug).is_active() {
+                for item in self.view.items.iter().filter(|item| {
+                    matches!(item.status, Status::Backlog | Status::Ready)
+                        && item.archived_at.is_none()
+                }) {
+                    if let Ok(problems) =
+                        moves::readiness_problems(&self.store, &self.board, &config, item)
+                        && !problems.is_empty()
+                    {
+                        self.view.not_ready.insert(item.id, problems);
+                    }
+                }
+            }
             let dod = config.dod_for(&self.board.slug);
             if !dod.is_empty() {
                 for item in self
@@ -4618,13 +4595,20 @@ impl App {
             )
             .unwrap_or_default();
 
+        let product_goal = self.view.product_goal.clone();
         let result_session = session.clone();
         let tx = self.planner_tx.clone();
         std::thread::spawn(move || {
             // Detection walks the skill directories, so keep it off the UI
             // thread along with the rest of the planner turn.
             let workflow = detect_workflow(planner.skills);
-            let system = system_prompt_with_skills(&board, today, workflow.as_ref(), &backlog);
+            let system = system_prompt_with_skills(
+                &board,
+                today,
+                workflow.as_ref(),
+                &backlog,
+                product_goal.as_deref(),
+            );
             let result = run_turn(&planner, &session, &system, &cwd, &message)
                 .map_err(|error| format!("{error}"));
             let _ = tx.send(PlannerResult {

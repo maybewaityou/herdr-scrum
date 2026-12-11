@@ -5,7 +5,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use crate::cli::RestoreArgs;
-use crate::domain::{Item, ItemEvent, Sprint};
+use crate::domain::{Item, ItemEvent, ProductGoal, Sprint};
 use crate::store::{ItemDependency, ItemFilter, RestorePayload, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Deserialize)]
@@ -18,6 +18,8 @@ struct BackupFile {
     events: BTreeMap<String, Vec<ItemEvent>>,
     #[serde(default)]
     dependencies: Vec<ItemDependency>,
+    #[serde(default)]
+    product_goals: Vec<ProductGoal>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +44,7 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
         items: backup.items,
         events: backup.events,
         dependencies: backup.dependencies,
+        product_goals: backup.product_goals,
     };
 
     let mut store = Store::open_default().context("open scrum database")?;

@@ -11,8 +11,9 @@ use super::migrations;
 use crate::domain::{
     BlockedBy, Board, CfdPoint, DodCheckResult, DodVerdict, DomainError, FinalizeState,
     GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
-    MAX_SPRINT_DAYS, NewItem, ReviewState, ReviewVerdict, Sprint, SprintSnapshot, SprintState,
-    Status, TransitionError, can_transition, ensure_transition, is_valid_sprint_length,
+    MAX_SPRINT_DAYS, NewItem, ProductGoal, ProductGoalState, ReviewState, ReviewVerdict, Sprint,
+    SprintSnapshot, SprintState, Status, TransitionError, can_transition, ensure_transition,
+    is_valid_sprint_length,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -67,6 +68,8 @@ pub struct RestorePayload {
     pub events: BTreeMap<String, Vec<ItemEvent>>,
     /// Dependencies use item keys so a backup stays self-describing.
     pub dependencies: Vec<ItemDependency>,
+    /// Product Goals, in any order; at most one may be active.
+    pub product_goals: Vec<ProductGoal>,
 }
 
 /// Lead/cycle time for one completed item.
@@ -456,6 +459,31 @@ impl Store {
             tx.execute(
                 "UPDATE item SET parent_id = ?1 WHERE id = ?2",
                 params![item_ids[&parent.key], item_ids[&item.key]],
+            )?;
+        }
+
+        let mut goals: Vec<&ProductGoal> = payload.product_goals.iter().collect();
+        goals.sort_by_key(|goal| goal.id);
+        let mut active_seen = false;
+        for goal in goals {
+            // A malformed backup with two active goals keeps the oldest active.
+            let state = if goal.state == ProductGoalState::Active && active_seen {
+                ProductGoalState::Abandoned
+            } else {
+                goal.state
+            };
+            active_seen |= state == ProductGoalState::Active;
+            tx.execute(
+                "INSERT INTO product_goal (board_id, text, state, created_at, closed_at, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    board_id,
+                    goal.text,
+                    state.as_str(),
+                    goal.created_at,
+                    goal.closed_at,
+                    goal.note
+                ],
             )?;
         }
 
@@ -2664,6 +2692,77 @@ impl Store {
         }))
     }
 
+    /// The board's active Product Goal, if any.
+    pub fn active_product_goal(&self, board_id: i64) -> Result<Option<ProductGoal>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, board_id, text, state, created_at, closed_at, note
+                 FROM product_goal WHERE board_id = ?1 AND state = 'active'",
+                [board_id],
+                map_product_goal,
+            )
+            .optional()?)
+    }
+
+    /// Every Product Goal of the board, newest first.
+    pub fn product_goals(&self, board_id: i64) -> Result<Vec<ProductGoal>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, board_id, text, state, created_at, closed_at, note
+             FROM product_goal WHERE board_id = ?1 ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([board_id], map_product_goal)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Set a new Product Goal. Only one goal may be active at a time.
+    pub fn set_product_goal(
+        &mut self,
+        board_id: i64,
+        text: &str,
+    ) -> Result<ProductGoal, StoreError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(StoreError::Domain(DomainError::EmptyTitle));
+        }
+        if let Some(active) = self.active_product_goal(board_id)? {
+            return Err(StoreError::ActiveProductGoalExists(active.text));
+        }
+        let tx = self.write_tx()?;
+        tx.execute(
+            "INSERT INTO product_goal (board_id, text, state, created_at)
+             VALUES (?1, ?2, 'active', ?3)",
+            params![board_id, text, now_rfc3339()],
+        )?;
+        tx.commit()?;
+        self.active_product_goal(board_id)?
+            .ok_or(StoreError::NoActiveProductGoal)
+    }
+
+    /// Close the active Product Goal as achieved or abandoned.
+    pub fn close_product_goal(
+        &mut self,
+        board_id: i64,
+        state: ProductGoalState,
+        note: Option<&str>,
+    ) -> Result<ProductGoal, StoreError> {
+        let active = self
+            .active_product_goal(board_id)?
+            .ok_or(StoreError::NoActiveProductGoal)?;
+        let tx = self.write_tx()?;
+        tx.execute(
+            "UPDATE product_goal SET state = ?1, closed_at = ?2, note = ?3 WHERE id = ?4",
+            params![state.as_str(), now_rfc3339(), clean_text(note), active.id],
+        )?;
+        tx.commit()?;
+        Ok(self.conn.query_row(
+            "SELECT id, board_id, text, state, created_at, closed_at, note
+                 FROM product_goal WHERE id = ?1",
+            [active.id],
+            map_product_goal,
+        )?)
+    }
+
     /// Append an informational event that does not change the item's status.
     ///
     /// Used for actions such as sending a prompt to a linked agent. The note
@@ -3784,6 +3883,19 @@ fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreE
     Ok(())
 }
 
+fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
+    let state: String = row.get("state")?;
+    Ok(ProductGoal {
+        id: row.get("id")?,
+        board_id: row.get("board_id")?,
+        text: row.get("text")?,
+        state: ProductGoalState::parse(&state).unwrap_or(ProductGoalState::Abandoned),
+        created_at: row.get("created_at")?,
+        closed_at: row.get("closed_at")?,
+        note: row.get("note")?,
+    })
+}
+
 fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
     Ok(Board {
         id: row.get("id")?,
@@ -4196,6 +4308,14 @@ pub enum StoreError {
 
     #[error("board not found: {0}")]
     BoardNotFound(String),
+
+    #[error(
+        "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"
+    )]
+    ActiveProductGoalExists(String),
+
+    #[error("the board has no active Product Goal")]
+    NoActiveProductGoal,
 
     #[error("board slug already exists: {0}")]
     BoardSlugExists(String),

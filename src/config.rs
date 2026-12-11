@@ -166,6 +166,8 @@ pub struct Config {
     pub keys: std::collections::HashMap<String, String>,
     /// Definition of Done applied to every board unless overridden.
     pub dod: DodConfig,
+    /// Definition of Ready applied to every board unless overridden.
+    pub dor: DorConfig,
     /// Sprint Review / Increment options.
     pub sprint_review: SprintReviewConfig,
     /// Per-board overrides keyed by board slug.
@@ -264,6 +266,73 @@ impl SprintReviewConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct BoardOverrides {
     pub dod: Option<DodConfig>,
+    pub dor: Option<DorConfig>,
+}
+
+/// The Definition of Ready: what an item needs before it may enter Ready.
+///
+/// Every rule is off by default, so an unconfigured board has no DoR. Items
+/// that miss a rule carry `⚠ not ready` in the TUI; moving Backlog -> Ready is
+/// warned about (`enforce = "warn"`, default) or refused (`"block"`, bypass
+/// with `--force`, recorded as `dor_bypassed`).
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct DorConfig {
+    /// Acceptance criteria must be written.
+    pub require_acceptance: bool,
+    /// A story-point estimate must be set.
+    pub require_points: bool,
+    /// A description must be written.
+    pub require_description: bool,
+    /// Every dependency must be Done or Cancelled.
+    pub require_dependencies_done: bool,
+    /// Items estimated above this should be split first.
+    pub max_points: Option<u32>,
+    pub enforce: crate::domain::Enforce,
+}
+
+impl DorConfig {
+    /// Whether any rule is configured.
+    pub fn is_active(&self) -> bool {
+        self.enforce != crate::domain::Enforce::Off
+            && (self.require_acceptance
+                || self.require_points
+                || self.require_description
+                || self.require_dependencies_done
+                || self.max_points.is_some())
+    }
+
+    /// Unmet rules for `item`; `open_blockers` counts its unfinished
+    /// dependencies.
+    pub fn problems_for(&self, item: &crate::domain::Item, open_blockers: usize) -> Vec<String> {
+        if !self.is_active() {
+            return Vec::new();
+        }
+        let blank =
+            |value: &Option<String>| value.as_deref().is_none_or(|text| text.trim().is_empty());
+        let mut problems = Vec::new();
+        if self.require_acceptance && blank(&item.acceptance) {
+            problems.push("no acceptance criteria".to_string());
+        }
+        if self.require_description && blank(&item.description) {
+            problems.push("no description".to_string());
+        }
+        if self.require_points && item.points.is_none() {
+            problems.push("not estimated".to_string());
+        }
+        if let (Some(max), Some(points)) = (self.max_points, item.points)
+            && points > max
+        {
+            problems.push(format!("{points} points is above {max}; split it"));
+        }
+        if self.require_dependencies_done && open_blockers > 0 {
+            problems.push(format!(
+                "{open_blockers} open dependenc{}",
+                if open_blockers == 1 { "y" } else { "ies" }
+            ));
+        }
+        problems
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -798,6 +867,14 @@ impl Config {
             .unwrap_or(&self.dod)
     }
 
+    /// Definition of Ready for a board: its override, else the global `[dor]`.
+    pub fn dor_for(&self, board_slug: &str) -> &DorConfig {
+        self.boards
+            .get(board_slug)
+            .and_then(|overrides| overrides.dor.as_ref())
+            .unwrap_or(&self.dor)
+    }
+
     pub fn review_agent_kind(&self) -> String {
         self.review
             .agent()
@@ -1091,6 +1168,40 @@ mod tests {
             "{problems:?}"
         );
         assert!(toml::from_str::<Config>("[dod]\nenforce = \"maybe\"\n").is_err());
+    }
+
+    #[test]
+    fn dor_rules_report_what_an_item_misses() {
+        let config: Config = toml::from_str(
+            r#"
+            [dor]
+            require_acceptance = true
+            require_points = true
+            require_dependencies_done = true
+            max_points = 8
+            "#,
+        )
+        .expect("config");
+        let dor = config.dor_for("any");
+        assert!(dor.is_active());
+        let mut item: crate::domain::Item = serde_json::from_value(serde_json::json!({
+            "id": 1, "board_id": 1, "key": "S-1", "kind": "task", "title": "t",
+            "description": null, "acceptance": "  ", "status": "backlog",
+            "priority": 3, "points": 13, "sprint_id": null, "workspace_id": null,
+            "pane_id": null, "tab_id": null, "agent_name": null, "blocked_by": null,
+            "labels": [], "external_ref": null, "created_at": "", "updated_at": "",
+            "completed_at": null
+        }))
+        .expect("item");
+        let problems = dor.problems_for(&item, 1);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(problems[0].contains("acceptance"));
+        assert!(problems[1].contains("split"));
+        assert!(problems[2].contains("1 open dependency"));
+        item.acceptance = Some("works".to_string());
+        item.points = Some(3);
+        assert!(dor.problems_for(&item, 0).is_empty());
+        assert!(!Config::default().dor.is_active());
     }
 
     #[test]

@@ -162,6 +162,40 @@ pub enum ItemCommand {
     Rank(ItemRankArgs),
     /// Copy or move an item to another board
     Transfer(ItemTransferArgs),
+    /// Ask the planner backend to complete acceptance criteria, points and a split
+    Refine(ItemRefineArgs),
+    /// Collect independent point estimates from several planner sessions
+    Estimate(ItemEstimateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ItemRefineArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Use this refinement JSON (or `-` for stdin) instead of asking the planner
+    #[arg(long, value_name = "FILE")]
+    pub from: Option<String>,
+
+    /// Write the refinement without asking
+    #[arg(long)]
+    pub apply: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemEstimateArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Number of independent estimators (1..=7)
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=7))]
+    pub runs: u8,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -268,6 +302,10 @@ pub struct ItemListArgs {
     /// Only items whose due date is before today
     #[arg(long)]
     pub overdue: bool,
+
+    /// Only items that miss a Definition of Ready rule
+    #[arg(long)]
+    pub not_ready: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -1234,6 +1272,51 @@ pub enum BoardsCommand {
     Archive(BoardsTargetArgs),
     /// Restore an archived board
     Unarchive(BoardsTargetArgs),
+    /// Product Goal of the current board
+    Goal(BoardsGoalArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BoardsGoalArgs {
+    #[command(subcommand)]
+    pub command: GoalCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GoalCommand {
+    /// Set the Product Goal (fails while another goal is active)
+    Set(GoalSetArgs),
+    /// Show the active Product Goal and its history
+    Show(GoalShowArgs),
+    /// Mark the active Product Goal achieved
+    Achieve(GoalCloseArgs),
+    /// Abandon the active Product Goal
+    Abandon(GoalCloseArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct GoalSetArgs {
+    /// The Product Goal
+    pub text: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct GoalShowArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct GoalCloseArgs {
+    /// Why the goal ended
+    #[arg(long)]
+    pub note: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

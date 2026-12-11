@@ -211,6 +211,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
+        "not ready" => "未就绪",
         "Sprint Review" => "冲刺评审",
         "feedback" => "反馈",
         "Enter add · Esc cancel" => "Enter 添加 · Esc 取消",
@@ -830,6 +831,13 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!("  {}  ·  ", view.board_name)),
+        Span::styled(
+            view.product_goal
+                .as_deref()
+                .map(|goal| format!("◆ {}  ·  ", truncate_chars(goal, 48)))
+                .unwrap_or_default(),
+            Style::default().fg(accent()),
+        ),
         Span::styled(sprint_label, sprint_style),
         Span::raw(format!("{filter}  ·  ")),
         Span::styled(view.status.as_str(), status_style),
@@ -837,6 +845,14 @@ fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
 
     let header = Paragraph::new(title).block(Block::default().borders(Borders::ALL));
     frame.render_widget(header, area);
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        text.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
+    }
 }
 
 fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
@@ -1085,7 +1101,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
                 })
         })
     });
-    card_lines(
+    let mut lines = card_lines(
         item,
         agent_status,
         view.reviews.get(&item.id),
@@ -1095,7 +1111,17 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         view.columns()[column].is_dim(),
         open_blockers,
         view.marked.contains(&item.key),
-    )
+    );
+    // Appended to the meta line so the card keeps its height.
+    if view.not_ready.contains_key(&item.id)
+        && let Some(meta) = lines.get_mut(1)
+    {
+        meta.spans.push(Span::styled(
+            format!(" · ⚠ {}", tr("not ready")),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
+    lines
 }
 
 /// Map a terminal cell to a (column, card row), or `None` outside the board.
@@ -1242,6 +1268,12 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             for entry in &dod.entries {
                 lines.push(dod_entry_line(entry));
             }
+        }
+        if let Some(problems) = view.not_ready.get(&item.id) {
+            lines.push(Line::from(Span::styled(
+                format!("not ready:   {}", problems.join(", ")),
+                Style::default().fg(Color::Yellow),
+            )));
         }
         if item.goal_item {
             lines.push(Line::from(Span::styled(

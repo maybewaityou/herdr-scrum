@@ -1,0 +1,435 @@
+//! Backlog refinement with the headless planner backend.
+//!
+//! `item refine` asks the planner (read-only, no tools) to complete an item's
+//! acceptance criteria and estimate and to propose a split; a human confirms
+//! before anything is written. `item estimate` asks several independent
+//! sessions for an estimate so the spread is visible before a human picks the
+//! number.
+
+use std::path::Path;
+use std::str::FromStr;
+
+use anyhow::anyhow;
+use serde::{Deserialize, Serialize};
+
+use crate::config::{DorConfig, SprintPlannerConfig};
+use crate::domain::{Board, Item, ItemKind, NewItem};
+use crate::store::{ItemEdit, Store};
+
+use super::planner::{PlannerError, new_session_id, run_turn};
+
+pub const REFINE_REQUEST: &str =
+    "Refine the item now. Reply with ONLY the JSON object described in the instructions.";
+pub const ESTIMATE_REQUEST: &str =
+    "Estimate the item now. Reply with ONLY the JSON object described in the instructions.";
+
+const MAX_SPLIT: usize = 8;
+const MAX_TEXT_CHARS: usize = 4000;
+
+/// One child item proposed by a split.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitItem {
+    pub title: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub points: Option<u32>,
+    #[serde(default)]
+    pub acceptance: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// The planner's proposal for one item.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Refinement {
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub acceptance: Option<String>,
+    #[serde(default)]
+    pub points: Option<u32>,
+    #[serde(default)]
+    pub split: Vec<SplitItem>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+fn item_context(item: &Item) -> String {
+    let points = item
+        .points
+        .map(|points| points.to_string())
+        .unwrap_or_else(|| "(none)".to_string());
+    format!(
+        "Key: {key}\nKind: {kind}\nPriority: P{priority}\nPoints: {points}\nTitle: {title}\n\n\
+         Description:\n{description}\n\nAcceptance criteria:\n{acceptance}\n",
+        key = item.key,
+        kind = item.kind,
+        priority = item.priority,
+        title = item.title,
+        description = item.description.as_deref().unwrap_or("(none)"),
+        acceptance = item.acceptance.as_deref().unwrap_or("(none)"),
+    )
+}
+
+pub fn refine_system_prompt(
+    board: &Board,
+    item: &Item,
+    dor: &DorConfig,
+    product_goal: Option<&str>,
+) -> String {
+    let mut prompt = format!(
+        "You refine one Product Backlog item for herdr-scrum, a Scrum board for coding-agent work.\n\
+         Board: {board}\nRepository: {repo}\n",
+        board = board.name,
+        repo = board.repo_root.as_deref().unwrap_or("(unknown)"),
+    );
+    if let Some(goal) = product_goal {
+        prompt.push_str(&format!("Product Goal: {goal}\n"));
+    }
+    prompt.push_str("\n## Item\n");
+    prompt.push_str(&item_context(item));
+    prompt.push_str(
+        "\n## Task\n\
+         Make the item ready for a sprint. You are read-only: do not write code or files.\n\
+         - Write concrete, testable acceptance criteria (a short bullet list).\n\
+         - Estimate story points on the Fibonacci scale (1, 2, 3, 5, 8, 13).\n\
+         - If the item is too large for one coding-agent session, propose a split into\n\
+           smaller items that are each independently valuable; otherwise leave `split` empty.\n\
+         - Only fill `description` when the current one is missing or unclear.\n",
+    );
+    if let Some(max) = dor.max_points {
+        prompt.push_str(&format!(
+            "- The Definition of Ready caps items at {max} points: split anything larger.\n"
+        ));
+    }
+    prompt.push_str(
+        r#"
+Reply with ONLY this JSON object. No markdown fences, no prose:
+{
+  "description": "optional improved description or null",
+  "acceptance": "- criterion one\n- criterion two",
+  "points": 3,
+  "split": [
+    { "title": "short imperative title", "kind": "story|task|bug|spike", "points": 2,
+      "acceptance": "...", "description": "..." }
+  ],
+  "notes": "one or two sentences on risks or open questions"
+}"#,
+    );
+    prompt
+}
+
+pub fn estimate_system_prompt(board: &Board, item: &Item) -> String {
+    format!(
+        "You estimate one Product Backlog item for herdr-scrum. Board: {board}.\n\
+         Work independently; other estimators will not see your answer.\n\n## Item\n{context}\n\
+         Estimate the relative size in story points on the Fibonacci scale (1, 2, 3, 5, 8, 13, 21).\n\
+         Reply with ONLY this JSON object, no prose:\n\
+         {{\"points\": 3, \"rationale\": \"one sentence\"}}",
+        board = board.name,
+        context = item_context(item),
+    )
+}
+
+fn extract_json(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    (end > start).then(|| &text[start..=end])
+}
+
+fn clean(value: Option<String>, what: &str) -> anyhow::Result<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("null") {
+        return Ok(None);
+    }
+    if value.chars().count() > MAX_TEXT_CHARS {
+        return Err(anyhow!("{what} exceeds {MAX_TEXT_CHARS} characters"));
+    }
+    Ok(Some(value.to_string()))
+}
+
+fn check_points(points: Option<u32>, what: &str) -> anyhow::Result<Option<u32>> {
+    match points {
+        Some(points) if points > 100 => Err(anyhow!("{what} points must be 0..=100")),
+        points => Ok(points),
+    }
+}
+
+/// Parse and validate a refinement reply (or a hand-written JSON file).
+pub fn parse_refinement(text: &str) -> anyhow::Result<Refinement> {
+    let json = extract_json(text).ok_or_else(|| anyhow!("reply did not contain a JSON object"))?;
+    let raw: Refinement =
+        serde_json::from_str(json).map_err(|error| anyhow!("invalid refinement JSON: {error}"))?;
+    if raw.split.len() > MAX_SPLIT {
+        return Err(anyhow!(
+            "a split may propose at most {MAX_SPLIT} items, got {}",
+            raw.split.len()
+        ));
+    }
+    let mut split = Vec::with_capacity(raw.split.len());
+    for (index, child) in raw.split.into_iter().enumerate() {
+        let what = format!("split item {}", index + 1);
+        let title = child.title.trim().to_string();
+        if title.is_empty() {
+            return Err(anyhow!("{what} has an empty title"));
+        }
+        if let Some(kind) = child.kind.as_deref().filter(|kind| !kind.trim().is_empty()) {
+            ItemKind::from_str(kind).map_err(|_| anyhow!("{what} has unknown kind `{kind}`"))?;
+        }
+        split.push(SplitItem {
+            title,
+            kind: child.kind,
+            points: check_points(child.points, &what)?,
+            acceptance: clean(child.acceptance, &format!("{what} acceptance"))?,
+            description: clean(child.description, &format!("{what} description"))?,
+        });
+    }
+    Ok(Refinement {
+        description: clean(raw.description, "description")?,
+        acceptance: clean(raw.acceptance, "acceptance")?,
+        points: check_points(raw.points, "item")?,
+        split,
+        notes: clean(raw.notes, "notes")?,
+    })
+}
+
+/// Ask the configured planner backend for a refinement.
+pub fn request_refinement(
+    planner: &SprintPlannerConfig,
+    system: &str,
+    cwd: &Path,
+) -> anyhow::Result<Refinement> {
+    let reply = run_turn(planner, &new_session_id(), system, cwd, REFINE_REQUEST)
+        .map_err(|error: PlannerError| anyhow!("refine: {error}"))?;
+    parse_refinement(&reply)
+}
+
+/// Write a confirmed refinement back: acceptance and points replace the
+/// item's, the description only fills a missing one, and split items become
+/// backlog children of the refined item.
+pub fn apply_refinement(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    refinement: &Refinement,
+) -> anyhow::Result<(Item, Vec<Item>)> {
+    let description = match (&item.description, &refinement.description) {
+        (Some(existing), _) if !existing.trim().is_empty() => Some(existing.clone()),
+        (_, Some(suggested)) => Some(suggested.clone()),
+        (existing, None) => existing.clone(),
+    };
+    let edit = ItemEdit {
+        title: item.title.clone(),
+        kind: item.kind,
+        priority: item.priority,
+        points: refinement.points.or(item.points),
+        description,
+        acceptance: refinement
+            .acceptance
+            .clone()
+            .or_else(|| item.acceptance.clone()),
+        labels: item.labels.clone(),
+        external_ref: item.external_ref.clone(),
+        due_on: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+    };
+    let updated = store.update_item(board.id, &item.key, &edit)?;
+    store.record_item_event(board.id, &item.key, "refined", refinement.notes.as_deref())?;
+
+    let mut children = Vec::new();
+    for child in &refinement.split {
+        let kind = child
+            .kind
+            .as_deref()
+            .and_then(|kind| ItemKind::from_str(kind).ok())
+            .unwrap_or(ItemKind::Task);
+        let new = NewItem {
+            kind,
+            title: child.title.clone(),
+            description: child.description.clone(),
+            acceptance: child.acceptance.clone(),
+            priority: item.priority,
+            points: child.points,
+            labels: item.labels.clone(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        };
+        let created = store.create_item(board.id, &new, None)?;
+        children.push(store.set_parent(board.id, &created.key, Some(&item.key))?);
+    }
+    Ok((updated, children))
+}
+
+/// One independent estimate.
+#[derive(Debug, Clone, Serialize)]
+pub struct Estimate {
+    pub run: usize,
+    pub points: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawEstimate {
+    points: Option<u32>,
+    #[serde(default)]
+    rationale: Option<String>,
+}
+
+pub fn parse_estimate(text: &str) -> anyhow::Result<(u32, Option<String>)> {
+    let json = extract_json(text).ok_or_else(|| anyhow!("reply did not contain a JSON object"))?;
+    let raw: RawEstimate =
+        serde_json::from_str(json).map_err(|error| anyhow!("invalid estimate JSON: {error}"))?;
+    let points = raw
+        .points
+        .ok_or_else(|| anyhow!("estimate has no points"))?;
+    check_points(Some(points), "estimate")?;
+    Ok((points, raw.rationale.filter(|text| !text.trim().is_empty())))
+}
+
+/// Run `runs` independent estimate sessions in parallel.
+pub fn run_estimates(
+    planner: &SprintPlannerConfig,
+    system: &str,
+    cwd: &Path,
+    runs: usize,
+) -> Vec<Estimate> {
+    let handles: Vec<_> = (0..runs)
+        .map(|run| {
+            let planner = planner.clone();
+            let system = system.to_string();
+            let cwd = cwd.to_path_buf();
+            std::thread::spawn(move || {
+                let reply = run_turn(&planner, &new_session_id(), &system, &cwd, ESTIMATE_REQUEST)
+                    .map_err(|error| anyhow!("{error}"))
+                    .and_then(|reply| parse_estimate(&reply));
+                match reply {
+                    Ok((points, rationale)) => Estimate {
+                        run: run + 1,
+                        points: Some(points),
+                        rationale,
+                        error: None,
+                    },
+                    Err(error) => Estimate {
+                        run: run + 1,
+                        points: None,
+                        rationale: None,
+                        error: Some(format!("{error:#}")),
+                    },
+                }
+            })
+        })
+        .collect();
+    handles
+        .into_iter()
+        .enumerate()
+        .map(|(run, handle)| {
+            handle.join().unwrap_or(Estimate {
+                run: run + 1,
+                points: None,
+                rationale: None,
+                error: Some("estimator thread panicked".to_string()),
+            })
+        })
+        .collect()
+}
+
+/// Spread of the successful estimates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct EstimateSpread {
+    pub min: u32,
+    pub max: u32,
+    pub median: u32,
+    /// True when estimates differ by more than one Fibonacci step, which is
+    /// worth a conversation before a number is picked.
+    pub diverges: bool,
+}
+
+const FIBONACCI: [u32; 9] = [0, 1, 2, 3, 5, 8, 13, 21, 34];
+
+fn fibonacci_step(points: u32) -> usize {
+    FIBONACCI
+        .iter()
+        .position(|step| *step >= points)
+        .unwrap_or(FIBONACCI.len())
+}
+
+pub fn spread(estimates: &[Estimate]) -> Option<EstimateSpread> {
+    let mut points: Vec<u32> = estimates
+        .iter()
+        .filter_map(|estimate| estimate.points)
+        .collect();
+    if points.is_empty() {
+        return None;
+    }
+    points.sort_unstable();
+    let min = points[0];
+    let max = points[points.len() - 1];
+    Some(EstimateSpread {
+        min,
+        max,
+        median: points[points.len() / 2],
+        diverges: fibonacci_step(max) > fibonacci_step(min) + 1,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_refinement_and_rejects_bad_splits() {
+        let refinement = parse_refinement(
+            "Here you go:\n{\"acceptance\":\"- works\",\"points\":5,\"description\":null,\
+             \"split\":[{\"title\":\"Part A\",\"kind\":\"task\",\"points\":2}],\"notes\":\"\"}",
+        )
+        .expect("parse");
+        assert_eq!(refinement.points, Some(5));
+        assert_eq!(refinement.acceptance.as_deref(), Some("- works"));
+        assert_eq!(refinement.description, None);
+        assert_eq!(refinement.notes, None);
+        assert_eq!(refinement.split[0].title, "Part A");
+
+        assert!(parse_refinement(r#"{"split":[{"title":" "}]}"#).is_err());
+        assert!(parse_refinement(r#"{"split":[{"title":"x","kind":"epic"}]}"#).is_err());
+        assert!(parse_refinement(r#"{"points":500}"#).is_err());
+        assert!(parse_refinement("no json").is_err());
+    }
+
+    #[test]
+    fn estimates_report_divergence() {
+        let estimate = |points| Estimate {
+            run: 1,
+            points: Some(points),
+            rationale: None,
+            error: None,
+        };
+        let close = spread(&[estimate(3), estimate(5), estimate(3)]).unwrap();
+        assert_eq!((close.min, close.max, close.median), (3, 5, 3));
+        assert!(!close.diverges);
+        let far = spread(&[estimate(2), estimate(8)]).unwrap();
+        assert!(far.diverges);
+        assert!(spread(&[]).is_none());
+        assert_eq!(
+            parse_estimate(r#"{"points":8,"rationale":"big"}"#)
+                .unwrap()
+                .0,
+            8
+        );
+        assert!(parse_estimate(r#"{"rationale":"?"}"#).is_err());
+    }
+}

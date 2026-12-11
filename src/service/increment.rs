@@ -144,7 +144,7 @@ pub fn build_sprint_review(
 
     Ok(SprintReview {
         sprint: sprint.clone(),
-        product_goal: None,
+        product_goal: store.active_product_goal(board.id)?.map(|goal| goal.text),
         goal_progress,
         increment,
         increment_points,

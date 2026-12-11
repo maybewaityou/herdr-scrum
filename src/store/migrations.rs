@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -93,6 +93,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             "CHECK(kind IN ('story','task','bug','spike','improvement'))",
         )?;
         add_columns(conn, SCHEMA_V17_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 17)?;
+    }
+
+    if version < 18 {
+        conn.execute_batch(SCHEMA_V18)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -504,3 +509,20 @@ const SCHEMA_V16_COLUMNS: &[(&str, &str, &str)] = &[
 /// see `widen_check`) and records the merge commit a finalize produced, so the
 /// Sprint Review can anchor the Increment to commits.
 const SCHEMA_V17_COLUMNS: &[(&str, &str, &str)] = &[("item_finalize", "merge_commit", "TEXT")];
+
+/// v18 (M10) adds the Product Goal: one active goal per board, with achieved
+/// and abandoned goals kept as history.
+const SCHEMA_V18: &str = r#"
+CREATE TABLE IF NOT EXISTS product_goal (
+  id INTEGER PRIMARY KEY,
+  board_id INTEGER NOT NULL REFERENCES board(id),
+  text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'active'
+    CHECK(state IN ('active','achieved','abandoned')),
+  created_at TEXT NOT NULL,
+  closed_at TEXT,
+  note TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_product_goal
+  ON product_goal(board_id) WHERE state = 'active';
+"#;

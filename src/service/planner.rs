@@ -94,6 +94,7 @@ pub fn system_prompt_with_skills(
     today: Date,
     workflow: Option<&SkillWorkflow>,
     backlog: &[Item],
+    product_goal: Option<&str>,
 ) -> String {
     let repo = board.repo_root.as_deref().unwrap_or("(unknown)");
     let mut prompt = format!(
@@ -112,6 +113,14 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
         repo = repo,
         today = today,
     );
+
+    if let Some(goal) = product_goal {
+        prompt.push_str(&format!(
+            "\n## Product Goal\n{goal}\n\
+             Propose a sprint goal and items that move the product toward this goal; \
+             say so when the user's request does not serve it.\n"
+        ));
+    }
 
     prompt.push_str("\n## Existing backlog\n");
     if backlog.is_empty() {
@@ -496,6 +505,56 @@ fn clean_text(value: &str, limit: usize, what: &str) -> Result<Option<String>, P
         )));
     }
     Ok(Some(value.to_string()))
+}
+
+/// Claude Code and Oh My Pi require a lowercase UUID as the session
+/// identifier, so the planner's conversation id is a UUID v4.
+pub fn new_session_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let mut bytes = [0u8; 16];
+    let random = std::fs::File::open("/dev/urandom").and_then(|mut file| {
+        use std::io::Read;
+        file.read_exact(&mut bytes)
+    });
+    if random.is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut state =
+            nanos ^ ((std::process::id() as u64) << 32) ^ sequence ^ 0x9e37_79b9_7f4a_7c15;
+        for chunk in bytes.chunks_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            chunk.copy_from_slice(&state.to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    // RFC 4122 version 4 (random) and variant 10xx.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
 }
 
 /// Run one planner turn and return the assistant's stdout.
@@ -1097,9 +1156,15 @@ mod tests {
             )
             .expect("backlog");
 
-        let prompt =
-            system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &backlog);
+        let prompt = system_prompt_with_skills(
+            &board,
+            jiff::civil::date(2026, 12, 10),
+            None,
+            &backlog,
+            Some("Be the fastest notes app"),
+        );
         assert!(prompt.contains("Existing backlog"));
+        assert!(prompt.contains("## Product Goal\nBe the fastest notes app"));
         assert!(prompt.contains("S-1 | task | P2 | 3 | Old backlog item"));
         assert!(prompt.contains("existing_key"));
     }
@@ -1136,7 +1201,8 @@ mod tests {
             created_at: "2026-12-10T00:00:00Z".to_string(),
             archived_at: None,
         };
-        let prompt = system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &[]);
+        let prompt =
+            system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &[], None);
         assert!(prompt.contains("Demo"));
         assert!(prompt.contains("/tmp/demo"));
         assert!(prompt.contains("\"items\""));
@@ -1221,6 +1287,7 @@ mod tests {
             jiff::civil::date(2026, 12, 10),
             Some(&workflow),
             &[],
+            None,
         );
 
         assert!(prompt.contains("Matt Pocock skills"));

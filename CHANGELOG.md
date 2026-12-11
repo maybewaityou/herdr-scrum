@@ -8,6 +8,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Product Goal: `boards goal set|show|achieve|abandon` keeps one active goal
+  per board plus history (included in backups). The TUI header shows it, the
+  sprint planner is asked to serve it, and `sprint review` reports it.
+- Definition of Ready (`[dor]`, per-board `[boards.<slug>.dor]`): acceptance,
+  points, description, finished dependencies and a point cap. Unready
+  Backlog/Ready items show `⚠ not ready` in the TUI, in `item show` (`dor`)
+  and in `item list --not-ready`; Backlog -> Ready warns or (with `block`)
+  refuses, `--force` bypasses with a `dor_bypassed` event.
+- `item refine KEY` asks the planner backend (read-only) for acceptance
+  criteria, an estimate and a split, confirms before writing, and creates split
+  items as children (`--apply`, `--from FILE`, `--json`).
+- `item estimate KEY [--runs N]` collects independent estimates and shows the
+  range, median and divergence; a human picks the points.
+
 - Sprint Review: `sprint review [--sprint NAME]` writes the Increment to
   `docs/review/<sprint>.md` (`--out`, `--print`, `--force`, `--json`). Only
   Done items that meet the Definition of Done enter the Increment; items whose
@@ -137,6 +151,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `review.auto_done`. The TUI now reports WIP warnings on moves like the CLI.
 - Schema v16 adds `item.goal_item`, `item_review.dod_json` and the sprint goal
   outcome columns. Newer migrations add columns idempotently.
+- Schema v18 adds the `product_goal` table.
 - Schema v17 rebuilds the `item` table to accept the `improvement` kind (using
   SQLite's documented table-rebuild procedure) and adds
   `item_finalize.merge_commit`.

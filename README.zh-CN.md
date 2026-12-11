@@ -431,6 +431,36 @@ enforce = "block"
 
 启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
 
+### 产品目标(Product Goal)
+
+每个看板可以有一个生效中的产品目标,作为 Backlog 排序的长期方向:
+
+```bash
+herdr-scrum boards goal set "最快地审阅 Agent 的工作"
+herdr-scrum boards goal show            # 当前目标与历史(--json)
+herdr-scrum boards goal achieve --note "v1 已发布"   # 或:abandon
+```
+
+只有在当前目标被标记为达成或放弃后才能设置新目标;已结束的目标作为历史保留(也包含在备份中)。TUI 标题栏显示当前目标(`◆`),冲刺规划器会被要求服务于它,`sprint review` 报告也会列出。
+
+### 就绪定义(Definition of Ready)与 Backlog 细化
+
+```toml
+[dor]
+require_acceptance = true
+require_points = true
+# require_description = true
+# require_dependencies_done = true   # 所有依赖已 Done/Cancelled
+# max_points = 8                     # 更大的项必须先拆分
+enforce = "warn"                     # off | warn(默认)| block
+```
+
+未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;`--force` 可绕过并记录 `dor_bypassed` 事件。
+
+`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点,并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅)。采纳后验收标准与点数会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
+
+`item estimate KEY [--runs 3]` 让多个相互独立的规划器会话给出斐波那契估点,展示每个结果、范围与中位数,并在分歧超过一个台阶时提示。它从不写入点数;由你用 `item edit KEY --points N` 决定。
+
 ### 冲刺目标(Sprint Goal)
 
 用 `item new --goal-item` 或 `item edit KEY --goal-item` / `--no-goal-item` 标记直接服务于冲刺目标的工作项(规划器的 JSON 计划支持同名字段 `goal_item`),卡片上显示 `◎`。

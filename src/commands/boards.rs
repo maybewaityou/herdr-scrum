@@ -1,8 +1,8 @@
 use anyhow::Context;
 
-use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs};
+use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs, GoalCommand};
 use crate::commands::context::resolve_board;
-use crate::domain::Board;
+use crate::domain::{Board, ProductGoal, ProductGoalState};
 use crate::store::Store;
 
 pub fn run(args: BoardsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -10,6 +10,7 @@ pub fn run(args: BoardsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         Some(BoardsCommand::Rename(rename)) => rename_board(rename, board_arg),
         Some(BoardsCommand::Archive(target)) => set_archived(target, board_arg, true),
         Some(BoardsCommand::Unarchive(target)) => set_archived(target, board_arg, false),
+        Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, board_arg),
         None => list(args.json, args.archived),
     }
 }
@@ -92,4 +93,102 @@ fn set_archived(
     }
 
     Ok(())
+}
+
+fn product_goal(command: GoalCommand, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    match command {
+        GoalCommand::Set(args) => {
+            let goal = store.set_product_goal(board.id, &args.text)?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&goal)?);
+            } else {
+                println!("Product Goal for {}: {}", board.slug, goal.text);
+            }
+        }
+        GoalCommand::Show(args) => {
+            let goals = store.product_goals(board.id)?;
+            let active = goals
+                .iter()
+                .find(|goal| goal.state == ProductGoalState::Active);
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "active": active,
+                        "history": goals
+                            .iter()
+                            .filter(|goal| goal.state != ProductGoalState::Active)
+                            .collect::<Vec<_>>(),
+                    }))?
+                );
+                return Ok(());
+            }
+            match active {
+                Some(goal) => println!(
+                    "Product Goal: {} (since {})",
+                    goal.text,
+                    day(&goal.created_at)
+                ),
+                None => println!("no active Product Goal; set one with `boards goal set \"...\"`"),
+            }
+            for goal in goals
+                .iter()
+                .filter(|goal| goal.state != ProductGoalState::Active)
+            {
+                print_closed_goal(goal);
+            }
+        }
+        GoalCommand::Achieve(args) => close_goal(
+            &mut store,
+            &board,
+            ProductGoalState::Achieved,
+            args.note,
+            args.json,
+        )?,
+        GoalCommand::Abandon(args) => close_goal(
+            &mut store,
+            &board,
+            ProductGoalState::Abandoned,
+            args.note,
+            args.json,
+        )?,
+    }
+    Ok(())
+}
+
+fn close_goal(
+    store: &mut Store,
+    board: &Board,
+    state: ProductGoalState,
+    note: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let goal = store.close_product_goal(board.id, state, note.as_deref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&goal)?);
+    } else {
+        println!("Product Goal {}: {}", goal.state, goal.text);
+    }
+    Ok(())
+}
+
+fn print_closed_goal(goal: &ProductGoal) {
+    let note = goal
+        .note
+        .as_deref()
+        .map(|note| format!(" — {note}"))
+        .unwrap_or_default();
+    println!(
+        "  {} {} → {}: {}{note}",
+        goal.state,
+        day(&goal.created_at),
+        goal.closed_at.as_deref().map(day).unwrap_or("-"),
+        goal.text
+    );
+}
+
+fn day(stamp: &str) -> &str {
+    stamp.get(..10).unwrap_or(stamp)
 }

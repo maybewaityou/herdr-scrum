@@ -104,10 +104,10 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 **目标**:进入冲刺的工作项都「准备好了」,且 Backlog 有明确的长期方向。
 
-- [ ] **Product Goal**:看板级字段;`boards goal set "..."` / `boards goal show`;TUI 标题栏显示;注入规划器提示词与 `sprint review` 报告。支持「达成 / 放弃」后再设新目标,历史保留。
-- [ ] **Definition of Ready**:可配置条件(有验收标准、有估点、依赖已明确等)。不满足的项卡片标 `⚠ not ready`;移动到 Ready 时按 `enforce` 警告或拒绝。
-- [ ] **`item refine KEY`**:复用规划器的无头后端(只读),建议补全验收标准、估点、拆分方案;确认后写回,拆出的子项自动设置 `parent`。
-- [ ] **估算辅助**(可选):多个 Agent 背靠背估点,展示分歧,由人决定最终点数。
+- [x] **Product Goal**:看板级字段;`boards goal set "..."` / `boards goal show`;TUI 标题栏显示;注入规划器提示词与 `sprint review` 报告。支持「达成 / 放弃」后再设新目标,历史保留。
+- [x] **Definition of Ready**:可配置条件(有验收标准、有估点、依赖已明确等)。不满足的项卡片标 `⚠ not ready`;移动到 Ready 时按 `enforce` 警告或拒绝。
+- [x] **`item refine KEY`**:复用规划器的无头后端(只读),建议补全验收标准、估点、拆分方案;确认后写回,拆出的子项自动设置 `parent`。
+- [x] **估算辅助**(可选):多个 Agent 背靠背估点,展示分歧,由人决定最终点数。
 
 ### M11:完整性与度量
 

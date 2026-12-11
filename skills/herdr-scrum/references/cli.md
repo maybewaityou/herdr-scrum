@@ -37,7 +37,7 @@ Consequences for agents:
 | Command | Purpose |
 |---|---|
 | `item new <title> [flags]` | Create an item |
-| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items |
+| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
 | `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
@@ -61,6 +61,8 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points and a split; `--apply` writes it |
+| `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
 
@@ -236,6 +238,7 @@ and note are recorded as events.
 
 | Command | Purpose |
 |---|---|
+| `boards goal set TEXT \| show \| achieve [--note] \| abandon [--note]` | Product Goal of the board (one active, history kept) |
 | `sprint current [--json]` | Active sprint, its items, the last closed sprint, and the next planned sprint |
 | `sprint start [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Start a sprint |
 | `sprint start --from-planned NAME [--capacity P] [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |

@@ -579,6 +579,55 @@ enforce = "block"
 The TUI refuses batch Done while DoD checks are enabled, so checks always run
 in the background for one item at a time.
 
+### Product Goal
+
+Each board can carry one active Product Goal, the long-term objective the
+backlog is ordered toward:
+
+```bash
+herdr-scrum boards goal set "The fastest way to review agent work"
+herdr-scrum boards goal show            # active goal + history (--json)
+herdr-scrum boards goal achieve --note "v1 shipped"   # or: abandon
+```
+
+A new goal can only be set after the active one is achieved or abandoned;
+closed goals stay as history (and in backups). The TUI header shows the
+active goal (`◆`), the sprint planner is asked to serve it, and `sprint
+review` prints it.
+
+### Definition of Ready and refinement
+
+```toml
+[dor]
+require_acceptance = true
+require_points = true
+# require_description = true
+# require_dependencies_done = true   # every dependency Done/Cancelled
+# max_points = 8                     # larger items must be split
+enforce = "warn"                     # off | warn (default) | block
+```
+
+Rules are off until configured (and `[boards.<slug>.dor]` overrides them per
+board). Backlog/Ready items that miss a rule show `⚠ not ready` on their TUI
+card and the missing rules in the details panel, `item show` reports them
+(`--json` → `"dor"`), and `item list --not-ready` lists them. Moving Backlog →
+Ready warns (`warn`) or is refused (`block`); `--force` bypasses and records a
+`dor_bypassed` event.
+
+`item refine KEY` asks the sprint planner's headless backend (read-only) to
+complete the acceptance criteria, estimate the points and, when the item is
+too large, propose a split. It shows the proposal and asks before writing
+(`--apply` writes without asking; `--json` prints it for review). Accepted
+acceptance criteria and points replace the item's, a suggested description
+only fills a missing one, and split items are created in the backlog as
+children of the refined item. `--from FILE` applies a hand-written refinement
+JSON without calling the planner.
+
+`item estimate KEY [--runs 3]` asks several independent planner sessions for
+a Fibonacci estimate and shows each answer, the range and the median, and
+flags estimates that diverge by more than one step. It never writes the
+points; you pick the number with `item edit KEY --points N`.
+
 ### Sprint Goal
 
 Mark the items that directly deliver the Sprint Goal with `item new

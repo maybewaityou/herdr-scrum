@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::config::BackupConfig;
-use crate::domain::{Board, Item, ItemEvent, Sprint};
+use crate::domain::{Board, Item, ItemEvent, ProductGoal, Sprint};
 use crate::store::{ItemDependency, ItemFilter, SprintFilter, Store};
 
 #[derive(Serialize)]
@@ -27,6 +27,8 @@ struct Backup<'a> {
     /// events keyed by item key
     events: BTreeMap<String, Vec<ItemEvent>>,
     dependencies: Vec<ItemDependency>,
+    /// Active and historical Product Goals, newest first.
+    product_goals: Vec<ProductGoal>,
 }
 
 /// Serialize a complete, self-describing board backup.
@@ -49,6 +51,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
         );
     }
     let dependencies = store.list_dependencies(board.id)?;
+    let product_goals = store.product_goals(board.id)?;
 
     let payload = Backup {
         backup_version: 1,
@@ -62,6 +65,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
         items,
         events,
         dependencies,
+        product_goals,
     };
     Ok(serde_json::to_string_pretty(&payload)?)
 }

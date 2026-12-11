@@ -9,6 +9,7 @@ pub mod moves;
 pub mod notify;
 pub mod planner;
 pub mod prompt;
+pub mod refine;
 pub mod skills;
 pub mod standup;
 pub mod start;

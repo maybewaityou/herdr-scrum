@@ -35,6 +35,7 @@ pub fn run() -> anyhow::Result<()> {
             }
             println!("agent language: {}", config.agent_language().label());
             report_dod(&config);
+            report_dor(&config.dor);
         }
         Err(error) => println!("config: ERROR {error}"),
     }
@@ -138,6 +139,34 @@ fn report_dod(config: &config::Config) {
             println!("[boards.{slug}]: WARNING no board with this slug exists");
         }
     }
+}
+
+fn report_dor(dor: &config::DorConfig) {
+    if !dor.is_active() {
+        println!("definition of ready: not configured");
+        return;
+    }
+    let mut rules = Vec::new();
+    if dor.require_acceptance {
+        rules.push("acceptance".to_string());
+    }
+    if dor.require_points {
+        rules.push("points".to_string());
+    }
+    if dor.require_description {
+        rules.push("description".to_string());
+    }
+    if dor.require_dependencies_done {
+        rules.push("dependencies done".to_string());
+    }
+    if let Some(max) = dor.max_points {
+        rules.push(format!("<= {max} points"));
+    }
+    println!(
+        "[dor]: OK ({}; enforce = {})",
+        rules.join(", "),
+        dor.enforce.as_str()
+    );
 }
 
 /// Extract the first `major.minor.patch` run of digits from a version string.

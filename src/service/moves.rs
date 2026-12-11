@@ -56,6 +56,9 @@ pub fn move_one(
     guard_blockers(store, board, &before, target, options.force)?;
 
     let mut outcome = MoveOutcome::default();
+    if enters_ready(&before, target) {
+        dor_gate(store, board, config, &before, options.force, &mut outcome)?;
+    }
     if accepts_done(&before, target) {
         dod_gate(store, board, config, &before, options.force, &mut outcome)?;
 
@@ -135,6 +138,9 @@ pub fn move_many(
 
     let mut outcome = MoveOutcome::default();
     for item in &before {
+        if enters_ready(item, target) {
+            dor_gate(store, board, config, item, options.force, &mut outcome)?;
+        }
         if accepts_done(item, target) {
             dod_gate(store, board, config, item, options.force, &mut outcome)?;
         }
@@ -158,6 +164,73 @@ pub fn move_many(
 /// front end can run it off the UI thread.
 pub fn done_gate_runs_checks(config: &Config, board: &Board) -> bool {
     config.dod_for(&board.slug).gate_active()
+}
+
+/// Backlog -> Ready is where the Definition of Ready applies; rework that
+/// goes back to Ready already passed it once.
+fn enters_ready(item: &Item, target: Status) -> bool {
+    target == Status::Ready && item.status == Status::Backlog
+}
+
+/// Unmet Definition of Ready rules for `item` on `board`.
+pub fn readiness_problems(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Vec<String>> {
+    let dor = config.dor_for(&board.slug);
+    if !dor.is_active() {
+        return Ok(Vec::new());
+    }
+    let open_blockers = if dor.require_dependencies_done {
+        store.open_blockers(board.id, &item.key)?.len()
+    } else {
+        0
+    };
+    Ok(dor.problems_for(item, open_blockers))
+}
+
+/// The Definition of Ready gate for Backlog -> Ready. In a multi-item move
+/// every item is checked before anything moves.
+fn dor_gate(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    force: bool,
+    outcome: &mut MoveOutcome,
+) -> anyhow::Result<()> {
+    let problems = readiness_problems(store, board, config, item)?;
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let summary = format!("{} is not ready: {}", item.key, problems.join(", "));
+    if force {
+        store.record_item_event(
+            board.id,
+            &item.key,
+            "dor_bypassed",
+            Some(&format!(
+                "moved to Ready with --force; {}",
+                problems.join(", ")
+            )),
+        )?;
+        outcome.warnings.push(format!(
+            "{summary} (Definition of Ready bypassed with --force)"
+        ));
+        return Ok(());
+    }
+    match config.dor_for(&board.slug).enforce {
+        Enforce::Block => Err(anyhow!(
+            "{summary}\nrefine it first (for example `item refine {}`), or pass --force",
+            item.key
+        )),
+        Enforce::Warn | Enforce::Off => {
+            outcome.warnings.push(summary);
+            Ok(())
+        }
+    }
 }
 
 fn accepts_done(item: &Item, target: Status) -> bool {
@@ -515,6 +588,55 @@ mod tests {
             let item = store.get_item(board.id, key).unwrap().unwrap();
             assert_eq!(item.status, Status::Review);
         }
+    }
+
+    #[test]
+    fn dor_block_refuses_backlog_to_ready_until_refined() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let mut new = new_item("vague");
+        new.points = None;
+        let item = store.create_item(board.id, &new, None).expect("item");
+        let config = Config {
+            dor: crate::config::DorConfig {
+                require_acceptance: true,
+                require_points: true,
+                enforce: Enforce::Block,
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        let error = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Ready,
+            OFFLINE,
+        )
+        .expect_err("not ready");
+        let message = format!("{error}");
+        assert!(message.contains("no acceptance criteria"), "{message}");
+        assert!(message.contains("not estimated"), "{message}");
+
+        let forced = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Ready,
+            MoveOptions {
+                force: true,
+                skip_herdr: true,
+            },
+        )
+        .expect("forced");
+        assert_eq!(forced.items[0].status, Status::Ready);
+        let events = store.events_for_item(item.id).unwrap();
+        assert!(events.iter().any(|event| event.kind == "dor_bypassed"));
     }
 
     #[test]
