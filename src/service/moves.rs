@@ -1,0 +1,547 @@
+//! The one place that moves items between statuses.
+//!
+//! A move is more than a status update: dependency guards, the Definition of
+//! Done gate, the finalize gate, WIP and uncommitted-work warnings, and the
+//! Herdr badge/tab side effects all belong to it. The CLI and the TUI used to
+//! repeat this sequence and drifted apart; both now call [`move_one`] or
+//! [`move_many`] and only render the [`MoveOutcome`].
+
+use anyhow::anyhow;
+
+use crate::config::Config;
+use crate::domain::{Board, DodCheckResult, Enforce, Item, Status};
+use crate::herdr::Herdr;
+use crate::store::Store;
+
+use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
+use super::finalize::{FinalizeOptions, request_finalize};
+use super::start::{StartOutcome, release_managed_tab};
+use super::worktree::uncommitted_review_warning;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MoveOptions {
+    /// Skip the dependency guard, the DoD gate and the finalize gate.
+    pub force: bool,
+    /// Leave Herdr alone (badges, tabs). Used by tests and dry contexts.
+    pub skip_herdr: bool,
+}
+
+/// What a move did, for a front end to render.
+#[derive(Debug, Default)]
+pub struct MoveOutcome {
+    /// Items after the move. Empty when a finalizer took over.
+    pub items: Vec<Item>,
+    /// Non-fatal notices: WIP limits, uncommitted work, DoD failures in
+    /// `warn` mode, a forced bypass.
+    pub warnings: Vec<String>,
+    /// Set when Review -> Done started a finalizer instead of moving. The
+    /// one-time token has already been stripped from its prompt.
+    pub finalize_started: Option<StartOutcome>,
+    /// DoD check runs performed by the gate, keyed by item.
+    pub dod_checks: Vec<(String, Vec<DodCheckResult>)>,
+}
+
+/// Move one item, running every guard and side effect.
+pub fn move_one(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    target: Status,
+    options: MoveOptions,
+) -> anyhow::Result<MoveOutcome> {
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    guard_blockers(store, board, &before, target, options.force)?;
+
+    let mut outcome = MoveOutcome::default();
+    if accepts_done(&before, target) {
+        dod_gate(store, board, config, &before, options.force, &mut outcome)?;
+
+        if !options.force
+            && let Some(agent_kind) = config.finalize.agent()
+        {
+            let agent_kind = agent_kind.to_string();
+            let started = request_finalize(
+                store,
+                board,
+                &before,
+                &config.finalize,
+                &FinalizeOptions {
+                    agent_args: config.agent_args_for(&agent_kind),
+                    agent_kind,
+                    dry_run: false,
+                    language: config.agent_language(),
+                },
+            )?;
+            if let Some(mut started) = started {
+                // Never hand the finalizer's token back to a front end.
+                started.prompt.clear();
+                outcome.finalize_started = Some(started);
+                return Ok(outcome);
+            }
+        }
+    }
+
+    let after = store.move_item(board.id, key, target)?;
+    if !options.skip_herdr {
+        let herdr = Herdr::new();
+        apply_link_side_effects(&herdr, store, Some(&before), &after);
+        refresh_workspace_summary(&herdr, store, board);
+    }
+    push_flow_warnings(store, board, config, &[before], target, &mut outcome);
+    outcome.items.push(after);
+    Ok(outcome)
+}
+
+/// Move several items to one status in a single transaction.
+///
+/// Every guard runs before anything moves, so a rejected item leaves the
+/// whole batch untouched. Bulk Done is refused while a finalizer is
+/// configured: each merge needs its own agent.
+pub fn move_many(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    target: Status,
+    options: MoveOptions,
+) -> anyhow::Result<MoveOutcome> {
+    let mut unique: Vec<String> = Vec::new();
+    for key in keys {
+        if !unique.iter().any(|seen| seen == key) {
+            unique.push(key.clone());
+        }
+    }
+    if unique.is_empty() {
+        return Err(anyhow!("no items to move"));
+    }
+    if target == Status::Done && !options.force && config.finalize.agent().is_some() {
+        return Err(anyhow!(
+            "bulk Done is disabled while [finalize] is enabled; move Review items one at a time, \
+             or pass --force to skip the merge/cleanup gate"
+        ));
+    }
+
+    let mut before = Vec::with_capacity(unique.len());
+    for key in &unique {
+        let item = store
+            .get_item(board.id, key)?
+            .ok_or_else(|| anyhow!("item not found: {key}"))?;
+        guard_blockers(store, board, &item, target, options.force)?;
+        before.push(item);
+    }
+
+    let mut outcome = MoveOutcome::default();
+    for item in &before {
+        if accepts_done(item, target) {
+            dod_gate(store, board, config, item, options.force, &mut outcome)?;
+        }
+    }
+
+    let moved = store.move_items(board.id, &unique, target)?;
+    if !options.skip_herdr {
+        let herdr = Herdr::new();
+        for item in &moved {
+            let previous = before.iter().find(|candidate| candidate.key == item.key);
+            apply_link_side_effects(&herdr, store, previous, item);
+        }
+        refresh_workspace_summary(&herdr, store, board);
+    }
+    push_flow_warnings(store, board, config, &before, target, &mut outcome);
+    outcome.items = moved;
+    Ok(outcome)
+}
+
+/// Whether the DoD gate would run checks for a Review -> Done move, so a
+/// front end can run it off the UI thread.
+pub fn done_gate_runs_checks(config: &Config, board: &Board) -> bool {
+    config.dod_for(&board.slug).gate_active()
+}
+
+fn accepts_done(item: &Item, target: Status) -> bool {
+    target == Status::Done && item.status == Status::Review
+}
+
+fn guard_blockers(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    target: Status,
+    force: bool,
+) -> anyhow::Result<()> {
+    if target != Status::InProgress || force {
+        return Ok(());
+    }
+    let blockers = store.open_blockers(board.id, &item.key)?;
+    if blockers.is_empty() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "{} is blocked by {}; finish those first or pass --force",
+        item.key,
+        blockers
+            .iter()
+            .map(|item| item.key.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+/// The Definition of Done gate for Review -> Done.
+///
+/// Entries the current reviewer marked unmet and entries whose `check` fails
+/// count as failures. `warn` turns them into warnings; `block` rejects the
+/// move. `force` skips the checks and records a `dod_bypassed` event.
+fn dod_gate(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    force: bool,
+    outcome: &mut MoveOutcome,
+) -> anyhow::Result<()> {
+    let dod = config.dod_for(&board.slug);
+    if dod.enforce == Enforce::Off || dod.is_empty() {
+        return Ok(());
+    }
+    if force {
+        store.record_item_event(
+            board.id,
+            &item.key,
+            "dod_bypassed",
+            Some("moved to Done with --force; Definition of Done not checked"),
+        )?;
+        outcome.warnings.push(format!(
+            "{}: Definition of Done gate bypassed with --force (recorded)",
+            item.key
+        ));
+        return Ok(());
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+    if let Some(review) = store.current_review(item.id)? {
+        for verdict in review.dod.iter().filter(|verdict| !verdict.met) {
+            failures.push(match &verdict.note {
+                Some(note) => format!("{} (reviewer: {note})", verdict.text),
+                None => format!("{} (reviewer marked it unmet)", verdict.text),
+            });
+        }
+    }
+
+    if dod.items.iter().any(|entry| entry.check().is_some()) {
+        match super::dod::check_dir(board, item, config.workspace_mode()) {
+            Some(dir) => {
+                let results = super::dod::run_checks(&dod.items, &dir, dod.timeout());
+                store.record_dod_check(board.id, &item.key, &results)?;
+                for result in results.iter().filter(|result| !result.passed) {
+                    failures.push(describe_failure(result));
+                }
+                outcome.dod_checks.push((item.key.clone(), results));
+            }
+            None => outcome.warnings.push(format!(
+                "{}: Definition of Done checks skipped; the board has no repository checkout",
+                item.key
+            )),
+        }
+    }
+
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let summary = format!(
+        "{} does not meet the Definition of Done:\n  - {}",
+        item.key,
+        failures.join("\n  - ")
+    );
+    match dod.enforce {
+        Enforce::Block => Err(anyhow!(
+            "{summary}\nfix the failing entries, or pass --force to accept anyway (recorded)"
+        )),
+        Enforce::Warn | Enforce::Off => {
+            outcome.warnings.push(summary);
+            Ok(())
+        }
+    }
+}
+
+fn describe_failure(result: &DodCheckResult) -> String {
+    let status = match result.exit_code {
+        Some(code) => format!("exit {code}"),
+        None => "did not finish".to_string(),
+    };
+    let detail: Vec<&str> = result
+        .output
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(3)
+        .collect();
+    let mut text = format!("{} (`{}` {status})", result.text, result.command);
+    if !detail.is_empty() {
+        let lines: Vec<&str> = detail.into_iter().rev().collect();
+        text.push_str(&format!(": {}", lines.join(" | ")));
+    }
+    text
+}
+
+/// Refresh badges for a moved item and close a shared tab the move released.
+pub fn apply_link_side_effects(herdr: &Herdr, store: &Store, before: Option<&Item>, after: &Item) {
+    match before {
+        Some(before) => {
+            refresh_after_link_change(herdr, store, before, after);
+            if before.tab_id != after.tab_id {
+                release_managed_tab(herdr, store, before);
+            }
+        }
+        None => refresh_item_badges(herdr, store, after),
+    }
+}
+
+fn push_flow_warnings(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    before: &[Item],
+    target: Status,
+    outcome: &mut MoveOutcome,
+) {
+    if let Some(limit) = config.wip_limits.limit_for(target)
+        && let Ok(count) = store.count_items_in_status(board.id, target)
+        && count > limit
+    {
+        outcome.warnings.push(format!(
+            "{} has {count} item(s); the WIP limit is {limit}",
+            target.label()
+        ));
+    }
+    let mode = config.workspace_mode();
+    for item in before {
+        if let Some(warning) = uncommitted_review_warning(board, item, target, mode) {
+            outcome.warnings.push(warning);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::DodConfig;
+    use crate::domain::{DodItem, ItemKind, NewItem};
+
+    fn new_item(title: &str) -> NewItem {
+        NewItem {
+            kind: ItemKind::Task,
+            title: title.to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: Some(2),
+            labels: vec![],
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        }
+    }
+
+    fn setup(repo: &std::path::Path) -> (Store, Board, Item) {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(repo))
+            .expect("board");
+        let item = store
+            .create_item(board.id, &new_item("work"), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, &item.key, status).expect("move");
+        }
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        (store, board, item)
+    }
+
+    fn config(enforce: Enforce, check: &str) -> Config {
+        Config {
+            dod: DodConfig {
+                items: vec![
+                    DodItem {
+                        text: "tests pass".to_string(),
+                        check: Some(check.to_string()),
+                    },
+                    DodItem {
+                        text: "changelog".to_string(),
+                        check: None,
+                    },
+                ],
+                enforce,
+                timeout_secs: Some(10),
+            },
+            ..Config::default()
+        }
+    }
+
+    const OFFLINE: MoveOptions = MoveOptions {
+        force: false,
+        skip_herdr: true,
+    };
+
+    #[test]
+    fn block_rejects_a_failing_check_and_records_the_run() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, item) = setup(dir.path());
+        let config = config(Enforce::Block, "echo nope; exit 1");
+
+        let error = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Done,
+            OFFLINE,
+        )
+        .expect_err("blocked");
+        let message = format!("{error}");
+        assert!(message.contains("tests pass"), "{message}");
+        assert!(message.contains("nope"), "{message}");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+        let (_, results) = store.latest_dod_check(item.id).unwrap().expect("recorded");
+        assert!(!results[0].passed);
+    }
+
+    #[test]
+    fn force_bypasses_the_gate_and_leaves_an_event() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, item) = setup(dir.path());
+        let config = config(Enforce::Block, "exit 1");
+        let outcome = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Done,
+            MoveOptions {
+                force: true,
+                skip_herdr: true,
+            },
+        )
+        .expect("forced");
+        assert_eq!(outcome.items[0].status, Status::Done);
+        assert!(outcome.warnings.iter().any(|w| w.contains("bypassed")));
+        let events = store.events_for_item(item.id).unwrap();
+        assert!(events.iter().any(|event| event.kind == "dod_bypassed"));
+    }
+
+    #[test]
+    fn warn_moves_and_reports_failures() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, item) = setup(dir.path());
+        let config = config(Enforce::Warn, "exit 2");
+        let outcome = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Done,
+            OFFLINE,
+        )
+        .expect("move");
+        assert_eq!(outcome.items[0].status, Status::Done);
+        assert!(outcome.warnings.iter().any(|w| w.contains("tests pass")));
+        let status =
+            super::super::dod::dod_status(&store, config.dod_for("demo"), &outcome.items[0])
+                .expect("status");
+        assert_eq!(status.entries[0].check_passed, Some(false));
+    }
+
+    #[test]
+    fn passing_checks_move_without_warnings() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, item) = setup(dir.path());
+        let config = config(Enforce::Block, "true");
+        let outcome = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Done,
+            OFFLINE,
+        )
+        .expect("move");
+        assert_eq!(outcome.items[0].status, Status::Done);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert_eq!(outcome.dod_checks.len(), 1);
+    }
+
+    #[test]
+    fn off_never_runs_checks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, item) = setup(dir.path());
+        let config = config(Enforce::Off, "exit 1");
+        let outcome = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Done,
+            OFFLINE,
+        )
+        .expect("move");
+        assert!(outcome.dod_checks.is_empty());
+    }
+
+    #[test]
+    fn move_many_checks_every_item_before_moving_any() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, first) = setup(dir.path());
+        let second = store
+            .create_item(board.id, &new_item("second"), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store
+                .move_item(board.id, &second.key, status)
+                .expect("move");
+        }
+        let config = config(Enforce::Block, "exit 1");
+        let keys = vec![first.key.clone(), second.key.clone()];
+        move_many(&mut store, &board, &config, &keys, Status::Done, OFFLINE).expect_err("blocked");
+        for key in &keys {
+            let item = store.get_item(board.id, key).unwrap().unwrap();
+            assert_eq!(item.status, Status::Review);
+        }
+    }
+
+    #[test]
+    fn blockers_guard_in_progress() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let blocker = store.create_item(board.id, &new_item("a"), None).unwrap();
+        let blocked = store.create_item(board.id, &new_item("b"), None).unwrap();
+        store
+            .add_dependency(board.id, &blocked.key, &blocker.key)
+            .unwrap();
+        store
+            .move_item(board.id, &blocked.key, Status::Ready)
+            .unwrap();
+        let config = Config::default();
+        let error = move_one(
+            &mut store,
+            &board,
+            &config,
+            &blocked.key,
+            Status::InProgress,
+            OFFLINE,
+        )
+        .expect_err("blocked");
+        assert!(format!("{error}").contains("blocked by"));
+    }
+}

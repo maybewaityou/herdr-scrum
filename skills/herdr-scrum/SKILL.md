@@ -268,6 +268,11 @@ herdr-scrum item move S-12 review --json
 Then summarize what changed, which checks passed, and what the reviewer should
 look at. Do not move it to `done`; the human accepts it from Review.
 
+If your brief lists a **Definition of Done**, every entry must hold before you
+move to Review: run each listed check command and fix failures first. The
+board may run those checks again when the item is accepted and refuse Done
+while one fails.
+
 In `worktree` mode, commit the work on the item's branch before moving it to
 Review: the reviewer diff and the finalize merge only see commits, and
 uncommitted changes trigger a warning on the move (but are not blocked). In
@@ -287,6 +292,19 @@ herdr-scrum --board <board> item review finish S-12 --verdict approved \
 herdr-scrum --board <board> item review finish S-12 --verdict rejected \
   --note "missing timeout regression test" --token <token>
 ```
+
+When the brief lists a **Definition of Done**, judge every entry (run its check
+command yourself) and pass the results with `--dod-json`. An approval must
+cover every entry, and you must not approve while any entry is unmet:
+
+```bash
+herdr-scrum --board <board> item review finish S-12 --verdict approved \
+  --note "all green" --token <token> \
+  --dod-json '[{"text":"Tests pass","met":true,"note":"cargo test ok"},{"text":"CHANGELOG updated","met":true}]'
+```
+
+Each entry names the DoD item by `text` (case-insensitive) or 1-based `index`,
+and carries `met` plus an optional `note`.
 
 Rules for the reviewer role:
 

@@ -6,7 +6,7 @@ use anyhow::{Context, anyhow, bail};
 
 use crate::cli::{RetroArgs, RetroCommand, RetroWriteArgs};
 use crate::commands::context::resolve_board;
-use crate::domain::{Item, Sprint, SprintSnapshot, Status};
+use crate::domain::{GoalProgress, Item, Sprint, SprintSnapshot, SprintState, Status};
 use crate::store::Store;
 
 pub fn run(args: RetroArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -107,6 +107,29 @@ fn render_retro(sprint: &Sprint, items: &[Item], snapshots: &[SprintSnapshot]) -
     if let Some(goal) = &sprint.goal {
         out.push_str(&format!("- Goal: {goal}\n"));
     }
+    let progress = sprint
+        .goal_progress
+        .unwrap_or_else(|| GoalProgress::of(items));
+    if progress.total > 0 {
+        out.push_str(&format!(
+            "- Goal items done: {}/{}\n",
+            progress.done, progress.total
+        ));
+    }
+    match sprint.goal_met {
+        Some(outcome) => {
+            let note = sprint
+                .goal_note
+                .as_deref()
+                .map(|note| format!(" — {note}"))
+                .unwrap_or_default();
+            out.push_str(&format!("- Goal outcome: {}{note}\n", outcome.label()));
+        }
+        None if sprint.goal.is_some() && sprint.state == SprintState::Closed => {
+            out.push_str("- Goal outcome: not recorded\n");
+        }
+        None => {}
+    }
     if let Some(capacity) = sprint.capacity_points {
         out.push_str(&format!("- Capacity: {capacity} points\n"));
     }
@@ -200,6 +223,9 @@ mod tests {
             requirements_path: None,
             capacity_points: Some(20),
             committed_points: Some(8),
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
         }
     }
 
@@ -233,6 +259,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            goal_item: false,
         }
     }
 

@@ -154,6 +154,20 @@ pub fn run(args: PlanArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         )?,
         PlanMode::Append => store.append_items_to_sprint(board.id, &new_items, &reuse_keys)?,
     };
+    // Reused backlog items keep their own row, so their goal flag is applied
+    // after the plan lands.
+    let mut reused = reused;
+    for item in plan.items.iter().filter(|item| item.goal_item) {
+        if let Some(key) = &item.existing_key {
+            let updated = store.set_goal_item(board.id, key, true)?;
+            if let Some(slot) = reused
+                .iter_mut()
+                .find(|candidate| candidate.key == updated.key)
+            {
+                *slot = updated;
+            }
+        }
+    }
     let sprint = match document_path.as_deref() {
         Some(path) => store.set_sprint_requirements(board.id, sprint.id, Some(path))?,
         None => sprint,
@@ -258,6 +272,7 @@ fn print_preview(
                     "points": item.points,
                     "labels": item.labels,
                     "existing_key": item.existing_key,
+                    "goal_item": item.goal_item,
                 })
             })
             .collect();

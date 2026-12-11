@@ -45,6 +45,81 @@ impl std::fmt::Display for SprintState {
     }
 }
 
+/// Whether a closed sprint met its Sprint Goal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalOutcome {
+    Yes,
+    Partial,
+    No,
+}
+
+impl GoalOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GoalOutcome::Yes => "yes",
+            GoalOutcome::Partial => "partial",
+            GoalOutcome::No => "no",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "yes" | "met" | "y" => Some(GoalOutcome::Yes),
+            "partial" | "partly" | "p" => Some(GoalOutcome::Partial),
+            "no" | "missed" | "n" => Some(GoalOutcome::No),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GoalOutcome::Yes => "met",
+            GoalOutcome::Partial => "partially met",
+            GoalOutcome::No => "not met",
+        }
+    }
+}
+
+/// Progress of a sprint's goal items: how many are Done out of how many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GoalProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
+impl GoalProgress {
+    /// Count goal items among `items` (archived and cancelled work excluded).
+    pub fn of(items: &[super::Item]) -> Self {
+        let mut progress = GoalProgress::default();
+        for item in items.iter().filter(|item| {
+            item.goal_item && item.archived_at.is_none() && item.status != super::Status::Cancelled
+        }) {
+            progress.total += 1;
+            if item.status == super::Status::Done {
+                progress.done += 1;
+            }
+        }
+        progress
+    }
+
+    /// The outcome these numbers suggest; `None` without goal items.
+    pub fn suggested_outcome(self) -> Option<GoalOutcome> {
+        match (self.done, self.total) {
+            (_, 0) => None,
+            (done, total) if done >= total => Some(GoalOutcome::Yes),
+            (0, _) => Some(GoalOutcome::No),
+            _ => Some(GoalOutcome::Partial),
+        }
+    }
+}
+
+impl std::fmt::Display for GoalOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sprint {
     pub id: i64,
@@ -66,6 +141,14 @@ pub struct Sprint {
     /// Points committed when the sprint closed.
     #[serde(default)]
     pub committed_points: Option<u32>,
+    /// Sprint Goal outcome recorded at close.
+    #[serde(default)]
+    pub goal_met: Option<GoalOutcome>,
+    #[serde(default)]
+    pub goal_note: Option<String>,
+    /// Goal-item progress frozen when the sprint closed.
+    #[serde(default)]
+    pub goal_progress: Option<GoalProgress>,
 }
 
 /// One day's burndown point for a sprint.

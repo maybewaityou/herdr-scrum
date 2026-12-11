@@ -110,6 +110,9 @@ pub struct Item {
     /// Time spent so far, in minutes.
     #[serde(default)]
     pub spent_minutes: Option<u32>,
+    /// Whether the item directly serves its sprint's Sprint Goal.
+    #[serde(default)]
+    pub goal_item: bool,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.
@@ -146,6 +149,7 @@ pub struct NewItem {
     pub due_on: Option<String>,
     pub estimate_minutes: Option<u32>,
     pub spent_minutes: Option<u32>,
+    pub goal_item: bool,
 }
 
 impl NewItem {

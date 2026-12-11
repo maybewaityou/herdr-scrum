@@ -6,7 +6,7 @@ use anyhow::{Context, anyhow};
 use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, WorkspaceMode};
-use crate::domain::{Board, Item, Status};
+use crate::domain::{Board, DodItem, Item, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
 use crate::store::{NewReview, Store};
@@ -27,6 +27,8 @@ pub struct StartOptions {
     pub prompt_template: Option<String>,
     /// Language for the brief and the agent's replies.
     pub language: AgentLanguage,
+    /// Definition of Done entries briefed to the agent.
+    pub dod: Vec<DodItem>,
 }
 
 impl Default for StartOptions {
@@ -38,6 +40,7 @@ impl Default for StartOptions {
             workspace_mode: WorkspaceMode::Shared,
             prompt_template: None,
             language: AgentLanguage::English,
+            dod: Vec::new(),
         }
     }
 }
@@ -126,7 +129,7 @@ pub fn start_item(
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
             worktree_path: None,
-            prompt: build_prompt(
+            prompt: build_prompt_with_dod(
                 item,
                 repo_root,
                 options
@@ -135,6 +138,7 @@ pub fn start_item(
                     .unwrap_or_else(|| default_prompt_template(&options.language)),
                 effective_mode,
                 &options.language,
+                &options.dod,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -236,7 +240,7 @@ pub fn start_item(
         .worktree_path
         .clone()
         .unwrap_or_else(|| repo_root.to_string());
-    let prompt = build_prompt(
+    let prompt = build_prompt_with_dod(
         &item,
         &prompt_repo,
         options
@@ -245,6 +249,7 @@ pub fn start_item(
             .unwrap_or_else(|| default_prompt_template(&options.language)),
         effective_mode,
         &options.language,
+        &options.dod,
     );
 
     if let Err(error) = herdr.agent_start(
@@ -321,6 +326,8 @@ pub struct ReviewOptions {
     pub workspace_mode: WorkspaceMode,
     /// Language for the brief and the reviewer's replies.
     pub language: AgentLanguage,
+    /// Definition of Done entries the reviewer must judge one by one.
+    pub dod: Vec<DodItem>,
 }
 
 impl Default for ReviewOptions {
@@ -331,6 +338,7 @@ impl Default for ReviewOptions {
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
             language: AgentLanguage::English,
+            dod: Vec::new(),
         }
     }
 }
@@ -396,6 +404,7 @@ pub fn request_review(
             &token,
             branch.as_deref(),
             &options.language,
+            &options.dod,
         );
         return Ok(StartOutcome {
             key: item.key.clone(),
@@ -523,6 +532,7 @@ pub fn request_review(
         &token,
         branch.as_deref(),
         &options.language,
+        &options.dod,
     );
 
     // Record the pending round before booting the reviewer so the TUI can show
@@ -608,6 +618,7 @@ fn build_review_prompt(
     token: &str,
     branch: Option<&str>,
     language: &AgentLanguage,
+    dod: &[DodItem],
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -708,11 +719,50 @@ Your final message must summarize the verdict and the evidence.",
         )
     };
 
+    if !dod.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&review_dod_section(dod, board_slug, &item.key, language));
+    }
     if let Some(directive) = language.reply_directive() {
         prompt.push_str("\n\n");
         prompt.push_str(&directive);
     }
     prompt
+}
+
+/// The reviewer's Definition of Done duty: judge every entry and report it.
+fn review_dod_section(
+    dod: &[DodItem],
+    board_slug: &str,
+    key: &str,
+    language: &AgentLanguage,
+) -> String {
+    let checklist = crate::domain::dod::checklist(dod, language.is_chinese());
+    let example = dod
+        .iter()
+        .map(|item| {
+            format!(
+                "{{\"text\":{},\"met\":true,\"note\":\"...\"}}",
+                serde_json::to_string(item.text.trim()).unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    if language.is_chinese() {
+        format!(
+            "完成定义（Definition of Done）：\n{checklist}\n\
+逐条判断上面的每一项是否满足（有校验命令的请亲自运行），并在 finish 命令中加入 `--dod-json`，例如：\n\
+  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
+任何一项不满足时不得通过审核；请驳回并说明原因。"
+        )
+    } else {
+        format!(
+            "Definition of Done:\n{checklist}\n\
+Judge every entry above (run the check commands yourself) and pass `--dod-json` to the finish command, for example:\n\
+  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
+Do not approve while any entry is unmet; reject and explain which entry fails."
+        )
+    }
 }
 
 /// What a failed start should close. A worktree checkout is never deleted
@@ -1189,6 +1239,7 @@ Points: {points}\n\
 Repository: {repo_root}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
+{definition_of_done}\
 Instructions:\n\
 - Implement the item in this repository.\n\
 - Run the relevant tests.\n\
@@ -1204,6 +1255,7 @@ pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
 仓库：{repo_root}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
+{definition_of_done}\
 要求：\n\
 - 在本仓库中实现该工作项。\n\
 - 运行相关测试。\n\
@@ -1229,6 +1281,7 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "description",
     "acceptance",
     "commit_instructions",
+    "definition_of_done",
 ];
 
 /// Commit step that `worktree` mode must always carry.
@@ -1251,12 +1304,40 @@ fn worktree_commit_instruction(language: &AgentLanguage) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn build_prompt(
     item: &Item,
     repo_root: &str,
     template: &str,
     mode: WorkspaceMode,
     language: &AgentLanguage,
+) -> String {
+    build_prompt_with_dod(item, repo_root, template, mode, language, &[])
+}
+
+/// The `{definition_of_done}` section: a heading plus checklist, or empty
+/// when no DoD is configured.
+fn dod_brief_section(dod: &[DodItem], language: &AgentLanguage) -> String {
+    if dod.is_empty() {
+        return String::new();
+    }
+    let checklist = crate::domain::dod::checklist(dod, language.is_chinese());
+    if language.is_chinese() {
+        format!("完成定义（报告完成前每一项都必须满足）：\n{checklist}\n")
+    } else {
+        format!(
+            "Definition of Done (every entry must hold before you report completion):\n{checklist}\n"
+        )
+    }
+}
+
+fn build_prompt_with_dod(
+    item: &Item,
+    repo_root: &str,
+    template: &str,
+    mode: WorkspaceMode,
+    language: &AgentLanguage,
+    dod: &[DodItem],
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -1287,8 +1368,16 @@ fn build_prompt(
             item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
         ("commit_instructions", commit_instructions.to_string()),
+        ("definition_of_done", dod_brief_section(dod, language)),
     ];
     let mut prompt = expand_prompt_template(template, &values);
+    // Like the commit step, the DoD is part of the contract: a custom brief
+    // that omits the placeholder still carries it.
+    let dod_section = dod_brief_section(dod, language);
+    if !dod_section.is_empty() && !prompt.contains(dod_section.trim_end()) {
+        prompt.push('\n');
+        prompt.push_str(&dod_section);
+    }
     // A custom brief is otherwise authoritative, but dropping the commit step
     // in worktree mode would make the item impossible to review or merge. The
     // check is on the expanded prompt so placing the placeholder (or writing
@@ -1396,6 +1485,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            goal_item: false,
         }
     }
 

@@ -5,12 +5,13 @@ use crate::cli::{
     ReviewVerdictArg,
 };
 use crate::commands::context::resolve_board;
-use crate::config::Config;
-use crate::domain::{ItemReview, ReviewVerdict, Status};
+use crate::config::{Config, DodConfig};
+use crate::domain::{DodVerdict, Enforce, ItemReview, ReviewVerdict, Status, parse_dod_verdicts};
 use crate::herdr::Herdr;
+use crate::service::moves::apply_link_side_effects;
 use crate::service::{
-    FinalizeOptions, ReviewOptions, refresh_after_link_change, refresh_item_badges,
-    refresh_workspace_summary, release_managed_tab, request_finalize, request_review,
+    MoveOptions, ReviewOptions, move_one, refresh_item_badges, refresh_workspace_summary,
+    request_review,
 };
 use crate::store::Store;
 
@@ -48,6 +49,7 @@ fn start(args: ReviewStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             dry_run: args.dry_run,
             workspace_mode: config.workspace_mode(),
             language: config.agent_language(),
+            dod: config.dod_for(&board.slug).items.clone(),
         },
     )?;
 
@@ -109,10 +111,31 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
     };
 
-    let finalize_enabled = config.finalize.agent().is_some();
-    // A configured finalizer owns the Review -> Done transition, so record the
-    // approval without auto-done and start it below.
-    let auto_done_now = config.review.auto_done && !finalize_enabled;
+    let dod = config.dod_for(&board.slug);
+    let mut warnings = Vec::new();
+    let dod_verdicts = match &args.dod_json {
+        Some(raw) if dod.is_empty() => {
+            warnings.push(format!(
+                "--dod-json ignored: no Definition of Done is configured ({} bytes)",
+                raw.len()
+            ));
+            Vec::new()
+        }
+        Some(raw) => parse_dod_verdicts(raw, &dod.items).map_err(|error| anyhow!(error))?,
+        None => Vec::new(),
+    };
+    if let Some(problem) = dod_coverage_problem(dod, verdict, &dod_verdicts) {
+        if dod.enforce == Enforce::Block {
+            return Err(anyhow!("{problem}; the verdict was not recorded"));
+        }
+        warnings.push(problem);
+    }
+
+    // Auto-done goes through the shared move service so the DoD gate and the
+    // finalizer apply exactly as they do for a human accept. The store only
+    // performs the move itself when neither gate exists.
+    let gated = config.finalize.agent().is_some() || dod.enforce != Enforce::Off && !dod.is_empty();
+    let auto_done_now = config.review.auto_done && !gated;
     let before = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -124,59 +147,49 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
             args.note.as_deref(),
             &args.token,
             auto_done_now,
+            &dod_verdicts,
         )
         .context("record review verdict")?;
 
     let herdr = Herdr::new();
-    let mut surfaces_released = false;
     if outcome.item.status == Status::Done {
         // auto-done accepted the item inside `finish_review`; the link it just
         // cleared still names the implementation tab that must be closed.
-        refresh_after_link_change(&herdr, &store, &before, &outcome.item);
-        release_managed_tab(&herdr, &store, &before);
-        surfaces_released = true;
+        apply_link_side_effects(&herdr, &store, Some(&before), &outcome.item);
+        refresh_workspace_summary(&herdr, &store, &board);
     }
 
     let mut finalize_started = None;
-    if verdict == ReviewVerdict::Approved && config.review.auto_done && finalize_enabled {
-        let agent_kind = config
-            .finalize
-            .agent()
-            .expect("finalize_enabled checked")
-            .to_string();
-        let agent_args = config.agent_args_for(&agent_kind);
-        let mut started = request_finalize(
+    let mut gate_error = None;
+    if verdict == ReviewVerdict::Approved && config.review.auto_done && gated {
+        match move_one(
             &mut store,
             &board,
-            &outcome.item,
-            &config.finalize,
-            &FinalizeOptions {
-                agent_kind,
-                agent_args,
-                dry_run: false,
-                language: config.agent_language(),
-            },
-        )?;
-        match started.as_mut() {
-            Some(started) => {
-                // Never serialize the one-time token.
-                started.prompt.clear();
-                finalize_started = Some(started.clone());
+            &config,
+            &args.key,
+            Status::Done,
+            MoveOptions::default(),
+        ) {
+            Ok(moved) => {
+                warnings.extend(moved.warnings);
+                finalize_started = moved.finalize_started;
+                if let Some(item) = moved.items.into_iter().next() {
+                    outcome.item = item;
+                }
             }
-            None => {
-                let moved = store.move_item(board.id, &args.key, Status::Done)?;
-                refresh_after_link_change(&herdr, &store, &outcome.item, &moved);
-                release_managed_tab(&herdr, &store, &outcome.item);
-                outcome.item = moved;
-                surfaces_released = true;
-            }
+            // The verdict is recorded either way; a failed gate only keeps
+            // the item in Review for a human.
+            Err(error) => gate_error = Some(format!("{error:#}")),
         }
     }
-
-    if surfaces_released {
-        refresh_workspace_summary(&herdr, &store, &board);
-    }
     refresh_item_badges(&herdr, &store, &outcome.item);
+
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
+    }
+    if let Some(error) = &gate_error {
+        eprintln!("warning: auto-done did not run: {error}");
+    }
 
     if args.json {
         match &finalize_started {
@@ -217,7 +230,57 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     if let Some(note) = &outcome.review.note {
         println!("note: {note}");
     }
+    for entry in &outcome.review.dod {
+        println!(
+            "  {} {}{}",
+            if entry.met { "[x]" } else { "[!]" },
+            entry.text,
+            entry
+                .note
+                .as_deref()
+                .map(|note| format!(" — {note}"))
+                .unwrap_or_default()
+        );
+    }
     Ok(())
+}
+
+/// Why a reviewer's DoD report is incomplete or inconsistent, if it is.
+///
+/// An approval must cover every configured entry and may not approve an entry
+/// it marks unmet. A rejection may report any subset.
+fn dod_coverage_problem(
+    dod: &DodConfig,
+    verdict: ReviewVerdict,
+    verdicts: &[DodVerdict],
+) -> Option<String> {
+    if dod.is_empty() || dod.enforce == Enforce::Off || verdict != ReviewVerdict::Approved {
+        return None;
+    }
+    let missing: Vec<&str> = dod
+        .items
+        .iter()
+        .filter(|item| !verdicts.iter().any(|verdict| verdict.text == item.text))
+        .map(|item| item.text.as_str())
+        .collect();
+    if !missing.is_empty() {
+        return Some(format!(
+            "an approval must report every Definition of Done entry with --dod-json; missing: {}",
+            missing.join(", ")
+        ));
+    }
+    let unmet: Vec<&str> = verdicts
+        .iter()
+        .filter(|verdict| !verdict.met)
+        .map(|verdict| verdict.text.as_str())
+        .collect();
+    if !unmet.is_empty() {
+        return Some(format!(
+            "the review approves an item whose Definition of Done is unmet: {}",
+            unmet.join(", ")
+        ));
+    }
+    None
 }
 
 fn cancel(args: ReviewCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()> {

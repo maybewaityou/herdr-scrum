@@ -1,8 +1,10 @@
 pub mod backup;
 pub mod badges;
 pub mod cleanup;
+pub mod dod;
 pub mod edit;
 pub mod finalize;
+pub mod moves;
 pub mod notify;
 pub mod planner;
 pub mod prompt;
@@ -13,12 +15,13 @@ pub mod worktree;
 
 pub use backup::{auto_backup, build_backup};
 pub use badges::{
-    clear_item_badges, refresh_after_link_change, refresh_all_badges, refresh_board_badges,
-    refresh_item_badges, refresh_workspace_summary,
+    clear_item_badges, refresh_all_badges, refresh_board_badges, refresh_item_badges,
+    refresh_workspace_summary,
 };
 pub use cleanup::cleanup_finished_rounds;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
+pub use moves::{MoveOptions, MoveOutcome, move_many, move_one};
 pub use notify::notify_change;
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,
@@ -26,7 +29,9 @@ pub use planner::{
 };
 pub use prompt::{prompt_item, truncate_output};
 pub use skills::detect_workflow;
-pub use standup::{StandupItem, StandupReport, build_standup_report, render_standup_markdown};
+pub use standup::{
+    StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
+};
 pub use start::{
     ReviewOptions, StartOptions, StartOutcome, release_managed_tab, request_review, start_item,
     unknown_prompt_placeholders,

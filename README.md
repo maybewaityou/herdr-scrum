@@ -499,7 +499,8 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 ```
 
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
-`{repo_root}`, `{description}`, `{acceptance}`, and
+`{repo_root}`, `{description}`, `{acceptance}`, `{definition_of_done}` (see
+[Definition of Done](#definition-of-done)), and
 `{commit_instructions}` (a commit step in `worktree` mode, empty in `shared`
 and `per-item`). A custom `worktree` brief that omits the placeholder still
 gets the commit step appended, so the finalize merge cannot silently miss
@@ -526,6 +527,66 @@ auto_done = false   # true: Review -> Done on an approved agent verdict
 When `[finalize] agent` is set, the Done gate runs after the human accepts the
 item (or after an `auto_done` approval). The finalizer never bypasses the human
 decision; it only performs the merge and cleanup required by that decision.
+
+### Definition of Done
+
+The Definition of Done (DoD) is the quality bar every Done item must meet. It
+is briefed to the implementing agent, judged entry by entry by the reviewer,
+and checked by the Review → Done gate:
+
+```toml
+[dod]
+items = [
+  { text = "Unit tests pass", check = "cargo test" },
+  { text = "No clippy warnings", check = "cargo clippy -- -D warnings" },
+  { text = "CHANGELOG updated" },
+]
+enforce = "warn"     # off | warn (default) | block
+# timeout_secs = 600 # per check
+
+# A board can replace the global DoD:
+[boards.my-repo.dod]
+items = [{ text = "Docs build", check = "mdbook build" }]
+enforce = "block"
+```
+
+- The built-in task briefs (en/zh) include the checklist through the
+  `{definition_of_done}` placeholder; a custom `[start]` template that omits
+  it still gets the checklist appended.
+- The reviewer brief asks for one verdict per entry with
+  `item review finish ... --dod-json '[{"text":"Unit tests pass","met":true}]'`
+  (entries are matched by `text` or 1-based `index`). With `enforce` other
+  than `off`, an approval must cover every entry and may not approve an unmet
+  one (`block` rejects such a verdict, `warn` records it with a warning).
+- Accepting Review → Done (CLI `item move`, bulk moves, the TUI `d` dialog,
+  and `review.auto_done`) runs every entry that has a `check` in the item's
+  checkout (its worktree in `worktree` mode, otherwise the board repository).
+  Failed checks and entries the reviewer marked unmet are failures: `warn`
+  prints them and still moves the item, `block` refuses the move.
+  `--force` skips the gate and records a `dod_bypassed` event. Each run is
+  stored as a `dod_checked` event.
+- `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
+  show each entry as `[x]` met, `[!]` failing or `[ ]` unverified.
+- `doctor` reports empty or duplicate entries, `block` without any check, and
+  board overrides for unknown slugs.
+
+The TUI refuses batch Done while DoD checks are enabled, so checks always run
+in the background for one item at a time.
+
+### Sprint Goal
+
+Mark the items that directly deliver the Sprint Goal with `item new
+--goal-item` or `item edit KEY --goal-item` / `--no-goal-item` (the planner's
+JSON plan accepts the same `goal_item` field). Goal items carry `◎` on cards.
+
+- `standup` opens with a *Sprint Goal progress* section: goal items done out
+  of the total and the unfinished goal items, blockers first.
+- `sprint close --goal-met yes|partial|no [--goal-note "..."]` records the
+  outcome. The TUI `X` dialog pre-fills it from goal-item progress and `g`
+  cycles it. Goal-item progress is frozen on the sprint at close, before
+  unfinished items return to the backlog.
+- `report velocity` adds a *Goal* column and a goal hit rate; `retro write`
+  includes the goal outcome and goal-item progress.
 
 Any item can be a parent for another (no extra `kind` is introduced).
 `item new --parent KEY` and `item edit --parent KEY` / `--clear-parent` set or

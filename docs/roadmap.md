@@ -54,7 +54,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 #### Definition of Done
 
-- [ ] 配置 `[dod]`,支持看板级覆盖:
+- [x] 配置 `[dod]`,支持看板级覆盖:
 
   ```toml
   [dod]
@@ -66,18 +66,18 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
   enforce = "warn"   # off | warn | block
   ```
 
-- [ ] 任务简报模板新增 `{definition_of_done}` 占位符;内置简报(en / zh)默认包含,自定义模板省略时自动追加(与 `{commit_instructions}` 的处理方式一致)。
-- [ ] 审核简报要求审核 Agent 逐条给出 DoD 结论;`item review finish` 新增 `--dod-json`,结果记入审核轮次。
-- [ ] Review → Done 前运行带 `check` 的条目(worktree 模式在该检出内执行);失败时按 `enforce` 警告或拒绝,`--force` 可绕过并记录事件。
-- [ ] TUI 的 Done 确认框与详情面板显示 DoD 勾选状态;`item show --json` 输出 `dod`。
-- [ ] `doctor` 校验 `[dod]` 配置。
+- [x] 任务简报模板新增 `{definition_of_done}` 占位符;内置简报(en / zh)默认包含,自定义模板省略时自动追加(与 `{commit_instructions}` 的处理方式一致)。
+- [x] 审核简报要求审核 Agent 逐条给出 DoD 结论;`item review finish` 新增 `--dod-json`,结果记入审核轮次。
+- [x] Review → Done 前运行带 `check` 的条目(worktree 模式在该检出内执行);失败时按 `enforce` 警告或拒绝,`--force` 可绕过并记录事件。
+- [x] TUI 的 Done 确认框与详情面板显示 DoD 勾选状态;`item show --json` 输出 `dod`。
+- [x] `doctor` 校验 `[dod]` 配置。
 
 #### Sprint Goal
 
-- [ ] 工作项新增 `goal_item`(是否直接服务于 Sprint Goal);`item new/edit --goal-item`,规划器 JSON 计划支持同名字段。
-- [ ] `sprint close` 新增 `--goal-met yes|partial|no [--goal-note "..."]`,写入 sprint;TUI 的 `X` 关闭对话框同步询问。
-- [ ] `standup` 新增「Sprint Goal 进度」一节:目标项完成数 / 总数、未完成目标项及其阻塞。
-- [ ] `report velocity` 增加「目标达成」列;`retro write` 写入目标达成结论。
+- [x] 工作项新增 `goal_item`(是否直接服务于 Sprint Goal);`item new/edit --goal-item`,规划器 JSON 计划支持同名字段。
+- [x] `sprint close` 新增 `--goal-met yes|partial|no [--goal-note "..."]`,写入 sprint;TUI 的 `X` 关闭对话框同步询问。
+- [x] `standup` 新增「Sprint Goal 进度」一节:目标项完成数 / 总数、未完成目标项及其阻塞。
+- [x] `report velocity` 增加「目标达成」列;`retro write` 写入目标达成结论。
 
 **涉及文件**:`config.rs`、`service/prompt.rs`、`domain/review.rs`、`commands/review.rs`、`service/finalize.rs`、`commands/sprint.rs`、`service/standup.rs`、`commands/report.rs`、`store/migrations.rs`、`tui/app.rs`、`tui/ui.rs`。
 
@@ -124,7 +124,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 未结束待处理审核、worktree 回退项的 tab/徽章处理、撤销绕过只读保护、DEFERRED 事务、
 `move_item`/`move_items` 重复实现、冲刺长度上限(90 → 31 天)。以下为尚未处理、按优先级排列的项:
 
-- [ ] **统一移动服务(M)** —— 「移动 + 依赖检查 + finalize 门禁 + WIP/未提交警告 + 徽章/tab 副作用」
+- [x] **统一移动服务(M)** —— 「移动 + 依赖检查 + finalize 门禁 + WIP/未提交警告 + 徽章/tab 副作用」
   在 `commands/item.rs`、`commands/review.rs` 与 `tui/app.rs` 中实现了约 6 次,已出现漂移
   (例如 WIP 警告在 CLI 与 TUI 表现不同)。抽出 `service::moves::{move_one, move_many}`,
   返回 `MoveOutcome { items, warnings, finalize_started }`,两个前端只负责渲染。

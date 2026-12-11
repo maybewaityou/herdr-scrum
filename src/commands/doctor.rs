@@ -34,6 +34,7 @@ pub fn run() -> anyhow::Result<()> {
                 Err(error) => println!("start prompt template: ERROR {error}"),
             }
             println!("agent language: {}", config.agent_language().label());
+            report_dod(&config);
         }
         Err(error) => println!("config: ERROR {error}"),
     }
@@ -91,6 +92,52 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Validate `[dod]` and every `[boards.<slug>.dod]` override.
+fn report_dod(config: &config::Config) {
+    let mut sections: Vec<(String, &config::DodConfig)> = vec![("dod".to_string(), &config.dod)];
+    let mut overrides: Vec<_> = config
+        .boards
+        .iter()
+        .filter_map(|(slug, overrides)| overrides.dod.as_ref().map(|dod| (slug, dod)))
+        .collect();
+    overrides.sort_by(|left, right| left.0.cmp(right.0));
+    for (slug, dod) in overrides {
+        sections.push((format!("boards.{slug}.dod"), dod));
+    }
+
+    let known_boards: Vec<String> = Store::open_default()
+        .and_then(|store| store.list_boards())
+        .map(|boards| boards.into_iter().map(|board| board.slug).collect())
+        .unwrap_or_default();
+
+    for (name, dod) in sections {
+        if dod.is_empty() && name == "dod" {
+            println!("definition of done: not configured");
+            continue;
+        }
+        let checks = dod
+            .items
+            .iter()
+            .filter(|item| item.check().is_some())
+            .count();
+        let problems = dod.problems();
+        if problems.is_empty() {
+            println!(
+                "[{name}]: OK ({} item(s), {checks} with checks, enforce = {})",
+                dod.items.len(),
+                dod.enforce.as_str()
+            );
+        } else {
+            println!("[{name}]: WARNING {}", problems.join("; "));
+        }
+    }
+    for slug in config.boards.keys() {
+        if !known_boards.is_empty() && !known_boards.iter().any(|known| known == slug) {
+            println!("[boards.{slug}]: WARNING no board with this slug exists");
+        }
+    }
 }
 
 /// Extract the first `major.minor.patch` run of digits from a version string.

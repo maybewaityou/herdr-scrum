@@ -80,6 +80,9 @@ pub struct ItemReview {
     pub note: Option<String>,
     #[serde(default)]
     pub finished_at: Option<String>,
+    /// Per-entry Definition of Done verdicts reported with the verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dod: Vec<super::DodVerdict>,
 }
 
 impl ItemReview {

@@ -136,6 +136,7 @@ fn github(args: ImportGithubArgs, board_arg: Option<&str>) -> anyhow::Result<()>
             due_on: None,
             estimate_minutes: None,
             spent_minutes: None,
+            goal_item: false,
         });
     }
 
@@ -199,6 +200,7 @@ fn parse_checklist_line(line: &str) -> Option<NewItem> {
         due_on: None,
         estimate_minutes: None,
         spent_minutes: None,
+        goal_item: false,
     })
 }
 

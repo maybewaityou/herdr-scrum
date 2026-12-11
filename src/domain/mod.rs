@@ -1,4 +1,5 @@
 pub mod board;
+pub mod dod;
 pub mod event;
 pub mod finalize;
 pub mod item;
@@ -8,12 +9,16 @@ pub mod state_machine;
 pub mod status;
 
 pub use board::Board;
+pub use dod::{
+    DodCheckResult, DodEntryStatus, DodItem, DodStatus, DodVerdict, Enforce, parse_dod_verdicts,
+};
 pub use event::ItemEvent;
 pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use sprint::{
-    CfdPoint, MAX_SPRINT_DAYS, Sprint, SprintSnapshot, SprintState, is_valid_sprint_length,
+    CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, Sprint, SprintSnapshot, SprintState,
+    is_valid_sprint_length,
 };
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;

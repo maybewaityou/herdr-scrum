@@ -6,7 +6,7 @@ use crate::cli::{
     ReportSnapshotArgs, ReportVelocityArgs,
 };
 use crate::commands::context::resolve_board;
-use crate::domain::{CfdPoint, Sprint, SprintSnapshot, SprintState, Status};
+use crate::domain::{CfdPoint, GoalOutcome, Sprint, SprintSnapshot, SprintState, Status};
 use crate::store::{ItemTiming, Store};
 
 pub fn run(args: ReportArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -195,8 +195,8 @@ fn render_velocity(sprints: &[Sprint]) -> String {
     }
 
     let mut out = String::from("# Velocity\n\n");
-    out.push_str("| Sprint | Start | End | Committed | Done | Completion |\n");
-    out.push_str("|---|---|---|---:|---:|---:|\n");
+    out.push_str("| Sprint | Start | End | Committed | Done | Completion | Goal |\n");
+    out.push_str("|---|---|---|---:|---:|---:|---|\n");
     let mut done_total = 0u32;
     let mut counted = 0u32;
     for sprint in sprints {
@@ -214,9 +214,14 @@ fn render_velocity(sprints: &[Sprint]) -> String {
                 .unwrap_or_else(|| "-".to_string()),
             _ => "-".to_string(),
         };
+        let goal = match (sprint.goal_met, &sprint.goal) {
+            (Some(outcome), _) => outcome.label().to_string(),
+            (None, Some(_)) => "not recorded".to_string(),
+            (None, None) => "-".to_string(),
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} |\n",
-            sprint.name, sprint.starts_on, sprint.ends_on, committed, done, completion
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
+            sprint.name, sprint.starts_on, sprint.ends_on, committed, done, completion, goal
         ));
     }
     out.push_str("\nDone:\n\n");
@@ -236,6 +241,20 @@ fn render_velocity(sprints: &[Sprint]) -> String {
     if let Some(average) = done_total.checked_div(counted) {
         out.push_str(&format!(
             "\nAverage velocity: {average} points over {counted} sprint(s).\n"
+        ));
+    }
+    let recorded: Vec<_> = sprints
+        .iter()
+        .filter_map(|sprint| sprint.goal_met)
+        .collect();
+    if !recorded.is_empty() {
+        let met = recorded
+            .iter()
+            .filter(|outcome| **outcome == GoalOutcome::Yes)
+            .count();
+        out.push_str(&format!(
+            "Sprint Goal met in {met} of {} sprint(s) with a recorded outcome.\n",
+            recorded.len()
         ));
     }
     out
@@ -397,6 +416,9 @@ mod tests {
             requirements_path: None,
             capacity_points: None,
             committed_points: None,
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
         }
     }
 

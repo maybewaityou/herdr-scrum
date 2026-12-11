@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -77,6 +77,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 15 {
         conn.execute_batch(SCHEMA_V15)?;
+        conn.pragma_update(None, "user_version", 15)?;
+    }
+
+    if version < 16 {
+        add_columns(conn, SCHEMA_V16_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -356,3 +361,46 @@ WHERE id IN (SELECT id FROM stranded);
 DROP TABLE stranded;
 COMMIT;
 "#;
+
+/// Add columns that do not exist yet.
+///
+/// `ALTER TABLE ... ADD COLUMN` is not idempotent, and a database can be
+/// re-migrated from an older `user_version` (tests do this to replay repair
+/// migrations), so newer migrations add columns through this helper.
+fn add_columns(conn: &Connection, columns: &[(&str, &str, &str)]) -> Result<(), rusqlite::Error> {
+    for (table, column, declaration) in columns {
+        let exists: bool = conn.query_row(
+            &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+            [column],
+            |row| row.get::<_, i64>(0).map(|count| count > 0),
+        )?;
+        if !exists {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {column} {declaration};"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// v16 adds the M8 quality commitments.
+///
+/// - `item_review.dod_json`: the reviewer's per-entry Definition of Done
+///   verdicts, recorded with the review round.
+/// - `item.goal_item`: whether the item directly serves its Sprint Goal.
+/// - `sprint.goal_met` / `goal_note`: the Sprint Goal outcome recorded when
+///   the sprint closes (`yes`, `partial` or `no`).
+/// - `sprint.goal_items_done` / `goal_items_total`: goal-item progress frozen
+///   at close, before unfinished goal items return to the backlog.
+const SCHEMA_V16_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_review", "dod_json", "TEXT"),
+    ("item", "goal_item", "INTEGER NOT NULL DEFAULT 0"),
+    (
+        "sprint",
+        "goal_met",
+        "TEXT CHECK(goal_met IN ('yes','partial','no'))",
+    ),
+    ("sprint", "goal_note", "TEXT"),
+    ("sprint", "goal_items_done", "INTEGER"),
+    ("sprint", "goal_items_total", "INTEGER"),
+];

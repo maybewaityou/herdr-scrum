@@ -212,6 +212,10 @@ pub struct ItemNewArgs {
     #[arg(long)]
     pub spent: Option<u32>,
 
+    /// Mark the item as directly serving the Sprint Goal
+    #[arg(long)]
+    pub goal_item: bool,
+
     /// Assign the item to the active sprint (default: auto)
     #[arg(long, value_enum, default_value_t = SprintArg::Auto)]
     pub sprint: SprintArg,
@@ -380,6 +384,11 @@ pub struct ReviewFinishArgs {
     /// One-time token printed in the reviewer's brief
     #[arg(long)]
     pub token: String,
+
+    /// Per-entry Definition of Done verdicts, for example
+    /// '[{"text":"Tests pass","met":true,"note":"cargo test ok"}]'
+    #[arg(long, value_name = "JSON")]
+    pub dod_json: Option<String>,
 
     #[arg(long)]
     pub json: bool,
@@ -642,6 +651,14 @@ pub struct ItemEditArgs {
     /// Clear the time spent
     #[arg(long)]
     pub clear_spent: bool,
+
+    /// Mark the item as directly serving the Sprint Goal
+    #[arg(long, conflicts_with = "no_goal_item")]
+    pub goal_item: bool,
+
+    /// Mark the item as not serving the Sprint Goal
+    #[arg(long)]
+    pub no_goal_item: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -1100,8 +1117,33 @@ pub struct SprintCurrentArgs {
 
 #[derive(Debug, Args)]
 pub struct SprintCloseArgs {
+    /// Whether the Sprint Goal was met
+    #[arg(long, value_enum)]
+    pub goal_met: Option<GoalMetArg>,
+
+    /// Short explanation of the Sprint Goal outcome
+    #[arg(long, requires = "goal_met")]
+    pub goal_note: Option<String>,
+
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum GoalMetArg {
+    Yes,
+    Partial,
+    No,
+}
+
+impl From<GoalMetArg> for crate::domain::GoalOutcome {
+    fn from(value: GoalMetArg) -> Self {
+        match value {
+            GoalMetArg::Yes => crate::domain::GoalOutcome::Yes,
+            GoalMetArg::Partial => crate::domain::GoalOutcome::Partial,
+            GoalMetArg::No => crate::domain::GoalOutcome::No,
+        }
+    }
 }
 
 #[derive(Debug, Args)]

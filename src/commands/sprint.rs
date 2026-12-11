@@ -278,7 +278,12 @@ fn print_next_planned(sprint: &crate::domain::Sprint) {
 fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
-    let summary = store.close_sprint(board.id)?;
+    let summary = store.close_sprint_with_goal(
+        board.id,
+        args.goal_met.map(Into::into),
+        args.goal_note.as_deref(),
+    )?;
+    let progress = summary.sprint.goal_progress.unwrap_or_default();
 
     let herdr = Herdr::new();
     for item in &summary.carryover {
@@ -289,7 +294,9 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        let mut payload = serde_json::to_value(&summary)?;
+        payload["goal_progress"] = serde_json::to_value(progress)?;
+        println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
 
@@ -297,6 +304,31 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         "closed {}  {} done item(s), {} points",
         summary.sprint.name, summary.done_count, summary.done_points
     );
+    if let Some(goal) = &summary.sprint.goal {
+        println!("sprint goal: {goal}");
+    }
+    if progress.total > 0 {
+        println!("goal items:  {}/{} done", progress.done, progress.total);
+    }
+    match summary.sprint.goal_met {
+        Some(outcome) => {
+            let note = summary
+                .sprint
+                .goal_note
+                .as_deref()
+                .map(|note| format!(" — {note}"))
+                .unwrap_or_default();
+            println!("goal {}{note}", outcome.label());
+        }
+        None if summary.sprint.goal.is_some() => {
+            let hint = progress
+                .suggested_outcome()
+                .map(|outcome| format!(" (goal items suggest `{outcome}`)"))
+                .unwrap_or_default();
+            println!("goal outcome not recorded; pass --goal-met yes|partial|no next time{hint}");
+        }
+        None => {}
+    }
     if summary.carryover_keys.is_empty() {
         println!("no carryover");
     } else {

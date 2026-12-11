@@ -263,6 +263,7 @@ mod tests {
                     due_on: None,
                     estimate_minutes: None,
                     spent_minutes: None,
+                    goal_item: false,
                 },
                 None,
             )

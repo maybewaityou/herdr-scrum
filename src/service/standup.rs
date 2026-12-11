@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::domain::{BlockedBy, Item, ItemEvent, Status};
+use crate::domain::{BlockedBy, GoalProgress, Item, ItemEvent, Sprint, Status};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StandupItem {
@@ -29,6 +29,74 @@ pub struct StandupReport {
     pub yesterday: Vec<StandupItem>,
     pub today: Vec<StandupItem>,
     pub blockers: Vec<StandupItem>,
+    /// Progress toward the active sprint's goal, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sprint_goal: Option<StandupGoal>,
+}
+
+/// Daily Scrum focus: how the Developers are progressing toward the Sprint
+/// Goal, and which goal items still need work.
+#[derive(Debug, Clone, Serialize)]
+pub struct StandupGoal {
+    pub sprint: String,
+    pub goal: Option<String>,
+    pub done: u32,
+    pub total: u32,
+    /// Unfinished goal items, blockers first.
+    pub open: Vec<StandupItem>,
+}
+
+/// Add the Sprint Goal section for `sprint` (normally the active sprint).
+///
+/// Nothing is added when there is no sprint, or the sprint has neither a goal
+/// nor goal items.
+pub fn attach_sprint_goal(
+    report: &mut StandupReport,
+    sprint: Option<&Sprint>,
+    items: &[Item],
+    agent_status: &HashMap<String, String>,
+) {
+    let Some(sprint) = sprint else {
+        return;
+    };
+    let sprint_items: Vec<Item> = items
+        .iter()
+        .filter(|item| item.sprint_id == Some(sprint.id))
+        .cloned()
+        .collect();
+    let progress = GoalProgress::of(&sprint_items);
+    if sprint.goal.is_none() && progress.total == 0 {
+        return;
+    }
+    let mut open: Vec<StandupItem> = sprint_items
+        .iter()
+        .filter(|item| {
+            item.goal_item
+                && item.archived_at.is_none()
+                && !matches!(item.status, Status::Done | Status::Cancelled)
+        })
+        .map(|item| {
+            let note = match (item.status, item.blocked_by) {
+                (Status::Blocked, Some(BlockedBy::Human)) => Some("blocked by human".to_string()),
+                (Status::Blocked, Some(BlockedBy::Agent)) => Some("blocked by agent".to_string()),
+                (Status::Blocked, None) => Some("blocked".to_string()),
+                _ => None,
+            };
+            standup_item(item, agent_status, note)
+        })
+        .collect();
+    open.sort_by(|a, b| {
+        (b.status == Status::Blocked)
+            .cmp(&(a.status == Status::Blocked))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    report.sprint_goal = Some(StandupGoal {
+        sprint: sprint.name.clone(),
+        goal: sprint.goal.clone(),
+        done: progress.done,
+        total: progress.total,
+        open,
+    });
 }
 
 /// Build the report from a board snapshot.
@@ -94,6 +162,7 @@ pub fn build_standup_report(
         yesterday,
         today,
         blockers,
+        sprint_goal: None,
     }
 }
 
@@ -107,6 +176,26 @@ pub fn render_standup_markdown(report: &StandupReport) -> String {
         .unwrap_or(&report.generated_at);
     out.push_str(&format!("# Standup — {date}\n\n"));
     out.push_str(&format!("Since: {}\n\n", report.since));
+
+    if let Some(goal) = &report.sprint_goal {
+        out.push_str("## Sprint Goal progress\n\n");
+        out.push_str(&format!(
+            "{}: {}\n\n",
+            goal.sprint,
+            goal.goal.as_deref().unwrap_or("_no goal text_")
+        ));
+        if goal.total == 0 {
+            out.push_str("_No items are marked as goal items (`item edit KEY --goal-item`)._\n\n");
+        } else {
+            out.push_str(&format!(
+                "Goal items done: {}/{}\n\n",
+                goal.done, goal.total
+            ));
+            if !goal.open.is_empty() {
+                section(&mut out, "Open goal items", &goal.open);
+            }
+        }
+    }
 
     section(&mut out, "Yesterday", &report.yesterday);
     section(&mut out, "Today", &report.today);
@@ -299,6 +388,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            goal_item: false,
         }
     }
 }

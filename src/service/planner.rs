@@ -41,6 +41,8 @@ pub struct SprintPlanItem {
     pub labels: Vec<String>,
     /// Reuse this backlog item instead of creating a new one.
     pub existing_key: Option<String>,
+    /// The item directly serves the Sprint Goal.
+    pub goal_item: bool,
 }
 
 impl SprintPlanItem {
@@ -61,6 +63,7 @@ impl SprintPlanItem {
             due_on: None,
             estimate_minutes: None,
             spent_minutes: None,
+            goal_item: self.goal_item,
         }
     }
 }
@@ -177,13 +180,16 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
       "labels": ["area"],
       "description": "what to do",
       "acceptance": "how to verify",
-      "existing_key": null
+      "existing_key": null,
+      "goal_item": true
     }}
   ]
 }}
 
 To pull an existing backlog item into the sprint, set `existing_key` to its key
-(for example `"S-3"`); leave it `null` for new items. Never invent a key."#
+(for example `"S-3"`); leave it `null` for new items. Never invent a key.
+Set `goal_item` to true for items that directly deliver the sprint goal and
+false for supporting or unrelated work, so goal progress can be tracked."#
     ));
 
     if workflow.is_some() {
@@ -225,6 +231,8 @@ struct RawItem {
     acceptance: Option<String>,
     #[serde(default)]
     existing_key: Option<String>,
+    #[serde(default)]
+    goal_item: bool,
 }
 
 /// Parse the planner's reply into a validated plan.
@@ -352,6 +360,7 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             points: item.points,
             labels,
             existing_key,
+            goal_item: item.goal_item,
         });
     }
 
@@ -954,6 +963,7 @@ mod tests {
             description: None,
             acceptance: None,
             existing_key: None,
+            goal_item: false,
         }
     }
 
@@ -1048,6 +1058,7 @@ mod tests {
                     due_on: None,
                     estimate_minutes: None,
                     spent_minutes: None,
+                    goal_item: false,
                 },
                 None,
             )

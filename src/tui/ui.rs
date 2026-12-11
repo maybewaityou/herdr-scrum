@@ -10,8 +10,8 @@ use ratatui::widgets::{
 };
 
 use crate::domain::{
-    FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState,
-    Status,
+    DodEntryStatus, DodStatus, FinalizeState, GoalOutcome, Item, ItemEvent, ItemFinalize,
+    ItemReview, ReviewState, Sprint, SprintState, Status,
 };
 use crate::service::StandupItem;
 use crate::tui::app::{
@@ -208,6 +208,27 @@ pub fn tr(text: &'static str) -> &'static str {
         "request an independent agent review" => "请求独立的 Agent 审核",
         "reviewing" => "审核中",
         "agent approved" => "Agent 已通过",
+        "Definition of Done" => "完成定义",
+        "Sprint Goal" => "冲刺目标",
+        "Sprint Goal progress" => "冲刺目标进度",
+        "  goal items: {}/{} done" => "  目标项：已完成 {}/{}",
+        "Open goal items" => "未完成的目标项",
+        "goal items: {}/{} done" => "目标项：已完成 {}/{}",
+        "met" => "已达成",
+        "partially met" => "部分达成",
+        "not met" => "未达成",
+        "not recorded" => "未记录",
+        "Goal outcome" => "目标达成",
+        "change" => "切换",
+        "DoD" => "完成定义",
+        "checks run when you accept" => "接受时运行校验命令",
+        "serves the Sprint Goal" => "服务于冲刺目标",
+        "Agent review approved; verify the acceptance criteria." => {
+            "Agent 审核已通过；请核对验收标准。"
+        }
+        "Agent reported completion; verify the acceptance criteria." => {
+            "Agent 报告已完成；请核对验收标准。"
+        }
         "agent rejected" => "Agent 已驳回",
         "review cancelled" => "审核已取消",
         "review" => "审核",
@@ -517,13 +538,12 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     }
 
     if let Some(key) = &view.pending_done {
-        let approved = view
-            .items
-            .iter()
-            .find(|item| &item.key == key)
+        let item = view.items.iter().find(|item| &item.key == key);
+        let approved = item
             .and_then(|item| view.reviews.get(&item.id))
             .is_some_and(|review| review.state == ReviewState::Approved);
-        draw_done_modal(frame, key, approved, frame.area());
+        let dod = item.and_then(|item| view.dod.get(&item.id));
+        draw_done_modal(frame, key, approved, dod, frame.area());
     }
 
     if let Some(pending) = &view.pending_archive {
@@ -695,6 +715,10 @@ fn draw_planner_preview(frame: &mut Frame, view: &BoardView, preview: &PlannerPr
                 Style::default().fg(Color::DarkGray),
             ),
             Span::styled(reuse, Style::default().fg(Color::Yellow)),
+            Span::styled(
+                if item.goal_item { "◎ " } else { "" },
+                Style::default().fg(accent()),
+            ),
             Span::raw(item.title.as_str()),
         ]));
     }
@@ -861,6 +885,9 @@ fn card_lines(
     title.push(Span::styled(format!("{} ", item.key), style.fg(accent())));
     if open_blockers {
         title.push(Span::styled("⛓ ", style.fg(Color::Yellow)));
+    }
+    if item.goal_item {
+        title.push(Span::styled("◎ ", style.fg(accent())));
     }
     title.push(Span::styled(item.title.clone(), style));
 
@@ -1193,6 +1220,22 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 tr(finalize.state.label()),
                 finalize.agent,
                 note
+            )));
+        }
+        if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
+            lines.push(Line::from(format!(
+                "{:<13}{}",
+                format!("{}:", tr("DoD")),
+                dod.summary()
+            )));
+            for entry in &dod.entries {
+                lines.push(dod_entry_line(entry));
+            }
+        }
+        if item.goal_item {
+            lines.push(Line::from(Span::styled(
+                format!("goal:        ◎ {}", tr("serves the Sprint Goal")),
+                Style::default().fg(accent()),
             )));
         }
         if let Some(kind) = view.pending.get(&item.key) {
@@ -2094,27 +2137,80 @@ fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
     frame.render_widget(text, popup);
 }
 
-fn draw_done_modal(frame: &mut Frame, key: &str, agent_approved: bool, area: Rect) {
-    let popup = centered_rect(56, 24, area);
-    frame.render_widget(Clear, popup);
-
-    let text = Paragraph::new(vec![
-        Line::from(format!("Accept {key} as Done?")),
-        Line::from(if agent_approved {
+fn draw_done_modal(
+    frame: &mut Frame,
+    key: &str,
+    agent_approved: bool,
+    dod: Option<&DodStatus>,
+    area: Rect,
+) {
+    let mut lines = vec![
+        Line::from(if locale() == Locale::En {
+            format!("Accept {key} as Done?")
+        } else {
+            format!("接受 {key} 为完成？")
+        }),
+        Line::from(tr(if agent_approved {
             "Agent review approved; verify the acceptance criteria."
         } else {
             "Agent reported completion; verify the acceptance criteria."
-        }),
-        Line::from(""),
-        Line::from("[y] accept   [n] cancel"),
-    ])
-    .block(
+        })),
+    ];
+    if let Some(dod) = dod.filter(|dod| !dod.is_empty()) {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!("{} ({})", tr("Definition of Done"), dod.summary()),
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for entry in &dod.entries {
+            lines.push(dod_entry_line(entry));
+        }
+        if dod.entries.iter().any(|entry| entry.check.is_some()) {
+            lines.push(Line::from(Span::styled(
+                tr("checks run when you accept"),
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(tr("[y] accept   [n] cancel")));
+
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let width = area.width.saturating_sub(4).min(72);
+    let popup = centered_rect_fixed(width, height, area);
+    frame.render_widget(Clear, popup);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
         Block::default()
             .borders(Borders::ALL)
-            .title(" Confirm Done "),
+            .title(format!(" {} ", tr("Confirm Done"))),
     );
-
     frame.render_widget(text, popup);
+}
+
+/// One DoD checklist row: mark, text and where the verdict came from.
+fn dod_entry_line(entry: &DodEntryStatus) -> Line<'static> {
+    let color = match entry.met() {
+        Some(true) => Color::Green,
+        Some(false) => Color::Red,
+        None => Color::DarkGray,
+    };
+    let mut sources = Vec::new();
+    if let Some(met) = entry.review {
+        sources.push(if met { "review ✓" } else { "review ✗" });
+    }
+    if let Some(passed) = entry.check_passed {
+        sources.push(if passed { "check ✓" } else { "check ✗" });
+    }
+    let suffix = if sources.is_empty() {
+        String::new()
+    } else {
+        format!("  ({})", sources.join(", "))
+    };
+    Line::from(vec![
+        Span::styled(format!("  {} ", entry.mark()), Style::default().fg(color)),
+        Span::raw(entry.text.clone()),
+        Span::styled(suffix, Style::default().fg(Color::DarkGray)),
+    ])
 }
 
 fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
@@ -2405,10 +2501,7 @@ fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
 }
 
 fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
-    let popup = centered_rect_fixed(66, 10, area);
-    frame.render_widget(Clear, popup);
-
-    let text = Paragraph::new(vec![
+    let mut lines = vec![
         Line::from(fill("Close {}?", std::slice::from_ref(&preview.name))),
         Line::from(fill(
             "{} done item(s) · {} points counted as velocity",
@@ -2428,10 +2521,44 @@ fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area
                 preview.archived_points.to_string(),
             ],
         )),
-        Line::from(""),
-        Line::from(tr("[y] close sprint   [n] cancel")),
-    ])
-    .block(
+    ];
+    if let Some(goal) = &preview.goal {
+        lines.push(Line::from(""));
+        lines.push(Line::from(format!("{}: {goal}", tr("Sprint Goal"))));
+        if preview.goal_progress.total > 0 {
+            lines.push(Line::from(fill(
+                "goal items: {}/{} done",
+                &[
+                    preview.goal_progress.done.to_string(),
+                    preview.goal_progress.total.to_string(),
+                ],
+            )));
+        }
+    }
+    let outcome = match preview.goal_met {
+        Some(GoalOutcome::Yes) => tr("met"),
+        Some(GoalOutcome::Partial) => tr("partially met"),
+        Some(GoalOutcome::No) => tr("not met"),
+        None => tr("not recorded"),
+    };
+    lines.push(Line::from(vec![
+        Span::raw(format!("{}: ", tr("Goal outcome"))),
+        Span::styled(
+            outcome.to_string(),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("  [g] {}", tr("change")),
+            Style::default().fg(Color::DarkGray),
+        ),
+    ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(tr("[y] close sprint   [n] cancel")));
+
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let popup = centered_rect_fixed(66, height, area);
+    frame.render_widget(Clear, popup);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -3038,6 +3165,23 @@ fn short_day(day: &str) -> &str {
 
 fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
     let mut lines = Vec::new();
+    if let Some(goal) = &standup.report.sprint_goal {
+        lines.push(Line::from(Span::styled(
+            format!("{} · {}", tr("Sprint Goal progress"), goal.sprint),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
+        )));
+        if let Some(text) = &goal.goal {
+            lines.push(Line::from(format!("  {text}")));
+        }
+        lines.push(Line::from(fill(
+            "  goal items: {}/{} done",
+            &[goal.done.to_string(), goal.total.to_string()],
+        )));
+        lines.push(Line::from(""));
+        if !goal.open.is_empty() {
+            standup_section(&mut lines, "Open goal items", &goal.open);
+        }
+    }
     standup_section(&mut lines, "Yesterday", &standup.report.yesterday);
     standup_section(&mut lines, "Today", &standup.report.today);
     standup_section(&mut lines, "Blockers", &standup.report.blockers);
@@ -3238,6 +3382,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            goal_item: false,
         };
 
         BoardView {
@@ -3286,6 +3431,7 @@ mod tests {
             state,
             note: Some("missing tests".to_string()),
             finished_at: Some("2026-12-10T00:05:00Z".to_string()),
+            dod: Vec::new(),
         }
     }
 
@@ -3777,6 +3923,9 @@ mod tests {
             requirements_path: None,
             capacity_points: Some(20),
             committed_points: None,
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
         }
     }
 
@@ -4306,6 +4455,9 @@ mod tests {
             carryover_count: 1,
             archived_count: 1,
             archived_points: 3,
+            goal: None,
+            goal_met: None,
+            goal_progress: Default::default(),
         });
 
         terminal
@@ -4393,6 +4545,9 @@ mod tests {
             requirements_path: None,
             capacity_points: None,
             committed_points: None,
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
         }];
         view.sprint_history = Some(SprintHistory { selected: 1 });
         view.sprint_view = SprintView::Sprint(1);
@@ -4431,6 +4586,9 @@ mod tests {
                 requirements_path: None,
                 capacity_points: None,
                 committed_points: None,
+                goal_met: None,
+                goal_note: None,
+                goal_progress: None,
             })
             .collect();
         // Entry 0 is "All items", so 60 selects the last sprint.
@@ -4510,6 +4668,7 @@ mod tests {
                     Status::Blocked,
                     Some("blocked by human"),
                 )],
+                sprint_goal: None,
             },
             scroll: 0,
             message: None,

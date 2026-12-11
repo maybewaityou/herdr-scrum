@@ -8,12 +8,12 @@ use crate::cli::{
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
-use crate::domain::{Board, Item, ItemEvent, ItemKind, NewItem, Status};
+use crate::domain::{Item, ItemEvent, ItemKind, NewItem};
 use crate::herdr::{Herdr, PluginContext};
+use crate::service::dod::dod_status;
 use crate::service::{
-    FinalizeOptions, StartOptions, clear_item_badges, edit_item_interactive, prompt_item,
-    refresh_after_link_change, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
-    request_finalize, start_item, uncommitted_review_warning,
+    MoveOptions, StartOptions, clear_item_badges, edit_item_interactive, move_many, move_one,
+    prompt_item, refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -89,6 +89,7 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         due_on: args.due,
         estimate_minutes: args.estimate,
         spent_minutes: args.spent,
+        goal_item: args.goal_item,
     };
 
     let mut item = store.create_item(board.id, &new, sprint_id)?;
@@ -203,10 +204,13 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     let events = store.events_for_item(item.id)?;
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
+    let config = Config::load();
+    let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
 
     if args.json {
         let payload = serde_json::json!({
             "item": item,
+            "dod": dod,
             "events": events,
             "dependencies": {
                 "blocked_by": blocked_by.iter().map(|item| &item.key).collect::<Vec<_>>(),
@@ -233,6 +237,9 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
+    }
+    if item.goal_item {
+        println!("  sprint goal: yes");
     }
     if item.archived_at.is_some() {
         println!("  archived:    yes");
@@ -280,6 +287,28 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         );
     }
 
+    if !dod.is_empty() {
+        println!("  definition of done ({}):", dod.summary());
+        for entry in &dod.entries {
+            let mut sources = Vec::new();
+            if let Some(met) = entry.review {
+                sources.push(format!("review {}", if met { "met" } else { "unmet" }));
+            }
+            if let Some(passed) = entry.check_passed {
+                sources.push(format!(
+                    "check {}",
+                    if passed { "passed" } else { "failed" }
+                ));
+            }
+            let sources = if sources.is_empty() {
+                String::new()
+            } else {
+                format!("  ({})", sources.join(", "))
+            };
+            println!("    {} {}{sources}", entry.mark(), entry.text);
+        }
+    }
+
     println!("  events:");
     if events.is_empty() {
         println!("    (none)");
@@ -295,201 +324,66 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
 fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, board_arg)?.board;
+    let config = Config::load();
+    let options = MoveOptions {
+        force: args.force,
+        skip_herdr: false,
+    };
 
-    match (&args.key, args.status, args.to) {
+    let outcome = match (&args.key, args.status, args.to) {
         (Some(key), Some(status), None) if args.keys.is_empty() => {
-            let target: Status = status.into();
-            let existing = store
-                .get_item(board.id, key)?
-                .ok_or_else(|| anyhow!("item not found: {key}"))?;
-            guard_move(&store, board.id, key, target, args.force)?;
-            if maybe_start_finalize(&mut store, &board, &existing, target, args.force, args.json)? {
-                return Ok(());
-            }
-            let item = store.move_item(board.id, key, target)?;
-            refresh_move(&store, &board, &existing, &item);
-            warn_wip(&store, board.id, target);
-            warn_uncommitted(&board, &existing, target);
-
-            if args.json {
-                println!("{}", serde_json::to_string_pretty(&item)?);
-            } else {
-                println!("{} moved to {}", item.key, item.status.label());
-            }
+            move_one(&mut store, &board, &config, key, status.into(), options)?
         }
         (None, None, Some(to)) if !args.keys.is_empty() => {
-            let target: Status = to.into();
-            if target == Status::Done && !args.force && Config::load().finalize.agent().is_some() {
-                return Err(anyhow!(
-                    "bulk Done is disabled while [finalize] is enabled; move Review items one at \
-                     a time, or pass --force to skip the merge/cleanup gate"
-                ));
-            }
-            let mut keys: Vec<String> = Vec::new();
-            for key in &args.keys {
-                if !keys.iter().any(|seen| seen == key) {
-                    keys.push(key.clone());
-                }
-            }
-
-            let mut existing = Vec::with_capacity(keys.len());
-            for key in &keys {
-                let item = store
-                    .get_item(board.id, key)?
-                    .ok_or_else(|| anyhow!("item not found: {key}"))?;
-                guard_move(&store, board.id, key, target, args.force)?;
-                existing.push(item);
-            }
-
-            let moved = store.move_items(board.id, &keys, target)?;
-            let herdr = Herdr::new();
-            for item in &moved {
-                match existing.iter().find(|before| before.key == item.key) {
-                    Some(before) => {
-                        refresh_after_link_change(&herdr, &store, before, item);
-                        if before.tab_id != item.tab_id {
-                            release_managed_tab(&herdr, &store, before);
-                        }
-                    }
-                    None => refresh_item_badges(&herdr, &store, item),
-                }
-            }
-            refresh_workspace_summary(&herdr, &store, &board);
-            warn_wip(&store, board.id, target);
-            for before in &existing {
-                warn_uncommitted(&board, before, target);
-            }
-
-            if args.json {
-                println!("{}", serde_json::to_string_pretty(&moved)?);
-            } else {
-                for item in moved {
-                    println!("{} moved to {}", item.key, item.status.label());
-                }
-            }
+            move_many(&mut store, &board, &config, &args.keys, to.into(), options)?
         }
         _ => {
             return Err(anyhow!(
                 "use `item move KEY STATUS` or `item move --to STATUS --key KEY ...`"
             ));
         }
-    }
-
-    Ok(())
-}
-
-fn warn_wip(store: &Store, board_id: i64, status: Status) {
-    let limits = Config::load().wip_limits;
-    let Some(limit) = limits.limit_for(status) else {
-        return;
     };
-    match store.count_items_in_status(board_id, status) {
-        Ok(count) if count > limit => eprintln!(
-            "warning: {} has {count} item(s); the WIP limit is {limit}",
-            status.label()
-        ),
-        _ => {}
-    }
-}
 
-/// Warn when a worktree item enters Review with uncommitted changes. The move
-/// still succeeds; the warning explains that Review/finalize only see commits.
-fn warn_uncommitted(board: &Board, item: &Item, target: Status) {
-    let mode = Config::load().workspace_mode();
-    if let Some(warning) = uncommitted_review_warning(board, item, target, mode) {
+    for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
-}
-
-/// Intercept Review -> Done and start the configured finalizer instead.
-///
-/// Returns true when a finalizer was started (the item stays in Review).
-fn maybe_start_finalize(
-    store: &mut Store,
-    board: &crate::domain::Board,
-    item: &Item,
-    target: Status,
-    force: bool,
-    json: bool,
-) -> anyhow::Result<bool> {
-    if target != Status::Done || force || item.status != Status::Review {
-        return Ok(false);
+    if let Some(started) = &outcome.finalize_started {
+        let key = &started.key;
+        if args.json {
+            let item = store
+                .get_item(board.id, key)?
+                .ok_or_else(|| anyhow!("item not found: {key}"))?;
+            println!("{}", serde_json::to_string_pretty(&item)?);
+            eprintln!("finalize started for {key} as {}", started.agent_name);
+        } else {
+            println!("finalize started for {key} as {}", started.agent_name);
+            println!("the item stays in Review until `item finalize finish` succeeds");
+            if let Some(branch) = &started.branch {
+                println!("branch:    {branch}");
+            }
+            if let Some(path) = &started.worktree_path {
+                println!("worktree:  {path}");
+            }
+        }
+        return Ok(());
     }
-    let config = Config::load();
-    let Some(agent_kind) = config.finalize.agent() else {
-        return Ok(false);
-    };
-    let agent_kind = agent_kind.to_string();
-    let agent_args = config.agent_args_for(&agent_kind);
-    let outcome = request_finalize(
-        store,
-        board,
-        item,
-        &config.finalize,
-        &FinalizeOptions {
-            agent_kind,
-            agent_args,
-            dry_run: false,
-            language: config.agent_language(),
-        },
-    )?;
-    let Some(outcome) = outcome else {
-        return Ok(false);
-    };
 
-    if json {
-        println!("{}", serde_json::to_string_pretty(item)?);
-        eprintln!(
-            "finalize started for {} as {}",
-            item.key, outcome.agent_name
-        );
+    if args.json {
+        if args.key.is_some() {
+            println!("{}", serde_json::to_string_pretty(&outcome.items[0])?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&outcome.items)?);
+        }
     } else {
-        println!(
-            "finalize started for {} as {}",
-            item.key, outcome.agent_name
-        );
-        println!("the item stays in Review until `item finalize finish` succeeds");
-        if let Some(branch) = &outcome.branch {
-            println!("branch:    {branch}");
+        for (key, results) in &outcome.dod_checks {
+            let passed = results.iter().filter(|result| result.passed).count();
+            println!("{key}: {passed}/{} DoD checks passed", results.len());
         }
-        if let Some(path) = &outcome.worktree_path {
-            println!("worktree:  {path}");
-        }
-    }
-    Ok(true)
-}
-
-fn guard_move(
-    store: &Store,
-    board_id: i64,
-    key: &str,
-    target: Status,
-    force: bool,
-) -> anyhow::Result<()> {
-    if target == Status::InProgress && !force {
-        let blockers = store.open_blockers(board_id, key)?;
-        if !blockers.is_empty() {
-            return Err(anyhow!(
-                "{} is blocked by {}; finish those first or pass --force",
-                key,
-                blockers
-                    .iter()
-                    .map(|item| item.key.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+        for item in &outcome.items {
+            println!("{} moved to {}", item.key, item.status.label());
         }
     }
     Ok(())
-}
-
-fn refresh_move(store: &Store, board: &crate::domain::Board, existing: &Item, item: &Item) {
-    let herdr = Herdr::new();
-    refresh_after_link_change(&herdr, store, existing, item);
-    if existing.tab_id != item.tab_id {
-        release_managed_tab(&herdr, store, existing);
-    }
-    refresh_workspace_summary(&herdr, store, board);
 }
 
 fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -524,6 +418,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
             workspace_mode,
             prompt_template,
             language: config.agent_language(),
+            dod: config.dod_for(&board.slug).items.clone(),
         },
     )?;
 
@@ -715,6 +610,7 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         || args.spent.is_some()
         || args.clear_spent;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
+    let original = item.clone();
     let parent = if args.clear_parent {
         None
     } else {
@@ -787,8 +683,15 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     } else if has_parent_flags {
         store.set_parent(board.id, &item.key, parent)?
+    } else if args.goal_item || args.no_goal_item {
+        original
     } else {
         edit_item_interactive(&mut store, &board, &args.key)?
+    };
+    let updated = if args.goal_item || args.no_goal_item {
+        store.set_goal_item(board.id, &updated.key, args.goal_item)?
+    } else {
+        updated
     };
 
     refresh_item_badges(&Herdr::new(), &store, &updated);
@@ -980,12 +883,13 @@ fn unblock(args: ItemUnblockArgs, board_arg: Option<&str>) -> anyhow::Result<()>
 
 fn print_item(item: &Item) {
     println!(
-        "{} [{}] {} · {} · {}",
+        "{} [{}] {} · {} · {}{}",
         item.key,
         item.kind.as_str(),
         item.status.label(),
         item.priority_label(),
-        item.points_label()
+        item.points_label(),
+        if item.goal_item { " · ◎ goal" } else { "" }
     );
     println!("  {}", item.title);
 }

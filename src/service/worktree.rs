@@ -41,6 +41,13 @@ pub fn uncommitted_review_warning(
     ))
 }
 
+/// The linked worktree checkout of an item's branch, if one exists.
+pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
+    let repo = board.repo_root.as_deref().map(Path::new)?;
+    let branch = super::start::worktree_branch(board, item);
+    find_worktree_path(&worktree_listing(repo)?, &branch)
+}
+
 /// The path and dirtiness of the linked worktree checked out on `branch`.
 ///
 /// `None` means no such worktree or Git failed; a warning is not worth

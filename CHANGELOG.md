@@ -8,6 +8,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Definition of Done (`[dod]`, overridable per board with
+  `[boards.<slug>.dod]`): entries are briefed to agents through the new
+  `{definition_of_done}` placeholder (appended to custom briefs that omit it),
+  judged one by one by the reviewer with `item review finish --dod-json`, and
+  checked by the Review -> Done gate. Entries with a `check` command run in the
+  item's checkout (its worktree in `worktree` mode); `enforce = "warn"`
+  (default) reports failures, `"block"` refuses the move, and `--force`
+  bypasses it with a `dod_bypassed` event. Check runs are recorded as
+  `dod_checked` events. `item show` (`--json` → `dod`), the TUI details panel
+  and the Done dialog show each entry as met, failing or unverified; `doctor`
+  validates the configuration.
+- Sprint Goal tracking: `item new/edit --goal-item` (and `goal_item` in planner
+  plans) marks work that directly serves the goal, shown as `◎` on cards.
+  `standup` opens with Sprint Goal progress, `sprint close --goal-met
+  yes|partial|no [--goal-note]` (and the TUI `X` dialog, `g` to cycle) records
+  the outcome and freezes goal-item progress, `report velocity` gains a Goal
+  column and hit rate, and `retro write` includes the outcome.
+
 - Burndown charts plot snapshots against the sprint's real dates, so a day
   without a snapshot leaves a visible gap instead of being squeezed out, and
   draw an ideal line from the sprint's capacity (or first remaining points) to
@@ -93,6 +111,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   removed automatically, and a failed start rolls back only the Herdr surface.
   A board whose `repo_root` is not a Git working tree falls back to the default
   mode and reports a warning instead of failing the start.
+
+### Changed
+
+- Every status move now goes through one service (`service::moves`):
+  dependency guards, the DoD gate, the finalize gate, WIP and uncommitted-work
+  warnings and the Herdr badge/tab side effects are shared by CLI single and
+  bulk moves, the TUI move picker, batch moves, the Done dialog, undo and
+  `review.auto_done`. The TUI now reports WIP warnings on moves like the CLI.
+- Schema v16 adds `item.goal_item`, `item_review.dod_json` and the sprint goal
+  outcome columns. Newer migrations add columns idempotently.
 
 ### Fixed
 

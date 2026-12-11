@@ -397,6 +397,42 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree(优先 `herdr worktree remove`,若 Herdr 未删除检出再回退到 `git worktree remove`),关闭实现 agent 的 workspace/tab/pane,清除工作项关联,最后才 `Review → Done`。合并或清理失败会留在 Review 并记录 `finalize failed` 事件。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。
 
+### 完成定义(Definition of Done)
+
+完成定义(DoD)是每个 Done 工作项都必须满足的质量标准:它会写进实现 Agent 的任务简报,由审核 Agent 逐条判断,并由 Review → Done 门禁校验。
+
+```toml
+[dod]
+items = [
+  { text = "单元测试通过", check = "cargo test" },
+  { text = "无 clippy 警告", check = "cargo clippy -- -D warnings" },
+  { text = "CHANGELOG 已更新" },
+]
+enforce = "warn"     # off | warn(默认)| block
+# timeout_secs = 600 # 每条校验命令的超时
+
+# 看板级覆盖(替换全局 DoD):
+[boards.my-repo.dod]
+items = [{ text = "文档可构建", check = "mdbook build" }]
+enforce = "block"
+```
+
+- 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
+- 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
+- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验记录为 `dod_checked` 事件。
+- `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。
+- `doctor` 会报告空条目、重复条目、`block` 却没有任何校验命令,以及指向不存在看板的覆盖配置。
+
+启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
+
+### 冲刺目标(Sprint Goal)
+
+用 `item new --goal-item` 或 `item edit KEY --goal-item` / `--no-goal-item` 标记直接服务于冲刺目标的工作项(规划器的 JSON 计划支持同名字段 `goal_item`),卡片上显示 `◎`。
+
+- `standup` 以「Sprint Goal progress」开头:目标项完成数 / 总数,以及未完成的目标项(阻塞的排在最前)。
+- `sprint close --goal-met yes|partial|no [--goal-note "..."]` 记录目标达成情况。TUI 的 `X` 对话框会根据目标项进度预填,按 `g` 切换。关闭时会把目标项进度冻结在冲刺上(未完成项回到 Backlog 之前)。
+- `report velocity` 增加「Goal」列与目标达成率;`retro write` 写入目标达成结论与目标项进度。
+
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
 
 ```toml

@@ -9,17 +9,18 @@ use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::domain::{
-    Board, CfdPoint, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, NewItem, Sprint,
-    SprintSnapshot, SprintState, Status, allowed_transitions, can_transition,
+    Board, CfdPoint, DodStatus, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind,
+    ItemReview, NewItem, Sprint, SprintSnapshot, SprintState, Status, allowed_transitions,
+    can_transition,
 };
 use crate::herdr::Herdr;
+use crate::service::moves;
 use crate::service::{
-    FinalizeOptions, PLAN_REQUEST, ReviewOptions, SprintPlan, StandupReport, StartOptions,
-    StartOutcome, build_standup_report, cleanup_finished_rounds, clear_item_badges,
-    detect_workflow, parse_plan, prompt_item, refresh_after_link_change, refresh_item_badges,
-    refresh_workspace_summary, release_managed_tab, render_standup_markdown, request_finalize,
+    MoveOptions, MoveOutcome, PLAN_REQUEST, ReviewOptions, SprintPlan, StandupReport, StartOptions,
+    StartOutcome, attach_sprint_goal, build_standup_report, cleanup_finished_rounds,
+    clear_item_badges, detect_workflow, move_many, move_one, parse_plan, prompt_item,
+    refresh_item_badges, refresh_workspace_summary, release_managed_tab, render_standup_markdown,
     request_review, run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
-    uncommitted_review_warning,
 };
 use crate::store::{
     AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
@@ -683,6 +684,24 @@ pub struct CloseSprintPreview {
     pub carryover_count: u32,
     pub archived_count: u32,
     pub archived_points: u32,
+    /// The sprint's goal text, if it has one.
+    pub goal: Option<String>,
+    pub goal_progress: GoalProgress,
+    /// Outcome recorded on confirm; `g` cycles it. Pre-filled from the
+    /// goal items' progress.
+    pub goal_met: Option<GoalOutcome>,
+}
+
+impl CloseSprintPreview {
+    /// Cycle none -> yes -> partial -> no -> none.
+    pub fn cycle_goal_met(&mut self) {
+        self.goal_met = match self.goal_met {
+            None => Some(GoalOutcome::Yes),
+            Some(GoalOutcome::Yes) => Some(GoalOutcome::Partial),
+            Some(GoalOutcome::Partial) => Some(GoalOutcome::No),
+            Some(GoalOutcome::No) => None,
+        };
+    }
 }
 
 /// Confirmation shown before archiving work that already entered the flow.
@@ -1187,6 +1206,8 @@ pub struct BoardView {
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
     pub finalizes: HashMap<i64, ItemFinalize>,
+    /// Definition of Done state per item id (Review and Done items only).
+    pub dod: HashMap<i64, DodStatus>,
     /// Item key -> operation currently being spawned in the background.
     ///
     /// Unlike `reviews`/`finalizes` (which only appear after the worker has
@@ -1559,6 +1580,8 @@ struct StartResult {
     /// `None` means the worker performed the Done move itself (no agent was
     /// needed, for example when finalize has nothing to clean up).
     outcome: Result<Option<StartOutcome>, String>,
+    /// Non-fatal notices from the move service (DoD, WIP, uncommitted work).
+    warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1657,6 +1680,11 @@ impl App {
                 Ok(result) => {
                     self.starting.remove(&result.key);
                     self.view.pending.remove(&result.key);
+                    let warning_suffix = if result.warnings.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", result.warnings.join("; ").replace('\n', " "))
+                    };
                     match result.outcome {
                         Ok(Some(outcome)) => {
                             let mut status = match result.kind {
@@ -1678,6 +1706,7 @@ impl App {
                             if let Some(warning) = outcome.warning {
                                 status.push_str(&format!(" · {warning}"));
                             }
+                            status.push_str(&warning_suffix);
                             self.pending_status = Some(status);
                             self.pending_select = Some(outcome.key);
                             self.reload_requested = true;
@@ -1687,7 +1716,8 @@ impl App {
                             {
                                 refresh_item_badges(&Herdr::new(), &self.store, &item);
                             }
-                            self.pending_status = Some(format!("{} accepted as Done", result.key));
+                            self.pending_status =
+                                Some(format!("{} accepted as Done{warning_suffix}", result.key));
                             self.pending_select = Some(result.key);
                             self.reload_requested = true;
                         }
@@ -1938,6 +1968,23 @@ impl App {
         match self.store.current_finalizes(self.board.id) {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(format!("finalizes: {error}")),
+        }
+        self.view.dod.clear();
+        {
+            let config = Config::load();
+            let dod = config.dod_for(&self.board.slug);
+            if !dod.is_empty() {
+                for item in self
+                    .view
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item.status, Status::Review | Status::Done))
+                {
+                    if let Ok(status) = crate::service::dod::dod_status(&self.store, dod, item) {
+                        self.view.dod.insert(item.id, status);
+                    }
+                }
+            }
         }
         // Review/finalize tabs outlive their round unless somebody closes
         // them; do it here (outside those tabs) instead of inside the round's
@@ -2527,6 +2574,8 @@ impl App {
                         return;
                     };
 
+                    // Unblocking goes through the note prompt rather than the
+                    // move service, so check open dependencies before asking.
                     if target == Status::InProgress {
                         match self.store.open_blockers(self.board.id, &picker.item_key) {
                             Ok(blockers) if !blockers.is_empty() => {
@@ -2571,8 +2620,12 @@ impl App {
                         return;
                     }
 
-                    match self.move_with_side_effects(&picker.item_key, target) {
-                        Ok(item) => {
+                    match self.move_with_side_effects(&picker.item_key, target, false) {
+                        Ok(outcome) => {
+                            let Some(item) = outcome.items.into_iter().next() else {
+                                self.reload_requested = true;
+                                return;
+                            };
                             self.last_move = Some(UndoMove {
                                 key: item.key.clone(),
                                 from: picker.from,
@@ -2580,19 +2633,14 @@ impl App {
                             });
                             let mut message =
                                 format!("{} -> {}", item.key, super::ui::status_label(item.status));
-                            if let Some(warning) = uncommitted_review_warning(
-                                &self.board,
-                                &item,
-                                target,
-                                Config::load().workspace_mode(),
-                            ) {
+                            for warning in &outcome.warnings {
                                 message.push_str(&format!(" · {warning}"));
                             }
                             self.view.info(message);
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
                         }
-                        Err(error) => self.view.error(format!("move: {error}")),
+                        Err(error) => self.view.error(format!("move: {error:#}")),
                     }
                 }
                 _ => {}
@@ -2995,6 +3043,11 @@ impl App {
                     self.should_quit = true;
                 }
                 KeyCode::Char('y') | KeyCode::Char('Y') => self.confirm_close_sprint(),
+                KeyCode::Char('g') | KeyCode::Char('G') => {
+                    if let Some(preview) = &mut self.view.pending_close_sprint {
+                        preview.cycle_goal_met();
+                    }
+                }
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_close_sprint = None;
                     self.view.info("close sprint cancelled".to_string());
@@ -3249,6 +3302,7 @@ impl App {
             due_on: None,
             estimate_minutes: None,
             spent_minutes: None,
+            goal_item: false,
         };
 
         match self.store.create_item(self.board.id, &new, sprint_id) {
@@ -3441,6 +3495,7 @@ impl App {
             workspace_mode,
             prompt_template,
             language: config.agent_language(),
+            dod: config.dod_for(&self.board.slug).items.clone(),
         };
         let review_options = ReviewOptions {
             agent_kind,
@@ -3448,6 +3503,7 @@ impl App {
             dry_run: form.dry_run,
             workspace_mode,
             language: config.agent_language(),
+            dod: config.dod_for(&self.board.slug).items.clone(),
         };
 
         if form.dry_run {
@@ -3522,6 +3578,7 @@ impl App {
                     SpawnKind::Start
                 },
                 outcome: result.map(Some).map_err(|error| format!("{error:#}")),
+                warnings: Vec::new(),
             });
         });
     }
@@ -3562,42 +3619,29 @@ impl App {
         let tx = self.start_tx.clone();
         let board = self.board.clone();
         std::thread::spawn(move || {
+            // The move service runs the DoD gate (which may run slow checks)
+            // and the finalize gate, so the whole accept stays off the UI
+            // thread. `Ok(None)` means the item moved without an agent.
+            let mut warnings = Vec::new();
             let result = (|| -> anyhow::Result<Option<StartOutcome>> {
                 let mut store = Store::open_default()?;
                 let config = Config::load();
-                let item = store
-                    .get_item(board.id, &key)?
-                    .ok_or_else(|| anyhow::anyhow!("item not found: {key}"))?;
-
-                if let Some(agent_kind) = config.finalize.agent() {
-                    let agent_kind = agent_kind.to_string();
-                    let options = FinalizeOptions {
-                        agent_kind: agent_kind.clone(),
-                        agent_args: config.agent_args_for(&agent_kind),
-                        dry_run: false,
-                        language: config.agent_language(),
-                    };
-                    if let Some(outcome) =
-                        request_finalize(&mut store, &board, &item, &config.finalize, &options)?
-                    {
-                        return Ok(Some(outcome));
-                    }
-                }
-
-                // No finalizer gate applies (disabled, or no worktree/link):
-                // accept directly, but still tear down the implementation tab
-                // and clear the link the move just dropped.
-                let moved = store.move_item(board.id, &key, Status::Done)?;
-                let herdr = Herdr::new();
-                refresh_after_link_change(&herdr, &store, &item, &moved);
-                release_managed_tab(&herdr, &store, &item);
-                refresh_workspace_summary(&herdr, &store, &board);
-                Ok(None)
+                let outcome = move_one(
+                    &mut store,
+                    &board,
+                    &config,
+                    &key,
+                    Status::Done,
+                    MoveOptions::default(),
+                )?;
+                warnings = outcome.warnings;
+                Ok(outcome.finalize_started)
             })();
             let _ = tx.send(StartResult {
                 key: key.clone(),
                 kind: SpawnKind::Finalize,
                 outcome: result.map_err(|error| format!("{error:#}")),
+                warnings,
             });
         });
     }
@@ -3748,76 +3792,38 @@ impl App {
     }
 
     fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {
-        if target == Status::Done && Config::load().finalize.agent().is_some() {
+        let config = Config::load();
+        if target == Status::Done && moves::done_gate_runs_checks(&config, &self.board) {
             self.view.error(
-                "batch Done is disabled while [finalize] is enabled; accept Review items one at a time (or use the CLI with --force)"
+                "batch Done is disabled while Definition of Done checks are enabled; accept Review items one at a time (or use the CLI)"
                     .to_string(),
             );
             return;
         }
-        if target == Status::InProgress {
-            for key in &keys {
-                match self.store.open_blockers(self.board.id, key) {
-                    Ok(blockers) if !blockers.is_empty() => {
-                        self.view.error(format!(
-                            "{} is blocked by {}; finish those first",
-                            key,
-                            blockers
-                                .iter()
-                                .map(|item| item.key.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ));
-                        return;
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        self.view.error(format!("move: {error}"));
-                        return;
-                    }
-                }
-            }
-        }
-
-        let existing: Vec<Item> = keys
-            .iter()
-            .filter_map(|key| self.store.get_item(self.board.id, key).ok().flatten())
-            .collect();
-        match self.store.move_items(self.board.id, &keys, target) {
-            Ok(items) => {
-                let herdr = Herdr::new();
-                for item in &items {
-                    match existing.iter().find(|before| before.key == item.key) {
-                        Some(before) => {
-                            refresh_after_link_change(&herdr, &self.store, before, item);
-                            if before.tab_id != item.tab_id {
-                                release_managed_tab(&herdr, &self.store, before);
-                            }
-                        }
-                        None => refresh_item_badges(&herdr, &self.store, item),
-                    }
-                }
-                refresh_workspace_summary(&herdr, &self.store, &self.board);
+        match move_many(
+            &mut self.store,
+            &self.board,
+            &config,
+            &keys,
+            target,
+            MoveOptions::default(),
+        ) {
+            Ok(outcome) => {
                 self.last_move = None;
                 self.view.marked.clear();
-                self.pending_select = items.first().map(|item| item.key.clone());
-                let mode = Config::load().workspace_mode();
-                let warnings: Vec<String> = items
-                    .iter()
-                    .filter_map(|item| uncommitted_review_warning(&self.board, item, target, mode))
-                    .collect();
+                self.pending_select = outcome.items.first().map(|item| item.key.clone());
                 let mut message = format!(
                     "moved {} item(s) to {}",
-                    items.len(),
+                    outcome.items.len(),
                     super::ui::status_label(target)
                 );
-                if !warnings.is_empty() {
-                    message.push_str(&format!(" · {}", warnings.join("; ")));
+                if !outcome.warnings.is_empty() {
+                    message.push_str(&format!(" · {}", outcome.warnings.join("; ")));
                 }
                 self.view.info(message);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("batch move: {error}")),
+            Err(error) => self.view.error(format!("batch move: {error:#}")),
         }
     }
 
@@ -3916,24 +3922,26 @@ impl App {
         self.reload_requested = true;
     }
 
-    /// Move one item and apply the Herdr side effects every single move
-    /// needs: refresh or clear badges, close a released shared tab and update
-    /// the workspace summary.
-    fn move_with_side_effects(&mut self, key: &str, to: Status) -> Result<Item, StoreError> {
-        let existing = self.store.get_item(self.board.id, key).ok().flatten();
-        let item = self.store.move_item(self.board.id, key, to)?;
-        let herdr = Herdr::new();
-        match &existing {
-            Some(existing) => {
-                refresh_after_link_change(&herdr, &self.store, existing, &item);
-                if existing.tab_id != item.tab_id {
-                    release_managed_tab(&herdr, &self.store, existing);
-                }
-            }
-            None => refresh_item_badges(&herdr, &self.store, &item),
-        }
-        refresh_workspace_summary(&herdr, &self.store, &self.board);
-        Ok(item)
+    /// Move one item through the shared move service (guards, warnings and
+    /// Herdr side effects). Review -> Done goes through `spawn_done_flow`.
+    fn move_with_side_effects(
+        &mut self,
+        key: &str,
+        to: Status,
+        force: bool,
+    ) -> anyhow::Result<MoveOutcome> {
+        let config = Config::load();
+        move_one(
+            &mut self.store,
+            &self.board,
+            &config,
+            key,
+            to,
+            MoveOptions {
+                force,
+                skip_herdr: false,
+            },
+        )
     }
 
     fn undo_last_move(&mut self) {
@@ -3946,8 +3954,11 @@ impl App {
         }
         match self.store.get_item(self.board.id, &undo.key) {
             Ok(Some(item)) if item.status == undo.to => {
-                match self.move_with_side_effects(&undo.key, undo.from) {
-                    Ok(item) => {
+                match self
+                    .move_with_side_effects(&undo.key, undo.from, true)
+                    .map(|outcome| outcome.items.into_iter().next())
+                {
+                    Ok(Some(item)) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
                         self.view.info(format!(
@@ -3957,6 +3968,7 @@ impl App {
                         ));
                         self.reload_requested = true;
                     }
+                    Ok(None) => self.reload_requested = true,
                     Err(error) => self.view.error(format!("undo: {error}")),
                 }
             }
@@ -4429,6 +4441,12 @@ impl App {
             }
         }
 
+        let goal_progress = GoalProgress::of(&items);
+        let goal_met = if sprint.goal.is_some() {
+            goal_progress.suggested_outcome()
+        } else {
+            None
+        };
         self.view.pending_close_sprint = Some(CloseSprintPreview {
             name: sprint.name,
             done_points,
@@ -4436,11 +4454,22 @@ impl App {
             carryover_count,
             archived_count,
             archived_points,
+            goal: sprint.goal,
+            goal_progress,
+            goal_met,
         });
     }
 
     fn confirm_close_sprint(&mut self) {
-        match self.store.close_sprint(self.board.id) {
+        let goal_met = self
+            .view
+            .pending_close_sprint
+            .as_ref()
+            .and_then(|preview| preview.goal_met);
+        match self
+            .store
+            .close_sprint_with_goal(self.board.id, goal_met, None)
+        {
             Ok(summary) => {
                 let herdr = Herdr::new();
                 for item in &summary.carryover {
@@ -4661,6 +4690,14 @@ impl App {
             &reuse_keys,
         ) {
             Ok((sprint, created, reused)) => {
+                for item in preview.plan.items.iter().filter(|item| item.goal_item) {
+                    if let Some(key) = &item.existing_key
+                        && let Err(error) = self.store.set_goal_item(self.board.id, key, true)
+                    {
+                        self.view
+                            .error(format!("mark {key} as a goal item: {error}"));
+                    }
+                }
                 if let Some(path) = document_path.as_deref()
                     && let Err(error) =
                         self.store
@@ -4901,13 +4938,20 @@ impl App {
         )?;
         let events = self.store.events_for_board(self.board.id)?;
         let now = Timestamp::now();
-        let report = build_standup_report(
+        let mut report = build_standup_report(
             &items,
             &events,
             &self.view.agent_status,
             now,
             now.checked_sub(SignedDuration::from_hours(24))
                 .expect("24 hours before now is in range"),
+        );
+        let sprint = self.store.current_sprint(self.board.id)?;
+        attach_sprint_goal(
+            &mut report,
+            sprint.as_ref(),
+            &items,
+            &self.view.agent_status,
         );
         Ok(StandupView {
             report,
@@ -5154,6 +5198,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            goal_item: false,
         };
 
         let events = vec![
@@ -5264,6 +5309,7 @@ mod tests {
                     due_on: None,
                     estimate_minutes: None,
                     spent_minutes: None,
+                    goal_item: false,
                 },
                 None,
             )
@@ -5568,6 +5614,7 @@ mod tests {
             due_on: None,
             estimate_minutes: None,
             spent_minutes: None,
+            goal_item: false,
         }
     }
 
@@ -6370,6 +6417,7 @@ mod tests {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Start,
                 outcome: Ok(Some(outcome("S-1"))),
+                warnings: Vec::new(),
             })
             .unwrap();
 
@@ -6393,6 +6441,7 @@ mod tests {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Review,
                 outcome: Ok(Some(outcome("S-1"))),
+                warnings: Vec::new(),
             })
             .unwrap();
 
@@ -6413,6 +6462,7 @@ mod tests {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Finalize,
                 outcome: Ok(None),
+                warnings: Vec::new(),
             })
             .unwrap();
 
@@ -6433,6 +6483,7 @@ mod tests {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Start,
                 outcome: Err("herdr timed out".to_string()),
+                warnings: Vec::new(),
             })
             .unwrap();
 

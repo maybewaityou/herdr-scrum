@@ -49,7 +49,7 @@ Consequences for agents:
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
-| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--json]` | **Reviewer-only**: record the verdict |
+| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict and per-entry Definition of Done results |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
@@ -75,6 +75,7 @@ Consequences for agents:
 - `--external-ref TEXT`
 - `--parent KEY` (link the new item under an existing item)
 - `--due YYYY-MM-DD`, `--estimate MINUTES`, `--spent MINUTES`
+- `--goal-item` (the item directly serves the Sprint Goal)
 - `--sprint auto|current|backlog` (default `auto`)
 - `--json`
 
@@ -88,7 +89,7 @@ the item out of the sprint.
 `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
 `--clear-parent`, `--due`, `--clear-due`, `--estimate`, `--clear-estimate`,
-`--spent`, `--clear-spent`, `--json`.
+`--spent`, `--clear-spent`, `--goal-item`, `--no-goal-item`, `--json`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.
@@ -240,7 +241,7 @@ and note are recorded as events.
 | `sprint start --from-planned NAME [--capacity P] [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |
 | `sprint schedule [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Create a planned sprint without activating it |
 | `sprint edit [--sprint NAME] [--name N] [--days N] [--goal G\|--clear-goal] [--capacity P\|--clear-capacity] [--json]` | Edit the active (or a named planned) sprint |
-| `sprint close [--json]` | Close the sprint; unfinished items return to Backlog |
+| `sprint close [--goal-met yes\|partial\|no [--goal-note TEXT]] [--json]` | Close the sprint, record whether the Sprint Goal was met; unfinished items return to Backlog |
 
 Starting, scheduling, editing or closing a sprint is a human decision. Read
 `sprint current` freely; run the others only when the user explicitly asks.
@@ -262,8 +263,9 @@ When no sprint is active, `sprint` is `null`, `last_sprint` and `next_sprint`
 may be populated, and `items` is omitted. `sprint edit` rejects closed
 sprints and duplicate names.
 
-`sprint close --json` returns the closed sprint plus `done_points`,
-`done_count`, `carryover_count`, and `carryover_keys`.
+`sprint close --json` returns the closed sprint (including `goal_met`,
+`goal_note` and the frozen `goal_progress`) plus `done_points`,
+`done_count`, `carryover_count`, `carryover_keys`, and `goal_progress`.
 
 ## Plan command
 

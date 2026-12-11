@@ -164,6 +164,81 @@ pub struct Config {
     pub backup: BackupConfig,
     /// TUI single-character key bindings, keyed by action name.
     pub keys: std::collections::HashMap<String, String>,
+    /// Definition of Done applied to every board unless overridden.
+    pub dod: DodConfig,
+    /// Per-board overrides keyed by board slug.
+    ///
+    /// ```toml
+    /// [boards.my-repo.dod]
+    /// items = [{ text = "Docs updated" }]
+    /// ```
+    pub boards: HashMap<String, BoardOverrides>,
+}
+
+/// The Definition of Done: entries briefed to agents and checked before Done.
+///
+/// `enforce` decides what the Review -> Done gate does when an entry with a
+/// `check` command fails: `off` never runs checks, `warn` (default) reports
+/// failures but moves the item, and `block` rejects the move unless it is
+/// forced (the bypass is recorded as an event).
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct DodConfig {
+    pub items: Vec<crate::domain::DodItem>,
+    pub enforce: crate::domain::Enforce,
+    /// Per-check timeout in seconds (default 600).
+    pub timeout_secs: Option<u64>,
+}
+
+impl DodConfig {
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Whether the Done gate has anything to run.
+    pub fn gate_active(&self) -> bool {
+        self.enforce != crate::domain::Enforce::Off
+            && self.items.iter().any(|item| item.check().is_some())
+    }
+
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.timeout_secs.unwrap_or(600).clamp(1, 7200))
+    }
+
+    /// Configuration problems that do not make the TOML invalid.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (index, item) in self.items.iter().enumerate() {
+            if item.text.trim().is_empty() {
+                problems.push(format!("item {} has empty text", index + 1));
+            }
+            if item.check.is_some() && item.check().is_none() {
+                problems.push(format!("item {:?} has an empty check", item.text));
+            }
+            if self.items[..index]
+                .iter()
+                .any(|other| crate::domain::dod::same_text(&other.text, &item.text))
+            {
+                problems.push(format!("item {:?} is listed twice", item.text));
+            }
+        }
+        if self.enforce == crate::domain::Enforce::Block
+            && !self.items.iter().any(|item| item.check().is_some())
+        {
+            problems.push(
+                "enforce = \"block\" has no effect without at least one item with a check"
+                    .to_string(),
+            );
+        }
+        problems
+    }
+}
+
+/// Settings that one board may override.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct BoardOverrides {
+    pub dod: Option<DodConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -689,6 +764,15 @@ impl Config {
     /// Reviewer kind for a review round: `[review] agent`, then
     /// `default_agent_kind`, then `claude`. An explicit `--agent` on the CLI
     /// or the TUI dropdown overrides this default.
+    /// Definition of Done for a board: its `[boards.<slug>.dod]` override,
+    /// else the global `[dod]`.
+    pub fn dod_for(&self, board_slug: &str) -> &DodConfig {
+        self.boards
+            .get(board_slug)
+            .and_then(|overrides| overrides.dod.as_ref())
+            .unwrap_or(&self.dod)
+    }
+
     pub fn review_agent_kind(&self) -> String {
         self.review
             .agent()
@@ -925,6 +1009,63 @@ mod tests {
                 .resolve()
                 .expand_args("s1", "be helpful", std::path::Path::new("/tmp/repo"));
         assert_eq!(args, vec!["s1", "be helpful", "/tmp/repo"]);
+    }
+
+    #[test]
+    fn dod_parses_with_board_overrides() {
+        let config: Config = toml::from_str(
+            r#"
+            [dod]
+            items = [
+              { text = "Tests pass", check = "cargo test" },
+              { text = "CHANGELOG updated" },
+            ]
+            enforce = "block"
+
+            [boards.docs.dod]
+            items = [{ text = "Spelling checked" }]
+            "#,
+        )
+        .expect("config");
+        let global = config.dod_for("other");
+        assert_eq!(global.items.len(), 2);
+        assert_eq!(global.enforce, crate::domain::Enforce::Block);
+        assert!(global.gate_active());
+        assert!(global.problems().is_empty());
+        let docs = config.dod_for("docs");
+        assert_eq!(docs.items.len(), 1);
+        assert_eq!(docs.enforce, crate::domain::Enforce::Warn);
+        assert!(!docs.gate_active());
+    }
+
+    #[test]
+    fn dod_reports_problems_and_rejects_bad_enforce() {
+        let config: Config = toml::from_str(
+            r#"
+            [dod]
+            items = [{ text = "" }, { text = "A" }, { text = "a", check = " " }]
+            enforce = "block"
+            "#,
+        )
+        .expect("config");
+        let problems = config.dod.problems();
+        assert!(
+            problems.iter().any(|p| p.contains("empty text")),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("listed twice")),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("empty check")),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("no effect")),
+            "{problems:?}"
+        );
+        assert!(toml::from_str::<Config>("[dod]\nenforce = \"maybe\"\n").is_err());
     }
 
     #[test]

@@ -9,17 +9,17 @@ use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
-    BlockedBy, Board, CfdPoint, DomainError, FinalizeState, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, MAX_SPRINT_DAYS, NewItem, ReviewState, ReviewVerdict, Sprint,
-    SprintSnapshot, SprintState, Status, TransitionError, can_transition, ensure_transition,
-    is_valid_sprint_length,
+    BlockedBy, Board, CfdPoint, DodCheckResult, DodVerdict, DomainError, FinalizeState,
+    GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
+    MAX_SPRINT_DAYS, NewItem, ReviewState, ReviewVerdict, Sprint, SprintSnapshot, SprintState,
+    Status, TransitionError, can_transition, ensure_transition, is_valid_sprint_length,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
-                            spent_minutes, awaiting_agent_work";
+                            spent_minutes, awaiting_agent_work, goal_item";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -31,15 +31,17 @@ const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kin
                                       item.external_ref, item.created_at, item.updated_at, \
                                       item.completed_at, item.archived_at, item.rank, \
                                       item.parent_id, item.due_on, item.estimate_minutes, \
-                                      item.spent_minutes, item.awaiting_agent_work";
+                                      item.spent_minutes, item.awaiting_agent_work, \
+                                      item.goal_item";
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
                               reviewer_tab, token, base_ref, head_ref, requested_at, state, note, \
-                              finished_at";
+                              finished_at, dod_json";
 
 const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.reviewer_pane, \
                                         r.reviewer_workspace, r.reviewer_tab, r.token, r.base_ref, \
-                                        r.head_ref, r.requested_at, r.state, r.note, r.finished_at";
+                                        r.head_ref, r.requested_at, r.state, r.note, r.finished_at, \
+                                        r.dod_json";
 
 const FINALIZE_COLUMNS: &str = "id, item_id, agent, pane_id, workspace_id, tab_id, token, \
                                 base_ref, head_ref, worktree_path, source_checkout, requested_at, \
@@ -339,8 +341,10 @@ impl Store {
                 "INSERT INTO sprint
                    (board_id, name, goal, starts_on, ends_on, state, velocity_points,
                     created_at, closed_at, requirements_path, capacity_points,
-                    committed_points)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    committed_points, goal_met, goal_note, goal_items_done,
+                    goal_items_total)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                         ?16)",
                 params![
                     board_id,
                     sprint.name,
@@ -353,7 +357,11 @@ impl Store {
                     sprint.closed_at,
                     sprint.requirements_path,
                     sprint.capacity_points,
-                    sprint.committed_points
+                    sprint.committed_points,
+                    sprint.goal_met.map(GoalOutcome::as_str),
+                    sprint.goal_note,
+                    sprint.goal_progress.map(|progress| progress.done),
+                    sprint.goal_progress.map(|progress| progress.total)
                 ],
             )?;
             sprint_ids.insert(sprint.id, tx.last_insert_rowid());
@@ -380,11 +388,11 @@ impl Store {
                     points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
                     labels, external_ref, created_at, updated_at, completed_at,
                     archived_at, rank, due_on, estimate_minutes, spent_minutes,
-                    awaiting_agent_work)
+                    awaiting_agent_work, goal_item)
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                     ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                    ?19, ?20, ?21, 0)",
+                    ?19, ?20, ?21, 0, ?22)",
                 params![
                     board_id,
                     item.key,
@@ -406,7 +414,8 @@ impl Store {
                     item.rank,
                     item.due_on,
                     item.estimate_minutes,
-                    item.spent_minutes
+                    item.spent_minutes,
+                    item.goal_item
                 ],
             )?;
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());
@@ -615,11 +624,11 @@ impl Store {
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
                 external_ref, created_at, updated_at, completed_at,
-                due_on, estimate_minutes, spent_minutes)
+                due_on, estimate_minutes, spent_minutes, goal_item)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14, ?15,
-                ?16, ?16, NULL, ?17, ?18, ?19)",
+                ?16, ?16, NULL, ?17, ?18, ?19, ?20)",
             params![
                 board_id,
                 key,
@@ -640,6 +649,7 @@ impl Store {
                 validate_due_on(new.due_on.as_deref())?,
                 new.estimate_minutes,
                 new.spent_minutes,
+                new.goal_item,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -973,6 +983,7 @@ impl Store {
             due_on: source.due_on.clone(),
             estimate_minutes: source.estimate_minutes,
             spent_minutes: source.spent_minutes,
+            goal_item: false,
         };
         new.validate()?;
 
@@ -1934,7 +1945,8 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points
+                        requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
                  FROM sprint
                  WHERE board_id = ?1 AND name = ?2
                  ORDER BY id DESC LIMIT 1",
@@ -1951,7 +1963,8 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points
+                        requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'planned'
                  ORDER BY id ASC LIMIT 1",
@@ -2064,7 +2077,8 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points
+                        requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2080,7 +2094,8 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points
+                        requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
                  FROM sprint WHERE id = ?1",
                 [id],
                 map_sprint,
@@ -2094,7 +2109,8 @@ impl Store {
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points
+                        requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'closed'
                  ORDER BY closed_at DESC, id DESC LIMIT 1",
@@ -2109,7 +2125,8 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                     velocity_points, created_at, closed_at,
-                    requirements_path, capacity_points, committed_points
+                    requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
              FROM sprint WHERE board_id = ?1 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([board_id], map_sprint)?;
@@ -2382,13 +2399,26 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    #[cfg(test)]
     pub fn close_sprint(&mut self, board_id: i64) -> Result<SprintCloseSummary, StoreError> {
+        self.close_sprint_with_goal(board_id, None, None)
+    }
+
+    /// Close the active sprint and record whether its Sprint Goal was met.
+    pub fn close_sprint_with_goal(
+        &mut self,
+        board_id: i64,
+        goal_met: Option<GoalOutcome>,
+        goal_note: Option<&str>,
+    ) -> Result<SprintCloseSummary, StoreError> {
+        let goal_note = clean_text(goal_note);
         let tx = self.write_tx()?;
         let sprint = tx
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
                         velocity_points, created_at, closed_at,
-                        requirements_path, capacity_points, committed_points
+                        requirements_path, capacity_points, committed_points, goal_met, goal_note,
+                        goal_items_done, goal_items_total
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -2414,6 +2444,13 @@ impl Store {
              WHERE sprint_id = ?1 AND status != 'cancelled'",
             [sprint.id],
             |row| row.get(0),
+        )?;
+        let (goal_done, goal_total): (i64, i64) = tx.query_row(
+            "SELECT COALESCE(SUM(status = 'done'), 0), COUNT(*) FROM item
+             WHERE sprint_id = ?1 AND goal_item = 1 AND status != 'cancelled'
+               AND archived_at IS NULL",
+            [sprint.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
 
         let carryover: Vec<Item> = {
@@ -2484,9 +2521,19 @@ impl Store {
         tx.execute(
             "UPDATE sprint
              SET state = 'closed', velocity_points = ?1, committed_points = ?2,
-                 closed_at = ?3
+                 closed_at = ?3, goal_met = ?5, goal_note = ?6,
+                 goal_items_done = ?7, goal_items_total = ?8
              WHERE id = ?4",
-            params![done_points, committed_points, now, sprint.id],
+            params![
+                done_points,
+                committed_points,
+                now,
+                sprint.id,
+                goal_met.map(GoalOutcome::as_str),
+                goal_note,
+                goal_done,
+                goal_total
+            ],
         )?;
         tx.commit()?;
 
@@ -2504,6 +2551,117 @@ impl Store {
             carryover_keys,
             carryover: released,
         })
+    }
+
+    /// Mark or unmark items as directly serving the Sprint Goal.
+    pub fn set_goal_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        goal_item: bool,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.goal_item != goal_item {
+            let now = now_rfc3339();
+            tx.execute(
+                "UPDATE item SET goal_item = ?1, updated_at = ?2 WHERE id = ?3",
+                params![goal_item, now, item.id],
+            )?;
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'edited', ?3)",
+                params![
+                    item.id,
+                    now,
+                    if goal_item {
+                        "marked as Sprint Goal item"
+                    } else {
+                        "no longer a Sprint Goal item"
+                    }
+                ],
+            )?;
+        }
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Record a Definition of Done check run as a `dod_checked` event.
+    ///
+    /// The full results are kept in the event payload so later views can show
+    /// which entries passed; the note is a one-line summary for the history.
+    pub fn record_dod_check(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        results: &[DodCheckResult],
+    ) -> Result<ItemEvent, StoreError> {
+        let item = self
+            .get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let passed = results.iter().filter(|result| result.passed).count();
+        let failed: Vec<&str> = results
+            .iter()
+            .filter(|result| !result.passed)
+            .map(|result| result.text.as_str())
+            .collect();
+        let note = if failed.is_empty() {
+            format!("{passed}/{} DoD checks passed", results.len())
+        } else {
+            format!(
+                "{passed}/{} DoD checks passed; failed: {}",
+                results.len(),
+                failed.join(", ")
+            )
+        };
+        let at = now_rfc3339();
+        self.conn.execute(
+            "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+             VALUES (?1, ?2, 'dod_checked', ?3, ?4)",
+            params![item.id, at, note, serde_json::to_string(results)?],
+        )?;
+        Ok(ItemEvent {
+            id: self.conn.last_insert_rowid(),
+            item_id: item.id,
+            at,
+            kind: "dod_checked".to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note),
+        })
+    }
+
+    /// The latest DoD check run during the item's current Review visit.
+    ///
+    /// A run from an earlier visit describes code that has since been
+    /// reworked, so only runs after the item last entered Review count. Done
+    /// items keep the run that gated their acceptance.
+    pub fn latest_dod_check(
+        &self,
+        item_id: i64,
+    ) -> Result<Option<(String, Vec<DodCheckResult>)>, StoreError> {
+        let row: Option<(String, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT at, payload_json FROM item_event
+                 WHERE item_id = ?1 AND kind = 'dod_checked'
+                   AND id > COALESCE((
+                     SELECT MAX(id) FROM item_event
+                     WHERE item_id = ?1 AND to_status = 'review'
+                       AND from_status IS NOT NULL AND from_status <> 'review'
+                   ), 0)
+                 ORDER BY id DESC LIMIT 1",
+                [item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(at, payload)| {
+            let results = payload
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default();
+            (at, results)
+        }))
     }
 
     /// Append an informational event that does not change the item's status.
@@ -2643,6 +2801,7 @@ impl Store {
     /// moves the item Review -> Done. Otherwise the item stays in Review and a
     /// human accepts it with the existing `d` / `item move ... done` path.
     /// A rejection never changes status; it leaves the note for a human.
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_review(
         &mut self,
         board_id: i64,
@@ -2651,6 +2810,7 @@ impl Store {
         note: Option<&str>,
         token: &str,
         auto_done: bool,
+        dod: &[DodVerdict],
     ) -> Result<ReviewOutcome, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -2671,10 +2831,15 @@ impl Store {
             None => format!("reviewer {}", review.reviewer_agent),
         };
         let state = verdict.state();
+        let dod_json = if dod.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(dod)?)
+        };
         tx.execute(
-            "UPDATE item_review SET state = ?1, note = ?2, finished_at = ?3
-             WHERE id = ?4 AND state = 'pending'",
-            params![state.as_str(), note, now, review.id],
+            "UPDATE item_review SET state = ?1, note = ?2, finished_at = ?3, dod_json = ?4
+             WHERE id = ?5 AND state = 'pending'",
+            params![state.as_str(), note, now, dod_json, review.id],
         )?;
 
         let kind = match verdict {
@@ -3425,6 +3590,10 @@ fn map_review(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
         state: ReviewState::parse(&state).unwrap_or(ReviewState::Cancelled),
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
+        dod: row
+            .get::<_, Option<String>>("dod_json")?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -3668,6 +3837,7 @@ fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
             .get::<_, Option<i64>>("spent_minutes")?
             .map(|minutes| minutes.max(0) as u32),
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
+        goal_item: row.get::<_, i64>("goal_item")? != 0,
     })
 }
 
@@ -3693,6 +3863,20 @@ fn map_sprint(row: &Row<'_>) -> rusqlite::Result<Sprint> {
         committed_points: row
             .get::<_, Option<i64>>("committed_points")?
             .map(|points| points.max(0) as u32),
+        goal_met: row
+            .get::<_, Option<String>>("goal_met")?
+            .and_then(|value| GoalOutcome::parse(&value)),
+        goal_note: row.get("goal_note")?,
+        goal_progress: match (
+            row.get::<_, Option<i64>>("goal_items_done")?,
+            row.get::<_, Option<i64>>("goal_items_total")?,
+        ) {
+            (Some(done), Some(total)) => Some(GoalProgress {
+                done: done.max(0) as u32,
+                total: total.max(0) as u32,
+            }),
+            _ => None,
+        },
     })
 }
 
@@ -3743,11 +3927,11 @@ fn insert_plan_items(
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
                 external_ref, created_at, updated_at, completed_at,
-                due_on, estimate_minutes, spent_minutes)
+                due_on, estimate_minutes, spent_minutes, goal_item)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14,
-                ?15, ?16, ?16, NULL, ?17, ?18, ?19)",
+                ?15, ?16, ?16, NULL, ?17, ?18, ?19, ?20)",
             params![
                 board_id,
                 key,
@@ -3768,6 +3952,7 @@ fn insert_plan_items(
                 validate_due_on(new.due_on.as_deref())?,
                 new.estimate_minutes,
                 new.spent_minutes,
+                new.goal_item,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -4386,6 +4571,7 @@ mod tests {
             due_on: None,
             estimate_minutes: None,
             spent_minutes: None,
+            goal_item: false,
         }
     }
 
@@ -6576,6 +6762,7 @@ mod tests {
                 Some("tests pass"),
                 "secret-token",
                 false,
+                &[],
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Approved);
@@ -6626,6 +6813,7 @@ mod tests {
                 None,
                 "secret-token",
                 false,
+                &[],
             )
             .expect("finish");
 
@@ -6652,6 +6840,7 @@ mod tests {
                 Some("looks good"),
                 "secret-token",
                 true,
+                &[],
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Approved);
@@ -6674,6 +6863,7 @@ mod tests {
                 Some("missing timeout test"),
                 "secret-token",
                 true,
+                &[],
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Rejected);
@@ -6703,6 +6893,7 @@ mod tests {
                 None,
                 "wrong-token",
                 true,
+                &[],
             )
             .expect_err("wrong token must fail");
         assert!(
@@ -6793,6 +6984,7 @@ mod tests {
                 Some("missing tests"),
                 "secret-token",
                 false,
+                &[],
             )
             .expect("reject");
 
