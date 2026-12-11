@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- In `worktree` mode the built-in task brief now asks the implementing agent to
+  commit its work on the item's branch (staging only the item's files) before
+  reporting completion; the reviewer diff and the finalize merge only see
+  commits. `shared` and `per-item` briefs keep the previous behavior: the
+  reviewer reads the working tree and no commit is required. Custom briefs can
+  use the new `{commit_instructions}` placeholder, which expands only in
+  `worktree` mode; a custom `worktree` brief that omits it still gets the
+  commit step appended.
 - `[review] agent` sets the default reviewer kind. The TUI `v` form
   pre-selects it (falling back to `default_agent_kind`, then `claude`) and the
   dropdown can still change it; `item review start` uses the same default when
@@ -64,6 +72,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- TUI cards no longer keep showing a stale review verdict (`agent rejected`,
+  `agent approved`, ...) after the item leaves Review. The badge belongs to the
+  Review column; `item review show` and the details panel still expose every
+  round.
 - `sprint close` no longer reopens archived unfinished items into the backlog
   or counts their points back into the closing snapshot; they keep their
   sprint/status snapshot and stay archived. The TUI close preview and `retro`

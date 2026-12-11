@@ -334,7 +334,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
-审核 diff 与 finalize 合并都只认 commit。请在把工作项移到 Review 前提交该 worktree 的改动;worktree 模式下移动进入 Review 时,如果检出仍有未提交改动会打印警告(但不阻止移动),审核提示词也会要求审核者额外检查 `git status` / `git diff HEAD`。
+worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内置任务简报会要求 Agent 在完成前把改动提交到该工作项的分支;移动进入 Review 时,如果检出仍有未提交改动会打印警告(但不阻止移动),审核提示词也会要求审核者额外检查 `git status` / `git diff HEAD`。`shared` 与 `per-item` 模式下审核者直接查看工作树、finalize 也没有分支可合并,所以简报不要求提交;若你仍要提交,请只暂存属于该工作项的文件,因为检出中可能还有别的工作项的在途改动。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
 
@@ -360,7 +360,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 # prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
-可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`,以及 `{commit_instructions}`(`worktree` 模式下展开为提交步骤,`shared`/`per-item` 模式下为空)。`worktree` 模式下的自定义简报若省略该占位符,仍会自动追加提交步骤,避免 finalize 合并漏掉未提交的改动。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
 任意工作项都可以作为另一个工作项的父项(不新增 `kind`)。`item new --parent KEY` 与 `item edit --parent KEY` / `--clear-parent` 设置或清除关联;自引用与循环会被拒绝。`item show --json` 返回 `"hierarchy": {"parent": "...", "children": [...]}`,TUI 详情面板会列出所选工作项的 `parent` / `children`。归档父项不会连带归档子项。
 

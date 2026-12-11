@@ -432,11 +432,15 @@ board's `repo_root` is not inside a Git work tree (for example a workspace
 directory holding several repositories), the start falls back to the default
 `shared` mode and reports a warning instead of failing.
 
-The reviewer diff and the finalize merge only see commits. Commit the item's
-work before moving it to Review; moving a worktree item into Review prints a
-warning when its checkout still has uncommitted changes (the move is not
-blocked), and the review brief asks the reviewer to check `git status` /
-`git diff HEAD` as well.
+In `worktree` mode the reviewer diff and the finalize merge are based on
+commits, so the built-in task brief asks the agent to commit its work on the
+item's branch; moving a worktree item into Review prints a warning when its
+checkout still has uncommitted changes (the move is not blocked), and the
+review brief asks the reviewer to check `git status` / `git diff HEAD` as well.
+In `shared` and `per-item` mode the reviewer inspects the working tree and
+finalize has no branch to merge, so the brief does not require a commit. If you
+do commit there, stage only the item's files, because the checkout may contain
+another item's in-flight changes.
 
 Use `--dry-run` to inspect the prompt and labels without changing anything.
 Moving an item back to Ready (or Backlog/Cancelled) clears its link; in shared
@@ -480,8 +484,12 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 ```
 
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
-`{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
-`(none)`. The built-in template is used when neither field is set.
+`{repo_root}`, `{description}`, `{acceptance}`, and
+`{commit_instructions}` (a commit step in `worktree` mode, empty in `shared`
+and `per-item`). A custom `worktree` brief that omits the placeholder still
+gets the commit step appended, so the finalize merge cannot silently miss
+uncommitted work. Unset fields render as `(none)`. The built-in template is
+used when neither field is set.
 
 An agent review is human-confirmed by default. `[review] agent` selects the
 reviewer kind pre-selected by the TUI `v` form and `item review start`; it

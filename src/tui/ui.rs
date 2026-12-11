@@ -842,7 +842,11 @@ fn card_lines(
         Line::from(title),
         Line::from(Span::styled(meta, style.fg(Color::Gray))),
     ];
+    // A verdict describes the Review column, not the item forever. Once the
+    // item leaves Review (changes requested, blocked, accepted, cancelled) the
+    // badge is stale; the round itself stays in `item review show` history.
     if let Some(review) = review
+        && item.status == Status::Review
         && review.state != ReviewState::Cancelled
     {
         let color = match review.state {
@@ -2873,6 +2877,67 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    fn finished_review(state: ReviewState) -> ItemReview {
+        ItemReview {
+            id: 1,
+            item_id: 1,
+            reviewer_agent: "reviewer".to_string(),
+            reviewer_pane: None,
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: String::new(),
+            base_ref: None,
+            head_ref: None,
+            requested_at: "2026-12-10T00:00:00Z".to_string(),
+            state,
+            note: Some("missing tests".to_string()),
+            finished_at: Some("2026-12-10T00:05:00Z".to_string()),
+        }
+    }
+
+    fn card_text(lines: &[Line<'static>]) -> String {
+        lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    #[test]
+    fn a_review_badge_only_renders_while_the_item_is_in_review() {
+        let mut item = sample_view().items.remove(0);
+        let rejected = finished_review(ReviewState::Rejected);
+
+        item.status = Status::Review;
+        let lines = card_lines(
+            &item,
+            None,
+            Some(&rejected),
+            None,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(card_text(&lines).contains("agent rejected"));
+
+        // Requesting changes moves the item out of Review; the stale verdict
+        // must not keep painting the card. `item review show` keeps the round.
+        item.status = Status::InProgress;
+        let lines = card_lines(
+            &item,
+            None,
+            Some(&rejected),
+            None,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(!card_text(&lines).contains("agent rejected"));
     }
 
     /// X coordinate of `needle` in the rendered buffer, found by scanning rows.

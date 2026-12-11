@@ -269,8 +269,12 @@ Then summarize what changed, which checks passed, and what the reviewer should
 look at. Do not move it to `done`; the human accepts it from Review.
 
 In `worktree` mode, commit the work on the item's branch before moving it to
-Review. The reviewer diff and the finalize merge only see commits; uncommitted
-changes trigger a warning on the move (but are not blocked).
+Review: the reviewer diff and the finalize merge only see commits, and
+uncommitted changes trigger a warning on the move (but are not blocked). In
+`shared` and `per-item` mode the reviewer reads the working tree and finalize
+only cleans up, so a commit is optional; if you commit anyway, stage only this
+item's files, because the checkout may contain another item's in-flight
+changes.
 
 ### Review an item (reviewer role)
 

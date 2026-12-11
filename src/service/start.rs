@@ -129,6 +129,7 @@ pub fn start_item(
                     .prompt_template
                     .as_deref()
                     .unwrap_or(DEFAULT_PROMPT_TEMPLATE),
+                effective_mode,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -237,6 +238,7 @@ pub fn start_item(
             .prompt_template
             .as_deref()
             .unwrap_or(DEFAULT_PROMPT_TEMPLATE),
+        effective_mode,
     );
 
     if let Err(error) = herdr.agent_start(
@@ -1045,6 +1047,13 @@ fn item_label(item: &Item) -> String {
 }
 
 /// Built-in task brief. Placeholders are expanded by `build_prompt`.
+///
+/// `{commit_instructions}` expands to a commit step only in `worktree` mode:
+/// there the reviewer diff and the finalize merge read the item's branch, so
+/// uncommitted work is invisible. `shared` and `per-item` work in the board's
+/// checkout, where the reviewer reads the working tree and finalize has no
+/// branch to merge, so a commit is optional (and forcing one could sweep in
+/// another item's in-flight changes).
 pub const DEFAULT_PROMPT_TEMPLATE: &str = "\
 You are working on Scrum item {key}: {title}\n\n\
 Type: {kind}\n\
@@ -1056,7 +1065,7 @@ Acceptance criteria:\n{acceptance}\n\n\
 Instructions:\n\
 - Implement the item in this repository.\n\
 - Run the relevant tests.\n\
-- Do not mark the item done yourself. When finished, leave a short summary; a human will review and accept it.\n\
+{commit_instructions}- Do not mark the item done yourself. When finished, leave a short summary; a human will review and accept it.\n\
 - If you are blocked, ask a clear question and wait.\n";
 
 const PROMPT_PLACEHOLDERS: &[&str] = &[
@@ -1068,13 +1077,27 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "repo_root",
     "description",
     "acceptance",
+    "commit_instructions",
 ];
 
-fn build_prompt(item: &Item, repo_root: &str, template: &str) -> String {
+/// Commit step that `worktree` mode must always carry.
+///
+/// The reviewer diff and the finalize merge read the item's branch, so an
+/// uncommitted implementation is invisible to both. The built-in template
+/// inserts it through `{commit_instructions}`; a custom template that omits
+/// the placeholder still gets it appended (see [`build_prompt`]).
+const WORKTREE_COMMIT_INSTRUCTION: &str = "\
+- Commit the completed work on the item's branch with a clear message; the review and finalize merge are based on commits, not the working tree. Stage only files that belong to this item.\n";
+
+fn build_prompt(item: &Item, repo_root: &str, template: &str, mode: WorkspaceMode) -> String {
     let points = item
         .points
         .map(|points| points.to_string())
         .unwrap_or_else(|| "(none)".to_string());
+    let commit_instructions = match mode {
+        WorkspaceMode::Worktree => WORKTREE_COMMIT_INSTRUCTION,
+        WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
+    };
     let values = [
         ("key", item.key.clone()),
         ("title", item.title.clone()),
@@ -1094,8 +1117,18 @@ fn build_prompt(item: &Item, repo_root: &str, template: &str) -> String {
                 .clone()
                 .unwrap_or_else(|| "(none)".to_string()),
         ),
+        ("commit_instructions", commit_instructions.to_string()),
     ];
-    expand_prompt_template(template, &values)
+    let mut prompt = expand_prompt_template(template, &values);
+    // A custom brief is otherwise authoritative, but dropping the commit step
+    // in worktree mode would make the item impossible to review or merge. The
+    // check is on the expanded prompt so placing the placeholder (or writing
+    // the exact instruction) never duplicates it.
+    if mode == WorkspaceMode::Worktree && !prompt.contains(WORKTREE_COMMIT_INSTRUCTION) {
+        prompt.push_str("\nCommit requirement:\n");
+        prompt.push_str(WORKTREE_COMMIT_INSTRUCTION);
+    }
+    prompt
 }
 
 /// Expand `{name}` placeholders in one pass. Unknown placeholders are kept
@@ -1190,11 +1223,66 @@ mod tests {
 
     #[test]
     fn prompt_contains_item_and_human_gate() {
-        let prompt = build_prompt(&item(), "/tmp/repo", DEFAULT_PROMPT_TEMPLATE);
+        let prompt = build_prompt(
+            &item(),
+            "/tmp/repo",
+            DEFAULT_PROMPT_TEMPLATE,
+            WorkspaceMode::Shared,
+        );
         assert!(prompt.contains("S-12"));
         assert!(prompt.contains("Fix login timeout"));
         assert!(prompt.contains("Users stay signed in for 24h."));
         assert!(prompt.contains("Do not mark the item done yourself"));
+        // Shared/per-item review reads the working tree, so no commit step.
+        assert!(!prompt.contains("Commit the completed work"));
+    }
+
+    #[test]
+    fn worktree_prompt_requires_a_commit() {
+        let prompt = build_prompt(
+            &item(),
+            "/tmp/repo",
+            DEFAULT_PROMPT_TEMPLATE,
+            WorkspaceMode::Worktree,
+        );
+        assert!(prompt.contains("Commit the completed work on the item's branch"));
+    }
+
+    #[test]
+    fn worktree_custom_brief_still_gets_the_commit_step() {
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            "Do the thing for {key}",
+            WorkspaceMode::Worktree,
+        );
+        assert!(prompt.contains("Do the thing for S-12"));
+        assert_eq!(prompt.matches("Commit the completed work").count(), 1);
+        assert!(prompt.contains("Commit requirement:"));
+    }
+
+    #[test]
+    fn a_custom_brief_can_place_the_commit_step_without_duplication() {
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            "Do {key}.\n{commit_instructions}Then report.",
+            WorkspaceMode::Worktree,
+        );
+        assert_eq!(prompt.matches("Commit the completed work").count(), 1);
+        assert!(!prompt.contains("Commit requirement:"));
+    }
+
+    #[test]
+    fn shared_custom_brief_gets_no_commit_step() {
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            "Do the thing for {key}",
+            WorkspaceMode::Shared,
+        );
+        assert!(!prompt.contains("Commit the completed work"));
+        assert!(!prompt.contains("Commit requirement:"));
     }
 
     #[test]
@@ -1202,14 +1290,19 @@ mod tests {
         let template =
             "{key}|{title}|{kind}|{priority}|{points}|{repo_root}|{description}|{acceptance}";
         assert_eq!(
-            build_prompt(&item(), "/repo", template),
+            build_prompt(&item(), "/repo", template, WorkspaceMode::Shared),
             "S-12|Fix login timeout|task|2|3|/repo|Session expires too early.|Users stay signed in for 24h."
         );
     }
 
     #[test]
     fn unknown_placeholders_are_preserved() {
-        let prompt = build_prompt(&item(), "/repo", "hello {nope} {key}");
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            "hello {nope} {key}",
+            WorkspaceMode::Shared,
+        );
         assert_eq!(prompt, "hello {nope} S-12");
         assert_eq!(
             unknown_prompt_placeholders("hello {nope} {key} {nope}"),
@@ -1224,7 +1317,12 @@ mod tests {
         item.acceptance = None;
         item.points = None;
         assert_eq!(
-            build_prompt(&item, "/r", "{points}/{description}/{acceptance}"),
+            build_prompt(
+                &item,
+                "/r",
+                "{points}/{description}/{acceptance}",
+                WorkspaceMode::Shared
+            ),
             "(none)/(none)/(none)"
         );
     }
