@@ -9,7 +9,8 @@ use crate::config::Config;
 use crate::domain::{ItemReview, ReviewVerdict, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    FinalizeOptions, ReviewOptions, refresh_item_badges, request_finalize, request_review,
+    FinalizeOptions, ReviewOptions, refresh_after_link_change, refresh_item_badges,
+    refresh_workspace_summary, release_managed_tab, request_finalize, request_review,
 };
 use crate::store::Store;
 
@@ -112,6 +113,9 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     // A configured finalizer owns the Review -> Done transition, so record the
     // approval without auto-done and start it below.
     let auto_done_now = config.review.auto_done && !finalize_enabled;
+    let before = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let mut outcome = store
         .finish_review(
             board.id,
@@ -122,6 +126,16 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
             auto_done_now,
         )
         .context("record review verdict")?;
+
+    let herdr = Herdr::new();
+    let mut surfaces_released = false;
+    if outcome.item.status == Status::Done {
+        // auto-done accepted the item inside `finish_review`; the link it just
+        // cleared still names the implementation tab that must be closed.
+        refresh_after_link_change(&herdr, &before, &outcome.item);
+        release_managed_tab(&herdr, &before);
+        surfaces_released = true;
+    }
 
     let mut finalize_started = None;
     if verdict == ReviewVerdict::Approved && config.review.auto_done && finalize_enabled {
@@ -150,12 +164,19 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
                 finalize_started = Some(started.clone());
             }
             None => {
-                outcome.item = store.move_item(board.id, &args.key, Status::Done)?;
+                let moved = store.move_item(board.id, &args.key, Status::Done)?;
+                refresh_after_link_change(&herdr, &outcome.item, &moved);
+                release_managed_tab(&herdr, &outcome.item);
+                outcome.item = moved;
+                surfaces_released = true;
             }
         }
     }
 
-    refresh_item_badges(&Herdr::new(), &outcome.item);
+    if surfaces_released {
+        refresh_workspace_summary(&herdr, &store, &board);
+    }
+    refresh_item_badges(&herdr, &outcome.item);
 
     if args.json {
         match &finalize_started {

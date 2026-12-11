@@ -1,0 +1,140 @@
+//! Release Herdr surfaces owned by finished review and finalize rounds.
+//!
+//! Review and finalize agents run in their own tabs. Once a round reaches a
+//! terminal state (approved, completed, failed, cancelled, or aborted), the tab
+//! has no further use and would otherwise accumulate in the board workspace.
+//!
+//! The cleanup deliberately runs from the orchestrator (the TUI reload loop and
+//! `sync`), never from the round's own command: closing a tab kills the pane's
+//! foreground process, and `item review finish` / `item finalize finish` often
+//! run *inside* the very tab that must be closed.
+
+use anyhow::Context;
+use jiff::Timestamp;
+
+use crate::domain::Board;
+use crate::herdr::Herdr;
+use crate::store::Store;
+
+/// A round that just finished may still be printing its result in the tab.
+/// Give it a moment before closing the pane from another process.
+const CLOSE_GRACE_SECS: i64 = 2;
+
+/// Close tabs belonging to finished rounds and drop scrum-owned workspaces that
+/// are left empty. Returns the number of surfaces closed.
+///
+/// Best effort by design: a transient herdr failure leaves the row in place so
+/// the next reload/sync retries it.
+pub fn cleanup_finished_rounds(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+) -> anyhow::Result<usize> {
+    let now = Timestamp::now();
+    let mut closed = 0;
+    let mut touched_workspaces = Vec::new();
+
+    for review in store
+        .reviews_with_open_tabs(board.id)
+        .context("list finished reviews")?
+    {
+        if !old_enough(review.finished_at.as_deref(), now) {
+            continue;
+        }
+        if let Some(workspace) = review.reviewer_workspace.clone() {
+            touched_workspaces.push(workspace);
+        }
+        if close_tab(herdr, review.reviewer_tab.as_deref()) {
+            store
+                .clear_review_tab(review.id)
+                .context("clear reviewer tab")?;
+            closed += 1;
+        }
+    }
+
+    for finalize in store
+        .finalizes_with_open_tabs(board.id)
+        .context("list finished finalizes")?
+    {
+        if !old_enough(finalize.finished_at.as_deref(), now) {
+            continue;
+        }
+        if let Some(workspace) = finalize.workspace_id.clone() {
+            touched_workspaces.push(workspace);
+        }
+        if close_tab(herdr, finalize.tab_id.as_deref()) {
+            store
+                .clear_finalize_tab(finalize.id)
+                .context("clear finalizer tab")?;
+            closed += 1;
+        }
+    }
+
+    // The board's shared workspace is usually the one that ends up empty after
+    // the round tabs go away. Only close it when Herdr reports no tabs left:
+    // user-created tabs or another item's in-flight tab keep it alive.
+    if let Some(workspace) = board.workspace_id.clone() {
+        touched_workspaces.push(workspace);
+    }
+    touched_workspaces.sort();
+    touched_workspaces.dedup();
+
+    if touched_workspaces.is_empty() {
+        return Ok(closed);
+    }
+    // A failed listing is not fatal; leave everything for the next pass.
+    let Ok(workspaces) = herdr.workspaces() else {
+        return Ok(closed);
+    };
+
+    for workspace_id in touched_workspaces {
+        let Some(workspace) = workspaces
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.workspace_id == workspace_id)
+        else {
+            // The workspace is already gone; forget the stale board binding.
+            if board.workspace_id.as_deref() == Some(workspace_id.as_str()) {
+                store
+                    .set_board_workspace(board.id, None)
+                    .context("clear stale board workspace")?;
+            }
+            continue;
+        };
+        if workspace.tab_count != Some(0) {
+            continue;
+        }
+        if herdr.workspace_close(&workspace_id).is_ok() {
+            closed += 1;
+            if board.workspace_id.as_deref() == Some(workspace_id.as_str()) {
+                store
+                    .set_board_workspace(board.id, None)
+                    .context("clear closed board workspace")?;
+            }
+        }
+    }
+
+    Ok(closed)
+}
+
+fn old_enough(finished_at: Option<&str>, now: Timestamp) -> bool {
+    let Some(finished_at) = finished_at else {
+        return true;
+    };
+    match finished_at.parse::<Timestamp>() {
+        Ok(at) => now.duration_since(at).as_secs() >= CLOSE_GRACE_SECS,
+        Err(_) => true,
+    }
+}
+
+/// Returns true when the tab is gone (closed now, or already absent), so the
+/// caller can forget its id. Other errors keep the row for a later retry.
+fn close_tab(herdr: &Herdr, tab_id: Option<&str>) -> bool {
+    let Some(tab_id) = tab_id else {
+        return false;
+    };
+    match herdr.tab_close(tab_id) {
+        Ok(()) => true,
+        Err(error) => error.to_string().to_ascii_lowercase().contains("not found"),
+    }
+}

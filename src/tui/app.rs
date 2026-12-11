@@ -15,10 +15,11 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::service::{
     FinalizeOptions, PLAN_REQUEST, ReviewOptions, SprintPlan, StandupReport, StartOptions,
-    StartOutcome, build_standup_report, clear_item_badges, detect_workflow, parse_plan,
-    prompt_item, refresh_after_link_change, refresh_item_badges, refresh_workspace_summary,
-    release_managed_tab, render_standup_markdown, request_finalize, request_review, run_turn,
-    save_requirements_doc, start_item, system_prompt_with_skills, uncommitted_review_warning,
+    StartOutcome, build_standup_report, cleanup_finished_rounds, clear_item_badges,
+    detect_workflow, parse_plan, prompt_item, refresh_after_link_change, refresh_item_badges,
+    refresh_workspace_summary, release_managed_tab, render_standup_markdown, request_finalize,
+    request_review, run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
+    uncommitted_review_warning,
 };
 use crate::store::{
     AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
@@ -1938,6 +1939,12 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(format!("finalizes: {error}")),
         }
+        // Review/finalize tabs outlive their round unless somebody closes
+        // them; do it here (outside those tabs) instead of inside the round's
+        // own command, which would terminate itself.
+        if let Err(error) = cleanup_finished_rounds(&mut self.store, &herdr, &self.board) {
+            problems.push(format!("round cleanup: {error:#}"));
+        }
         self.view
             .marked
             .retain(|key| self.view.items.iter().any(|item| &item.key == key));
@@ -3596,7 +3603,14 @@ impl App {
                     }
                 }
 
-                store.move_item(board.id, &key, Status::Done)?;
+                // No finalizer gate applies (disabled, or no worktree/link):
+                // accept directly, but still tear down the implementation tab
+                // and clear the link the move just dropped.
+                let moved = store.move_item(board.id, &key, Status::Done)?;
+                let herdr = Herdr::new();
+                refresh_after_link_change(&herdr, &item, &moved);
+                release_managed_tab(&herdr, &item);
+                refresh_workspace_summary(&herdr, &store, &board);
                 Ok(None)
             })();
             let _ = tx.send(StartResult {

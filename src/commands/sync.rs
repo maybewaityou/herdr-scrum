@@ -8,7 +8,8 @@ use crate::config::{BackupConfig, Config, NotificationsConfig};
 use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    auto_backup, notify_change, refresh_board_badges, truncate_output, uncommitted_review_warning,
+    auto_backup, cleanup_finished_rounds, notify_change, refresh_board_badges, truncate_output,
+    uncommitted_review_warning,
 };
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
@@ -93,16 +94,21 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
     // Entering Review in worktree mode only merges what was committed; warn
     // (without blocking) when the item's checkout still has uncommitted work.
     let mode = Config::load().workspace_mode();
-    let warnings = changes
+    let mut warnings = changes
         .iter()
         .filter(|change| change.to == Status::Review)
         .filter_map(|change| store.get_item(board.id, &change.key).ok().flatten())
         .filter_map(|item| uncommitted_review_warning(board, &item, Status::Review, mode))
-        .collect();
+        .collect::<Vec<_>>();
     // A reviewer that exits without a verdict must not lock the item out of
     // the next review round. This is independent from the implementation link.
     let aborted_reviews = store.abort_stale_reviews(board.id, &updates)?;
     let aborted_finalizes = store.abort_stale_finalizes(board.id, &updates)?;
+    // Release tabs of rounds that just reached a terminal state. Done before
+    // badge refresh so an emptied shared workspace is not written to again.
+    if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
+        warnings.push(format!("round cleanup: {error:#}"));
+    }
     let badged = refresh_board_badges(store, board)?;
     // Best effort: a snapshot failure must not break agent syncing.
     let _ = store.snapshot_sprint(board.id);

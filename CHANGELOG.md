@@ -96,6 +96,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Reviewer and finalizer tabs no longer linger after their round ends. The TUI
+  reload loop and `sync` close the tabs of finished review/finalize rounds
+  (including failed or cancelled retries), then close the board's shared
+  `· scrum` workspace once Herdr reports no tabs left in it. The cleanup runs
+  outside the round's own tab, so `item review finish` / `item finalize finish`
+  are not killed while reporting their result.
+- Accepting an item into Done now clears its implementation link and closes the
+  shared-mode tab, including the direct path used when the finalize gate is
+  disabled or has no worktree/link to merge, and `[review] auto_done`.
 - A review or finalize round now belongs to one Review visit. When an item
   leaves Review its rounds are marked superseded, so after rework sends the
   item back through Ready/In Progress into Review, the previous rejection (or

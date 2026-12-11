@@ -2681,6 +2681,9 @@ impl Store {
         };
         if verdict == ReviewVerdict::Approved && auto_done {
             apply_transition(&tx, &item, Status::Done, None, kind, Some(&event_note))?;
+            // Auto-done is the same terminal accept as a human move to Done:
+            // the implementation link ends with the Review visit.
+            clear_link(&tx, item.id)?;
         } else {
             tx.execute(
                 "INSERT INTO item_event
@@ -2780,6 +2783,37 @@ impl Store {
             reviews.insert(review.item_id, review);
         }
         Ok(reviews)
+    }
+
+    /// Finished review rounds whose reviewer tab has not been closed yet.
+    ///
+    /// `reviewer_tab` is runtime bookkeeping, not history: the cleanup pass
+    /// closes the tab and then nulls it, so a released round never comes back
+    /// here on the next reload.
+    pub fn reviews_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemReview>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
+             JOIN item i ON i.id = r.item_id
+             WHERE i.board_id = ?1
+               AND r.state <> 'pending'
+               AND r.reviewer_tab IS NOT NULL
+             ORDER BY r.id ASC"
+        ))?;
+        let rows = stmt.query_map([board_id], map_review)?;
+        let mut reviews = Vec::new();
+        for row in rows {
+            reviews.push(row?);
+        }
+        Ok(reviews)
+    }
+
+    /// Forget a reviewer tab after it was closed (or was already gone).
+    pub fn clear_review_tab(&self, review_id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_review SET reviewer_tab = NULL WHERE id = ?1",
+            [review_id],
+        )?;
+        Ok(())
     }
 
     /// Cancel pending reviews whose reviewer agent has disappeared.
@@ -3105,6 +3139,37 @@ impl Store {
         Ok(finalizes)
     }
 
+    /// Finished finalize rounds whose finalizer tab has not been closed yet.
+    ///
+    /// Every terminal round is returned, not just the latest one, so retries
+    /// that left older tabs behind are cleaned up too. The cleanup pass nulls
+    /// `tab_id` after closing so the row is not revisited.
+    pub fn finalizes_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemFinalize>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
+             JOIN item i ON i.id = f.item_id
+             WHERE i.board_id = ?1
+               AND f.state <> 'pending'
+               AND f.tab_id IS NOT NULL
+             ORDER BY f.id ASC"
+        ))?;
+        let rows = stmt.query_map([board_id], map_finalize)?;
+        let mut finalizes = Vec::new();
+        for row in rows {
+            finalizes.push(row?);
+        }
+        Ok(finalizes)
+    }
+
+    /// Forget a finalizer tab after it was closed (or was already gone).
+    pub fn clear_finalize_tab(&self, finalize_id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_finalize SET tab_id = NULL WHERE id = ?1",
+            [finalize_id],
+        )?;
+        Ok(())
+    }
+
     /// Cancel pending finalize rounds whose finalizer agent disappeared.
     pub fn abort_stale_finalizes(
         &mut self,
@@ -3416,8 +3481,12 @@ fn is_active_work(item: &Item) -> bool {
 /// Moving back into the queue or cancelling ends a run. Reopening an accepted
 /// item also starts a new run, so the old agent link is meaningless.
 fn clears_link_on_move(from: Status, to: Status) -> bool {
-    matches!(to, Status::Backlog | Status::Ready | Status::Cancelled)
-        || (from == Status::Done && to == Status::InProgress)
+    // Done is a terminal accept: the implementation tab/agent belongs to the
+    // Review run that just ended, so the link must not outlive it.
+    matches!(
+        to,
+        Status::Backlog | Status::Ready | Status::Done | Status::Cancelled
+    ) || (from == Status::Done && to == Status::InProgress)
 }
 
 fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
@@ -6100,6 +6169,47 @@ mod tests {
     }
 
     #[test]
+    fn done_clears_the_implementation_link() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "accept me");
+        assert!(item.workspace_id.is_some());
+
+        let done = store
+            .move_item(board.id, &item.key, Status::Done)
+            .expect("human accept");
+        assert!(done.workspace_id.is_none());
+        assert!(done.pane_id.is_none());
+        assert!(done.tab_id.is_none());
+        assert!(done.agent_name.is_none());
+    }
+
+    #[test]
+    fn finished_reviews_expose_their_tab_until_cleared() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "cleanup review");
+        let review = start_test_review(&mut store, board.id, &item.key);
+        store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Approved,
+                None,
+                "secret-token",
+                false,
+            )
+            .expect("finish");
+
+        let open = store.reviews_with_open_tabs(board.id).expect("open tabs");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].reviewer_tab.as_deref(), Some("w10:t1"));
+
+        store.clear_review_tab(review.id).expect("clear tab");
+        assert!(store.reviews_with_open_tabs(board.id).unwrap().is_empty());
+    }
+
+    #[test]
     fn auto_done_accepts_an_approved_review() {
         let mut store = store();
         let board = board(&mut store);
@@ -6413,6 +6523,24 @@ mod tests {
             events.iter().any(|event| event.kind == "finalized"),
             "missing finalized event: {events:?}"
         );
+    }
+
+    #[test]
+    fn finished_finalizes_expose_their_tab_until_cleared() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "cleanup finalize");
+        let finalize = start_test_finalize(&mut store, board.id, &item.key);
+        store
+            .finish_finalize(board.id, &item.key, "finalize-token", None)
+            .expect("finish");
+
+        let open = store.finalizes_with_open_tabs(board.id).expect("open tabs");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].tab_id.as_deref(), Some("w20:t1"));
+
+        store.clear_finalize_tab(finalize.id).expect("clear tab");
+        assert!(store.finalizes_with_open_tabs(board.id).unwrap().is_empty());
     }
 
     #[test]

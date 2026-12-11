@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod badges;
+pub mod cleanup;
 pub mod edit;
 pub mod finalize;
 pub mod notify;
@@ -15,6 +16,7 @@ pub use badges::{
     clear_item_badges, refresh_after_link_change, refresh_all_badges, refresh_board_badges,
     refresh_item_badges, refresh_workspace_summary,
 };
+pub use cleanup::cleanup_finished_rounds;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use notify::notify_change;
