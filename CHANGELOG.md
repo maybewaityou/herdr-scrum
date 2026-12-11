@@ -20,6 +20,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   table plus stacked ASCII bars or JSON. The TUI opens the same diagram with
   `F` as a multi-line chart. Only items still in the sprint and not archived
   are counted.
+- A swimlane overlay (`W` in the TUI) groups the items currently shown on the
+  board into lanes and lays them out across the six statuses. Lanes group by
+  item kind by default, and `g` cycles kind, label and agent; archived and
+  cancelled items are skipped.
 - `agent_language` selects the language used for every agent-facing brief
   (`item start`, `item review start`, and the finalize gate) and asks the agent
   to narrate, write `--note` text, and summarize in that language. `en`

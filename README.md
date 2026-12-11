@@ -577,7 +577,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`, `clear_filter`,
 `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `standup`, `planner`, `toggle_cancelled`, `toggle_archived`,
-`burndown`, `cfd`. A character
+`burndown`, `cfd`, `swimlane`. A character
 already used by another action is ignored; arrows, Enter, Esc, Ctrl-* and the
 detail scroll keys stay fixed.
 
@@ -723,6 +723,13 @@ json`. It counts items currently in that sprint and not archived; `F` opens the
 same cumulative flow diagram in the TUI. For a closed sprint whose items have
 since moved away, the rebuild undercounts.
 
+`W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
+statuses, with each cell listing the item keys in that status. Lanes are grouped
+by item kind by default; `g` cycles kind, label and agent. Grouping by label
+lists an item in each of its label lanes. The overlay reads the items currently
+shown on the board (respecting the sprint view and filter), skips archived and
+cancelled items, and closes with Esc or `q`.
+
 `retro write` generates a Markdown retrospective template at
 `docs/retro/<sprint-name>.md` (or `--out`). It includes dates, goal, capacity,
 committed points, velocity, remaining points at close, the completed items,
@@ -806,6 +813,7 @@ TUI item actions mirror the CLI:
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
+| — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |
 
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide

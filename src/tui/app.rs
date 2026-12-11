@@ -191,6 +191,7 @@ pub enum KeyAction {
     ToggleArchived,
     Burndown,
     Cfd,
+    Swimlane,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +229,7 @@ pub struct Keymap {
     toggle_archived: char,
     burndown: char,
     cfd: char,
+    swimlane: char,
 }
 
 impl Default for Keymap {
@@ -266,6 +268,7 @@ impl Default for Keymap {
             toggle_archived: 'H',
             burndown: 'B',
             cfd: 'F',
+            swimlane: 'W',
         }
     }
 }
@@ -304,6 +307,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("toggle_archived", KeyAction::ToggleArchived),
     ("burndown", KeyAction::Burndown),
     ("cfd", KeyAction::Cfd),
+    ("swimlane", KeyAction::Swimlane),
 ];
 
 impl Keymap {
@@ -371,6 +375,7 @@ impl Keymap {
             KeyAction::ToggleArchived => self.toggle_archived,
             KeyAction::Burndown => self.burndown,
             KeyAction::Cfd => self.cfd,
+            KeyAction::Swimlane => self.swimlane,
         }
     }
 
@@ -409,6 +414,7 @@ impl Keymap {
             KeyAction::ToggleArchived => self.toggle_archived = character,
             KeyAction::Burndown => self.burndown = character,
             KeyAction::Cfd => self.cfd = character,
+            KeyAction::Swimlane => self.swimlane = character,
         }
     }
 }
@@ -1096,6 +1102,39 @@ pub struct CfdView {
     pub points: Vec<CfdPoint>,
 }
 
+/// Grouping dimension for the swimlane overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwimlaneGroup {
+    Kind,
+    Label,
+    Agent,
+}
+
+impl SwimlaneGroup {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Kind => Self::Label,
+            Self::Label => Self::Agent,
+            Self::Agent => Self::Kind,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Kind => "by kind",
+            Self::Label => "by label",
+            Self::Agent => "by agent",
+        }
+    }
+}
+
+/// Read-only swimlane overlay built from the items currently shown on the board.
+#[derive(Debug, Clone)]
+pub struct SwimlaneView {
+    pub items: Vec<Item>,
+    pub group_by: SwimlaneGroup,
+}
+
 /// Read-only item detail overlay, opened with Enter on the selected card.
 ///
 /// It holds a snapshot of the item and its events so a background refresh
@@ -1194,6 +1233,8 @@ pub struct BoardView {
     pub burndown: Option<BurndownView>,
     /// Cumulative flow overlay; `None` when it is closed.
     pub cfd: Option<CfdView>,
+    /// Swimlane overlay; `None` when it is closed.
+    pub swimlane: Option<SwimlaneView>,
     /// Full key-binding reference overlay, opened with `?`.
     pub help_open: bool,
     /// Vertical offset of the help overlay, in rendered lines.
@@ -1995,6 +2036,7 @@ impl App {
             || self.view.standup.is_some()
             || self.view.burndown.is_some()
             || self.view.cfd.is_some()
+            || self.view.swimlane.is_some()
             || self.view.help_open
     }
 
@@ -2098,6 +2140,7 @@ impl App {
             }
             KeyAction::Burndown => self.open_burndown(),
             KeyAction::Cfd => self.open_cfd(),
+            KeyAction::Swimlane => self.open_swimlane(),
         }
     }
 
@@ -2212,6 +2255,25 @@ impl App {
                 KeyCode::Esc | KeyCode::Char('q') => {
                     self.view.cfd = None;
                     self.view.info(super::ui::tr("cfd closed").to_string());
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.swimlane.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    self.view.swimlane = None;
+                    self.view.info(super::ui::tr("swimlane closed").to_string());
+                }
+                KeyCode::Char('g') => {
+                    if let Some(swimlane) = self.view.swimlane.as_mut() {
+                        swimlane.group_by = swimlane.group_by.next();
+                    }
                 }
                 _ => {}
             }
@@ -4738,6 +4800,14 @@ impl App {
         }
     }
 
+    fn open_swimlane(&mut self) {
+        self.view.swimlane = Some(SwimlaneView {
+            items: self.view.items.clone(),
+            group_by: SwimlaneGroup::Kind,
+        });
+        self.view.info("swimlane: g group · Esc close".to_string());
+    }
+
     fn open_standup(&mut self) {
         match self.standup_snapshot() {
             Ok(standup) => {
@@ -5868,6 +5938,29 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.cfd.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn swimlane_opens_cycles_and_closes() {
+        let mut app = test_app();
+        app.open_swimlane();
+        let swimlane = app.view.swimlane.as_ref().expect("swimlane");
+        assert_eq!(swimlane.group_by, SwimlaneGroup::Kind);
+
+        app.handle_key(KeyCode::Char('g'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.swimlane.as_ref().expect("swimlane").group_by,
+            SwimlaneGroup::Label
+        );
+        app.handle_key(KeyCode::Char('g'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.swimlane.as_ref().expect("swimlane").group_by,
+            SwimlaneGroup::Agent
+        );
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.swimlane.is_none());
         assert!(!app.should_quit);
     }
 
