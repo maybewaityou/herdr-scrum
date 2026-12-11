@@ -1,4 +1,4 @@
-use crate::config::{Config, WorkspaceMode};
+use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::{ItemFilter, SprintFilter, Store};
@@ -11,7 +11,14 @@ pub const BADGE_KEYS: [&str; 5] = [
     "scrum_sprint",
 ];
 
-pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usize> {
+/// `configured` is the `workspace_mode` from the plugin config; items whose
+/// target says otherwise (see [`item_workspace_mode`]) still get the right
+/// badges.
+pub fn refresh_board_badges(
+    store: &Store,
+    board: &Board,
+    configured: WorkspaceMode,
+) -> anyhow::Result<usize> {
     let items = store.list_items(
         board.id,
         ItemFilter {
@@ -21,7 +28,7 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
         },
     )?;
     let herdr = Herdr::new();
-    let mode = Config::load().workspace_mode();
+    let mode = configured;
     let board = store
         .board_by_id(board.id)?
         .unwrap_or_else(|| board.clone());
@@ -51,18 +58,9 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
 
 /// Refresh only the board-level summary written to the shared workspace.
 /// Called after moves, blocks and unlinks so the counts stay current.
-pub fn refresh_workspace_summary(herdr: &Herdr, store: &Store, board: &Board) {
-    refresh_workspace_summary_in_mode(herdr, store, board, Config::load().workspace_mode());
-}
-
-/// [`refresh_workspace_summary`] with an explicit mode, for callers whose
-/// effective mode differs from the configured one (worktree fallback).
-pub fn refresh_workspace_summary_in_mode(
-    herdr: &Herdr,
-    store: &Store,
-    board: &Board,
-    mode: WorkspaceMode,
-) {
+/// Does nothing unless `mode` (the configured mode, or the effective one
+/// after a worktree fallback) is shared.
+pub fn refresh_workspace_summary(herdr: &Herdr, store: &Store, board: &Board, mode: WorkspaceMode) {
     if mode != WorkspaceMode::Shared {
         return;
     }
@@ -84,11 +82,11 @@ pub fn refresh_workspace_summary_in_mode(
     refresh_shared_summary(herdr, &board, &items);
 }
 
-pub fn refresh_all_badges(store: &Store) -> anyhow::Result<usize> {
+pub fn refresh_all_badges(store: &Store, configured: WorkspaceMode) -> anyhow::Result<usize> {
     let boards = store.list_boards()?;
     let mut count = 0;
     for board in &boards {
-        count += refresh_board_badges(store, board)?;
+        count += refresh_board_badges(store, board, configured)?;
     }
     Ok(count)
 }
@@ -125,8 +123,14 @@ fn mode_for_workspace(
 /// Refresh badges after a move that may have dropped the workspace/pane link.
 /// The old target must be cleared explicitly, otherwise its badges linger
 /// until the metadata TTL expires.
-pub fn refresh_after_link_change(herdr: &Herdr, store: &Store, before: &Item, after: &Item) {
-    let mode = item_workspace_mode(store, before, Config::load().workspace_mode());
+pub fn refresh_after_link_change(
+    herdr: &Herdr,
+    store: &Store,
+    before: &Item,
+    after: &Item,
+    configured: WorkspaceMode,
+) {
+    let mode = item_workspace_mode(store, before, configured);
 
     if before.pane_id != after.pane_id {
         clear_pane_badges(herdr, before);
@@ -137,8 +141,8 @@ pub fn refresh_after_link_change(herdr: &Herdr, store: &Store, before: &Item, af
     refresh_item_badges_in_mode(herdr, after, mode);
 }
 
-pub fn refresh_item_badges(herdr: &Herdr, store: &Store, item: &Item) {
-    let mode = item_workspace_mode(store, item, Config::load().workspace_mode());
+pub fn refresh_item_badges(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
+    let mode = item_workspace_mode(store, item, configured);
     refresh_item_badges_in_mode(herdr, item, mode);
 }
 
@@ -157,8 +161,8 @@ pub(crate) fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: Work
     }
 }
 
-pub fn clear_item_badges(herdr: &Herdr, store: &Store, item: &Item) {
-    let mode = item_workspace_mode(store, item, Config::load().workspace_mode());
+pub fn clear_item_badges(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
+    let mode = item_workspace_mode(store, item, configured);
     clear_pane_badges(herdr, item);
     if mode.is_dedicated() {
         clear_workspace_badges(herdr, item);

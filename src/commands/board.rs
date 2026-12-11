@@ -10,31 +10,30 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-use crate::commands::context::resolve_board;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::service::{edit_item_interactive, edit_text_interactive};
 use crate::store::Store;
-use crate::tui::app::{App, Keymap};
+use crate::tui::app::App;
 use crate::tui::ui;
 
-pub fn run(board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(ctx: Ctx<'_>) -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         anyhow::bail!("the board requires an interactive terminal");
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
-    let config = crate::config::Config::load();
+    let board = resolve_board(&mut store, ctx)?.board;
+    let config = ctx.config;
     crate::tui::ui::set_theme(config.ui.theme());
     crate::tui::ui::set_locale(config.ui.locale());
-    let ui = config.ui;
+    let ui = &config.ui;
     let refresh = ui.refresh_interval();
     let mouse = ui.mouse_enabled();
     if let Err(error) = crate::service::auto_backup(&store, &board, &config.backup) {
         eprintln!("backup: {error}");
     }
-    let mut app = App::new(store, board);
+    let mut app = App::new(store, board, config.clone());
     app.view.columns = ui.columns();
-    app.keymap = Keymap::from_config(&config.keys);
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();

@@ -5,26 +5,26 @@ use std::process::Command;
 use anyhow::{Context, anyhow, bail};
 
 use crate::cli::{RetroActionsArgs, RetroAddActionArgs, RetroArgs, RetroCommand, RetroWriteArgs};
-use crate::commands::context::resolve_board;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{
     GoalProgress, Item, ItemKind, NewItem, Sprint, SprintSnapshot, SprintState, Status,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
 
-pub fn run(args: RetroArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: RetroArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        RetroCommand::Write(args) => write(args, board_arg),
-        RetroCommand::AddAction(args) => add_action(args, board_arg),
-        RetroCommand::Actions(args) => actions(args, board_arg),
+        RetroCommand::Write(args) => write(args, ctx),
+        RetroCommand::AddAction(args) => add_action(args, ctx),
+        RetroCommand::Actions(args) => actions(args, ctx),
     }
 }
 
 /// Prefix of `external_ref` on retrospective action items.
 pub const RETRO_REF_PREFIX: &str = "retro:";
 
-fn add_action(args: RetroAddActionArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn add_action(args: RetroAddActionArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
     let text = args.text.trim();
     if text.is_empty() {
@@ -63,9 +63,9 @@ fn add_action(args: RetroAddActionArgs, board_arg: Option<&str>) -> anyhow::Resu
     Ok(())
 }
 
-fn actions(args: RetroActionsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn actions(args: RetroActionsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let mut items = improvement_items(&store, board.id)?;
     if !args.all {
         items.retain(is_open);
@@ -119,9 +119,9 @@ fn action_origin(item: &Item) -> Option<&str> {
         .and_then(|reference| reference.strip_prefix(RETRO_REF_PREFIX))
 }
 
-fn write(args: RetroWriteArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
     // Include archived items so the completed list matches the velocity that
     // `sprint close` recorded (archived Done items still count as delivered).

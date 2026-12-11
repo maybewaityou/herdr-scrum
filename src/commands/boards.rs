@@ -1,16 +1,16 @@
 use anyhow::Context;
 
 use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs, GoalCommand};
-use crate::commands::context::resolve_board;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{Board, ProductGoal, ProductGoalState};
 use crate::store::Store;
 
-pub fn run(args: BoardsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        Some(BoardsCommand::Rename(rename)) => rename_board(rename, board_arg),
-        Some(BoardsCommand::Archive(target)) => set_archived(target, board_arg, true),
-        Some(BoardsCommand::Unarchive(target)) => set_archived(target, board_arg, false),
-        Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, board_arg),
+        Some(BoardsCommand::Rename(rename)) => rename_board(rename, ctx),
+        Some(BoardsCommand::Archive(target)) => set_archived(target, ctx, true),
+        Some(BoardsCommand::Unarchive(target)) => set_archived(target, ctx, false),
+        Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, ctx),
         None => list(args.json, args.archived),
     }
 }
@@ -51,9 +51,9 @@ fn list(json: bool, archived: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn rename_board(args: BoardsRenameArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn rename_board(args: BoardsRenameArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let board = store.rename_board(board.id, &args.name)?;
 
     if args.json {
@@ -65,17 +65,13 @@ fn rename_board(args: BoardsRenameArgs, board_arg: Option<&str>) -> anyhow::Resu
     Ok(())
 }
 
-fn set_archived(
-    args: BoardsTargetArgs,
-    board_arg: Option<&str>,
-    archive: bool,
-) -> anyhow::Result<()> {
+fn set_archived(args: BoardsTargetArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = match args.slug.as_deref() {
         Some(value) => store
             .board_by_slug_or_id(value)?
             .ok_or_else(|| anyhow::anyhow!("board not found: {value}"))?,
-        None => resolve_board(&mut store, board_arg)?.board,
+        None => resolve_board(&mut store, ctx)?.board,
     };
 
     let board = if archive {
@@ -95,9 +91,9 @@ fn set_archived(
     Ok(())
 }
 
-fn product_goal(command: GoalCommand, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn product_goal(command: GoalCommand, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     match command {
         GoalCommand::Set(args) => {
             let goal = store.set_product_goal(board.id, &args.text)?;

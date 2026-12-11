@@ -6,14 +6,14 @@ use anyhow::{Context, anyhow, bail};
 use crate::cli::{
     ImportArgs, ImportCommand, ImportGithubArgs, ImportMarkdownArgs, ImportState, SprintArg,
 };
-use crate::commands::context::resolve_board;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{Board, ItemKind, NewItem};
 use crate::store::{ItemFilter, SprintFilter, Store};
 
-pub fn run(args: ImportArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: ImportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        ImportCommand::Github(args) => github(args, board_arg),
-        ImportCommand::Markdown(args) => markdown(args, board_arg),
+        ImportCommand::Github(args) => github(args, ctx),
+        ImportCommand::Markdown(args) => markdown(args, ctx),
     }
 }
 
@@ -28,9 +28,9 @@ fn resolve_sprint(store: &Store, board: &Board, sprint: SprintArg) -> anyhow::Re
     }
 }
 
-fn github(args: ImportGithubArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn github(args: ImportGithubArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let sprint_id = resolve_sprint(&store, &board, args.sprint)?;
 
     let state = match args.state {
@@ -154,9 +154,9 @@ fn github(args: ImportGithubArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     )
 }
 
-fn markdown(args: ImportMarkdownArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn markdown(args: ImportMarkdownArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let sprint_id = resolve_sprint(&store, &board, args.sprint)?;
     let text = read_text(&args.from)?;
 

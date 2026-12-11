@@ -5,15 +5,13 @@ use std::process::Command;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, Config, WorkspaceMode};
+use crate::config::{AgentLanguage, WorkspaceMode};
 use crate::domain::{Board, DodItem, Item, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
 use crate::store::{NewReview, Store};
 
-use super::badges::{
-    clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary_in_mode,
-};
+use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -137,7 +135,7 @@ pub fn start_item(
                 item.key
             ));
         }
-        clear_item_badges(&herdr, store, &item);
+        clear_item_badges(&herdr, store, &item, options.workspace_mode);
         if let Some(tab_id) = item.tab_id.as_deref() {
             // Shared mode leaves the tab behind when its agent exits.
             let _ = herdr.tab_close(tab_id);
@@ -211,7 +209,7 @@ pub fn start_item(
         }
     };
     refresh_item_badges_in_mode(&herdr, &linked, effective_mode);
-    refresh_workspace_summary_in_mode(&herdr, store, board, effective_mode);
+    refresh_workspace_summary(&herdr, store, board, effective_mode);
 
     Ok(StartOutcome {
         key: item.key.clone(),
@@ -1099,10 +1097,8 @@ fn target_from_worktree(
 /// Close the tab scrum created for an item when the shared workspace owns it.
 /// Dedicated modes (per-item and worktree) never close on unlink: the
 /// workspace or checkout may still hold work the user wants to keep.
-pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item) {
-    if super::badges::item_workspace_mode(store, item, Config::load().workspace_mode())
-        != WorkspaceMode::Shared
-    {
+pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
+    if super::badges::item_workspace_mode(store, item, configured) != WorkspaceMode::Shared {
         return;
     }
     if let Some(tab_id) = item.tab_id.as_deref() {

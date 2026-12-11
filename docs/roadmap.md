@@ -131,7 +131,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
   (例如 WIP 警告在 CLI 与 TUI 表现不同)。抽出 `service::moves::{move_one, move_many}`,
   返回 `MoveOutcome { items, warnings, finalize_started }`,两个前端只负责渲染。
   **这也是 M8 DoD 门禁的落点**,建议在 M8 之前完成。
-- [ ] **配置按操作加载一次(M)** —— `Config::load()` 有约 33 处调用,每次重新解析 TOML;
+- [x] **配置按操作加载一次(M)** —— `Config::load()` 有约 33 处调用,每次重新解析 TOML;
   TUI 的主题/键位启动时加载一次,而 WIP/finalize/workspace_mode 每次实时读取,语义不一致。
   改为每个操作(以及每次 reload)加载一次并向下传 `&Config`。
 - [ ] **TUI reload 成本(S–M)** —— 每次 reload 都通过 `events_for_board` 加载全部事件历史

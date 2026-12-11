@@ -1563,6 +1563,11 @@ pub struct App {
     pub store: Store,
     pub board: Board,
     pub keymap: Keymap,
+    /// Plugin config for every action in this session, re-read on reload.
+    pub config: Config,
+    /// File `reload` re-reads the config from; `None` keeps `config` fixed
+    /// (tests).
+    config_path: Option<std::path::PathBuf>,
     pub should_quit: bool,
     pub reload_requested: bool,
     edit_requested: Option<String>,
@@ -1600,7 +1605,9 @@ fn initial_sprint_view(store: &Store, board_id: i64) -> SprintView {
 }
 
 impl App {
-    pub fn new(store: Store, board: Board) -> Self {
+    /// `config` is the config the command loaded; `reload` keeps it current
+    /// by re-reading the plugin config file.
+    pub fn new(store: Store, board: Board, config: Config) -> Self {
         let (start_tx, start_rx) = mpsc::channel();
         let (planner_tx, planner_rx) = mpsc::channel();
         let mut app = Self {
@@ -1611,7 +1618,9 @@ impl App {
             },
             store,
             board,
-            keymap: Keymap::default(),
+            keymap: Keymap::from_config(&config.keys),
+            config,
+            config_path: Some(crate::config::plugin_config_dir().join("config.toml")),
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
@@ -1673,7 +1682,12 @@ impl App {
                         Ok(None) => {
                             if let Ok(Some(item)) = self.store.get_item(self.board.id, &result.key)
                             {
-                                refresh_item_badges(&Herdr::new(), &self.store, &item);
+                                refresh_item_badges(
+                                    &Herdr::new(),
+                                    &self.store,
+                                    &item,
+                                    self.config.workspace_mode(),
+                                );
                             }
                             self.pending_status =
                                 Some(format!("{} accepted as Done{warning_suffix}", result.key));
@@ -1718,7 +1732,7 @@ impl App {
                         },
                         PlannerTurn::Plan => match result.result {
                             Ok(text) => {
-                                let days = Config::load().sprint_days();
+                                let days = self.config.sprint_days();
                                 match parse_plan(&text, days) {
                                     Ok(plan) => {
                                         let missing_document = result.requirements_expected
@@ -1844,6 +1858,24 @@ impl App {
         Ok(())
     }
 
+    /// Re-read the plugin config so every action until the next reload sees
+    /// one consistent config. A file that stops parsing keeps the previous
+    /// config rather than silently switching to defaults (which would change
+    /// workspace_mode and drop the finalize/DoD gates); the error is returned
+    /// for the status line. Theme, locale, mouse and refresh interval are
+    /// terminal setup and stay as the TUI started.
+    fn reload_config(&mut self) -> Option<String> {
+        let path = self.config_path.as_deref()?;
+        match Config::load_from(path) {
+            Ok(config) => {
+                self.keymap = Keymap::from_config(&config.keys);
+                self.config = config;
+                None
+            }
+            Err(error) => Some(format!("config: {error}; keeping the previous config")),
+        }
+    }
+
     pub fn reload(&mut self) {
         let herdr = Herdr::new();
         if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
@@ -1854,11 +1886,8 @@ impl App {
 
         let mut problems = Vec::new();
 
-        // A broken config silently changes start/review behaviour (including
-        // workspace_mode and the finalize gate), so keep the parse error on the
-        // status line instead of only falling back to defaults.
-        if let Err(error) = Config::try_load() {
-            problems.push(format!("config: {error}"));
+        if let Some(problem) = self.reload_config() {
+            problems.push(problem);
         }
 
         match herdr.agents() {
@@ -1885,7 +1914,12 @@ impl App {
                         for change in changes {
                             if let Ok(Some(item)) = self.store.get_item(self.board.id, &change.key)
                             {
-                                refresh_item_badges(&herdr, &self.store, &item);
+                                refresh_item_badges(
+                                    &herdr,
+                                    &self.store,
+                                    &item,
+                                    self.config.workspace_mode(),
+                                );
                             }
                         }
                     }
@@ -1907,14 +1941,19 @@ impl App {
         match crate::service::flow::enforce_timebox(
             &mut self.store,
             &self.board,
-            &Config::load(),
+            &self.config,
             ZonedDateTime::now().date(),
         ) {
             Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
                 if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
                     for item in &summary.carryover {
-                        clear_item_badges(&herdr, &self.store, item);
-                        release_managed_tab(&herdr, &self.store, item);
+                        clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
+                        release_managed_tab(
+                            &herdr,
+                            &self.store,
+                            item,
+                            self.config.workspace_mode(),
+                        );
                     }
                 }
                 self.pending_status = Some(outcome.message());
@@ -1953,7 +1992,7 @@ impl App {
         self.view.dod.clear();
         self.view.not_ready.clear();
         {
-            let config = Config::load();
+            let config = self.config.clone();
             if config.dor_for(&self.board.slug).is_active() {
                 for item in self.view.items.iter().filter(|item| {
                     matches!(item.status, Status::Backlog | Status::Ready)
@@ -1996,7 +2035,12 @@ impl App {
         }
         // Best effort: the board stays usable if a snapshot cannot be written.
         let _ = self.store.snapshot_sprint(self.board.id);
-        refresh_workspace_summary(&herdr, &self.store, &self.board);
+        refresh_workspace_summary(
+            &herdr,
+            &self.store,
+            &self.board,
+            self.config.workspace_mode(),
+        );
 
         match self.store.events_for_board(self.board.id) {
             Ok(events) => self.view.events = events,
@@ -2032,7 +2076,7 @@ impl App {
             status.push_str(&format!(" · {}", pending.join(", ")));
         }
         if !has_problems {
-            let limits = Config::load().wip_limits;
+            let limits = &self.config.wip_limits;
             let mut over = Vec::new();
             for column_status in [Status::InProgress, Status::Review] {
                 if let Some(limit) = limits.limit_for(column_status)
@@ -2490,14 +2534,24 @@ impl App {
                     let herdr = Herdr::new();
                     let existing = self.store.get_item(self.board.id, &item_key).ok().flatten();
                     if let Some(item) = existing.as_ref() {
-                        clear_item_badges(&herdr, &self.store, item);
+                        clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
                     }
                     match self.store.unlink_item(self.board.id, &item_key) {
                         Ok(item) => {
                             if let Some(existing) = existing.as_ref() {
-                                release_managed_tab(&herdr, &self.store, existing);
+                                release_managed_tab(
+                                    &herdr,
+                                    &self.store,
+                                    existing,
+                                    self.config.workspace_mode(),
+                                );
                             }
-                            refresh_workspace_summary(&herdr, &self.store, &self.board);
+                            refresh_workspace_summary(
+                                &herdr,
+                                &self.store,
+                                &self.board,
+                                self.config.workspace_mode(),
+                            );
                             self.view.info(format!("{} unlinked", item.key));
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
@@ -3369,7 +3423,7 @@ impl App {
             return;
         }
 
-        let config = Config::load();
+        let config = self.config.clone();
         let agent_kind = config
             .default_agent_kind
             .unwrap_or_else(|| "claude".to_string());
@@ -3430,7 +3484,7 @@ impl App {
             }
         }
 
-        let config = Config::load();
+        let config = self.config.clone();
         let agent_kind = config.review_agent_kind();
         self.view.start_form = Some(StartForm {
             item_key: key,
@@ -3476,7 +3530,7 @@ impl App {
             return;
         };
 
-        let config = Config::load();
+        let config = self.config.clone();
         let prompt_template = if reviewing {
             None
         } else {
@@ -3620,6 +3674,7 @@ impl App {
 
         let tx = self.start_tx.clone();
         let board = self.board.clone();
+        let config = self.config.clone();
         std::thread::spawn(move || {
             // The move service runs the DoD gate (which may run slow checks)
             // and the finalize gate, so the whole accept stays off the UI
@@ -3627,7 +3682,6 @@ impl App {
             let mut warnings = Vec::new();
             let result = (|| -> anyhow::Result<Option<StartOutcome>> {
                 let mut store = Store::open_default()?;
-                let config = Config::load();
                 let outcome = move_one(
                     &mut store,
                     &board,
@@ -3794,7 +3848,7 @@ impl App {
     }
 
     fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {
-        let config = Config::load();
+        let config = self.config.clone();
         if target == Status::Done && moves::done_gate_runs_checks(&config, &self.board) {
             self.view.error(
                 "batch Done is disabled while Definition of Done checks are enabled; accept Review items one at a time (or use the CLI)"
@@ -3889,8 +3943,8 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    clear_item_badges(&herdr, &self.store, &before);
-                    release_managed_tab(&herdr, &self.store, &before);
+                    clear_item_badges(&herdr, &self.store, &before, self.config.workspace_mode());
+                    release_managed_tab(&herdr, &self.store, &before, self.config.workspace_mode());
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()
                         || item.pane_id.is_some()
@@ -3906,7 +3960,12 @@ impl App {
                 }
             }
         }
-        refresh_workspace_summary(&herdr, &self.store, &self.board);
+        refresh_workspace_summary(
+            &herdr,
+            &self.store,
+            &self.board,
+            self.config.workspace_mode(),
+        );
         self.view.marked.clear();
         let mut message = match (archived, restored) {
             (archived, 0) => format!("archived {archived} item(s)"),
@@ -3932,7 +3991,7 @@ impl App {
         to: Status,
         force: bool,
     ) -> anyhow::Result<MoveOutcome> {
-        let config = Config::load();
+        let config = self.config.clone();
         move_one(
             &mut self.store,
             &self.board,
@@ -4080,7 +4139,12 @@ impl App {
             agent.as_deref(),
         ) {
             Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &self.store, &item);
+                refresh_item_badges(
+                    &Herdr::new(),
+                    &self.store,
+                    &item,
+                    self.config.workspace_mode(),
+                );
                 self.view.info(format!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.pending_select = Some(item.key);
@@ -4178,7 +4242,12 @@ impl App {
 
         match result {
             Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &self.store, &item);
+                refresh_item_badges(
+                    &Herdr::new(),
+                    &self.store,
+                    &item,
+                    self.config.workspace_mode(),
+                );
                 self.view.info(match form.action {
                     NoteAction::Block => format!("{} blocked", item.key),
                     NoteAction::Unblock => format!("{} unblocked", item.key),
@@ -4263,7 +4332,7 @@ impl App {
     }
 
     fn open_sprint_form(&mut self) {
-        let days = Config::load().sprint_days();
+        let days = self.config.sprint_days();
         let mut form = SprintForm::new(days);
         // Scheduling is always allowed; starting is guarded by the store.
         if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
@@ -4475,10 +4544,15 @@ impl App {
             Ok(summary) => {
                 let herdr = Herdr::new();
                 for item in &summary.carryover {
-                    clear_item_badges(&herdr, &self.store, item);
-                    release_managed_tab(&herdr, &self.store, item);
+                    clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
+                    release_managed_tab(&herdr, &self.store, item, self.config.workspace_mode());
                 }
-                refresh_workspace_summary(&herdr, &self.store, &self.board);
+                refresh_workspace_summary(
+                    &herdr,
+                    &self.store,
+                    &self.board,
+                    self.config.workspace_mode(),
+                );
 
                 self.view.pending_close_sprint = None;
                 let mut message = format!(
@@ -4490,7 +4564,7 @@ impl App {
                     summary.archived_count
                 );
                 match crate::service::increment::tag_increment(
-                    &Config::load(),
+                    &self.config,
                     &self.board,
                     &summary.sprint,
                 ) {
@@ -4582,7 +4656,7 @@ impl App {
     }
 
     fn spawn_planner_turn(&mut self, message: String, turn: PlannerTurn) {
-        let config = Config::load();
+        let config = self.config.clone();
         let planner = config.sprint_planner.clone();
         let session = self.view.planner.session.clone();
         let board = self.board.clone();
@@ -5128,7 +5202,7 @@ impl App {
         let sprint = self.review_sprint()?;
         crate::service::increment::build_sprint_review(
             &self.store,
-            &Config::load(),
+            &self.config,
             &self.board,
             &sprint,
         )
@@ -5309,6 +5383,8 @@ mod tests {
             store,
             board,
             keymap: Keymap::default(),
+            config: Config::default(),
+            config_path: None,
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
@@ -5473,6 +5549,34 @@ mod tests {
                 None,
             )
             .expect("item")
+    }
+
+    #[test]
+    fn reload_picks_up_config_edits_and_keeps_the_last_good_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut app = test_app();
+        app.config_path = Some(path.clone());
+
+        std::fs::write(
+            &path,
+            "workspace_mode = \"per-item\"\n[keys]\nreload = \"z\"\n",
+        )
+        .expect("write config");
+        assert_eq!(app.reload_config(), None);
+        assert_eq!(
+            app.config.workspace_mode(),
+            crate::config::WorkspaceMode::PerItem
+        );
+        assert_eq!(app.keymap.action_for('z'), Some(KeyAction::Reload));
+
+        std::fs::write(&path, "workspace_mode = [").expect("write broken config");
+        let problem = app.reload_config().expect("parse error is reported");
+        assert!(problem.contains("keeping the previous config"), "{problem}");
+        assert_eq!(
+            app.config.workspace_mode(),
+            crate::config::WorkspaceMode::PerItem
+        );
     }
 
     #[test]
@@ -6195,6 +6299,8 @@ mod tests {
             store,
             board: board.clone(),
             keymap: Keymap::default(),
+            config: Config::default(),
+            config_path: None,
             should_quit: false,
             reload_requested: false,
             edit_requested: None,

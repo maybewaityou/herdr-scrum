@@ -9,7 +9,8 @@ pub fn run() -> anyhow::Result<()> {
     println!("socket: {}", config::socket_path().display());
     println!("config dir: {}", config::plugin_config_dir().display());
 
-    match config::Config::try_load() {
+    let loaded = config::Config::try_load();
+    match &loaded {
         Ok(config) => {
             println!(
                 "config: OK ({})",
@@ -34,7 +35,7 @@ pub fn run() -> anyhow::Result<()> {
                 Err(error) => println!("start prompt template: ERROR {error}"),
             }
             println!("agent language: {}", config.agent_language().label());
-            report_dod(&config);
+            report_dod(config);
             report_dor(&config.dor);
         }
         Err(error) => println!("config: ERROR {error}"),
@@ -42,7 +43,7 @@ pub fn run() -> anyhow::Result<()> {
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
 
-    let planner = config::Config::load().sprint_planner.resolve();
+    let planner = loaded.unwrap_or_default().sprint_planner.resolve();
     println!("sprint planner: {:?} ({})", planner.kind, planner.program);
 
     match PluginContext::from_env() {

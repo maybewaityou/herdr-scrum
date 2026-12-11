@@ -4,8 +4,8 @@ use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
 
 use crate::cli::SyncArgs;
-use crate::commands::context::resolve_board;
-use crate::config::{BackupConfig, Config, NotificationsConfig};
+use crate::commands::context::{Ctx, resolve_board};
+use crate::config::{Config, NotificationsConfig};
 use crate::domain::{Board, EventKind, Status};
 use crate::herdr::Herdr;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox};
@@ -21,29 +21,20 @@ const MAX_INTERVAL: Duration = Duration::from_secs(3600);
 /// How often `sync --watch` repeats the overdue-sprint reminder.
 const TIMEBOX_REMINDER_EVERY: Duration = Duration::from_secs(3600);
 
-pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
-    let config = Config::load();
-    let notify = args.notify || config.notifications.enabled;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let config = ctx.config;
     let interval = match args.interval.as_deref() {
         Some(value) => parse_interval(value)?,
         None => DEFAULT_INTERVAL,
     };
 
     if args.watch {
-        return watch(
-            &mut store,
-            &board,
-            &args,
-            &config.notifications,
-            &config.backup,
-            notify,
-            interval,
-        );
+        return watch(&mut store, &board, &args, config, interval);
     }
 
-    let outcome = sync_once(&mut store, &board)?;
+    let outcome = sync_once(&mut store, &board, config)?;
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
@@ -53,7 +44,7 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     if let Err(error) = auto_backup(&store, &board, &config.backup) {
         eprintln!("backup: {error}");
     }
-    if notify {
+    if args.notify || config.notifications.enabled {
         send_notifications(&config.notifications, &outcome.changes);
     }
     if args.capture {
@@ -82,7 +73,7 @@ struct SyncOutcome {
     timebox: Option<TimeboxOutcome>,
 }
 
-fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
+fn sync_once(store: &mut Store, board: &Board, config: &Config) -> anyhow::Result<SyncOutcome> {
     let herdr = Herdr::new();
     let agents = herdr.agents().context("read herdr agents")?;
 
@@ -99,7 +90,7 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
     let changes = store.apply_agent_states(board.id, &updates)?;
     // Entering Review in worktree mode only merges what was committed; warn
     // (without blocking) when the item's checkout still has uncommitted work.
-    let mode = Config::load().workspace_mode();
+    let mode = config.workspace_mode();
     let mut warnings = changes
         .iter()
         .filter(|change| change.to == Status::Review)
@@ -118,8 +109,7 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
     // Best effort: a snapshot failure must not break agent syncing. Taken
     // before a timebox auto-close so the last day is recorded.
     let _ = store.snapshot_sprint(board.id);
-    let timebox = match enforce_timebox(store, board, &Config::load(), ZonedDateTime::now().date())
-    {
+    let timebox = match enforce_timebox(store, board, config, ZonedDateTime::now().date()) {
         Ok(timebox) => timebox,
         Err(error) => {
             warnings.push(format!("timebox: {error:#}"));
@@ -128,11 +118,11 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
     };
     if let Some(TimeboxOutcome::Closed(summary)) = &timebox {
         for item in &summary.carryover {
-            clear_item_badges(&herdr, store, item);
-            release_managed_tab(&herdr, store, item);
+            clear_item_badges(&herdr, store, item, config.workspace_mode());
+            release_managed_tab(&herdr, store, item, config.workspace_mode());
         }
     }
-    let badged = refresh_board_badges(store, board)?;
+    let badged = refresh_board_badges(store, board, config.workspace_mode())?;
     Ok(SyncOutcome {
         changes,
         badged,
@@ -145,15 +135,18 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
 
 /// Poll forever. A transient Herdr failure is reported and retried instead of
 /// killing a watcher the user may have put in a launchd/systemd unit.
+///
+/// Every poll is its own operation and re-reads the plugin config, so edits
+/// (workspace mode, timebox, notifications) apply without restarting the
+/// watcher. A config that stops parsing keeps the last good one.
 fn watch(
     store: &mut Store,
     board: &Board,
     args: &SyncArgs,
-    notifications: &NotificationsConfig,
-    backup: &BackupConfig,
-    notify: bool,
+    config: &Config,
     interval: Duration,
 ) -> anyhow::Result<()> {
+    let mut config = config.clone();
     if !args.json {
         println!(
             "watching {} every {} · Ctrl-C to stop",
@@ -164,8 +157,15 @@ fn watch(
 
     // An overdue sprint is a standing reminder, not a per-poll message.
     let mut last_timebox_reminder: Option<std::time::Instant> = None;
+    let mut first = true;
     loop {
-        match sync_once(store, board) {
+        if !std::mem::take(&mut first) {
+            match Config::try_load() {
+                Ok(fresh) => config = fresh,
+                Err(error) => eprintln!("config: {error}; keeping the previous config"),
+            }
+        }
+        match sync_once(store, board, &config) {
             Ok(outcome) => {
                 for warning in &outcome.warnings {
                     eprintln!("warning: {warning}");
@@ -185,11 +185,11 @@ fn watch(
                     }
                     None => last_timebox_reminder = None,
                 }
-                if let Err(error) = auto_backup(store, board, backup) {
+                if let Err(error) = auto_backup(store, board, &config.backup) {
                     eprintln!("backup: {error}");
                 }
-                if notify {
-                    send_notifications(notifications, &outcome.changes);
+                if args.notify || config.notifications.enabled {
+                    send_notifications(&config.notifications, &outcome.changes);
                 }
                 if args.capture {
                     capture_changed(store, board, &outcome.changes);

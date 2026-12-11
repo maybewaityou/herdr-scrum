@@ -8,7 +8,7 @@
 
 use anyhow::anyhow;
 
-use crate::config::Config;
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, DodCheckResult, Enforce, EventKind, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -90,8 +90,9 @@ pub fn move_one(
     let after = store.move_item(board.id, key, target)?;
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        apply_link_side_effects(&herdr, store, Some(&before), &after);
-        refresh_workspace_summary(&herdr, store, board);
+        let mode = config.workspace_mode();
+        apply_link_side_effects(&herdr, store, Some(&before), &after, mode);
+        refresh_workspace_summary(&herdr, store, board, mode);
     }
     push_flow_warnings(store, board, config, &[before], target, &mut outcome);
     outcome.items.push(after);
@@ -149,11 +150,12 @@ pub fn move_many(
     let moved = store.move_items(board.id, &unique, target)?;
     if !options.skip_herdr {
         let herdr = Herdr::new();
+        let mode = config.workspace_mode();
         for item in &moved {
             let previous = before.iter().find(|candidate| candidate.key == item.key);
-            apply_link_side_effects(&herdr, store, previous, item);
+            apply_link_side_effects(&herdr, store, previous, item, mode);
         }
-        refresh_workspace_summary(&herdr, store, board);
+        refresh_workspace_summary(&herdr, store, board, mode);
     }
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
@@ -360,15 +362,21 @@ fn describe_failure(result: &DodCheckResult) -> String {
 }
 
 /// Refresh badges for a moved item and close a shared tab the move released.
-pub fn apply_link_side_effects(herdr: &Herdr, store: &Store, before: Option<&Item>, after: &Item) {
+pub fn apply_link_side_effects(
+    herdr: &Herdr,
+    store: &Store,
+    before: Option<&Item>,
+    after: &Item,
+    configured: WorkspaceMode,
+) {
     match before {
         Some(before) => {
-            refresh_after_link_change(herdr, store, before, after);
+            refresh_after_link_change(herdr, store, before, after, configured);
             if before.tab_id != after.tab_id {
-                release_managed_tab(herdr, store, before);
+                release_managed_tab(herdr, store, before, configured);
             }
         }
-        None => refresh_item_badges(herdr, store, after),
+        None => refresh_item_badges(herdr, store, after, configured),
     }
 }
 

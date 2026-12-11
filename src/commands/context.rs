@@ -14,8 +14,16 @@ pub struct ResolvedBoard {
     pub cwd: PathBuf,
 }
 
-pub fn resolve_board(store: &mut Store, board_arg: Option<&str>) -> anyhow::Result<ResolvedBoard> {
-    if let Some(value) = board_arg {
+/// What every command gets from `main`: the `--board` flag and the plugin
+/// config, loaded once for the whole operation.
+#[derive(Clone, Copy)]
+pub struct Ctx<'a> {
+    pub board: Option<&'a str>,
+    pub config: &'a Config,
+}
+
+pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<ResolvedBoard> {
+    if let Some(value) = ctx.board {
         let board = store
             .board_by_slug_or_id(value)?
             .ok_or_else(|| anyhow!("board not found: {value}"))?;
@@ -25,8 +33,7 @@ pub fn resolve_board(store: &mut Store, board_arg: Option<&str>) -> anyhow::Resu
         });
     }
 
-    let config = Config::load();
-    if let Some(value) = config.default_board.as_deref()
+    if let Some(value) = ctx.config.default_board.as_deref()
         && let Some(board) = store.board_by_slug_or_id(value)?
     {
         return Ok(ResolvedBoard {

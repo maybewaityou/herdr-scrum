@@ -1,3 +1,4 @@
+use crate::config::Config;
 use crate::service::refresh_all_badges;
 use crate::store::Store;
 
@@ -6,8 +7,8 @@ use crate::store::Store;
 /// Reapplies workspace/pane metadata badges after the Herdr server restores a
 /// session. Failures are best effort: a missing Herdr server must not stop the
 /// server from starting.
-pub fn run() -> anyhow::Result<()> {
+pub fn run(config: &Config) -> anyhow::Result<()> {
     let store = Store::open_default()?;
-    let _ = refresh_all_badges(&store);
+    let _ = refresh_all_badges(&store, config.workspace_mode());
     Ok(())
 }

@@ -4,8 +4,7 @@ use crate::cli::{
     FinalizeCancelArgs, FinalizeCommand, FinalizeFailArgs, FinalizeFinishArgs, FinalizeShowArgs,
     FinalizeStartArgs,
 };
-use crate::commands::context::resolve_board;
-use crate::config::Config;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::ItemFinalize;
 use crate::herdr::Herdr;
 use crate::service::{
@@ -14,23 +13,23 @@ use crate::service::{
 };
 use crate::store::Store;
 
-pub fn run(args: crate::cli::ItemFinalizeArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        FinalizeCommand::Start(args) => start(args, board_arg),
-        FinalizeCommand::Finish(args) => finish(args, board_arg),
-        FinalizeCommand::Fail(args) => fail(args, board_arg),
-        FinalizeCommand::Cancel(args) => cancel(args, board_arg),
-        FinalizeCommand::Show(args) => show(args, board_arg),
+        FinalizeCommand::Start(args) => start(args, ctx),
+        FinalizeCommand::Finish(args) => finish(args, ctx),
+        FinalizeCommand::Fail(args) => fail(args, ctx),
+        FinalizeCommand::Cancel(args) => cancel(args, ctx),
+        FinalizeCommand::Show(args) => show(args, ctx),
     }
 }
 
-fn start(args: FinalizeStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let config = Config::load();
+    let config = ctx.config;
     let agent_kind = args
         .agent
         .or_else(|| config.finalize.agent().map(str::to_string))
@@ -102,9 +101,9 @@ fn start(args: FinalizeStartArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     Ok(())
 }
 
-fn finish(args: FinalizeFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -112,8 +111,8 @@ fn finish(args: FinalizeFinishArgs, board_arg: Option<&str>) -> anyhow::Result<(
     let outcome = finish_finalize(&mut store, &board, &item, &args.token, args.note.as_deref())
         .context("finish finalize")?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &store, &outcome.item);
-    refresh_workspace_summary(&herdr, &store, &board);
+    refresh_item_badges(&herdr, &store, &outcome.item, ctx.config.workspace_mode());
+    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
@@ -129,9 +128,9 @@ fn finish(args: FinalizeFinishArgs, board_arg: Option<&str>) -> anyhow::Result<(
     Ok(())
 }
 
-fn fail(args: FinalizeFailArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let finalize = store.fail_finalize(board.id, &args.key, &args.token, args.note.as_deref())?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&finalize)?);
@@ -144,9 +143,9 @@ fn fail(args: FinalizeFailArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn cancel(args: FinalizeCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn cancel(args: FinalizeCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let finalize = store.cancel_finalize(board.id, &args.key, args.note.as_deref())?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&finalize)?);
@@ -159,9 +158,9 @@ fn cancel(args: FinalizeCancelArgs, board_arg: Option<&str>) -> anyhow::Result<(
     Ok(())
 }
 
-fn show(args: FinalizeShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;

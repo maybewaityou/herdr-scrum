@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow};
 
 use crate::cli::{RequirementsArgs, RequirementsCommand};
-use crate::commands::context::resolve_board;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::Board;
 use crate::service::requirements_dir;
 use crate::store::Store;
@@ -18,16 +18,16 @@ struct Doc {
     sprint: Option<String>,
 }
 
-pub fn run(args: RequirementsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: RequirementsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        RequirementsCommand::List(args) => list(args.json, board_arg),
-        RequirementsCommand::Show(args) => show(&args.name, args.json, board_arg),
+        RequirementsCommand::List(args) => list(args.json, ctx),
+        RequirementsCommand::Show(args) => show(&args.name, args.json, ctx),
     }
 }
 
-fn open_board(board_arg: Option<&str>) -> anyhow::Result<(Store, Board, PathBuf)> {
+fn open_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board, PathBuf)> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let root = board
         .repo_root
         .as_deref()
@@ -122,8 +122,8 @@ fn modified_at(entry: &std::fs::DirEntry) -> Option<String> {
         .map(|at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
-fn list(json: bool, board_arg: Option<&str>) -> anyhow::Result<()> {
-    let (store, board, root) = open_board(board_arg)?;
+fn list(json: bool, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let (store, board, root) = open_board(ctx)?;
     let docs = docs(&store, &board, &root)?;
 
     if json {
@@ -160,8 +160,8 @@ fn list(json: bool, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn show(name: &str, json: bool, board_arg: Option<&str>) -> anyhow::Result<()> {
-    let (store, board, root) = open_board(board_arg)?;
+fn show(name: &str, json: bool, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let (store, board, root) = open_board(ctx)?;
     let docs = docs(&store, &board, &root)?;
     let doc = docs
         .into_iter()

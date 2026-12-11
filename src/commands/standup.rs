@@ -4,14 +4,14 @@ use anyhow::{Context, anyhow};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::cli::StandupArgs;
-use crate::commands::context::resolve_board;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::herdr::Herdr;
 use crate::service::{attach_sprint_goal, build_standup_report, render_standup_markdown};
 use crate::store::{ItemFilter, SprintFilter, Store};
 
-pub fn run(args: StandupArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: StandupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
 
     let now = Timestamp::now();
     let cutoff = match args.since.as_deref() {

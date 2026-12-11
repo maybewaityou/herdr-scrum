@@ -4,8 +4,8 @@ use crate::cli::{
     ReviewCancelArgs, ReviewCommand, ReviewFinishArgs, ReviewShowArgs, ReviewStartArgs,
     ReviewVerdictArg,
 };
-use crate::commands::context::resolve_board;
-use crate::config::{Config, DodConfig};
+use crate::commands::context::{Ctx, resolve_board};
+use crate::config::DodConfig;
 use crate::domain::{DodVerdict, Enforce, ItemReview, ReviewVerdict, Status, parse_dod_verdicts};
 use crate::herdr::Herdr;
 use crate::service::moves::apply_link_side_effects;
@@ -15,23 +15,23 @@ use crate::service::{
 };
 use crate::store::Store;
 
-pub fn run(args: crate::cli::ItemReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        ReviewCommand::Start(args) => start(args, board_arg),
-        ReviewCommand::Finish(args) => finish(args, board_arg),
-        ReviewCommand::Cancel(args) => cancel(args, board_arg),
-        ReviewCommand::Show(args) => show(args, board_arg),
+        ReviewCommand::Start(args) => start(args, ctx),
+        ReviewCommand::Finish(args) => finish(args, ctx),
+        ReviewCommand::Cancel(args) => cancel(args, ctx),
+        ReviewCommand::Show(args) => show(args, ctx),
     }
 }
 
-fn start(args: ReviewStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let config = Config::load();
+    let config = ctx.config;
     let agent_kind = args.agent.unwrap_or_else(|| config.review_agent_kind());
     let agent_args = if args.agent_args.is_empty() {
         config.agent_args_for(&agent_kind)
@@ -102,10 +102,10 @@ fn start(args: ReviewStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
-    let config = Config::load();
+    let board = resolve_board(&mut store, ctx)?.board;
+    let config = ctx.config;
     let verdict: ReviewVerdict = match args.verdict {
         ReviewVerdictArg::Approved => ReviewVerdict::Approved,
         ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
@@ -155,8 +155,14 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     if outcome.item.status == Status::Done {
         // auto-done accepted the item inside `finish_review`; the link it just
         // cleared still names the implementation tab that must be closed.
-        apply_link_side_effects(&herdr, &store, Some(&before), &outcome.item);
-        refresh_workspace_summary(&herdr, &store, &board);
+        apply_link_side_effects(
+            &herdr,
+            &store,
+            Some(&before),
+            &outcome.item,
+            ctx.config.workspace_mode(),
+        );
+        refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
     }
 
     let mut finalize_started = None;
@@ -165,7 +171,7 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         match move_one(
             &mut store,
             &board,
-            &config,
+            config,
             &args.key,
             Status::Done,
             MoveOptions::default(),
@@ -182,7 +188,7 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
             Err(error) => gate_error = Some(format!("{error:#}")),
         }
     }
-    refresh_item_badges(&herdr, &store, &outcome.item);
+    refresh_item_badges(&herdr, &store, &outcome.item, ctx.config.workspace_mode());
 
     for warning in &warnings {
         eprintln!("warning: {warning}");
@@ -283,9 +289,9 @@ fn dod_coverage_problem(
     None
 }
 
-fn cancel(args: ReviewCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let review = store.cancel_review(board.id, &args.key, args.note.as_deref())?;
 
     if args.json {
@@ -299,9 +305,9 @@ fn cancel(args: ReviewCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     Ok(())
 }
 
-fn show(args: ReviewShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn show(args: ReviewShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;

@@ -7,31 +7,35 @@ use crate::cli::{
     SprintArgs, SprintCancelArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs,
     SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
-use crate::commands::context::resolve_board;
-use crate::config::Config;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::service::{flow, increment};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
-pub fn run(args: SprintArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: SprintArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        SprintCommand::Start(args) => start(args, board_arg),
-        SprintCommand::Schedule(args) => schedule(args, board_arg),
-        SprintCommand::Edit(args) => edit(args, board_arg),
-        SprintCommand::Current(args) => current(args, board_arg),
-        SprintCommand::Close(args) => close(args, board_arg),
-        SprintCommand::Review(args) => review(args, board_arg),
-        SprintCommand::Cancel(args) => cancel(args, board_arg),
+        SprintCommand::Start(args) => start(args, ctx),
+        SprintCommand::Schedule(args) => schedule(args, ctx),
+        SprintCommand::Edit(args) => edit(args, ctx),
+        SprintCommand::Current(args) => current(args, ctx),
+        SprintCommand::Close(args) => close(args, ctx),
+        SprintCommand::Review(args) => review(args, ctx),
+        SprintCommand::Cancel(args) => cancel(args, ctx),
     }
 }
 
-fn cancel(args: SprintCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn cancel(args: SprintCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let summary = store.cancel_sprint(board.id, &args.reason)?;
-    release_carryover(&store, &board, &summary.carryover);
+    release_carryover(
+        &store,
+        &board,
+        &summary.carryover,
+        ctx.config.workspace_mode(),
+    );
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -65,19 +69,20 @@ fn release_carryover(
     store: &Store,
     board: &crate::domain::Board,
     carryover: &[crate::domain::Item],
+    mode: crate::config::WorkspaceMode,
 ) {
     let herdr = Herdr::new();
     for item in carryover {
-        clear_item_badges(&herdr, store, item);
-        release_managed_tab(&herdr, store, item);
+        clear_item_badges(&herdr, store, item, mode);
+        release_managed_tab(&herdr, store, item, mode);
     }
-    refresh_workspace_summary(&herdr, store, board);
+    refresh_workspace_summary(&herdr, store, board, mode);
 }
 
-fn review(args: SprintReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
-    let config = Config::load();
+    let board = resolve_board(&mut store, ctx)?.board;
+    let config = ctx.config;
     let sprint = match args.sprint.as_deref() {
         Some(name) => store
             .sprint_by_name(board.id, name)?
@@ -95,7 +100,7 @@ fn review(args: SprintReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         created.push(increment::add_feedback(&mut store, &board, &sprint, text)?);
     }
 
-    let review = increment::build_sprint_review(&store, &config, &board, &sprint)?;
+    let review = increment::build_sprint_review(&store, config, &board, &sprint)?;
     let markdown = increment::render_sprint_review_markdown(&review);
 
     let mut written = None;
@@ -164,9 +169,9 @@ fn default_sprint_name() -> String {
     format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"))
 }
 
-fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn start(args: SprintStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
 
     let sprint = if let Some(planned) = args.from_planned {
         if args.name.is_some() || args.days.is_some() || args.goal.is_some() {
@@ -176,7 +181,7 @@ fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
         store.start_planned_sprint(board.id, &planned)?
     } else {
-        let config = Config::load();
+        let config = ctx.config;
         let days = args.days.unwrap_or_else(|| config.sprint_days());
         let name = args.name.unwrap_or_else(default_sprint_name);
         store.start_sprint(board.id, &name, days, args.goal.as_deref())?
@@ -185,7 +190,7 @@ fn start(args: SprintStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         Some(capacity) => store.set_sprint_capacity(board.id, sprint.id, Some(capacity))?,
         None => sprint,
     };
-    let config = Config::load();
+    let config = ctx.config;
     let forecast = flow::velocity_forecast(
         &store.list_sprints(board.id)?,
         config.sprint.forecast_sprints(),
@@ -242,10 +247,10 @@ fn print_forecast(forecast: Option<flow::VelocityForecast>, capacity: Option<u32
     }
 }
 
-fn schedule(args: SprintScheduleArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn schedule(args: SprintScheduleArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
-    let config = Config::load();
+    let board = resolve_board(&mut store, ctx)?.board;
+    let config = ctx.config;
     let days = args.days.unwrap_or_else(|| config.sprint_days());
     let name = args.name.unwrap_or_else(default_sprint_name);
 
@@ -271,7 +276,7 @@ fn schedule(args: SprintScheduleArgs, board_arg: Option<&str>) -> anyhow::Result
     Ok(())
 }
 
-fn edit(args: SprintEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn edit(args: SprintEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.name.is_none()
         && args.days.is_none()
         && args.goal.is_none()
@@ -285,7 +290,7 @@ fn edit(args: SprintEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let sprint = match &args.sprint {
         Some(name) => store
             .sprint_by_name(board.id, name)?
@@ -334,9 +339,9 @@ fn edit(args: SprintEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn current(args: SprintCurrentArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn current(args: SprintCurrentArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let last_sprint = store.last_closed_sprint(board.id)?;
     let next_sprint = store.next_planned_sprint(board.id)?;
     let Some(sprint) = store.current_sprint(board.id)? else {
@@ -451,17 +456,17 @@ fn print_next_planned(sprint: &crate::domain::Sprint) {
     println!("next planned: {} ({days})", sprint.name);
 }
 
-fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn close(args: SprintCloseArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let summary = store.close_sprint_with_goal(
         board.id,
         args.goal_met.map(Into::into),
         args.goal_note.as_deref(),
     )?;
     let progress = summary.sprint.goal_progress.unwrap_or_default();
-    let config = Config::load();
-    let tag = match increment::tag_increment(&config, &board, &summary.sprint) {
+    let config = ctx.config;
+    let tag = match increment::tag_increment(config, &board, &summary.sprint) {
         Ok(tag) => tag,
         Err(error) => {
             eprintln!("warning: increment tag: {error:#}");
@@ -469,7 +474,12 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         }
     };
 
-    release_carryover(&store, &board, &summary.carryover);
+    release_carryover(
+        &store,
+        &board,
+        &summary.carryover,
+        ctx.config.workspace_mode(),
+    );
 
     if args.json {
         let mut payload = serde_json::to_value(&summary)?;

@@ -7,8 +7,7 @@ use crate::cli::{
     ItemRankArgs, ItemRefineArgs, ItemShowArgs, ItemStartArgs, ItemTransferArgs, ItemUnblockArgs,
     ItemUnlinkArgs, SprintArg,
 };
-use crate::commands::context::resolve_board;
-use crate::config::Config;
+use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::dod::dod_status;
@@ -20,29 +19,29 @@ use crate::service::{
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
-pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
-        ItemCommand::New(args) => new_item(args, board_arg),
-        ItemCommand::List(args) => list_items(args, board_arg),
-        ItemCommand::Show(args) => show_item(args, board_arg),
-        ItemCommand::Move(args) => move_item(args, board_arg),
-        ItemCommand::Start(args) => start(args, board_arg),
-        ItemCommand::Review(args) => crate::commands::review::run(args, board_arg),
-        ItemCommand::Finalize(args) => crate::commands::finalize::run(args, board_arg),
-        ItemCommand::Prompt(args) => prompt(args, board_arg),
-        ItemCommand::Link(args) => link(args, board_arg),
-        ItemCommand::Unlink(args) => unlink(args, board_arg),
-        ItemCommand::Edit(args) => edit(args, board_arg),
-        ItemCommand::Block(args) => block(args, board_arg),
-        ItemCommand::Unblock(args) => unblock(args, board_arg),
-        ItemCommand::Depend(args) => depend(args, board_arg, true),
-        ItemCommand::Undepend(args) => depend(args, board_arg, false),
-        ItemCommand::Archive(args) => archive(args, board_arg, true),
-        ItemCommand::Unarchive(args) => archive(args, board_arg, false),
-        ItemCommand::Rank(args) => rank(args, board_arg),
-        ItemCommand::Transfer(args) => transfer(args, board_arg),
-        ItemCommand::Refine(args) => refine_item(args, board_arg),
-        ItemCommand::Estimate(args) => estimate_item(args, board_arg),
+        ItemCommand::New(args) => new_item(args, ctx),
+        ItemCommand::List(args) => list_items(args, ctx),
+        ItemCommand::Show(args) => show_item(args, ctx),
+        ItemCommand::Move(args) => move_item(args, ctx),
+        ItemCommand::Start(args) => start(args, ctx),
+        ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
+        ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
+        ItemCommand::Prompt(args) => prompt(args, ctx),
+        ItemCommand::Link(args) => link(args, ctx),
+        ItemCommand::Unlink(args) => unlink(args, ctx),
+        ItemCommand::Edit(args) => edit(args, ctx),
+        ItemCommand::Block(args) => block(args, ctx),
+        ItemCommand::Unblock(args) => unblock(args, ctx),
+        ItemCommand::Depend(args) => depend(args, ctx, true),
+        ItemCommand::Undepend(args) => depend(args, ctx, false),
+        ItemCommand::Archive(args) => archive(args, ctx, true),
+        ItemCommand::Unarchive(args) => archive(args, ctx, false),
+        ItemCommand::Rank(args) => rank(args, ctx),
+        ItemCommand::Transfer(args) => transfer(args, ctx),
+        ItemCommand::Refine(args) => refine_item(args, ctx),
+        ItemCommand::Estimate(args) => estimate_item(args, ctx),
     }
 }
 
@@ -56,13 +55,13 @@ fn planner_cwd(board: &crate::domain::Board) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
-fn refine_item(args: ItemRefineArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let config = Config::load();
+    let config = ctx.config;
 
     let refinement = match args.from.as_deref() {
         Some(path) => refine::parse_refinement(&read_prompt_file(path)?)?,
@@ -102,7 +101,7 @@ fn refine_item(args: ItemRefineArgs, board_arg: Option<&str>) -> anyhow::Result<
     }
 
     let (updated, children) = refine::apply_refinement(&mut store, &board, &item, &refinement)?;
-    refresh_item_badges(&Herdr::new(), &store, &updated);
+    refresh_item_badges(&Herdr::new(), &store, &updated, ctx.config.workspace_mode());
     if args.json {
         println!(
             "{}",
@@ -119,7 +118,7 @@ fn refine_item(args: ItemRefineArgs, board_arg: Option<&str>) -> anyhow::Result<
         for child in &children {
             println!("  split → {} {}", child.key, child.title);
         }
-        let problems = readiness_problems(&store, &board, &config, &updated)?;
+        let problems = readiness_problems(&store, &board, config, &updated)?;
         if !problems.is_empty() {
             println!("  still not ready: {}", problems.join(", "));
         }
@@ -167,13 +166,13 @@ fn indent(text: &str) -> String {
         .join("\n")
 }
 
-fn estimate_item(args: ItemEstimateArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn estimate_item(args: ItemEstimateArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let config = Config::load();
+    let config = ctx.config;
     let system = refine::estimate_system_prompt(&board, &item);
     if !args.json {
         eprintln!(
@@ -235,9 +234,9 @@ fn estimate_item(args: ItemEstimateArgs, board_arg: Option<&str>) -> anyhow::Res
     Ok(())
 }
 
-fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
 
     let context = args.from_context.then(PluginContext::from_env).flatten();
     let workspace_id = context
@@ -300,9 +299,9 @@ fn new_item(args: ItemNewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let mut items = if args.ready {
         store.list_ready_items(board.id)?
     } else {
@@ -357,10 +356,10 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         });
     }
     if args.not_ready {
-        let config = Config::load();
+        let config = ctx.config;
         let mut kept = Vec::new();
         for item in items {
-            if !readiness_problems(&store, &board, &config, &item)?.is_empty() {
+            if !readiness_problems(&store, &board, config, &item)?.is_empty() {
                 kept.push(item);
             }
         }
@@ -399,19 +398,19 @@ fn list_items(args: ItemListArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     Ok(())
 }
 
-fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let events = store.events_for_item(item.id)?;
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
-    let config = Config::load();
+    let config = ctx.config;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
     let dor = if config.dor_for(&board.slug).is_active() {
-        let problems = readiness_problems(&store, &board, &config, &item)?;
+        let problems = readiness_problems(&store, &board, config, &item)?;
         Some(serde_json::json!({ "ready": problems.is_empty(), "problems": problems }))
     } else {
         None
@@ -540,10 +539,10 @@ fn show_item(args: ItemShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
-    let config = Config::load();
+    let board = resolve_board(&mut store, ctx)?.board;
+    let config = ctx.config;
     let options = MoveOptions {
         force: args.force,
         skip_herdr: false,
@@ -551,10 +550,10 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
 
     let outcome = match (&args.key, args.status, args.to) {
         (Some(key), Some(status), None) if args.keys.is_empty() => {
-            move_one(&mut store, &board, &config, key, status.into(), options)?
+            move_one(&mut store, &board, config, key, status.into(), options)?
         }
         (None, None, Some(to)) if !args.keys.is_empty() => {
-            move_many(&mut store, &board, &config, &args.keys, to.into(), options)?
+            move_many(&mut store, &board, config, &args.keys, to.into(), options)?
         }
         _ => {
             return Err(anyhow!(
@@ -605,13 +604,13 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let config = Config::load();
+    let config = ctx.config;
     let prompt_template = config
         .start_prompt_template()
         .context("load start prompt template")?;
@@ -692,7 +691,7 @@ fn start(args: ItemStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn prompt(args: ItemPromptArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let message = match (args.message, args.from_file) {
         (Some(_), Some(_)) => {
             return Err(anyhow!("provide either MESSAGE or --from-file, not both"));
@@ -703,7 +702,7 @@ fn prompt(args: ItemPromptArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     };
 
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let outcome = prompt_item(&mut store, &board, &args.key, &message, args.capture)?;
 
     if args.json {
@@ -744,7 +743,7 @@ fn read_prompt_file(path: &str) -> anyhow::Result<String> {
     }
 }
 
-fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.workspace.is_none() && args.pane.is_none() && args.tab.is_none() && args.agent.is_none()
     {
         return Err(anyhow!(
@@ -753,7 +752,7 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store.link_item(
         board.id,
         &args.key,
@@ -762,7 +761,7 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         args.tab.as_deref(),
         args.agent.as_deref(),
     )?;
-    refresh_item_badges(&Herdr::new(), &store, &item);
+    refresh_item_badges(&Herdr::new(), &store, &item, ctx.config.workspace_mode());
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -780,18 +779,18 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let existing = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let herdr = Herdr::new();
-    clear_item_badges(&herdr, &store, &existing);
+    clear_item_badges(&herdr, &store, &existing, ctx.config.workspace_mode());
 
     let item = store.unlink_item(board.id, &args.key)?;
-    release_managed_tab(&herdr, &store, &existing);
-    refresh_workspace_summary(&herdr, &store, &board);
+    release_managed_tab(&herdr, &store, &existing, ctx.config.workspace_mode());
+    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -802,9 +801,9 @@ fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -913,7 +912,7 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         updated
     };
 
-    refresh_item_badges(&Herdr::new(), &store, &updated);
+    refresh_item_badges(&Herdr::new(), &store, &updated, ctx.config.workspace_mode());
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&updated)?);
@@ -924,13 +923,13 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &store, &item);
-    refresh_workspace_summary(&herdr, &store, &board);
+    refresh_item_badges(&herdr, &store, &item, ctx.config.workspace_mode());
+    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -944,9 +943,9 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn transfer(args: ItemTransferArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let source_board = resolve_board(&mut store, board_arg)?.board;
+    let source_board = resolve_board(&mut store, ctx)?.board;
     let target = store
         .board_by_slug_or_id(&args.to_board)?
         .ok_or_else(|| anyhow!("board not found: {}", args.to_board))?;
@@ -958,9 +957,9 @@ fn transfer(args: ItemTransferArgs, board_arg: Option<&str>) -> anyhow::Result<(
 
     if !args.copy {
         let herdr = Herdr::new();
-        clear_item_badges(&herdr, &store, &source_item);
-        release_managed_tab(&herdr, &store, &source_item);
-        refresh_workspace_summary(&herdr, &store, &source_board);
+        clear_item_badges(&herdr, &store, &source_item, ctx.config.workspace_mode());
+        release_managed_tab(&herdr, &store, &source_item, ctx.config.workspace_mode());
+        refresh_workspace_summary(&herdr, &store, &source_board, ctx.config.workspace_mode());
     }
 
     if args.json {
@@ -987,7 +986,7 @@ fn transfer(args: ItemTransferArgs, board_arg: Option<&str>) -> anyhow::Result<(
     Ok(())
 }
 
-fn rank(args: ItemRankArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn rank(args: ItemRankArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let target = match (args.after, args.top) {
         (Some(after), false) => ReorderTarget::After(after),
         (None, true) => ReorderTarget::Top,
@@ -996,7 +995,7 @@ fn rank(args: ItemRankArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     };
 
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store.reorder_item(board.id, &args.key, target)?;
 
     if args.json {
@@ -1007,9 +1006,9 @@ fn rank(args: ItemRankArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> anyhow::Result<()> {
+fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let mut item = if archive {
         let before = store.get_item(board.id, &args.key)?;
         let item = store.archive_item(board.id, &args.key)?;
@@ -1031,8 +1030,8 @@ fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> any
         // Archive behaves like returning work to the backlog: release the
         // managed tab/badges so an agent does not keep running unnoticed.
         let herdr = Herdr::new();
-        clear_item_badges(&herdr, &store, &item);
-        release_managed_tab(&herdr, &store, &item);
+        clear_item_badges(&herdr, &store, &item, ctx.config.workspace_mode());
+        release_managed_tab(&herdr, &store, &item, ctx.config.workspace_mode());
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
@@ -1040,7 +1039,7 @@ fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> any
         {
             item = store.unlink_item(board.id, &item.key)?;
         }
-        refresh_workspace_summary(&herdr, &store, &board);
+        refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
     }
 
     if args.json {
@@ -1053,9 +1052,9 @@ fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> any
     Ok(())
 }
 
-fn depend(args: ItemDependArgs, board_arg: Option<&str>, add: bool) -> anyhow::Result<()> {
+fn depend(args: ItemDependArgs, ctx: Ctx<'_>, add: bool) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
 
     if add {
         store.add_dependency(board.id, &args.key, &args.on)?;
@@ -1080,13 +1079,13 @@ fn depend(args: ItemDependArgs, board_arg: Option<&str>, add: bool) -> anyhow::R
     Ok(())
 }
 
-fn unblock(args: ItemUnblockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, board_arg)?.board;
+    let board = resolve_board(&mut store, ctx)?.board;
     let item = store.unblock_item(board.id, &args.key, args.note.as_deref())?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &store, &item);
-    refresh_workspace_summary(&herdr, &store, &board);
+    refresh_item_badges(&herdr, &store, &item, ctx.config.workspace_mode());
+    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
