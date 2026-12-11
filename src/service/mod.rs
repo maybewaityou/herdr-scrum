@@ -23,5 +23,6 @@ pub use prompt::{prompt_item, truncate_output};
 pub use skills::detect_workflow;
 pub use standup::{StandupItem, StandupReport, build_standup_report, render_standup_markdown};
 pub use start::{
-    StartOptions, StartOutcome, release_managed_tab, start_item, unknown_prompt_placeholders,
+    ReviewOptions, StartOptions, StartOutcome, release_managed_tab, request_review, start_item,
+    unknown_prompt_placeholders,
 };

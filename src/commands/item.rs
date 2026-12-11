@@ -23,6 +23,7 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Show(args) => show_item(args, board_arg),
         ItemCommand::Move(args) => move_item(args, board_arg),
         ItemCommand::Start(args) => start(args, board_arg),
+        ItemCommand::Review(args) => crate::commands::review::run(args, board_arg),
         ItemCommand::Prompt(args) => prompt(args, board_arg),
         ItemCommand::Link(args) => link(args, board_arg),
         ItemCommand::Unlink(args) => unlink(args, board_arg),

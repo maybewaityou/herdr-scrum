@@ -1,0 +1,209 @@
+use anyhow::{Context, anyhow};
+
+use crate::cli::{
+    ReviewCancelArgs, ReviewCommand, ReviewFinishArgs, ReviewShowArgs, ReviewStartArgs,
+    ReviewVerdictArg,
+};
+use crate::commands::context::resolve_board;
+use crate::config::Config;
+use crate::domain::{ItemReview, ReviewVerdict, Status};
+use crate::herdr::Herdr;
+use crate::service::{ReviewOptions, refresh_item_badges, request_review};
+use crate::store::Store;
+
+pub fn run(args: crate::cli::ItemReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    match args.command {
+        ReviewCommand::Start(args) => start(args, board_arg),
+        ReviewCommand::Finish(args) => finish(args, board_arg),
+        ReviewCommand::Cancel(args) => cancel(args, board_arg),
+        ReviewCommand::Show(args) => show(args, board_arg),
+    }
+}
+
+fn start(args: ReviewStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+
+    let config = Config::load();
+    let agent_kind = args
+        .agent
+        .or(config.default_agent_kind.clone())
+        .unwrap_or_else(|| "claude".to_string());
+    let agent_args = if args.agent_args.is_empty() {
+        config.agent_args_for(&agent_kind)
+    } else {
+        args.agent_args.clone()
+    };
+
+    let mut outcome = request_review(
+        &mut store,
+        &board,
+        &item,
+        &ReviewOptions {
+            agent_kind,
+            agent_args,
+            dry_run: args.dry_run,
+            workspace_mode: config.workspace_mode(),
+        },
+    )?;
+
+    // The brief carries the one-time token. Only a dry run prints it; a real
+    // review start must not leak it through `--json` output.
+    if !outcome.dry_run {
+        outcome.prompt.clear();
+    }
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        return Ok(());
+    }
+
+    if outcome.dry_run {
+        println!("dry run for review of {} (no changes)", outcome.key);
+        println!("reviewer: {}", outcome.agent_name);
+        println!("mode:     {}", outcome.workspace_mode);
+        if let Some(warning) = &outcome.warning {
+            println!("warning:  {warning}");
+        }
+        if let Some(branch) = &outcome.branch {
+            println!("branch:   {branch}");
+        }
+        println!("prompt:\n{}", outcome.prompt);
+        return Ok(());
+    }
+
+    println!(
+        "requested review for {} as {}",
+        outcome.key, outcome.agent_name
+    );
+    println!("mode:      {}", outcome.workspace_mode);
+    if let Some(warning) = &outcome.warning {
+        println!("warning:   {warning}");
+    }
+    if let Some(branch) = &outcome.branch {
+        println!("branch:    {branch}");
+    }
+    if let Some(path) = &outcome.worktree_path {
+        println!("worktree:  {path}");
+    }
+    println!(
+        "workspace: {}",
+        outcome.workspace_id.as_deref().unwrap_or("-")
+    );
+    println!("tab:       {}", outcome.tab_id.as_deref().unwrap_or("-"));
+    println!("pane:      {}", outcome.pane_id.as_deref().unwrap_or("-"));
+    println!("the reviewer records its verdict with `item review finish`");
+    Ok(())
+}
+
+fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let config = Config::load();
+    let verdict: ReviewVerdict = match args.verdict {
+        ReviewVerdictArg::Approved => ReviewVerdict::Approved,
+        ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
+    };
+
+    let outcome = store
+        .finish_review(
+            board.id,
+            &args.key,
+            verdict,
+            args.note.as_deref(),
+            &args.token,
+            config.review.auto_done,
+        )
+        .context("record review verdict")?;
+    refresh_item_badges(&Herdr::new(), &outcome.item);
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        return Ok(());
+    }
+
+    match (verdict, outcome.item.status) {
+        (ReviewVerdict::Approved, Status::Done) => {
+            println!("{} review approved; item moved to Done", outcome.item.key)
+        }
+        (ReviewVerdict::Approved, _) => println!(
+            "{} review approved; item stays in Review (accept with `item move {} done`)",
+            outcome.item.key, outcome.item.key
+        ),
+        (ReviewVerdict::Rejected, _) => println!(
+            "{} review rejected; item stays in Review (move it to in-progress to request changes)",
+            outcome.item.key
+        ),
+    }
+    if let Some(note) = &outcome.review.note {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+fn cancel(args: ReviewCancelArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let review = store.cancel_review(board.id, &args.key, args.note.as_deref())?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&review)?);
+        return Ok(());
+    }
+    println!("cancelled the pending review for {}", args.key);
+    if let Some(note) = &review.note {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+fn show(args: ReviewShowArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let reviews = store.reviews_for_item(item.id)?;
+    let current = reviews.last().cloned();
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "item": item,
+                "current": current,
+                "reviews": reviews,
+            }))?
+        );
+        return Ok(());
+    }
+
+    println!("{} {} · {}", item.key, item.title, item.status.label());
+    if reviews.is_empty() {
+        println!("no review rounds");
+        return Ok(());
+    }
+    for review in &reviews {
+        print_review(review);
+    }
+    Ok(())
+}
+
+fn print_review(review: &ItemReview) {
+    println!(
+        "  #{} {} · {} · {}",
+        review.id,
+        review.state.label(),
+        review.reviewer_agent,
+        review.requested_at
+    );
+    if let Some(note) = &review.note {
+        println!("     note: {note}");
+    }
+    if let Some(finished) = &review.finished_at {
+        println!("     finished: {finished}");
+    }
+}

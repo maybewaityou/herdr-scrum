@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -57,6 +57,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 11 {
         conn.execute_batch(SCHEMA_V11)?;
+        conn.pragma_update(None, "user_version", 11)?;
+    }
+
+    if version < 12 {
+        conn.execute_batch(SCHEMA_V12)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -201,4 +206,31 @@ CREATE TABLE sprint_snapshot (
 /// velocity can be compared with what was planned.
 const SCHEMA_V11: &str = r#"
 ALTER TABLE sprint ADD COLUMN committed_points INTEGER;
+"#;
+
+/// v12 adds agent review rounds. A review is independent from the item's
+/// implementation link: it carries its own pane/agent/workspace and a token,
+/// so the implementing agent cannot forge an approval. The partial unique
+/// index allows at most one open (pending) review per item while keeping the
+/// finished rounds as history.
+const SCHEMA_V12: &str = r#"
+CREATE TABLE item_review (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  reviewer_agent TEXT NOT NULL,
+  reviewer_pane TEXT,
+  reviewer_workspace TEXT,
+  reviewer_tab TEXT,
+  token TEXT NOT NULL,
+  base_ref TEXT,
+  head_ref TEXT,
+  requested_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK(state IN ('pending','approved','rejected','cancelled')),
+  note TEXT,
+  finished_at TEXT
+);
+CREATE INDEX idx_review_item ON item_review(item_id, id);
+CREATE UNIQUE INDEX one_pending_review
+  ON item_review(item_id) WHERE state = 'pending';
 "#;

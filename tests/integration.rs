@@ -4660,3 +4660,253 @@ fn m7_export_csv_html_and_events() {
     );
     assert!(json["events"]["S-1"].as_array().is_some());
 }
+
+/// The token is only sent to the reviewer agent, so tests recover it from the
+/// fake herdr prompt log rather than from CLI output.
+fn review_token_from_log(log: &Path) -> String {
+    let text = fs::read_to_string(log).expect("read fake herdr log");
+    // Badge metadata also uses `--token`, so anchor on the reviewer's finish
+    // command instead of scanning the whole log.
+    let finish = text
+        .find("item review finish")
+        .expect("review finish command in reviewer prompt");
+    let marker = "--token ";
+    let start = finish
+        + text[finish..]
+            .find(marker)
+            .expect("token in reviewer prompt")
+        + marker.len();
+    text[start..]
+        .split_whitespace()
+        .next()
+        .expect("token value")
+        .to_string()
+}
+
+fn item_in_review_with_fake(
+    state: &Path,
+    config: &Path,
+    project: &Path,
+    herdr: &Path,
+    log: &Path,
+) -> String {
+    scrum_json(
+        state,
+        config,
+        project,
+        &["item", "new", "review me", "--json"],
+    );
+    scrum_json(
+        state,
+        config,
+        project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json_with_fake(
+        state,
+        config,
+        project,
+        herdr,
+        log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    scrum_json(
+        state,
+        config,
+        project,
+        &["item", "move", "S-1", "review", "--json"],
+    );
+    "S-1".to_string()
+}
+
+#[test]
+fn agent_review_keeps_review_until_a_human_accepts() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"per-item\"\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+
+    let started = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item", "review", "start", &key, "--agent", "claude", "--json",
+        ],
+    );
+    assert_eq!(started["agent_name"], "review-s-1");
+    assert!(
+        started["prompt"].as_str().unwrap().is_empty(),
+        "token leaked"
+    );
+
+    let token = review_token_from_log(&log);
+    let finished = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "review",
+            "finish",
+            &key,
+            "--verdict",
+            "approved",
+            "--note",
+            "tests pass",
+            "--token",
+            &token,
+            "--json",
+        ],
+    );
+    assert_eq!(finished["review"]["state"], "approved");
+    assert_eq!(finished["item"]["status"], "review");
+
+    // The human gate is unchanged.
+    let done = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", &key, "done", "--json"],
+    );
+    assert_eq!(done["status"], "done");
+}
+
+#[test]
+fn review_auto_done_moves_an_approval_to_done() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"per-item\"\n[review]\nauto_done = true\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "review", "start", &key, "--json"],
+    );
+    let token = review_token_from_log(&log);
+    let finished = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "review",
+            "finish",
+            &key,
+            "--verdict",
+            "approved",
+            "--token",
+            &token,
+            "--json",
+        ],
+    );
+    assert_eq!(finished["review"]["state"], "approved");
+    assert_eq!(finished["item"]["status"], "done");
+}
+
+#[test]
+fn review_finish_rejects_a_wrong_token_and_keeps_the_round_pending() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "review", "start", &key, "--json"],
+    );
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "review",
+            "finish",
+            &key,
+            "--verdict",
+            "approved",
+            "--token",
+            "forged",
+            "--json",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("token"),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "review", "show", &key, "--json"],
+    );
+    assert_eq!(shown["current"]["state"], "pending");
+}
+
+#[test]
+fn review_start_requires_the_review_status() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "not reviewed", "--json"],
+    );
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "review", "start", "S-1", "--dry-run"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Review"),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

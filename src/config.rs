@@ -90,6 +90,8 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     /// Task brief template used by `item start`.
     pub start: StartConfig,
+    /// Agent review policy for items in Review.
+    pub review: ReviewConfig,
     /// Soft WIP limits shown as warnings; they never block a move.
     pub wip_limits: WipLimitsConfig,
     /// TUI behaviour: polling interval and mouse capture.
@@ -209,6 +211,18 @@ impl WipLimitsConfig {
 pub struct StartConfig {
     pub prompt_template: Option<String>,
     pub prompt_template_file: Option<String>,
+}
+
+/// Policy for an agent review round.
+///
+/// `auto_done` is off by default: an approval leaves the item in Review with
+/// an "agent approved" marker, and a human accepts it. Enabling it lets an
+/// approved verdict move Review -> Done directly. Rejections never change the
+/// status; the reviewer's note stays for a human to act on.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewConfig {
+    pub auto_done: bool,
 }
 
 /// Desktop notifications sent by `sync` when an item reaches Review or Blocked.
@@ -784,6 +798,17 @@ mod tests {
         assert!(!WorkspaceMode::Shared.is_dedicated());
         assert!(WorkspaceMode::PerItem.is_dedicated());
         assert!(WorkspaceMode::Worktree.is_dedicated());
+    }
+
+    #[test]
+    fn review_auto_done_defaults_off_and_parses() {
+        assert!(!Config::default().review.auto_done);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[review]\nauto_done = true\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert!(config.review.auto_done);
     }
 
     #[test]

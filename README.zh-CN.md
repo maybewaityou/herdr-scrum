@@ -14,7 +14,9 @@
 - 将工作项作为标签页启动到看板的共享 Herdr 工作区 + 编码 Agent
   (默认每个看板一个工作区;`per-item` 为每个工作项创建独立工作区,
   `worktree` 则为每个工作项提供独立的 Git 检出)
-- Agent 状态会回传到看板,但 **Done 必须由人工确认**
+- Agent 状态会回传到看板,但 **Done 默认必须由人工确认**。可选地为 Review
+  工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
+  `review.auto_done` 直接接受。
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
   Herdr 侧边栏中可见
 - 带 `--json` 的 CLI,Agent 也可以通过它创建和移动工作项
@@ -101,6 +103,13 @@ herdr-scrum item move S-1 review
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
+
+# 独立 Agent 审核(由人发起;详见下文「Agent 审核」)
+herdr-scrum item review start S-1 --agent claude
+herdr-scrum item review show S-1
+# 审核 Agent 使用任务简介中的 token 回写结论:
+herdr-scrum item review finish S-1 --verdict approved --note "tests pass" --token <token>
+herdr-scrum item review cancel S-1
 
 # 依赖:S-2 等待 S-1
 herdr-scrum item depend S-2 --on S-1
@@ -366,7 +375,9 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。
 
-`sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
+`sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
+
+`item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。TUI 在 Review 卡片上按 `v` 可发起同样的审核。
 
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
 
@@ -386,6 +397,7 @@ columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 new_item = "n"
 move = "m"
 start = "s"
+review = "v"
 done = "d"
 filter = "/"
 reload = "r"
@@ -399,6 +411,9 @@ keep = 7                   # 1..=100
 
 [notifications]
 enabled = true
+
+[review]
+auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 # 可选:以 `<command> <title> <body>` 调用。
 # 默认 macOS 使用 osascript,Linux 使用 notify-send。
 command = "my-notifier"
@@ -445,6 +460,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item rank` | `[` / `]`(同一优先级组内) |
 | 撤销上一次移动 | `Ctrl-Z`(仅单项移动) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
+| `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item link` | `L` |
 | `item unlink` | `U`(需确认) |
@@ -475,7 +491,7 @@ TUI 的工作项操作与 CLI 对应:
 
 ## Agent 技能
 
-`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 是人的决定**。
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**;独立审核 Agent 只回写结论,除非看板启用 `review.auto_done`。
 
 用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
 

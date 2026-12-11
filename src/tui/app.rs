@@ -9,15 +9,16 @@ use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::domain::{
-    Board, Item, ItemEvent, ItemKind, NewItem, Sprint, SprintSnapshot, SprintState, Status,
-    allowed_transitions, can_transition,
+    Board, Item, ItemEvent, ItemKind, ItemReview, NewItem, Sprint, SprintSnapshot, SprintState,
+    Status, allowed_transitions, can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::{
-    PLAN_REQUEST, SprintPlan, StandupReport, StartOptions, StartOutcome, build_standup_report,
-    clear_item_badges, detect_workflow, parse_plan, prompt_item, refresh_after_link_change,
-    refresh_item_badges, refresh_workspace_summary, release_managed_tab, render_standup_markdown,
-    run_turn, save_requirements_doc, start_item, system_prompt_with_skills,
+    PLAN_REQUEST, ReviewOptions, SprintPlan, StandupReport, StartOptions, StartOutcome,
+    build_standup_report, clear_item_badges, detect_workflow, parse_plan, prompt_item,
+    refresh_after_link_change, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
+    render_standup_markdown, request_review, run_turn, save_requirements_doc, start_item,
+    system_prompt_with_skills,
 };
 use crate::store::{
     AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
@@ -161,6 +162,7 @@ pub enum KeyAction {
     Edit,
     Move,
     Start,
+    Review,
     Prompt,
     Done,
     Block,
@@ -196,6 +198,7 @@ pub struct Keymap {
     edit: char,
     move_item: char,
     start: char,
+    review: char,
     prompt: char,
     done: char,
     block: char,
@@ -232,6 +235,7 @@ impl Default for Keymap {
             edit: 'e',
             move_item: 'm',
             start: 's',
+            review: 'v',
             prompt: 'p',
             done: 'd',
             block: 'b',
@@ -268,6 +272,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("edit", KeyAction::Edit),
     ("move", KeyAction::Move),
     ("start", KeyAction::Start),
+    ("review", KeyAction::Review),
     ("prompt", KeyAction::Prompt),
     ("done", KeyAction::Done),
     ("block", KeyAction::Block),
@@ -333,6 +338,7 @@ impl Keymap {
             KeyAction::Edit => self.edit,
             KeyAction::Move => self.move_item,
             KeyAction::Start => self.start,
+            KeyAction::Review => self.review,
             KeyAction::Prompt => self.prompt,
             KeyAction::Done => self.done,
             KeyAction::Block => self.block,
@@ -369,6 +375,7 @@ impl Keymap {
             KeyAction::Edit => self.edit = character,
             KeyAction::Move => self.move_item = character,
             KeyAction::Start => self.start = character,
+            KeyAction::Review => self.review = character,
             KeyAction::Prompt => self.prompt = character,
             KeyAction::Done => self.done = character,
             KeyAction::Block => self.block = character,
@@ -423,12 +430,23 @@ pub enum StartField {
     Start,
 }
 
+/// What the agent form should launch: work on a Ready item, or an independent
+/// review of an item in Review. Both paths share the same form and the same
+/// background-start machinery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartMode {
+    #[default]
+    Start,
+    Review,
+}
+
 #[derive(Debug, Clone)]
 pub struct StartForm {
     pub item_key: String,
     pub agent_kind: String,
     pub dry_run: bool,
     pub field: StartField,
+    pub mode: StartMode,
 }
 
 impl StartForm {
@@ -1111,6 +1129,8 @@ pub struct BoardView {
     pub items: Vec<Item>,
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
+    /// Latest review round per item id, shown on Review cards.
+    pub reviews: HashMap<i64, ItemReview>,
     /// `blocked item id -> blocker item ids`.
     pub dependencies: HashMap<i64, Vec<i64>>,
     pub filter: String,
@@ -1419,7 +1439,14 @@ impl BoardView {
 pub fn visible_event_note(event: &ItemEvent) -> Option<&str> {
     if !matches!(
         event.kind.as_str(),
-        "blocked" | "unblocked" | "agent_sync" | "sprint_closed"
+        "blocked"
+            | "unblocked"
+            | "agent_sync"
+            | "sprint_closed"
+            | "review_approved"
+            | "review_rejected"
+            | "review_cancelled"
+            | "review_aborted"
     ) {
         return None;
     }
@@ -1443,6 +1470,7 @@ fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
 
 struct StartResult {
     key: String,
+    reviewing: bool,
     outcome: Result<StartOutcome, String>,
 }
 
@@ -1537,8 +1565,14 @@ impl App {
                     self.starting.remove(&result.key);
                     match result.outcome {
                         Ok(outcome) => {
-                            let mut status =
-                                format!("started {} as {}", outcome.key, outcome.agent_name);
+                            let mut status = if result.reviewing {
+                                format!(
+                                    "review started for {} as {}",
+                                    outcome.key, outcome.agent_name
+                                )
+                            } else {
+                                format!("started {} as {}", outcome.key, outcome.agent_name)
+                            };
                             if let Some(error) = outcome.prompt_error {
                                 status.push_str(&format!(" (prompt warning: {error})"));
                             }
@@ -1550,7 +1584,10 @@ impl App {
                             self.reload_requested = true;
                         }
                         Err(error) => {
-                            self.view.error(format!("start: {error}"));
+                            self.view.error(format!(
+                                "{}: {error}",
+                                if result.reviewing { "review" } else { "start" }
+                            ));
                         }
                     }
                 }
@@ -1751,6 +1788,9 @@ impl App {
                     }
                     Err(error) => problems.push(format!("agent sync: {error}")),
                 }
+                if let Err(error) = self.store.abort_stale_reviews(self.board.id, &updates) {
+                    problems.push(format!("review sync: {error}"));
+                }
             }
             Err(error) => {
                 self.view.agent_status.clear();
@@ -1770,6 +1810,10 @@ impl App {
 
         if let Err(error) = self.load_items() {
             problems.push(format!("items: {error}"));
+        }
+        match self.store.current_reviews(self.board.id) {
+            Ok(reviews) => self.view.reviews = reviews,
+            Err(error) => problems.push(format!("reviews: {error}")),
         }
         self.view
             .marked
@@ -1904,6 +1948,7 @@ impl App {
             KeyAction::Edit
                 | KeyAction::Move
                 | KeyAction::Start
+                | KeyAction::Review
                 | KeyAction::Prompt
                 | KeyAction::Done
                 | KeyAction::Block
@@ -1924,6 +1969,7 @@ impl App {
             KeyAction::Edit => self.request_edit(),
             KeyAction::Move => self.open_move_picker(),
             KeyAction::Start => self.open_start_form(),
+            KeyAction::Review => self.open_review_form(),
             KeyAction::Prompt => self.open_prompt_form(),
             KeyAction::Done => self.request_done(),
             KeyAction::Block => self.open_note_form(NoteAction::Block),
@@ -3100,6 +3146,54 @@ impl App {
             agent_kind,
             dry_run: false,
             field: StartField::Agent,
+            mode: StartMode::Start,
+        });
+    }
+
+    /// Open the same agent form for an independent review. The item must be in
+    /// Review, and a pending reviewer already owns the next finish call.
+    fn open_review_form(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(item) = self.view.selected_item() else {
+            self.view
+                .error(super::ui::tr("no item selected").to_string());
+            return;
+        };
+        let key = item.key.clone();
+        if item.status != Status::Review {
+            self.view.error(format!(
+                "{key} is {}; only Review items can be reviewed",
+                super::ui::status_label(item.status)
+            ));
+            return;
+        }
+        match self.store.current_review(item.id) {
+            Ok(Some(review)) if review.is_pending() => {
+                self.view.error(format!(
+                    "{key} already has a pending review by {}; run `herdr-scrum item review cancel {key}` first",
+                    review.reviewer_agent
+                ));
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.view.error(format!("review: {error}"));
+                return;
+            }
+        }
+
+        let config = Config::load();
+        let agent_kind = config
+            .default_agent_kind
+            .unwrap_or_else(|| "claude".to_string());
+        self.view.start_form = Some(StartForm {
+            item_key: key,
+            agent_kind,
+            dry_run: false,
+            field: StartField::Agent,
+            mode: StartMode::Review,
         });
     }
 
@@ -3121,9 +3215,11 @@ impl App {
         let Some(form) = self.view.start_form.clone() else {
             return;
         };
+        let reviewing = form.mode == StartMode::Review;
+        let verb = if reviewing { "review" } else { "start" };
         let agent_kind = form.agent_kind.trim().to_string();
         if agent_kind.is_empty() {
-            self.view.error("start: agent kind is required".to_string());
+            self.view.error(format!("{verb}: agent kind is required"));
             return;
         }
         let Some(item) = self
@@ -3132,30 +3228,46 @@ impl App {
             .ok()
             .flatten()
         else {
-            self.view.error("start: item not found".to_string());
+            self.view.error(format!("{verb}: item not found"));
             return;
         };
 
         let config = Config::load();
-        let prompt_template = match config.start_prompt_template() {
-            Ok(template) => template,
-            Err(error) => {
-                self.view.error(format!("start: {error}"));
-                return;
+        let prompt_template = if reviewing {
+            None
+        } else {
+            match config.start_prompt_template() {
+                Ok(template) => template,
+                Err(error) => {
+                    self.view.error(format!("start: {error}"));
+                    return;
+                }
             }
         };
         let agent_args = config.agent_args_for(&agent_kind);
-        let options = StartOptions {
+        let workspace_mode = config.workspace_mode();
+        let start_options = StartOptions {
+            agent_kind: agent_kind.clone(),
+            agent_args: agent_args.clone(),
+            dry_run: form.dry_run,
+            workspace_mode,
+            prompt_template,
+        };
+        let review_options = ReviewOptions {
             agent_kind,
             agent_args,
             dry_run: form.dry_run,
-            workspace_mode: config.workspace_mode(),
-            prompt_template,
+            workspace_mode,
         };
 
         if form.dry_run {
             self.view.start_form = None;
-            match start_item(&mut self.store, &self.board, &item, &options) {
+            let result = if reviewing {
+                request_review(&mut self.store, &self.board, &item, &review_options)
+            } else {
+                start_item(&mut self.store, &self.board, &item, &start_options)
+            };
+            match result {
                 Ok(outcome) => {
                     self.view.prompt_preview = Some(outcome.prompt);
                     match outcome.warning {
@@ -3166,7 +3278,7 @@ impl App {
                         None => self.view.info("dry run: prompt preview".to_string()),
                     }
                 }
-                Err(error) => self.view.error(format!("start: {error}")),
+                Err(error) => self.view.error(format!("{verb}: {error}")),
             }
             return;
         }
@@ -3181,10 +3293,17 @@ impl App {
         // second Enter cannot start the same item twice.
         self.view.start_form = None;
         self.starting.insert(item.key.clone());
-        self.view.info(format!(
-            "starting {} as {} (waiting for agent)…",
-            item.key, options.agent_kind
-        ));
+        self.view.info(if reviewing {
+            format!(
+                "starting review for {} as {} (waiting for agent)…",
+                item.key, review_options.agent_kind
+            )
+        } else {
+            format!(
+                "starting {} as {} (waiting for agent)…",
+                item.key, start_options.agent_kind
+            )
+        });
 
         let tx = self.start_tx.clone();
         let key = item.key.clone();
@@ -3192,10 +3311,15 @@ impl App {
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<StartOutcome> {
                 let mut store = Store::open_default()?;
-                start_item(&mut store, &board, &item, &options)
+                if reviewing {
+                    request_review(&mut store, &board, &item, &review_options)
+                } else {
+                    start_item(&mut store, &board, &item, &start_options)
+                }
             })();
             let _ = tx.send(StartResult {
                 key,
+                reviewing,
                 outcome: result.map_err(|error| format!("{error:#}")),
             });
         });
@@ -5673,6 +5797,7 @@ mod tests {
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
+                reviewing: false,
                 outcome: Ok(outcome("S-1")),
             })
             .unwrap();
@@ -5689,12 +5814,33 @@ mod tests {
     }
 
     #[test]
+    fn polls_a_finished_background_review() {
+        let mut app = test_app();
+        app.starting.insert("S-1".to_string());
+        app.start_tx
+            .send(StartResult {
+                key: "S-1".to_string(),
+                reviewing: true,
+                outcome: Ok(outcome("S-1")),
+            })
+            .unwrap();
+
+        app.poll_start_results();
+
+        assert_eq!(
+            app.pending_status.as_deref(),
+            Some("review started for S-1 as scrum-s-1")
+        );
+    }
+
+    #[test]
     fn polls_a_failed_background_start() {
         let mut app = test_app();
         app.starting.insert("S-1".to_string());
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
+                reviewing: false,
                 outcome: Err("herdr timed out".to_string()),
             })
             .unwrap();
@@ -6009,6 +6155,7 @@ mod tests {
             agent_kind: "claude".to_string(),
             dry_run: false,
             field: StartField::Agent,
+            mode: StartMode::Start,
         });
 
         // Enter on the Agent field opens the picker at the current kind.

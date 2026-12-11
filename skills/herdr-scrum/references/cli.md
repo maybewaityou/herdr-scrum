@@ -48,6 +48,10 @@ Consequences for agents:
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
+| `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
+| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--json]` | **Reviewer-only**: record the verdict |
+| `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
+| `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
@@ -482,6 +486,31 @@ event to completion.
 items currently In Progress; `blockers` = every Blocked item, with a note
 saying whether a human or an agent owns the block. `--since` accepts `24h`,
 `7d`, `90m`, or an RFC3339 timestamp.
+
+### Agent review
+
+`item review start <key>` only accepts an item in `Review`. It starts an
+independent reviewer agent in its own pane (never the implementing agent) and
+sends it a brief with the acceptance criteria, the checkout, and a one-time
+`--token`. The brief tells the reviewer to stay read-only and end with exactly
+one call:
+
+```bash
+herdr-scrum --board <slug> item review finish <key> --verdict approved --note "..." --token <token>
+herdr-scrum --board <slug> item review finish <key> --verdict rejected --note "..." --token <token>
+```
+
+- `approved` leaves the item in `Review` and marks it `agent approved` unless
+  `[review] auto_done = true`, in which case it moves to `Done`.
+- `rejected` leaves the item in `Review` with the reviewer's note; a human
+  decides whether to move it back to In Progress.
+- The token is never printed by `--json` and never appears in `item review
+  show`; only the reviewer's prompt carries it.
+- A pending review whose reviewer exits without a verdict is cancelled by
+  `sync` / TUI reload after a short grace period. `item review cancel` clears
+  it explicitly.
+- A pending review is also cancelled when the item leaves Review (accepted,
+  blocked, moved back, or cancelled).
 
 ### `sync`
 

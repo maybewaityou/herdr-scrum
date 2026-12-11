@@ -66,9 +66,14 @@ to see each board's `slug` and `repo_root`.
 1. **Done belongs to the human.** Finish work by moving it to `review`, never
    `done`. Move to `done` only when the user explicitly says they verified or
    accepted the item. The state machine rejects `in-progress → done`.
+   The one exception is the **reviewer role**: if your brief says you are the
+   independent reviewer, record a verdict with `item review finish` using the
+   token from that brief. Do not move the item to `done` yourself; an approval
+   stays in Review unless the board enables `review.auto_done`.
 2. **Do not run `item start`.** It creates a Herdr tab and starts another
    coding agent for the item; you are already that agent. Claim work with
-   `item move ... in-progress`.
+   `item move ... in-progress`. The same applies to `item review start`: it
+   spawns another agent, so run it only when the user explicitly asks.
 3. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`
@@ -259,6 +264,39 @@ herdr-scrum item move S-12 review --json
 Then summarize what changed, which checks passed, and what the reviewer should
 look at. Do not move it to `done`; the human accepts it from Review.
 
+### Review an item (reviewer role)
+
+If the task brief says you are the independent reviewer, your only write
+action is the verdict command at the end of the brief:
+
+```bash
+herdr-scrum --board <board> item review finish S-12 --verdict approved \
+  --note "tests pass; acceptance criteria met" --token <token>
+herdr-scrum --board <board> item review finish S-12 --verdict rejected \
+  --note "missing timeout regression test" --token <token>
+```
+
+Rules for the reviewer role:
+
+- **Read-only.** Do not modify code, commit, push, or move the item.
+- Inspect the actual change (`git status`, `git diff`, `git log`) and run the
+  relevant tests or build commands.
+- Check every acceptance criterion. If evidence is missing, reject and say
+  what is missing.
+- Record exactly one verdict. An approval keeps the item in Review for a human
+  unless the board sets `review.auto_done = true`; a rejection also keeps it in
+  Review for a human to act on.
+- If you cannot complete the review, run
+  `herdr-scrum item review cancel S-12`.
+
+Requesting a review is a human (or orchestrator) action:
+
+```bash
+herdr-scrum item review start S-12 --agent claude --dry-run   # preview brief
+herdr-scrum item review start S-12 --agent claude --json      # spawn reviewer
+herdr-scrum item review show S-12 --json                      # rounds and verdicts
+```
+
 ### Standup
 
 ```bash
@@ -295,6 +333,8 @@ machine-readable view.
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --json` |
+| Request a review | `item review start S-12 --json` |
+| Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
 | Standup | `standup --json` |
 | Diagnostics | `doctor` |
 

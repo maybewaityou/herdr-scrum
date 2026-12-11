@@ -134,6 +134,8 @@ pub enum ItemCommand {
     Move(ItemMoveArgs),
     /// Start a Ready item as a Herdr tab/workspace + agent
     Start(ItemStartArgs),
+    /// Request, record or inspect an independent agent review
+    Review(ItemReviewArgs),
     /// Send a follow-up prompt to the item's linked agent
     Prompt(ItemPromptArgs),
     /// Link an item to an existing workspace/pane/agent
@@ -319,6 +321,94 @@ pub struct ItemStartArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemReviewArgs {
+    #[command(subcommand)]
+    pub command: ReviewCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReviewCommand {
+    /// Start an independent reviewer agent for an item in Review
+    Start(ReviewStartArgs),
+    /// Record the reviewer's verdict (requires the token from the prompt)
+    Finish(ReviewFinishArgs),
+    /// Cancel the pending review round
+    Cancel(ReviewCancelArgs),
+    /// Show review rounds for an item
+    Show(ReviewShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewStartArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Herdr agent kind (default: config, then claude)
+    #[arg(long)]
+    pub agent: Option<String>,
+
+    /// Native argument passed to the agent binary (repeatable, after `--`).
+    #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
+    pub agent_args: Vec<String>,
+
+    /// Print the reviewer brief without starting an agent
+    #[arg(long)]
+    pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewFinishArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Reviewer verdict
+    #[arg(long, value_enum)]
+    pub verdict: ReviewVerdictArg,
+
+    /// Evidence or reason shown in the item history
+    #[arg(long)]
+    pub note: Option<String>,
+
+    /// One-time token printed in the reviewer's brief
+    #[arg(long)]
+    pub token: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewCancelArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Why the review was cancelled
+    #[arg(long)]
+    pub note: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewShowArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReviewVerdictArg {
+    Approved,
+    Rejected,
 }
 
 #[derive(Debug, Args)]

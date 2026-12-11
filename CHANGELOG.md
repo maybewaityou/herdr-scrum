@@ -8,6 +8,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Independent agent review: `item review start` spawns a reviewer in its own
+  pane for an item in Review, hands it a read-only brief and a one-time token,
+  and records the explicit verdict from `item review finish --verdict
+  approved|rejected --token ...`. The implementing agent cannot forge a
+  verdict. By default an approval stays in Review as `agent approved` for a
+  human to accept; `[review] auto_done = true` lets it move straight to Done.
+  Rejections leave the note on the item and keep it in Review. `item review
+  show` lists rounds; `item review cancel` or leaving Review clears a pending
+  round, and `sync`/TUI reload cancels reviews whose reviewer exited. The TUI
+  adds `v` on a Review card, card/detail markers, and an approval-aware Done
+  dialog.
 - Archive events now record the previous status (`from review`, …), so
   historical cleanup stays auditable. `sprint close` reports archived
   unfinished items separately (count and points) instead of silently dropping

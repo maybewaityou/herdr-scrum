@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
@@ -8,7 +9,7 @@ use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
-use crate::store::Store;
+use crate::store::{NewReview, Store};
 
 use super::badges::{
     clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary_in_mode,
@@ -301,6 +302,321 @@ struct StartTarget {
     /// Checkout path when this target is a worktree workspace.
     worktree_path: Option<String>,
     cleanup: StartCleanup,
+}
+
+/// Options for starting an independent reviewer agent on a Review item.
+#[derive(Debug, Clone)]
+pub struct ReviewOptions {
+    pub agent_kind: String,
+    pub agent_args: Vec<String>,
+    pub dry_run: bool,
+    pub workspace_mode: WorkspaceMode,
+}
+
+impl Default for ReviewOptions {
+    fn default() -> Self {
+        Self {
+            agent_kind: "claude".to_string(),
+            agent_args: Vec::new(),
+            dry_run: false,
+            workspace_mode: WorkspaceMode::Shared,
+        }
+    }
+}
+
+/// Start an independent reviewer agent for an item in Review.
+///
+/// The reviewer gets its own pane, agent name and one-time token. It is
+/// explicitly forbidden from changing code; its only write action is
+/// `item review finish`, which records a verdict. The item stays in Review
+/// unless `review.auto_done` turns an approval into Done.
+pub fn request_review(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    options: &ReviewOptions,
+) -> anyhow::Result<StartOutcome> {
+    if item.status != Status::Review {
+        return Err(anyhow!(
+            "{} is {}; move it to Review before requesting a review",
+            item.key,
+            item.status.label()
+        ));
+    }
+
+    let repo_root = board.repo_root.as_deref().ok_or_else(|| {
+        anyhow!(
+            "board {} has no repo_root; open it from a repository",
+            board.slug
+        )
+    })?;
+    let repo = Path::new(repo_root);
+    if !repo.is_dir() {
+        return Err(anyhow!("repository path does not exist: {repo_root}"));
+    }
+
+    let mut effective_mode = options.workspace_mode;
+    let mut warning = None;
+    if effective_mode == WorkspaceMode::Worktree && !is_git_worktree(repo) {
+        effective_mode = WorkspaceMode::default();
+        warning = Some(format!(
+            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
+            effective_mode.as_str()
+        ));
+    }
+
+    let tab_label = format!("{} · review", item_label(item));
+    let workspace_label = match effective_mode {
+        WorkspaceMode::Shared => shared_workspace_label(board),
+        WorkspaceMode::PerItem | WorkspaceMode::Worktree => tab_label.clone(),
+    };
+    let branch = match effective_mode {
+        WorkspaceMode::Worktree => Some(worktree_branch(board, item)),
+        WorkspaceMode::Shared | WorkspaceMode::PerItem => None,
+    };
+    let herdr = Herdr::new();
+    let token = review_token();
+
+    if options.dry_run {
+        let prompt = build_review_prompt(item, repo_root, &board.slug, &token, branch.as_deref());
+        return Ok(StartOutcome {
+            key: item.key.clone(),
+            workspace_id: None,
+            tab_id: None,
+            pane_id: None,
+            agent_name: base_review_agent_name(item),
+            workspace_label,
+            tab_label,
+            workspace_mode: effective_mode.as_str().to_string(),
+            branch,
+            worktree_path: None,
+            prompt,
+            agent_args: options.agent_args.clone(),
+            dry_run: true,
+            prompt_error: None,
+            warning,
+        });
+    }
+
+    if item.archived_at.is_some() {
+        return Err(anyhow!(
+            "{} is archived; unarchive it before requesting a review",
+            item.key
+        ));
+    }
+    if let Some(review) = store.current_review(item.id)?
+        && review.is_pending()
+    {
+        return Err(anyhow!(
+            "{} already has a pending review by {}; cancel it first",
+            item.key,
+            review.reviewer_agent
+        ));
+    }
+
+    let reviewer_agent = review_agent_name_for(item, &herdr)?;
+    if item.agent_name.as_deref() == Some(reviewer_agent.as_str()) {
+        return Err(anyhow!(
+            "{} cannot be reviewed by its own implementing agent {}",
+            item.key,
+            reviewer_agent
+        ));
+    }
+
+    let target = match effective_mode {
+        WorkspaceMode::Shared => {
+            let shared = ensure_shared_workspace(store, &herdr, board, repo)?;
+            if let Some(seed) = shared.root_tab {
+                let _ = herdr.tab_rename(&seed.tab_id, &tab_label);
+                StartTarget {
+                    workspace_id: shared.workspace_id,
+                    tab_id: Some(seed.tab_id),
+                    pane_id: seed.pane_id,
+                    worktree_path: None,
+                    cleanup: StartCleanup::Tab,
+                }
+            } else {
+                let created = herdr
+                    .tab_create(&shared.workspace_id, repo, &tab_label)
+                    .with_context(|| format!("create review tab for {}", item.key))?;
+                let tab_id = created.tab.tab_id;
+                let pane_id = created.root_pane.pane_id;
+                if tab_id.is_empty() || pane_id.is_empty() {
+                    let _ = herdr.tab_close(&tab_id);
+                    return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+                }
+                StartTarget {
+                    workspace_id: shared.workspace_id,
+                    tab_id: Some(tab_id),
+                    pane_id,
+                    worktree_path: None,
+                    cleanup: StartCleanup::Tab,
+                }
+            }
+        }
+        WorkspaceMode::PerItem => {
+            let created = herdr
+                .workspace_create(repo, &workspace_label)
+                .with_context(|| format!("create review workspace for {}", item.key))?;
+            let workspace_id = created.workspace.workspace_id;
+            let pane_id = created.root_pane.pane_id;
+            let tab_id = created
+                .tab
+                .map(|tab| tab.tab_id)
+                .filter(|tab_id| !tab_id.is_empty())
+                .or_else(|| created.root_pane.tab_id.clone());
+            if workspace_id.is_empty() || pane_id.is_empty() {
+                let _ = herdr.workspace_close(&workspace_id);
+                return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
+            }
+            StartTarget {
+                workspace_id,
+                tab_id,
+                pane_id,
+                worktree_path: None,
+                cleanup: StartCleanup::Workspace,
+            }
+        }
+        WorkspaceMode::Worktree => {
+            let branch = branch
+                .as_deref()
+                .expect("worktree mode always has a branch");
+            worktree_target(&herdr, item, repo, branch, &workspace_label)?
+        }
+    };
+
+    let prompt_repo = target
+        .worktree_path
+        .clone()
+        .unwrap_or_else(|| repo_root.to_string());
+    let prompt = build_review_prompt(item, &prompt_repo, &board.slug, &token, branch.as_deref());
+
+    if let Err(error) = herdr.agent_start(
+        &reviewer_agent,
+        &options.agent_kind,
+        &target.pane_id,
+        &options.agent_args,
+    ) {
+        close_start_target(&herdr, &target);
+        return Err(error).with_context(|| {
+            format!(
+                "start reviewer agent {} in workspace {}",
+                reviewer_agent, target.workspace_id
+            )
+        });
+    }
+
+    if let Err(error) = store.start_review(NewReview {
+        board_id: board.id,
+        key: &item.key,
+        reviewer_agent: &reviewer_agent,
+        reviewer_pane: Some(&target.pane_id),
+        reviewer_workspace: Some(&target.workspace_id),
+        reviewer_tab: target.tab_id.as_deref(),
+        token: &token,
+        base_ref: None,
+        head_ref: branch.as_deref(),
+    }) {
+        close_start_target(&herdr, &target);
+        return Err(error.into());
+    }
+
+    if let Err(error) = herdr.agent_prompt(&reviewer_agent, &prompt) {
+        let _ = store.cancel_review(board.id, &item.key, Some("reviewer prompt delivery failed"));
+        close_start_target(&herdr, &target);
+        return Err(error)
+            .with_context(|| format!("send the review brief to agent {reviewer_agent}"));
+    }
+
+    Ok(StartOutcome {
+        key: item.key.clone(),
+        workspace_id: Some(target.workspace_id),
+        tab_id: target.tab_id,
+        pane_id: Some(target.pane_id),
+        agent_name: reviewer_agent,
+        workspace_label,
+        tab_label,
+        workspace_mode: effective_mode.as_str().to_string(),
+        branch,
+        worktree_path: target.worktree_path,
+        prompt,
+        agent_args: options.agent_args.clone(),
+        dry_run: false,
+        prompt_error: None,
+        warning,
+    })
+}
+
+fn review_token() -> String {
+    let mut bytes = [0u8; 16];
+    let filled = std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .is_ok();
+    if !filled {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        bytes[..8].copy_from_slice(&nanos.to_le_bytes());
+        bytes[8..].copy_from_slice(&u64::from(std::process::id()).to_le_bytes());
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn build_review_prompt(
+    item: &Item,
+    repo_root: &str,
+    board_slug: &str,
+    token: &str,
+    branch: Option<&str>,
+) -> String {
+    let acceptance = item.acceptance.as_deref().unwrap_or("(none)");
+    let description = item.description.as_deref().unwrap_or("(none)");
+    let diff_hint = match branch {
+        Some(branch) => format!(
+            "The work is on branch `{branch}`. Inspect it with `git log --oneline -20` and `git diff` against the branch point."
+        ),
+        None => {
+            "Inspect the working tree with `git status`, `git diff`, and `git log`.".to_string()
+        }
+    };
+
+    format!(
+        "Review Scrum item {key}: {title}\n\n\
+Repository: {repo_root}\n\
+Board: {board_slug}\n\
+Type: {kind}\n\
+Priority: P{priority}\n\n\
+Description:\n{description}\n\n\
+Acceptance criteria:\n{acceptance}\n\n\
+You are the independent reviewer. The implementing agent finished and the item is in Review.\n\n\
+Rules:\n\
+- Review only. Do not modify code, commit, push, or move the item.\n\
+- Check the implementation against every acceptance criterion.\n\
+- Run the relevant tests or build commands, and note what you ran.\n\
+- {diff_hint}\n\
+- Never print or share the token; use it only in the finish/cancel commands below.\n\
+- Do not approve on faith. If evidence is missing, reject and say what is missing.\n\n\
+Record exactly one verdict with this command (the token proves you are the reviewer):\n\
+  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
+  herdr-scrum --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
+An approval keeps the item in Review for a human to accept unless review.auto_done is enabled. \
+A rejection also leaves it in Review; a human decides the next move.\n\n\
+If you cannot complete the review, run:\n\
+  herdr-scrum --board {board_slug} item review cancel {key}\n\n\
+Your final message must summarize the verdict and the evidence.",
+        key = item.key,
+        title = item.title,
+        kind = item.kind,
+        priority = item.priority,
+        description = description,
+        acceptance = acceptance,
+        repo_root = repo_root,
+        board_slug = board_slug,
+        diff_hint = diff_hint,
+        token = token,
+    )
 }
 
 /// What a failed start should close. A worktree checkout is never deleted
@@ -613,6 +929,10 @@ fn base_agent_name(item: &Item) -> String {
     format!("scrum-{}", item.key.to_ascii_lowercase())
 }
 
+fn base_review_agent_name(item: &Item) -> String {
+    format!("review-{}", item.key.to_ascii_lowercase())
+}
+
 fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
     let Ok(list) = herdr.agents() else {
         return true;
@@ -624,7 +944,14 @@ fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
 }
 
 fn agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
-    let base = base_agent_name(item);
+    unique_agent_name(&base_agent_name(item), herdr)
+}
+
+fn review_agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
+    unique_agent_name(&base_review_agent_name(item), herdr)
+}
+
+fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
     let existing = herdr
         .agents()
         .map(|list| {
@@ -635,8 +962,8 @@ fn agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
         })
         .unwrap_or_default();
 
-    if !existing.iter().any(|name| name == &base) {
-        return Ok(base);
+    if !existing.iter().any(|name| name == base) {
+        return Ok(base.to_string());
     }
 
     for suffix in 2..=20 {
@@ -647,8 +974,7 @@ fn agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
     }
 
     Err(anyhow!(
-        "cannot find a free agent name for {} (tried {base}, {base}-2..{base}-20)",
-        item.key
+        "cannot find a free agent name (tried {base}, {base}-2..{base}-20)"
     ))
 }
 

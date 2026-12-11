@@ -1,0 +1,105 @@
+use serde::{Deserialize, Serialize};
+
+/// Lifecycle of one agent review round.
+///
+/// A pending review belongs to a live reviewer agent. Finishing it records a
+/// verdict but does not, by itself, move the item: `approved` keeps the item
+/// in Review until a human accepts it (unless `review.auto_done` is enabled),
+/// and `rejected` leaves the item in Review with the reviewer's note so a
+/// human can decide whether to send it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewState {
+    Pending,
+    Approved,
+    Rejected,
+    Cancelled,
+}
+
+impl ReviewState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReviewState::Pending => "pending",
+            ReviewState::Approved => "approved",
+            ReviewState::Rejected => "rejected",
+            ReviewState::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReviewState::Pending => "reviewing",
+            ReviewState::Approved => "agent approved",
+            ReviewState::Rejected => "agent rejected",
+            ReviewState::Cancelled => "review cancelled",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(ReviewState::Pending),
+            "approved" => Some(ReviewState::Approved),
+            "rejected" => Some(ReviewState::Rejected),
+            "cancelled" => Some(ReviewState::Cancelled),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for ReviewState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One review round requested for an item.
+///
+/// `token` is the capability handed to the reviewer agent in its prompt. It is
+/// never serialized, so `--json` and `item review show` cannot leak the key
+/// the implementing agent would need to forge a verdict.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemReview {
+    pub id: i64,
+    pub item_id: i64,
+    pub reviewer_agent: String,
+    #[serde(default)]
+    pub reviewer_pane: Option<String>,
+    #[serde(default)]
+    pub reviewer_workspace: Option<String>,
+    #[serde(default)]
+    pub reviewer_tab: Option<String>,
+    #[serde(skip)]
+    pub token: String,
+    #[serde(default)]
+    pub base_ref: Option<String>,
+    #[serde(default)]
+    pub head_ref: Option<String>,
+    pub requested_at: String,
+    pub state: ReviewState,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+}
+
+impl ItemReview {
+    pub fn is_pending(&self) -> bool {
+        self.state == ReviewState::Pending
+    }
+}
+
+/// A reviewer's final verdict, as accepted by `item review finish`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewVerdict {
+    Approved,
+    Rejected,
+}
+
+impl ReviewVerdict {
+    pub fn state(self) -> ReviewState {
+        match self {
+            ReviewVerdict::Approved => ReviewState::Approved,
+            ReviewVerdict::Rejected => ReviewState::Rejected,
+        }
+    }
+}

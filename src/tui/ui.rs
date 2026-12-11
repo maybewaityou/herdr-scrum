@@ -9,14 +9,14 @@ use ratatui::widgets::{
     ListState, Paragraph, Row, Table, Wrap,
 };
 
-use crate::domain::{Item, ItemEvent, Sprint, SprintState, Status};
+use crate::domain::{Item, ItemEvent, ItemReview, ReviewState, Sprint, SprintState, Status};
 use crate::service::StandupItem;
 use crate::tui::app::{
     BatchMovePicker, BoardView, BurndownView, ChatRole, CloseSprintPreview, Dropdown,
     ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
     NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SprintEditField,
     SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintView, StandupView,
-    StartField, StartForm, visible_event_note,
+    StartField, StartForm, StartMode, visible_event_note,
 };
 
 // Colour palette. The default is Tokyo Night (Night variant); `mono` keeps
@@ -199,6 +199,12 @@ pub fn tr(text: &'static str) -> &'static str {
         "[y] archive   [n] cancel" => "[y] 归档   [n] 取消",
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "sprint history / all items" => "冲刺历史 / 全部工作项",
+        "request an independent agent review" => "请求独立的 Agent 审核",
+        "reviewing" => "审核中",
+        "agent approved" => "Agent 已通过",
+        "agent rejected" => "Agent 已驳回",
+        "review cancelled" => "审核已取消",
+        "review" => "审核",
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
@@ -478,7 +484,13 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     }
 
     if let Some(key) = &view.pending_done {
-        draw_done_modal(frame, key, frame.area());
+        let approved = view
+            .items
+            .iter()
+            .find(|item| &item.key == key)
+            .and_then(|item| view.reviews.get(&item.id))
+            .is_some_and(|review| review.state == ReviewState::Approved);
+        draw_done_modal(frame, key, approved, frame.area());
     }
 
     if let Some(pending) = &view.pending_archive {
@@ -769,6 +781,7 @@ fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
 fn card_lines(
     item: &Item,
     agent_status: Option<&str>,
+    review: Option<&ItemReview>,
     selected: bool,
     dim: bool,
     open_blockers: bool,
@@ -817,6 +830,20 @@ fn card_lines(
         Line::from(title),
         Line::from(Span::styled(meta, style.fg(Color::Gray))),
     ];
+    if let Some(review) = review
+        && review.state != ReviewState::Cancelled
+    {
+        let color = match review.state {
+            ReviewState::Pending => Color::Yellow,
+            ReviewState::Approved => Color::Green,
+            ReviewState::Rejected => Color::Red,
+            ReviewState::Cancelled => Color::DarkGray,
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{}", tr(review.state.label())),
+            style.fg(color),
+        )));
+    }
     if let Some(due) = &item.due_on {
         let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
         let overdue = due.as_str() < today.as_str()
@@ -949,6 +976,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
     card_lines(
         item,
         agent_status,
+        view.reviews.get(&item.id),
         selected,
         view.columns()[column].is_dim(),
         open_blockers,
@@ -1060,6 +1088,21 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(acceptance) = &item.acceptance {
             lines.push(Line::from(format!("acceptance:  {acceptance}")));
+        }
+        if let Some(review) = view.reviews.get(&item.id)
+            && review.state != ReviewState::Cancelled
+        {
+            let note = review
+                .note
+                .as_deref()
+                .map(|note| format!(" · {note}"))
+                .unwrap_or_default();
+            lines.push(Line::from(format!(
+                "review:      {} · {}{}",
+                tr(review.state.label()),
+                review.reviewer_agent,
+                note
+            )));
         }
         let sprint_label = match item.sprint_id {
             Some(id) => view
@@ -1529,6 +1572,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("A", "archive / restore marked items"),
             ("[ / ]", "move within the priority group"),
             ("s", "start Ready item as tab + agent"),
+            ("v", "request an independent agent review"),
             ("p", "prompt the item's linked agent"),
             ("d", "mark Done (human confirm)"),
             ("b / u", "block (reason) / unblock (note)"),
@@ -1932,13 +1976,17 @@ fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
     frame.render_widget(text, popup);
 }
 
-fn draw_done_modal(frame: &mut Frame, key: &str, area: Rect) {
+fn draw_done_modal(frame: &mut Frame, key: &str, agent_approved: bool, area: Rect) {
     let popup = centered_rect(56, 24, area);
     frame.render_widget(Clear, popup);
 
     let text = Paragraph::new(vec![
         Line::from(format!("Accept {key} as Done?")),
-        Line::from("Agent reported completion; verify the acceptance criteria."),
+        Line::from(if agent_approved {
+            "Agent review approved; verify the acceptance criteria."
+        } else {
+            "Agent reported completion; verify the acceptance criteria."
+        }),
         Line::from(""),
         Line::from("[y] accept   [n] cancel"),
     ])
@@ -1957,7 +2005,10 @@ fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" Start {} ", form.item_key));
+        .title(match form.mode {
+            StartMode::Start => format!(" Start {} ", form.item_key),
+            StartMode::Review => format!(" Review {} ", form.item_key),
+        });
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
     frame.render_widget(block, popup);
@@ -3127,6 +3178,7 @@ mod tests {
             agent_kind: "claude".to_string(),
             dry_run: true,
             field: StartField::DryRun,
+            mode: StartMode::Start,
         });
 
         terminal
@@ -3416,6 +3468,7 @@ mod tests {
             agent_kind: "claude".to_string(),
             dry_run: false,
             field: StartField::Agent,
+            mode: StartMode::Start,
         });
         // The form holds `claude` while the cursor sits on another kind, so
         // the current value needs its own marker.

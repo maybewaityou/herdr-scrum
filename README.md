@@ -20,6 +20,9 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   (one workspace per board by default; `per-item` creates a dedicated
   workspace per item and `worktree` gives each item its own Git checkout)
 - Agent status flows back to the board, but **Done requires human confirmation**
+  by default. Optionally request an independent agent review at Review; an
+  approved verdict can still require the human, or `review.auto_done` can
+  accept it directly.
 - Pane metadata badges per tab, plus a workspace-level summary, so task state
   is visible in the Herdr sidebar
 - CLI with `--json`, so agents can create and move work items too
@@ -99,7 +102,7 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
-#        n new · s start · m move · d done · / filter · r reload)
+#        n new · s start · v review · m move · d done · / filter · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -115,6 +118,13 @@ herdr-scrum item move S-1 review
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
+
+# Independent agent review (human-requested; see "Agent review" below)
+herdr-scrum item review start S-1 --agent claude
+herdr-scrum item review show S-1
+# The reviewer agent records its own verdict with the token from its brief:
+herdr-scrum item review finish S-1 --verdict approved --note "tests pass" --token <token>
+herdr-scrum item review cancel S-1
 
 # Dependencies: S-2 waits for S-1
 herdr-scrum item depend S-2 --on S-1
@@ -457,6 +467,14 @@ Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
 `{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
 `(none)`. The built-in template is used when neither field is set.
 
+An agent review is human-confirmed by default. Enable direct acceptance only
+when you want an approved verdict to move the item to Done:
+
+```toml
+[review]
+auto_done = false   # true: Review -> Done on an approved agent verdict
+```
+
 Any item can be a parent for another (no extra `kind` is introduced).
 `item new --parent KEY` and `item edit --parent KEY` / `--clear-parent` set or
 clear the link; self-parenting and cycles are rejected. `item show --json`
@@ -551,8 +569,18 @@ and the newest `keep` files are retained.
 treated as completion after a short grace period, so the initial idle state
 right after `start` is not mistaken for a finished run). Linked work whose
 agent or pane disappeared is also returned to Review. A human-set block is
-never cleared automatically. **Done must be accepted from Review**; the TUI
-`d` key opens a confirmation dialog.
+never cleared automatically. **Done must be accepted from Review** by default;
+the TUI `d` key opens a confirmation dialog.
+
+`item review start` adds an independent reviewer for a Review item. It runs in
+its own pane (never the implementing agent), receives a read-only brief with
+the acceptance criteria and a one-time token, and ends by calling `item review
+finish` with `approved` or `rejected`. An approval marks the card `agent
+approved` but leaves it in Review for the human unless `[review] auto_done` is
+enabled. A rejection leaves the note on the item and also keeps it in Review.
+The token is never printed by `--json` or `item review show`. A pending review
+is cancelled when the item leaves Review or when the reviewer exits without a
+verdict. The TUI uses `v` on a Review card for the same start flow.
 
 `sync --watch` keeps syncing on an interval without the TUI open, so agent
 state still lands in the database when the board is closed. `--notify` (or
@@ -685,6 +713,7 @@ TUI item actions mirror the CLI:
 | `item rank` | `[` / `]` (within the same priority group) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
+| `item review start` | `v` on a Review item (same agent/dry-run form) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
@@ -744,7 +773,8 @@ Run `herdr-scrum --help` for the full command list.
 coding agent how to work the board through the CLI: read the active sprint,
 file and claim items, report blockers, move finished work to Review, and build
 a standup. It follows the same rules as the board — above all, **Done is a
-human decision**.
+human decision** unless the board opts into `review.auto_done`; an independent
+reviewer records a verdict instead of moving the item to Done.
 
 Install it with the [`skills` CLI][skills-cli], which indexes public
 repositories containing `skills/<name>/SKILL.md`, detects installed agents, and

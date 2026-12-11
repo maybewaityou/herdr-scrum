@@ -59,6 +59,8 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
 struct SyncOutcome {
     changes: Vec<AgentSyncChange>,
     badged: usize,
+    /// Items whose reviewer disappeared without a verdict.
+    aborted_reviews: Vec<String>,
 }
 
 fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
@@ -79,10 +81,17 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
         .collect::<Vec<_>>();
 
     let changes = store.apply_agent_states(board.id, &updates)?;
+    // A reviewer that exits without a verdict must not lock the item out of
+    // the next review round. This is independent from the implementation link.
+    let aborted_reviews = store.abort_stale_reviews(board.id, &updates)?;
     let badged = refresh_board_badges(store, board)?;
     // Best effort: a snapshot failure must not break agent syncing.
     let _ = store.snapshot_sprint(board.id);
-    Ok(SyncOutcome { changes, badged })
+    Ok(SyncOutcome {
+        changes,
+        badged,
+        aborted_reviews,
+    })
 }
 
 /// Poll forever. A transient Herdr failure is reported and retried instead of
@@ -121,7 +130,10 @@ fn watch(
                     if !outcome.changes.is_empty() {
                         println!("{}", serde_json::to_string(&outcome.changes)?);
                     }
-                } else if !outcome.changes.is_empty() {
+                    for key in &outcome.aborted_reviews {
+                        eprintln!("{key}: review aborted (reviewer exited)");
+                    }
+                } else if !outcome.changes.is_empty() || !outcome.aborted_reviews.is_empty() {
                     print_changes(&outcome, false);
                 }
             }
@@ -173,7 +185,7 @@ fn send_notifications(config: &NotificationsConfig, changes: &[AgentSyncChange])
 
 fn print_changes(outcome: &SyncOutcome, verbose: bool) {
     if outcome.changes.is_empty() {
-        if verbose {
+        if verbose && outcome.aborted_reviews.is_empty() {
             println!("no agent-driven status changes");
         }
     } else {
@@ -186,6 +198,9 @@ fn print_changes(outcome: &SyncOutcome, verbose: bool) {
                 change.agent_status
             );
         }
+    }
+    for key in &outcome.aborted_reviews {
+        println!("{key}: review aborted (reviewer exited)");
     }
     if verbose {
         println!("updated badges on {} item(s)", outcome.badged);
