@@ -638,7 +638,9 @@ impl Config {
 
     /// Resolve `sprint_days` within the supported range.
     pub fn sprint_days(&self) -> u32 {
-        self.default_sprint_days.unwrap_or(14).clamp(1, 90)
+        self.default_sprint_days
+            .unwrap_or(14)
+            .clamp(1, crate::domain::MAX_SPRINT_DAYS)
     }
 
     /// Resolve `[start]` into a custom prompt template.

@@ -298,7 +298,7 @@ in one SQLite transaction.
 ```
 
 - `goal` is optional and limited to 500 characters.
-- `days` is optional, 1..=90, and defaults to the board's configured sprint
+- `days` is optional, 1..=31, and defaults to the board's configured sprint
   length.
 - `items` is required and must contain 1..=100 entries. `title` is required.
   `kind` defaults to `task`, `priority` to 3, and points may be omitted.
@@ -317,7 +317,7 @@ in one SQLite transaction.
   `docs/requirements/<sprint-name>.md`. It is mutually exclusive with the JSON
   `requirements` field.
 - `--name N` defaults to `sprint-YYYY-MM-DD`; not valid with `--mode append`.
-- `--days N` overrides the plan's `days` and must be 1..=90; not valid with
+- `--days N` overrides the plan's `days` and must be 1..=31; not valid with
   `--mode append`.
 - `--mode new` (default) starts a new sprint; `--mode append` adds items to the
   active sprint without creating another one.

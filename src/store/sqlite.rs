@@ -4,14 +4,15 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
     BlockedBy, Board, CfdPoint, DomainError, FinalizeState, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, NewItem, ReviewState, ReviewVerdict, Sprint, SprintSnapshot, SprintState,
-    Status, TransitionError, can_transition, ensure_transition,
+    ItemKind, ItemReview, MAX_SPRINT_DAYS, NewItem, ReviewState, ReviewVerdict, Sprint,
+    SprintSnapshot, SprintState, Status, TransitionError, can_transition, ensure_transition,
+    is_valid_sprint_length,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -170,6 +171,19 @@ impl Store {
         Ok(Self { conn, path })
     }
 
+    /// Open a write transaction that takes the write lock up front.
+    ///
+    /// Store methods read and then write. Several processes share the
+    /// database (TUI, CLI, agents reporting verdicts), and in WAL mode a
+    /// deferred transaction whose read snapshot went stale fails at its first
+    /// write with `SQLITE_BUSY_SNAPSHOT`, which the busy timeout does not
+    /// retry. `IMMEDIATE` waits for the lock (up to the busy timeout) before
+    /// reading instead.
+    fn write_tx(&mut self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+    }
+
     /// Path of the on-disk database, or `None` for in-memory stores.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
@@ -305,7 +319,7 @@ impl Store {
         self.validate_restore(payload)?;
 
         let now = now_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
 
         tx.execute(
             "INSERT INTO board (slug, name, repo_root, workspace_id, created_at, archived_at)
@@ -584,7 +598,7 @@ impl Store {
     ) -> Result<Item, StoreError> {
         new.validate()?;
 
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let next: i64 = tx.query_row(
             "SELECT COALESCE(MAX(CAST(SUBSTR(key, 3) AS INTEGER)), 0) + 1
              FROM item
@@ -706,31 +720,8 @@ impl Store {
     }
 
     pub fn move_item(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        ensure_transition(item.status, to)?;
-
-        let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
-        apply_transition(&tx, &item, to, blocked_by, "moved", None)?;
-        // A link belongs to the current run. Leaving the active flow (or
-        // reopening an accepted item) must drop it, otherwise the next start
-        // is rejected as "already linked" for a workspace that is long gone.
-        if clears_link_on_move(item.status, to) {
-            clear_link(&tx, item.id)?;
-        }
-
-        let link_present = item.workspace_id.is_some()
-            || item.pane_id.is_some()
-            || item.tab_id.is_some()
-            || item.agent_name.is_some();
-        if !clears_link_on_move(item.status, to) && to == Status::InProgress && link_present {
-            tx.execute(
-                "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
-                params![item.id],
-            )?;
-        }
-
+        let tx = self.write_tx()?;
+        move_in_tx(&tx, board_id, key, to)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -747,29 +738,11 @@ impl Store {
             return Err(StoreError::NoItemsToMove);
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let mut seen = HashSet::new();
         for key in keys {
-            if !seen.insert(key.as_str()) {
-                continue;
-            }
-            let item = query_item(&tx, board_id, key)?
-                .ok_or_else(|| StoreError::ItemNotFound(key.clone()))?;
-            ensure_transition(item.status, to)?;
-            let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
-            apply_transition(&tx, &item, to, blocked_by, "moved", None)?;
-            if clears_link_on_move(item.status, to) {
-                clear_link(&tx, item.id)?;
-            }
-            let link_present = item.workspace_id.is_some()
-                || item.pane_id.is_some()
-                || item.tab_id.is_some()
-                || item.agent_name.is_some();
-            if !clears_link_on_move(item.status, to) && to == Status::InProgress && link_present {
-                tx.execute(
-                    "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
-                    params![item.id],
-                )?;
+            if seen.insert(key.as_str()) {
+                move_in_tx(&tx, board_id, key, to)?;
             }
         }
         tx.commit()?;
@@ -793,7 +766,7 @@ impl Store {
         key: &str,
         target: ReorderTarget,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
 
@@ -874,7 +847,7 @@ impl Store {
         key: &str,
         parent_key: Option<&str>,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
 
@@ -977,7 +950,7 @@ impl Store {
             return Err(StoreError::BoardArchived(target_board.slug));
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let source = query_item(&tx, source_board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if source.archived_at.is_some() {
@@ -1043,7 +1016,7 @@ impl Store {
         tab_id: Option<&str>,
         agent_name: &str,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.status != Status::Ready {
@@ -1080,7 +1053,7 @@ impl Store {
         tab_id: Option<&str>,
         agent_name: Option<&str>,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let now = now_rfc3339();
@@ -1107,7 +1080,7 @@ impl Store {
     }
 
     pub fn unlink_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let now = now_rfc3339();
@@ -1150,7 +1123,7 @@ impl Store {
             return Err(DomainError::InvalidPoints.into());
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let now = now_rfc3339();
@@ -1213,7 +1186,7 @@ impl Store {
         key: &str,
         sprint_id: Option<i64>,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if matches!(item.status, Status::Done | Status::Cancelled) {
@@ -1261,7 +1234,7 @@ impl Store {
         key: &str,
         reason: Option<&str>,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         ensure_transition(item.status, Status::Blocked)?;
@@ -1284,7 +1257,7 @@ impl Store {
         key: &str,
         note: Option<&str>,
     ) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.status != Status::Blocked {
@@ -1428,7 +1401,7 @@ impl Store {
         blocked_key: &str,
         blocker_key: &str,
     ) -> Result<(), StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let blocked = query_item(&tx, board_id, blocked_key)?
             .ok_or_else(|| StoreError::ItemNotFound(blocked_key.to_string()))?;
         let blocker = query_item(&tx, board_id, blocker_key)?
@@ -1474,7 +1447,7 @@ impl Store {
         blocked_key: &str,
         blocker_key: &str,
     ) -> Result<(), StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let blocked = query_item(&tx, board_id, blocked_key)?
             .ok_or_else(|| StoreError::ItemNotFound(blocked_key.to_string()))?;
         let blocker = query_item(&tx, board_id, blocker_key)?
@@ -1504,7 +1477,7 @@ impl Store {
 
     /// Hide an item from normal lists without deleting its history.
     pub fn archive_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.archived_at.is_some() {
@@ -1525,7 +1498,7 @@ impl Store {
     }
 
     pub fn unarchive_item(&mut self, board_id: i64, key: &str) -> Result<Item, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.archived_at.is_none() {
@@ -1540,6 +1513,25 @@ impl Store {
             "INSERT INTO item_event (item_id, at, kind) VALUES (?1, ?2, 'unarchived')",
             params![item.id, now],
         )?;
+        // Archived in-flight work skips the carryover of `close_sprint`. If
+        // its sprint closed meanwhile, apply that carryover now instead of
+        // reviving it inside a closed sprint.
+        if !is_terminal(item.status)
+            && let Some(closed) = closed_sprint_name(&tx, &item)?
+        {
+            tx.execute(
+                "UPDATE item
+                 SET sprint_id = NULL, status = 'backlog', blocked_by = NULL
+                 WHERE id = ?1",
+                params![item.id],
+            )?;
+            clear_link(&tx, item.id)?;
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, 'sprint_closed', ?3, 'backlog', ?4)",
+                params![item.id, now, item.status.as_str(), closed],
+            )?;
+        }
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -1550,7 +1542,7 @@ impl Store {
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let items: Vec<Item> = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {ITEM_COLUMNS} FROM item
@@ -1697,7 +1689,7 @@ impl Store {
         if items.is_empty() && reuse_keys.is_empty() {
             return Err(StoreError::EmptySprintPlan);
         }
-        if !(1..=90).contains(&days) {
+        if !is_valid_sprint_length(days) {
             return Err(StoreError::InvalidSprintDays(days));
         }
         for item in items {
@@ -1713,7 +1705,7 @@ impl Store {
             .map_err(|_| StoreError::InvalidSprintDays(days))?;
         let now = now_rfc3339();
 
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "INSERT INTO sprint
                (board_id, name, goal, starts_on, ends_on, state, velocity_points,
@@ -1760,7 +1752,7 @@ impl Store {
             .ok_or(StoreError::NoActiveSprint(board_id))?;
 
         let now = now_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let keys = insert_plan_items(&tx, board_id, Some(sprint.id), items, &now)?;
         assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reuse_keys, &now)?;
         tx.commit()?;
@@ -1788,7 +1780,7 @@ impl Store {
             item.validate()?;
         }
         let now = now_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let keys = insert_plan_items(&tx, board_id, sprint_id, items, &now)?;
         tx.commit()?;
         self.items_by_keys(board_id, &keys)
@@ -1811,7 +1803,7 @@ impl Store {
         days: u32,
         goal: Option<&str>,
     ) -> Result<Sprint, StoreError> {
-        if !(1..=90).contains(&days) {
+        if !is_valid_sprint_length(days) {
             return Err(StoreError::InvalidSprintDays(days));
         }
         if let Some(active) = self.current_sprint(board_id)? {
@@ -1824,7 +1816,7 @@ impl Store {
             .map_err(|_| StoreError::InvalidSprintDays(days))?;
         let now = now_rfc3339();
 
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "INSERT INTO sprint
                (board_id, name, goal, starts_on, ends_on, state, velocity_points,
@@ -1856,7 +1848,7 @@ impl Store {
         goal: Option<&str>,
     ) -> Result<Sprint, StoreError> {
         let name = validated_sprint_name(name)?;
-        if !(1..=90).contains(&days) {
+        if !is_valid_sprint_length(days) {
             return Err(StoreError::InvalidSprintDays(days));
         }
         if self.sprint_name_taken(board_id, name, None)? {
@@ -1909,8 +1901,13 @@ impl Store {
         let days = sprint
             .total_days()
             .and_then(|days| u32::try_from(days).ok())
-            .filter(|days| (1..=90).contains(days))
+            .filter(|days| *days >= 1)
             .ok_or_else(|| StoreError::InvalidSprintDates(sprint.name.clone()))?;
+        // Planned sprints scheduled before the one-month cap must be
+        // shortened (`sprint edit --days`) before they can start.
+        if !is_valid_sprint_length(days) {
+            return Err(StoreError::InvalidSprintDays(days));
+        }
         let today = ZonedDateTime::now().date();
         let ends = today
             .checked_add(i64::from(days - 1).days())
@@ -1990,12 +1987,14 @@ impl Store {
         }
 
         let days = match edit.days {
-            Some(days) if (1..=90).contains(&days) => days,
+            Some(days) if is_valid_sprint_length(days) => days,
             Some(days) => return Err(StoreError::InvalidSprintDays(days)),
+            // Keep the stored length when only the name/goal changes, even
+            // for a sprint created before the one-month cap.
             None => sprint
                 .total_days()
                 .and_then(|days| u32::try_from(days).ok())
-                .filter(|days| (1..=90).contains(days))
+                .filter(|days| *days >= 1)
                 .ok_or_else(|| StoreError::InvalidSprintDates(sprint.name.clone()))?,
         };
         let starts = sprint
@@ -2384,7 +2383,7 @@ impl Store {
     }
 
     pub fn close_sprint(&mut self, board_id: i64) -> Result<SprintCloseSummary, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let sprint = tx
             .query_row(
                 "SELECT id, board_id, name, goal, starts_on, ends_on, state,
@@ -2476,6 +2475,9 @@ impl Store {
                  VALUES (?1, ?2, 'sprint_closed', ?3, 'backlog', ?4)",
                 params![item_id, now, status.as_str(), sprint.name],
             )?;
+            if status == Status::Review {
+                end_review_visit(&tx, item_id, &now, "closed by sprint close")?;
+            }
             carryover_keys.push(key);
         }
 
@@ -2583,7 +2585,7 @@ impl Store {
     /// The reviewer may not be the implementing agent, and an item can have
     /// only one pending review at a time.
     pub fn start_review(&mut self, request: NewReview<'_>) -> Result<ItemReview, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, request.board_id, request.key)?
             .ok_or_else(|| StoreError::ItemNotFound(request.key.to_string()))?;
         if item.status != Status::Review {
@@ -2650,7 +2652,7 @@ impl Store {
         token: &str,
         auto_done: bool,
     ) -> Result<ReviewOutcome, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let review = pending_review(&tx, item.id)?
@@ -2710,7 +2712,7 @@ impl Store {
         key: &str,
         note: Option<&str>,
     ) -> Result<ItemReview, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let review = pending_review(&tx, item.id)?
@@ -2863,7 +2865,7 @@ impl Store {
                 continue;
             }
 
-            let tx = self.conn.transaction()?;
+            let tx = self.write_tx()?;
             tx.execute(
                 "UPDATE item_review SET state = 'cancelled', note = 'reviewer exited', finished_at = ?1
                  WHERE item_id = ?2 AND state = 'pending'",
@@ -2903,7 +2905,7 @@ impl Store {
     /// A pending agent review owns the acceptance decision, so it must be
     /// finished or cancelled first; two finalize rounds cannot overlap.
     pub fn start_finalize(&mut self, request: NewFinalize<'_>) -> Result<ItemFinalize, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, request.board_id, request.key)?
             .ok_or_else(|| StoreError::ItemNotFound(request.key.to_string()))?;
         if item.status != Status::Review {
@@ -2960,7 +2962,7 @@ impl Store {
         token: &str,
         note: Option<&str>,
     ) -> Result<FinalizeOutcome, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let finalize = pending_finalize(&tx, item.id)?
@@ -3028,7 +3030,7 @@ impl Store {
         key: &str,
         note: Option<&str>,
     ) -> Result<ItemFinalize, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let finalize = pending_finalize(&tx, item.id)?
@@ -3064,7 +3066,7 @@ impl Store {
         note: Option<&str>,
         event_kind: &str,
     ) -> Result<ItemFinalize, StoreError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let finalize = pending_finalize(&tx, item.id)?
@@ -3212,7 +3214,7 @@ impl Store {
                 continue;
             }
 
-            let tx = self.conn.transaction()?;
+            let tx = self.write_tx()?;
             tx.execute(
                 "UPDATE item_finalize
                  SET state = 'cancelled', note = 'finalizer exited', finished_at = ?1
@@ -3255,6 +3257,43 @@ fn query_item(conn: &Connection, board_id: i64, key: &str) -> rusqlite::Result<O
     .optional()
 }
 
+/// One human-initiated move inside an open transaction.
+fn move_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    to: Status,
+) -> Result<(), StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    ensure_transition(item.status, to)?;
+
+    let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
+    apply_transition(tx, &item, to, blocked_by, "moved", None)?;
+    // A link belongs to the current run. Leaving the active flow (or
+    // reopening an accepted item) must drop it, otherwise the next start is
+    // rejected as "already linked" for a workspace that is long gone.
+    if clears_link_on_move(item.status, to) {
+        clear_link(tx, item.id)?;
+        return Ok(());
+    }
+
+    // Sending linked work back to In Progress is a rework request: the agent
+    // has not picked it up yet, so its stale idle/done must not bounce the
+    // item straight back to Review.
+    let link_present = item.workspace_id.is_some()
+        || item.pane_id.is_some()
+        || item.tab_id.is_some()
+        || item.agent_name.is_some();
+    if to == Status::InProgress && link_present {
+        tx.execute(
+            "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
+            params![item.id],
+        )?;
+    }
+    Ok(())
+}
+
 fn apply_transition(
     tx: &rusqlite::Transaction<'_>,
     item: &Item,
@@ -3287,38 +3326,50 @@ fn apply_transition(
         ],
     )?;
 
-    // A review or finalize belongs to the Review column. Any transition out
-    // of it (human accept, changes requested, block, cancel) ends the round.
-    // Rounds of this visit are also stamped as superseded: the item may come
-    // back to Review after rework, and only rounds requested during *that*
-    // later visit may surface as the active verdict (see `latest_review`).
-    if item.status == Status::Review && to != Status::Review {
-        tx.execute(
-            "UPDATE item_review
-             SET state = 'cancelled', finished_at = ?1,
-                 note = COALESCE(note, 'closed by item move')
-             WHERE item_id = ?2 AND state = 'pending'",
-            params![now, item.id],
-        )?;
-        tx.execute(
-            "UPDATE item_finalize
-             SET state = 'cancelled', finished_at = ?1,
-                 note = COALESCE(note, 'closed by item move')
-             WHERE item_id = ?2 AND state = 'pending'",
-            params![now, item.id],
-        )?;
-        tx.execute(
-            "UPDATE item_review SET superseded_at = ?1
-             WHERE item_id = ?2 AND superseded_at IS NULL",
-            params![now, item.id],
-        )?;
-        tx.execute(
-            "UPDATE item_finalize SET superseded_at = ?1
-             WHERE item_id = ?2 AND superseded_at IS NULL",
-            params![now, item.id],
-        )?;
+    if is_terminal(item.status) && !is_terminal(to) {
+        rehome_from_closed_sprint(tx, item, to, &now)?;
     }
 
+    // Any transition out of Review (human accept, changes requested, block,
+    // cancel) ends the visit's review and finalize rounds.
+    if item.status == Status::Review && to != Status::Review {
+        end_review_visit(tx, item.id, &now, "closed by item move")?;
+    }
+
+    Ok(())
+}
+
+/// End the item's Review visit: cancel pending review/finalize rounds and
+/// mark every round of the visit superseded.
+///
+/// A review or finalize belongs to the Review column, so any path that takes
+/// an item out of Review (a move, a sprint close carryover) must call this.
+/// Rounds are stamped superseded because the item may come back to Review
+/// after rework, and only rounds requested during *that* later visit may
+/// surface as the active verdict (see `latest_review`).
+fn end_review_visit(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    now: &str,
+    note: &str,
+) -> Result<(), StoreError> {
+    for table in ["item_review", "item_finalize"] {
+        tx.execute(
+            &format!(
+                "UPDATE {table}
+                 SET state = 'cancelled', finished_at = ?1, note = COALESCE(note, ?3)
+                 WHERE item_id = ?2 AND state = 'pending'"
+            ),
+            params![now, item_id, note],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE {table} SET superseded_at = ?1
+                 WHERE item_id = ?2 AND superseded_at IS NULL"
+            ),
+            params![now, item_id],
+        )?;
+    }
     Ok(())
 }
 
@@ -3487,6 +3538,67 @@ fn clears_link_on_move(from: Status, to: Status) -> bool {
         to,
         Status::Backlog | Status::Ready | Status::Done | Status::Cancelled
     ) || (from == Status::Done && to == Status::InProgress)
+}
+
+fn is_terminal(status: Status) -> bool {
+    matches!(status, Status::Done | Status::Cancelled)
+}
+
+/// Name of the item's sprint when that sprint has already closed.
+fn closed_sprint_name(conn: &Connection, item: &Item) -> Result<Option<String>, StoreError> {
+    let Some(sprint_id) = item.sprint_id else {
+        return Ok(None);
+    };
+    Ok(conn
+        .query_row(
+            "SELECT name FROM sprint WHERE id = ?1 AND state = 'closed'",
+            [sprint_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Re-plan work that leaves Done/Cancelled after its sprint closed.
+///
+/// A closed sprint only holds finished or dropped work: `close_sprint` sends
+/// everything else back to the backlog. Reopening or restoring an item there
+/// would otherwise leave it in flight inside a sprint nobody looks at again,
+/// so it joins the active sprint (when it is back in the flow) or the product
+/// backlog instead. The closed sprint keeps the velocity it recorded.
+fn rehome_from_closed_sprint(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    to: Status,
+    now: &str,
+) -> Result<(), StoreError> {
+    let Some(closed) = closed_sprint_name(tx, item)? else {
+        return Ok(());
+    };
+    let active: Option<(i64, String)> = if to == Status::Backlog {
+        None
+    } else {
+        tx.query_row(
+            "SELECT id, name FROM sprint
+             WHERE board_id = ?1 AND state = 'active'
+             ORDER BY id DESC LIMIT 1",
+            [item.board_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+    };
+    let note = match &active {
+        Some((_, name)) => format!("added to sprint {name} (reopened from closed sprint {closed})"),
+        None => format!("returned to backlog (reopened from closed sprint {closed})"),
+    };
+    tx.execute(
+        "UPDATE item SET sprint_id = ?1 WHERE id = ?2",
+        params![active.as_ref().map(|(id, _)| *id), item.id],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'planned', ?3)",
+        params![item.id, now, note],
+    )?;
+    Ok(())
 }
 
 fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
@@ -4020,7 +4132,7 @@ pub enum StoreError {
     #[error("an active sprint already exists: {0}")]
     ActiveSprintExists(String),
 
-    #[error("sprint length must be 1..=90 days, got {0}")]
+    #[error("sprint length must be 1..={max} days (a Scrum sprint lasts one month or less), got {0}", max = MAX_SPRINT_DAYS)]
     InvalidSprintDays(u32),
 
     #[error("invalid dates on sprint {0}")]
@@ -4448,6 +4560,322 @@ mod tests {
             .expect("carried exists");
         assert_eq!(carried.status, Status::Backlog);
         assert_eq!(carried.sprint_id, None);
+    }
+
+    fn walk_to_done(store: &mut Store, board_id: i64, key: &str) {
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board_id, key, status).expect("move");
+        }
+    }
+
+    #[test]
+    fn reopening_done_work_from_a_closed_sprint_joins_the_active_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint 1");
+        let item = store
+            .create_item(board.id, &new_item("shipped", Some(3)), Some(first.id))
+            .expect("item");
+        walk_to_done(&mut store, board.id, &item.key);
+        store.close_sprint(board.id).expect("close sprint 1");
+        let second = store
+            .start_sprint(board.id, "sprint-2", 7, None)
+            .expect("sprint 2");
+
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+
+        assert_eq!(reopened.status, Status::InProgress);
+        assert_eq!(reopened.sprint_id, Some(second.id));
+        // The closed sprint keeps the velocity it recorded at close.
+        let first = store.sprint_by_id(first.id).expect("get").expect("sprint");
+        assert_eq!(first.velocity_points, Some(3));
+    }
+
+    #[test]
+    fn reopening_done_work_without_an_active_sprint_returns_it_to_the_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("shipped", Some(3)), Some(sprint.id))
+            .expect("item");
+        walk_to_done(&mut store, board.id, &item.key);
+        store.close_sprint(board.id).expect("close");
+
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+
+        assert_eq!(reopened.sprint_id, None);
+    }
+
+    #[test]
+    fn done_work_in_the_active_sprint_stays_there_when_reopened() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("shipped", Some(3)), Some(sprint.id))
+            .expect("item");
+        walk_to_done(&mut store, board.id, &item.key);
+
+        let reopened = store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("reopen");
+
+        assert_eq!(reopened.sprint_id, Some(sprint.id));
+    }
+
+    #[test]
+    fn restoring_cancelled_work_from_a_closed_sprint_lands_in_the_product_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("dropped", Some(2)), Some(sprint.id))
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Cancelled)
+            .expect("cancel");
+        store.close_sprint(board.id).expect("close");
+        store
+            .start_sprint(board.id, "sprint-2", 7, None)
+            .expect("sprint 2");
+
+        let restored = store
+            .move_items(board.id, std::slice::from_ref(&item.key), Status::Backlog)
+            .expect("restore")
+            .remove(0);
+
+        assert_eq!(restored.status, Status::Backlog);
+        assert_eq!(restored.sprint_id, None);
+        let backlog = store
+            .list_items(
+                board.id,
+                ItemFilter {
+                    sprint: SprintFilter::Backlog,
+                    ..ItemFilter::default()
+                },
+            )
+            .expect("backlog");
+        assert!(backlog.iter().any(|candidate| candidate.key == item.key));
+    }
+
+    #[test]
+    fn closing_a_sprint_ends_pending_review_rounds_of_carried_over_work() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("in review", Some(3)), Some(sprint.id))
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, &item.key, status).expect("move");
+        }
+        let review = start_test_review(&mut store, board.id, &item.key);
+
+        store.close_sprint(board.id).expect("close");
+
+        assert!(
+            pending_review(&store.conn, item.id)
+                .expect("pending")
+                .is_none()
+        );
+        let rounds = store.reviews_for_item(item.id).expect("rounds");
+        let round = rounds
+            .iter()
+            .find(|round| round.id == review.id)
+            .expect("round");
+        assert_eq!(round.state, ReviewState::Cancelled);
+        let superseded: Option<String> = store
+            .conn
+            .query_row(
+                "SELECT superseded_at FROM item_review WHERE id = ?1",
+                [review.id],
+                |row| row.get(0),
+            )
+            .expect("superseded_at");
+        assert!(superseded.is_some());
+    }
+
+    #[test]
+    fn sprints_last_one_month_or_less() {
+        let mut store = store();
+        let board = board(&mut store);
+
+        let error = store
+            .start_sprint(board.id, "too-long", MAX_SPRINT_DAYS + 1, None)
+            .expect_err("over one month");
+        assert!(matches!(error, StoreError::InvalidSprintDays(32)));
+        store
+            .schedule_sprint(board.id, "planned", MAX_SPRINT_DAYS + 1, None)
+            .expect_err("scheduling over one month");
+        let sprint = store
+            .start_sprint(board.id, "month", MAX_SPRINT_DAYS, None)
+            .expect("one month");
+        assert_eq!(sprint.total_days(), Some(i64::from(MAX_SPRINT_DAYS)));
+    }
+
+    #[test]
+    fn legacy_long_sprints_can_be_renamed_but_must_shrink_before_starting() {
+        let mut store = store();
+        let board = board(&mut store);
+        let planned = store
+            .schedule_sprint(board.id, "legacy", 14, None)
+            .expect("planned");
+        // Simulate a sprint scheduled before the one-month cap.
+        store
+            .conn
+            .execute(
+                "UPDATE sprint SET ends_on = date(starts_on, '+59 days') WHERE id = ?1",
+                [planned.id],
+            )
+            .expect("stretch");
+
+        let renamed = store
+            .update_sprint(
+                board.id,
+                planned.id,
+                &SprintEdit {
+                    name: Some("legacy-renamed".to_string()),
+                    days: None,
+                    goal: None,
+                },
+            )
+            .expect("rename keeps the stored length");
+        assert_eq!(renamed.total_days(), Some(60));
+
+        let error = store
+            .start_planned_sprint(board.id, "legacy-renamed")
+            .expect_err("too long to start");
+        assert!(matches!(error, StoreError::InvalidSprintDays(60)));
+
+        store
+            .update_sprint(
+                board.id,
+                planned.id,
+                &SprintEdit {
+                    name: None,
+                    days: Some(14),
+                    goal: None,
+                },
+            )
+            .expect("shrink");
+        store
+            .start_planned_sprint(board.id, "legacy-renamed")
+            .expect("start after shrinking");
+    }
+
+    #[test]
+    fn migration_returns_work_stranded_in_closed_sprints_to_the_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let stranded = store
+            .create_item(board.id, &new_item("stranded", Some(3)), Some(sprint.id))
+            .expect("stranded");
+        let shipped = store
+            .create_item(board.id, &new_item("shipped", Some(2)), Some(sprint.id))
+            .expect("shipped");
+        let parked = store
+            .create_item(board.id, &new_item("parked", Some(1)), Some(sprint.id))
+            .expect("parked");
+        walk_to_done(&mut store, board.id, &shipped.key);
+        store
+            .move_item(board.id, &parked.key, Status::Ready)
+            .expect("ready");
+        store.archive_item(board.id, &parked.key).expect("archive");
+        store.close_sprint(board.id).expect("close");
+        // Recreate what older versions left behind: in-flight work that was
+        // reopened inside the closed sprint.
+        store
+            .conn
+            .execute(
+                "UPDATE item SET sprint_id = ?1, status = 'in_progress', agent_name = 'claude'
+                 WHERE id = ?2",
+                params![sprint.id, stranded.id],
+            )
+            .expect("strand");
+        store
+            .conn
+            .pragma_update(None, "user_version", 14)
+            .expect("downgrade");
+
+        migrations::migrate(&store.conn).expect("migrate");
+
+        let stranded = store
+            .get_item(board.id, &stranded.key)
+            .expect("get")
+            .expect("stranded");
+        assert_eq!(stranded.status, Status::Backlog);
+        assert_eq!(stranded.sprint_id, None);
+        assert_eq!(stranded.agent_name, None);
+        let events = store.events_for_item(stranded.id).expect("events");
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "sprint_closed"
+                    && event.to_status == Some(Status::Backlog))
+        );
+        // Finished and archived work keeps its closed-sprint snapshot.
+        let shipped = store
+            .get_item(board.id, &shipped.key)
+            .expect("get")
+            .expect("shipped");
+        assert_eq!(shipped.sprint_id, Some(sprint.id));
+        let parked = store
+            .get_item(board.id, &parked.key)
+            .expect("get")
+            .expect("parked");
+        assert_eq!(parked.sprint_id, Some(sprint.id));
+        assert_eq!(parked.status, Status::Ready);
+    }
+
+    #[test]
+    fn unarchiving_in_flight_work_from_a_closed_sprint_returns_it_to_the_backlog() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = store
+            .create_item(board.id, &new_item("parked", Some(5)), Some(sprint.id))
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .expect("in progress");
+        store.archive_item(board.id, &item.key).expect("archive");
+        store.close_sprint(board.id).expect("close");
+
+        let restored = store
+            .unarchive_item(board.id, &item.key)
+            .expect("unarchive");
+
+        assert_eq!(restored.archived_at, None);
+        assert_eq!(restored.status, Status::Backlog);
+        assert_eq!(restored.sprint_id, None);
     }
 
     #[test]

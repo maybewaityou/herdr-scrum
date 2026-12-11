@@ -24,8 +24,11 @@ pub fn run(args: PlanArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let mut plan = parse_plan(&text, default_days)?;
 
     if let Some(days) = args.days {
-        if !(1..=90).contains(&days) {
-            bail!("sprint days must be 1..=90, got {days}");
+        if !crate::domain::is_valid_sprint_length(days) {
+            bail!(
+                "sprint days must be 1..={}, got {days}",
+                crate::domain::MAX_SPRINT_DAYS
+            );
         }
         plan.days = days;
     }

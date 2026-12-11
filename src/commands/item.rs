@@ -346,12 +346,12 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
             for item in &moved {
                 match existing.iter().find(|before| before.key == item.key) {
                     Some(before) => {
-                        refresh_after_link_change(&herdr, before, item);
+                        refresh_after_link_change(&herdr, &store, before, item);
                         if before.tab_id != item.tab_id {
-                            release_managed_tab(&herdr, before);
+                            release_managed_tab(&herdr, &store, before);
                         }
                     }
-                    None => refresh_item_badges(&herdr, item),
+                    None => refresh_item_badges(&herdr, &store, item),
                 }
             }
             refresh_workspace_summary(&herdr, &store, &board);
@@ -485,9 +485,9 @@ fn guard_move(
 
 fn refresh_move(store: &Store, board: &crate::domain::Board, existing: &Item, item: &Item) {
     let herdr = Herdr::new();
-    refresh_after_link_change(&herdr, existing, item);
+    refresh_after_link_change(&herdr, store, existing, item);
     if existing.tab_id != item.tab_id {
-        release_managed_tab(&herdr, existing);
+        release_managed_tab(&herdr, store, existing);
     }
     refresh_workspace_summary(&herdr, store, board);
 }
@@ -648,7 +648,7 @@ fn link(args: ItemLinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         args.tab.as_deref(),
         args.agent.as_deref(),
     )?;
-    refresh_item_badges(&Herdr::new(), &item);
+    refresh_item_badges(&Herdr::new(), &store, &item);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -673,10 +673,10 @@ fn unlink(args: ItemUnlinkArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let herdr = Herdr::new();
-    clear_item_badges(&herdr, &existing);
+    clear_item_badges(&herdr, &store, &existing);
 
     let item = store.unlink_item(board.id, &args.key)?;
-    release_managed_tab(&herdr, &existing);
+    release_managed_tab(&herdr, &store, &existing);
     refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
@@ -791,7 +791,7 @@ fn edit(args: ItemEditArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         edit_item_interactive(&mut store, &board, &args.key)?
     };
 
-    refresh_item_badges(&Herdr::new(), &updated);
+    refresh_item_badges(&Herdr::new(), &store, &updated);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&updated)?);
@@ -807,7 +807,7 @@ fn block(args: ItemBlockArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let board = resolve_board(&mut store, board_arg)?.board;
     let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &item);
+    refresh_item_badges(&herdr, &store, &item);
     refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {
@@ -836,8 +836,8 @@ fn transfer(args: ItemTransferArgs, board_arg: Option<&str>) -> anyhow::Result<(
 
     if !args.copy {
         let herdr = Herdr::new();
-        clear_item_badges(&herdr, &source_item);
-        release_managed_tab(&herdr, &source_item);
+        clear_item_badges(&herdr, &store, &source_item);
+        release_managed_tab(&herdr, &store, &source_item);
         refresh_workspace_summary(&herdr, &store, &source_board);
     }
 
@@ -909,8 +909,8 @@ fn archive(args: ItemArchiveArgs, board_arg: Option<&str>, archive: bool) -> any
         // Archive behaves like returning work to the backlog: release the
         // managed tab/badges so an agent does not keep running unnoticed.
         let herdr = Herdr::new();
-        clear_item_badges(&herdr, &item);
-        release_managed_tab(&herdr, &item);
+        clear_item_badges(&herdr, &store, &item);
+        release_managed_tab(&herdr, &store, &item);
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
@@ -963,7 +963,7 @@ fn unblock(args: ItemUnblockArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     let board = resolve_board(&mut store, board_arg)?.board;
     let item = store.unblock_item(board.id, &args.key, args.note.as_deref())?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &item);
+    refresh_item_badges(&herdr, &store, &item);
     refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {

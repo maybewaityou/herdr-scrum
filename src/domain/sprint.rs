@@ -3,6 +3,15 @@ use serde::{Deserialize, Serialize};
 
 use super::status::Status;
 
+/// Longest sprint in days. The Scrum Guide caps a Sprint at one month or
+/// less; 31 days covers the longest calendar month.
+pub const MAX_SPRINT_DAYS: u32 = 31;
+
+/// Whether `days` is a valid sprint length (1 to [`MAX_SPRINT_DAYS`]).
+pub fn is_valid_sprint_length(days: u32) -> bool {
+    (1..=MAX_SPRINT_DAYS).contains(&days)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SprintState {

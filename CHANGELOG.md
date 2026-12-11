@@ -119,6 +119,34 @@ intends to follow [Semantic Versioning](https://semver.org/).
   or counts their points back into the closing snapshot; they keep their
   sprint/status snapshot and stay archived. The TUI close preview and `retro`
   now use the same archived-item accounting as the actual close.
+- Work no longer gets stranded in a closed sprint. Reopening a Done item
+  (Done → In Progress) whose sprint has closed moves it into the active sprint,
+  or to the product backlog when no sprint is active; restoring a Cancelled item
+  (Cancelled → Backlog) returns it to the product backlog; unarchiving
+  unfinished work from a closed sprint applies the carryover `sprint close`
+  would have done (Backlog, link cleared). Each re-plan is recorded as an
+  event, and the closed sprint keeps the velocity it recorded. Schema v15
+  repairs items already stranded this way by older versions.
+- `sprint close` now ends the pending review/finalize rounds of carried-over
+  Review items, like any other move out of Review, so no stale `reviewing`
+  badge or pending round survives into the backlog.
+- Badge refresh, badge clearing and managed-tab release resolve each item's
+  actual workspace mode: an item that a `worktree` start placed in the board's
+  shared workspace (non-Git fallback) is treated as shared, so its tab is
+  closed and its badges no longer overwrite the workspace summary.
+- TUI `Ctrl-Z` undo is refused while browsing a closed sprint, and now applies
+  the same badge/tab side effects as a regular move.
+- Store write transactions take the write lock up front (`BEGIN IMMEDIATE`),
+  so concurrent writers (TUI, CLI, agents reporting verdicts) wait for the
+  busy timeout instead of failing with `SQLITE_BUSY_SNAPSHOT`.
+
+### Changed
+
+- Sprints are capped at 31 days (was 90), following the Scrum Guide's "one
+  month or less". New and edited lengths, `plan` files, the planner and
+  `default_sprint_days` all use the same limit. A planned sprint scheduled
+  longer than that must be shortened with `sprint edit --days` before it can
+  start; renaming or re-goaling an existing long sprint still works.
 
 ## [0.2.0] - 2026-12-11
 

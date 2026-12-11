@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -72,6 +72,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 14 {
         conn.execute_batch(SCHEMA_V14)?;
+        conn.pragma_update(None, "user_version", 14)?;
+    }
+
+    if version < 15 {
+        conn.execute_batch(SCHEMA_V15)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -317,4 +322,37 @@ WHERE requested_at < (
     AND e.from_status IS NOT NULL
     AND e.from_status <> 'review'
 );
+"#;
+
+/// v15 repairs work stranded in closed sprints.
+///
+/// A closed sprint only holds Done/Cancelled work: `sprint close` returns the
+/// rest to the backlog. Older versions let an item be reopened (Done -> In
+/// Progress), restored (Cancelled -> Backlog) or unarchived while it still
+/// pointed at its closed sprint, so it vanished from both the sprint view and
+/// the product backlog. Apply the carryover `sprint close` would have done.
+/// Archived items keep their closed-sprint snapshot, as at close time.
+const SCHEMA_V15: &str = r#"
+BEGIN;
+CREATE TEMP TABLE stranded AS
+SELECT i.id, i.status, s.name AS sprint_name
+FROM item i JOIN sprint s ON s.id = i.sprint_id
+WHERE s.state = 'closed'
+  AND i.status NOT IN ('done', 'cancelled')
+  AND i.archived_at IS NULL;
+
+INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+SELECT id, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'sprint_closed', status, 'backlog',
+       sprint_name || ' (repaired)'
+FROM stranded;
+
+UPDATE item
+SET sprint_id = NULL, status = 'backlog', blocked_by = NULL,
+    workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
+    awaiting_agent_work = 0,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+WHERE id IN (SELECT id FROM stranded);
+
+DROP TABLE stranded;
+COMMIT;
 "#;

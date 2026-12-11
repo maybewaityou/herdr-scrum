@@ -112,7 +112,7 @@ fn finish(args: FinalizeFinishArgs, board_arg: Option<&str>) -> anyhow::Result<(
     let outcome = finish_finalize(&mut store, &board, &item, &args.token, args.note.as_deref())
         .context("finish finalize")?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &outcome.item);
+    refresh_item_badges(&herdr, &store, &outcome.item);
     refresh_workspace_summary(&herdr, &store, &board);
 
     if args.json {

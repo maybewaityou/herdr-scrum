@@ -283,8 +283,8 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     let herdr = Herdr::new();
     for item in &summary.carryover {
         // Best effort: closing a sprint must succeed even when Herdr is down.
-        clear_item_badges(&herdr, item);
-        release_managed_tab(&herdr, item);
+        clear_item_badges(&herdr, &store, item);
+        release_managed_tab(&herdr, &store, item);
     }
     refresh_workspace_summary(&herdr, &store, &board);
 

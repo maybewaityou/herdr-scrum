@@ -157,7 +157,7 @@ pub fn start_item(
                 item.key
             ));
         }
-        clear_item_badges(&herdr, &item);
+        clear_item_badges(&herdr, store, &item);
         if let Some(tab_id) = item.tab_id.as_deref() {
             // Shared mode leaves the tab behind when its agent exits.
             let _ = herdr.tab_close(tab_id);
@@ -1097,8 +1097,10 @@ fn target_from_worktree(
 /// Close the tab scrum created for an item when the shared workspace owns it.
 /// Dedicated modes (per-item and worktree) never close on unlink: the
 /// workspace or checkout may still hold work the user wants to keep.
-pub fn release_managed_tab(herdr: &Herdr, item: &Item) {
-    if Config::load().workspace_mode() != WorkspaceMode::Shared {
+pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item) {
+    if super::badges::item_workspace_mode(store, item, Config::load().workspace_mode())
+        != WorkspaceMode::Shared
+    {
         return;
     }
     if let Some(tab_id) = item.tab_id.as_deref() {

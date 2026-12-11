@@ -248,9 +248,10 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
     }
 
     let days = raw.days.unwrap_or(default_days);
-    if !(1..=90).contains(&days) {
+    if !crate::domain::is_valid_sprint_length(days) {
         return Err(PlannerError::Parse(format!(
-            "sprint days must be 1..=90, got {days}"
+            "sprint days must be 1..={}, got {days}",
+            crate::domain::MAX_SPRINT_DAYS
         )));
     }
     let goal = clean_text(raw.goal.as_deref().unwrap_or(""), 500, "goal")?;

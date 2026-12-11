@@ -1685,7 +1685,7 @@ impl App {
                         Ok(None) => {
                             if let Ok(Some(item)) = self.store.get_item(self.board.id, &result.key)
                             {
-                                refresh_item_badges(&Herdr::new(), &item);
+                                refresh_item_badges(&Herdr::new(), &self.store, &item);
                             }
                             self.pending_status = Some(format!("{} accepted as Done", result.key));
                             self.pending_select = Some(result.key);
@@ -1899,7 +1899,7 @@ impl App {
                         for change in changes {
                             if let Ok(Some(item)) = self.store.get_item(self.board.id, &change.key)
                             {
-                                refresh_item_badges(&herdr, &item);
+                                refresh_item_badges(&herdr, &self.store, &item);
                             }
                         }
                     }
@@ -2441,12 +2441,12 @@ impl App {
                     let herdr = Herdr::new();
                     let existing = self.store.get_item(self.board.id, &item_key).ok().flatten();
                     if let Some(item) = existing.as_ref() {
-                        clear_item_badges(&herdr, item);
+                        clear_item_badges(&herdr, &self.store, item);
                     }
                     match self.store.unlink_item(self.board.id, &item_key) {
                         Ok(item) => {
                             if let Some(existing) = existing.as_ref() {
-                                release_managed_tab(&herdr, existing);
+                                release_managed_tab(&herdr, &self.store, existing);
                             }
                             refresh_workspace_summary(&herdr, &self.store, &self.board);
                             self.view.info(format!("{} unlinked", item.key));
@@ -2571,27 +2571,8 @@ impl App {
                         return;
                     }
 
-                    let existing = self
-                        .store
-                        .get_item(self.board.id, &picker.item_key)
-                        .ok()
-                        .flatten();
-                    match self
-                        .store
-                        .move_item(self.board.id, &picker.item_key, target)
-                    {
+                    match self.move_with_side_effects(&picker.item_key, target) {
                         Ok(item) => {
-                            let herdr = Herdr::new();
-                            match &existing {
-                                Some(existing) => {
-                                    refresh_after_link_change(&herdr, existing, &item);
-                                    if existing.tab_id != item.tab_id {
-                                        release_managed_tab(&herdr, existing);
-                                    }
-                                }
-                                None => refresh_item_badges(&herdr, &item),
-                            }
-                            refresh_workspace_summary(&herdr, &self.store, &self.board);
                             self.last_move = Some(UndoMove {
                                 key: item.key.clone(),
                                 from: picker.from,
@@ -3608,8 +3589,8 @@ impl App {
                 // and clear the link the move just dropped.
                 let moved = store.move_item(board.id, &key, Status::Done)?;
                 let herdr = Herdr::new();
-                refresh_after_link_change(&herdr, &item, &moved);
-                release_managed_tab(&herdr, &item);
+                refresh_after_link_change(&herdr, &store, &item, &moved);
+                release_managed_tab(&herdr, &store, &item);
                 refresh_workspace_summary(&herdr, &store, &board);
                 Ok(None)
             })();
@@ -3808,12 +3789,12 @@ impl App {
                 for item in &items {
                     match existing.iter().find(|before| before.key == item.key) {
                         Some(before) => {
-                            refresh_after_link_change(&herdr, before, item);
+                            refresh_after_link_change(&herdr, &self.store, before, item);
                             if before.tab_id != item.tab_id {
-                                release_managed_tab(&herdr, before);
+                                release_managed_tab(&herdr, &self.store, before);
                             }
                         }
-                        None => refresh_item_badges(&herdr, item),
+                        None => refresh_item_badges(&herdr, &self.store, item),
                     }
                 }
                 refresh_workspace_summary(&herdr, &self.store, &self.board);
@@ -3883,15 +3864,10 @@ impl App {
             if before.archived_at.is_some() {
                 match self.store.unarchive_item(self.board.id, key) {
                     Ok(item) => {
-                        // A closed sprint will not show up under "current", so
-                        // tell the user where the restored item actually went.
-                        if item.sprint_id.is_some_and(|id| {
-                            self.store
-                                .sprint_by_id(id)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|sprint| sprint.state == SprintState::Closed)
-                        }) {
+                        // In-flight work from a closed sprint is carried over
+                        // to the backlog on restore; say so, because it will
+                        // not reappear where it was archived.
+                        if item.sprint_id != before.sprint_id {
                             restored_from_closed += 1;
                         }
                         restored += 1;
@@ -3905,8 +3881,8 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    clear_item_badges(&herdr, &before);
-                    release_managed_tab(&herdr, &before);
+                    clear_item_badges(&herdr, &self.store, &before);
+                    release_managed_tab(&herdr, &self.store, &before);
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()
                         || item.pane_id.is_some()
@@ -3933,11 +3909,31 @@ impl App {
         };
         if restored_from_closed > 0 {
             message.push_str(&format!(
-                " · {restored_from_closed} from closed sprint(s); move to the active sprint to continue"
+                " · {restored_from_closed} from closed sprint(s) returned to the backlog"
             ));
         }
         self.view.info(message);
         self.reload_requested = true;
+    }
+
+    /// Move one item and apply the Herdr side effects every single move
+    /// needs: refresh or clear badges, close a released shared tab and update
+    /// the workspace summary.
+    fn move_with_side_effects(&mut self, key: &str, to: Status) -> Result<Item, StoreError> {
+        let existing = self.store.get_item(self.board.id, key).ok().flatten();
+        let item = self.store.move_item(self.board.id, key, to)?;
+        let herdr = Herdr::new();
+        match &existing {
+            Some(existing) => {
+                refresh_after_link_change(&herdr, &self.store, existing, &item);
+                if existing.tab_id != item.tab_id {
+                    release_managed_tab(&herdr, &self.store, existing);
+                }
+            }
+            None => refresh_item_badges(&herdr, &self.store, &item),
+        }
+        refresh_workspace_summary(&herdr, &self.store, &self.board);
+        Ok(item)
     }
 
     fn undo_last_move(&mut self) {
@@ -3945,9 +3941,12 @@ impl App {
             self.view.info(super::ui::tr("nothing to undo").to_string());
             return;
         };
+        if self.guard_read_only() {
+            return;
+        }
         match self.store.get_item(self.board.id, &undo.key) {
             Ok(Some(item)) if item.status == undo.to => {
-                match self.store.move_item(self.board.id, &undo.key, undo.from) {
+                match self.move_with_side_effects(&undo.key, undo.from) {
                     Ok(item) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
@@ -4067,7 +4066,7 @@ impl App {
             agent.as_deref(),
         ) {
             Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &item);
+                refresh_item_badges(&Herdr::new(), &self.store, &item);
                 self.view.info(format!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.pending_select = Some(item.key);
@@ -4165,7 +4164,7 @@ impl App {
 
         match result {
             Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &item);
+                refresh_item_badges(&Herdr::new(), &self.store, &item);
                 self.view.info(match form.action {
                     NoteAction::Block => format!("{} blocked", item.key),
                     NoteAction::Unblock => format!("{} unblocked", item.key),
@@ -4271,10 +4270,12 @@ impl App {
             return;
         };
         let days = match form.days.trim().parse::<u32>() {
-            Ok(days) if (1..=90).contains(&days) => days,
+            Ok(days) if crate::domain::is_valid_sprint_length(days) => days,
             _ => {
-                self.view
-                    .error("start sprint: days must be 1..=90".to_string());
+                self.view.error(format!(
+                    "start sprint: days must be 1..={}",
+                    crate::domain::MAX_SPRINT_DAYS
+                ));
                 return;
             }
         };
@@ -4351,10 +4352,12 @@ impl App {
             return;
         };
         let days = match form.days.trim().parse::<u32>() {
-            Ok(days) if (1..=90).contains(&days) => days,
+            Ok(days) if crate::domain::is_valid_sprint_length(days) => days,
             _ => {
-                self.view
-                    .error("edit sprint: days must be 1..=90".to_string());
+                self.view.error(format!(
+                    "edit sprint: days must be 1..={}",
+                    crate::domain::MAX_SPRINT_DAYS
+                ));
                 return;
             }
         };
@@ -4441,8 +4444,8 @@ impl App {
             Ok(summary) => {
                 let herdr = Herdr::new();
                 for item in &summary.carryover {
-                    clear_item_badges(&herdr, item);
-                    release_managed_tab(&herdr, item);
+                    clear_item_badges(&herdr, &self.store, item);
+                    release_managed_tab(&herdr, &self.store, item);
                 }
                 refresh_workspace_summary(&herdr, &self.store, &self.board);
 
@@ -6305,13 +6308,15 @@ mod tests {
         app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
         app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
 
-        assert!(app.view.status.contains("closed sprint"));
+        assert!(app.view.status.contains("returned to the backlog"));
         let restored = app
             .store
             .get_item(app.board.id, &item.key)
             .unwrap()
             .unwrap();
         assert!(restored.archived_at.is_none());
+        assert_eq!(restored.status, Status::Backlog);
+        assert_eq!(restored.sprint_id, None);
     }
 
     #[test]
@@ -6473,6 +6478,37 @@ mod tests {
         assert!(app.view.read_only());
         app.request_done();
         assert!(app.view.status.contains("read-only"));
+    }
+
+    #[test]
+    fn undo_is_blocked_while_browsing_a_closed_sprint() {
+        let mut app = test_app();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("moved"), None)
+            .unwrap();
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .unwrap();
+        app.last_move = Some(UndoMove {
+            key: item.key.clone(),
+            from: Status::Backlog,
+            to: Status::Ready,
+        });
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.store.close_sprint(app.board.id).unwrap();
+        app.view.sprint = None;
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+
+        assert!(app.view.status.contains("read-only"));
+        let item = app
+            .store
+            .get_item(app.board.id, &item.key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.status, Status::Ready);
     }
 
     #[test]

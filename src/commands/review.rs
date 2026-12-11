@@ -132,8 +132,8 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     if outcome.item.status == Status::Done {
         // auto-done accepted the item inside `finish_review`; the link it just
         // cleared still names the implementation tab that must be closed.
-        refresh_after_link_change(&herdr, &before, &outcome.item);
-        release_managed_tab(&herdr, &before);
+        refresh_after_link_change(&herdr, &store, &before, &outcome.item);
+        release_managed_tab(&herdr, &store, &before);
         surfaces_released = true;
     }
 
@@ -165,8 +165,8 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
             }
             None => {
                 let moved = store.move_item(board.id, &args.key, Status::Done)?;
-                refresh_after_link_change(&herdr, &outcome.item, &moved);
-                release_managed_tab(&herdr, &outcome.item);
+                refresh_after_link_change(&herdr, &store, &outcome.item, &moved);
+                release_managed_tab(&herdr, &store, &outcome.item);
                 outcome.item = moved;
                 surfaces_released = true;
             }
@@ -176,7 +176,7 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
     if surfaces_released {
         refresh_workspace_summary(&herdr, &store, &board);
     }
-    refresh_item_badges(&herdr, &outcome.item);
+    refresh_item_badges(&herdr, &store, &outcome.item);
 
     if args.json {
         match &finalize_started {

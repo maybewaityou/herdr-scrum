@@ -32,12 +32,7 @@ pub fn refresh_board_badges(store: &Store, board: &Board) -> anyhow::Result<usiz
         if item.workspace_id.is_none() && item.pane_id.is_none() {
             continue;
         }
-        // A fallback start (worktree configured on a non-Git board) links the
-        // item to the shared workspace, so treat it as a shared item here.
-        let item_mode = match shared_workspace {
-            Some(shared) if item.workspace_id.as_deref() == Some(shared) => WorkspaceMode::Shared,
-            _ => mode,
-        };
+        let item_mode = mode_for_workspace(shared_workspace, item, mode);
         refresh_item_badges_in_mode(&herdr, item, item_mode);
         count += 1;
     }
@@ -98,11 +93,40 @@ pub fn refresh_all_badges(store: &Store) -> anyhow::Result<usize> {
     Ok(count)
 }
 
+/// Workspace mode an item actually runs in.
+///
+/// A worktree start on a non-Git board falls back to the board's shared
+/// workspace, and items started before a mode change keep their old target,
+/// so the configured mode alone is not enough: an item linked to the board's
+/// shared workspace is a shared item.
+pub fn item_workspace_mode(store: &Store, item: &Item, configured: WorkspaceMode) -> WorkspaceMode {
+    if configured == WorkspaceMode::Shared || item.workspace_id.is_none() {
+        return configured;
+    }
+    let shared = store
+        .board_by_id(item.board_id)
+        .ok()
+        .flatten()
+        .and_then(|board| board.workspace_id);
+    mode_for_workspace(shared.as_deref(), item, configured)
+}
+
+fn mode_for_workspace(
+    shared_workspace: Option<&str>,
+    item: &Item,
+    configured: WorkspaceMode,
+) -> WorkspaceMode {
+    match shared_workspace {
+        Some(shared) if item.workspace_id.as_deref() == Some(shared) => WorkspaceMode::Shared,
+        _ => configured,
+    }
+}
+
 /// Refresh badges after a move that may have dropped the workspace/pane link.
 /// The old target must be cleared explicitly, otherwise its badges linger
 /// until the metadata TTL expires.
-pub fn refresh_after_link_change(herdr: &Herdr, before: &Item, after: &Item) {
-    let mode = Config::load().workspace_mode();
+pub fn refresh_after_link_change(herdr: &Herdr, store: &Store, before: &Item, after: &Item) {
+    let mode = item_workspace_mode(store, before, Config::load().workspace_mode());
 
     if before.pane_id != after.pane_id {
         clear_pane_badges(herdr, before);
@@ -113,8 +137,8 @@ pub fn refresh_after_link_change(herdr: &Herdr, before: &Item, after: &Item) {
     refresh_item_badges_in_mode(herdr, after, mode);
 }
 
-pub fn refresh_item_badges(herdr: &Herdr, item: &Item) {
-    let mode = Config::load().workspace_mode();
+pub fn refresh_item_badges(herdr: &Herdr, store: &Store, item: &Item) {
+    let mode = item_workspace_mode(store, item, Config::load().workspace_mode());
     refresh_item_badges_in_mode(herdr, item, mode);
 }
 
@@ -133,8 +157,8 @@ pub(crate) fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: Work
     }
 }
 
-pub fn clear_item_badges(herdr: &Herdr, item: &Item) {
-    let mode = Config::load().workspace_mode();
+pub fn clear_item_badges(herdr: &Herdr, store: &Store, item: &Item) {
+    let mode = item_workspace_mode(store, item, Config::load().workspace_mode());
     clear_pane_badges(herdr, item);
     if mode.is_dedicated() {
         clear_workspace_badges(herdr, item);
@@ -212,4 +236,70 @@ fn badge_tokens(item: &Item) -> Vec<(String, String)> {
                 .unwrap_or_else(|| "-".to_string()),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ItemKind, NewItem};
+
+    fn linked_item(store: &mut Store, board: &Board, workspace: &str) -> Item {
+        let item = store
+            .create_item(
+                board.id,
+                &NewItem {
+                    kind: ItemKind::Task,
+                    title: "linked".to_string(),
+                    description: None,
+                    acceptance: None,
+                    priority: 3,
+                    points: None,
+                    labels: Vec::new(),
+                    external_ref: None,
+                    workspace_id: None,
+                    pane_id: None,
+                    tab_id: None,
+                    agent_name: None,
+                    due_on: None,
+                    estimate_minutes: None,
+                    spent_minutes: None,
+                },
+                None,
+            )
+            .expect("item");
+        store
+            .link_item(board.id, &item.key, Some(workspace), None, None, None)
+            .expect("link")
+    }
+
+    #[test]
+    fn items_in_the_boards_shared_workspace_are_shared_whatever_the_config_says() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        store
+            .set_board_workspace(board.id, Some("w-shared"))
+            .expect("claim");
+        // Worktree configured, but the start fell back to the shared workspace.
+        let fallback = linked_item(&mut store, &board, "w-shared");
+        let dedicated = linked_item(&mut store, &board, "w-own");
+
+        assert_eq!(
+            item_workspace_mode(&store, &fallback, WorkspaceMode::Worktree),
+            WorkspaceMode::Shared
+        );
+        assert_eq!(
+            item_workspace_mode(&store, &dedicated, WorkspaceMode::Worktree),
+            WorkspaceMode::Worktree
+        );
+        assert_eq!(
+            item_workspace_mode(&store, &dedicated, WorkspaceMode::PerItem),
+            WorkspaceMode::PerItem
+        );
+        assert_eq!(
+            item_workspace_mode(&store, &dedicated, WorkspaceMode::Shared),
+            WorkspaceMode::Shared
+        );
+    }
 }
