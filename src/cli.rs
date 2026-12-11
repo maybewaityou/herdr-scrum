@@ -753,6 +753,8 @@ pub enum ReportCommand {
     Snapshot(ReportSnapshotArgs),
     /// Render a sprint burndown as Markdown or JSON
     Burndown(ReportBurndownArgs),
+    /// Show a sprint's cumulative flow (status counts per day)
+    Cfd(ReportBurndownArgs),
     /// Show velocity for recent closed sprints
     Velocity(ReportVelocityArgs),
     /// Show lead and cycle times for Done items

@@ -1,17 +1,19 @@
 use anyhow::{Context, anyhow};
+use jiff::ZonedDateTime;
 
 use crate::cli::{
     ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs, ReportFormat,
     ReportSnapshotArgs, ReportVelocityArgs,
 };
 use crate::commands::context::resolve_board;
-use crate::domain::{Sprint, SprintSnapshot, SprintState};
+use crate::domain::{CfdPoint, Sprint, SprintSnapshot, SprintState, Status};
 use crate::store::{ItemTiming, Store};
 
 pub fn run(args: ReportArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     match args.command {
         ReportCommand::Snapshot(args) => snapshot(args, board_arg),
         ReportCommand::Burndown(args) => burndown(args, board_arg),
+        ReportCommand::Cfd(args) => cfd(args, board_arg),
         ReportCommand::Velocity(args) => velocity(args, board_arg),
         ReportCommand::Cycle(args) => cycle(args, board_arg),
     }
@@ -52,6 +54,78 @@ fn burndown(args: ReportBurndownArgs, board_arg: Option<&str>) -> anyhow::Result
     };
 
     write_output(&output, args.out.as_deref())
+}
+
+fn cfd(args: ReportBurndownArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
+    let points = store.cfd_points(&sprint, ZonedDateTime::now().date())?;
+
+    let output = match args.format {
+        ReportFormat::Json => serde_json::to_string_pretty(&serde_json::json!({
+            "sprint": sprint,
+            "points": points,
+        }))?,
+        ReportFormat::Md => render_cfd(&sprint, &points),
+    };
+
+    write_output(&output, args.out.as_deref())
+}
+
+fn render_cfd(sprint: &Sprint, points: &[CfdPoint]) -> String {
+    let mut out = format!("# CFD · {}\n\n", sprint.name);
+    out.push_str(&format!(
+        "{} → {} · {}\n\n",
+        sprint.starts_on, sprint.ends_on, sprint.state
+    ));
+
+    if points.is_empty() {
+        out.push_str("_No items in this sprint yet, or the sprint has not started._\n");
+        return out;
+    }
+
+    out.push_str("| Day | Backlog | Ready | In Progress | Blocked | Review | Done |\n");
+    out.push_str("|---|---:|---:|---:|---:|---:|---:|\n");
+    for point in points {
+        out.push_str(&format!("| {} |", point.day));
+        for (_, count) in &point.counts {
+            out.push_str(&format!(" {count} |"));
+        }
+        out.push('\n');
+    }
+
+    out.push_str(
+        "\nFlow (B backlog · R ready · I in progress · X blocked · V review · D done):\n\n",
+    );
+    for point in points {
+        let total: u32 = point.counts.iter().map(|(_, count)| *count).sum();
+        let mut bar = String::new();
+        for (status, count) in &point.counts {
+            let width = if total == 0 {
+                0
+            } else {
+                (*count as usize * 40) / total as usize
+            };
+            bar.extend(std::iter::repeat_n(status_glyph(*status), width));
+        }
+        let used = bar.chars().count().min(40);
+        bar.push_str(&"-".repeat(40 - used));
+        out.push_str(&format!("{}  {bar}\n", point.day));
+    }
+    out
+}
+
+fn status_glyph(status: Status) -> char {
+    match status {
+        Status::Backlog => 'B',
+        Status::Ready => 'R',
+        Status::InProgress => 'I',
+        Status::Blocked => 'X',
+        Status::Review => 'V',
+        Status::Done => 'D',
+        Status::Cancelled => '?',
+    }
 }
 
 fn velocity(args: ReportVelocityArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -145,6 +219,20 @@ fn render_velocity(sprints: &[Sprint]) -> String {
             sprint.name, sprint.starts_on, sprint.ends_on, committed, done, completion
         ));
     }
+    out.push_str("\nDone:\n\n");
+    let max = sprints
+        .iter()
+        .map(|sprint| sprint.velocity_points.unwrap_or(0))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    for sprint in sprints {
+        let done = sprint.velocity_points.unwrap_or(0);
+        let width = usize::try_from(u64::from(done) * 40 / u64::from(max)).unwrap_or(40);
+        let bar = format!("{}{}", "#".repeat(width), "-".repeat(40 - width));
+        out.push_str(&format!("{:<24} {:>3}  {}\n", sprint.name, done, bar));
+    }
+
     if let Some(average) = done_total.checked_div(counted) {
         out.push_str(&format!(
             "\nAverage velocity: {average} points over {counted} sprint(s).\n"
@@ -257,19 +345,33 @@ fn render_markdown(sprint: &Sprint, snapshots: &[SprintSnapshot]) -> String {
     }
 
     out.push_str("\nRemaining:\n\n");
+    let ideal_total = sprint.ideal_burndown_total(snapshots).unwrap_or(0);
     let max = snapshots
         .iter()
         .map(|snapshot| snapshot.remaining_points)
         .max()
         .unwrap_or(0)
+        .max(ideal_total)
         .max(1);
     for snapshot in snapshots {
         let width = usize::try_from(u64::from(snapshot.remaining_points) * 40 / u64::from(max))
             .unwrap_or(40);
-        let bar = format!("{}{}", "#".repeat(width), "-".repeat(40 - width));
+        let mut bar: Vec<char> = (0..40)
+            .map(|index| if index < width { '#' } else { '-' })
+            .collect();
+        // Mark where the ideal line sits so the reader can see at a glance
+        // whether the sprint is ahead of or behind schedule.
+        if ideal_total > 0
+            && let Some(ideal) = sprint.ideal_remaining(&snapshot.day, ideal_total)
+        {
+            let column = (ideal * 40.0 / f64::from(max)).round() as usize;
+            bar[column.min(39)] = '|';
+        }
         out.push_str(&format!(
             "{}  {:>3}  {}\n",
-            snapshot.day, snapshot.remaining_points, bar
+            snapshot.day,
+            snapshot.remaining_points,
+            bar.into_iter().collect::<String>()
         ));
     }
     out
@@ -319,6 +421,65 @@ mod tests {
         assert!(markdown.contains("| 2026-12-02 | 5 | 3 |"));
         assert!(markdown.contains("Remaining:"));
         assert!(markdown.contains("#####"));
+        let bars = markdown.split("Remaining:").nth(1).expect("bars section");
+        assert!(bars.contains('|'), "ideal-line marker missing: {markdown}");
+    }
+
+    #[test]
+    fn ideal_line_drops_from_total_to_zero() {
+        let sprint = sprint();
+        assert_eq!(sprint.ideal_remaining("2026-12-01", 10), Some(10.0));
+        assert_eq!(sprint.ideal_remaining("2026-12-14", 10), Some(0.0));
+        let middle = sprint.ideal_remaining("2026-12-07", 13).expect("ideal");
+        assert!((middle - 7.0).abs() < 1e-9, "middle: {middle}");
+    }
+
+    #[test]
+    fn ideal_total_prefers_capacity_over_first_snapshot() {
+        let mut sprint = sprint();
+        sprint.capacity_points = Some(21);
+        let snapshot = SprintSnapshot {
+            sprint_id: 1,
+            day: "2026-12-01".to_string(),
+            remaining_points: 8,
+            done_points: 0,
+        };
+        assert_eq!(
+            sprint.ideal_burndown_total(std::slice::from_ref(&snapshot)),
+            Some(21)
+        );
+        sprint.capacity_points = None;
+        assert_eq!(sprint.ideal_burndown_total(&[snapshot]), Some(8));
+    }
+
+    #[test]
+    fn renders_cfd_table_and_stacked_bars() {
+        let points = vec![CfdPoint {
+            day: "2026-12-01".to_string(),
+            counts: vec![
+                (Status::Backlog, 2),
+                (Status::Ready, 1),
+                (Status::InProgress, 1),
+                (Status::Blocked, 0),
+                (Status::Review, 0),
+                (Status::Done, 0),
+            ],
+        }];
+        let markdown = render_cfd(&sprint(), &points);
+        assert!(markdown.contains("# CFD · sprint-1"));
+        assert!(
+            markdown.contains("| 2026-12-01 | 2 | 1 | 1 | 0 | 0 | 0 |"),
+            "markdown: {markdown}"
+        );
+        assert!(markdown.contains("BBBB"), "markdown: {markdown}");
+        assert!(markdown.contains("RRRR"), "markdown: {markdown}");
+        assert!(markdown.contains("IIII"), "markdown: {markdown}");
+    }
+
+    #[test]
+    fn explains_an_empty_cfd() {
+        let markdown = render_cfd(&sprint(), &[]);
+        assert!(markdown.contains("No items in this sprint yet"));
     }
 
     #[test]
@@ -336,6 +497,8 @@ mod tests {
         let markdown = render_velocity(&[closed]);
         assert!(markdown.contains("| sprint-1 |"));
         assert!(markdown.contains("| 8 | 5 | 62% |"), "markdown: {markdown}");
+        assert!(markdown.contains("\nDone:"), "markdown: {markdown}");
+        assert!(markdown.contains("#####"), "markdown: {markdown}");
         assert!(markdown.contains("Average velocity: 5 points"));
     }
 

@@ -1,6 +1,8 @@
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
+use super::status::Status;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SprintState {
@@ -67,6 +69,15 @@ pub struct SprintSnapshot {
     pub done_points: u32,
 }
 
+/// One day's status distribution for a sprint's cumulative flow diagram.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CfdPoint {
+    /// `YYYY-MM-DD`
+    pub day: String,
+    /// Item counts in `Status::BOARD` order (Backlog through Done).
+    pub counts: Vec<(Status, u32)>,
+}
+
 impl Sprint {
     pub fn date_range(&self) -> Option<(Date, Date)> {
         let start: Date = self.starts_on.parse().ok()?;
@@ -82,5 +93,26 @@ impl Sprint {
     pub fn days_left(&self, today: Date) -> Option<i64> {
         let (_, end) = self.date_range()?;
         Some((i64::from((end - today).get_days()) + 1).max(0))
+    }
+
+    /// Starting point for the ideal burndown line: capacity when known,
+    /// otherwise the first recorded snapshot's remaining points.
+    pub fn ideal_burndown_total(&self, snapshots: &[SprintSnapshot]) -> Option<u32> {
+        self.capacity_points
+            .or_else(|| snapshots.first().map(|snapshot| snapshot.remaining_points))
+    }
+
+    /// Ideal remaining points on `day` for a straight line from `total` on
+    /// the sprint's first day to zero on its last day.
+    pub fn ideal_remaining(&self, day: &str, total: u32) -> Option<f64> {
+        let (start, end) = self.date_range()?;
+        let date: Date = day.parse().ok()?;
+        let span_days = i64::from((end - start).get_days());
+        if span_days <= 0 {
+            return Some(0.0);
+        }
+        let offset = i64::from((date - start).get_days());
+        let ratio = (span_days - offset).max(0) as f64 / span_days as f64;
+        Some(f64::from(total) * ratio)
     }
 }

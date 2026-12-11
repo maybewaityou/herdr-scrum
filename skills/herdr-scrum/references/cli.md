@@ -363,6 +363,7 @@ in one SQLite transaction.
 | `standup [--since 24h] [--out FILE] [--json]` | Daily report |
 | `report snapshot [--json]` | Record today's remaining/done points (active sprint) |
 | `report burndown [--sprint NAME] [--format md\|json] [--out FILE]` | Sprint burndown report |
+| `report cfd [--sprint NAME] [--format md\|json] [--out FILE]` | Cumulative flow: items per status per day |
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
 | `retro write [--sprint NAME] [--out FILE] [--force] [--edit] [--json]` | Write a retrospective Markdown template |
@@ -461,6 +462,13 @@ Without `--sprint`, it uses the active sprint, then the most recently closed
 one. Repeated snapshot writes on the same day update that day's row.
 Snapshots are also written best-effort by `sync`, TUI reloads and
 `sprint close`.
+
+`report cfd --format json` returns
+`{ "sprint": ..., "points": [{ "day": "...", "counts": [["backlog", 2], ["ready", 1], ...] }] }`.
+Counts are replayed from each item's `to_status` events for the days between the
+sprint start and today (or its end date when closed). It counts items currently
+in that sprint and not archived, so a closed sprint whose items moved away can
+undercount.
 
 `report velocity --format json` returns
 `{ "sprints": [{ "name": "...", "committed_points": 8, "velocity_points": 5, ... }] }`

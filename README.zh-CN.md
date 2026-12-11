@@ -202,6 +202,10 @@ herdr-scrum report snapshot
 herdr-scrum report burndown
 herdr-scrum report burndown --sprint sprint-1 --format json --out burndown.json
 
+# 累积流图:每日各状态的工作项数量
+herdr-scrum report cfd
+herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
+
 # 速率、前置时间与周期时间
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
@@ -375,7 +379,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`standup`、`planner`、`toggle_cancelled`、`burndown`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -445,7 +449,9 @@ command = "my-notifier"
 
 `report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。在 TUI 中,`B` 会在看板上打开同一份燃尽图;Esc 或 `q` 关闭。它读取由 `sync`、TUI 刷新和 `sprint close` 写入的快照。
 
-`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图,或 `--format json` 输出 JSON。`--out` 写入文件。
+`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。快照按冲刺的真实日期绘图,缺天会留下可见的间隔。TUI 中的 `B` 打开同一份燃尽图,同时画出实际线与理想线。
+
+`report cfd` 从工作项的事件历史重建冲刺内每天各状态的数量,输出 Markdown 表格 + 堆叠条形图(`B` 待办、`R` 就绪、`I` 进行中、`X` 阻塞、`V` 评审、`D` 完成),或用 `--format json` 输出 JSON。它统计当前仍属于该冲刺、未归档的工作项;TUI 中按 `F` 打开同样的累积流图。历史冲刺若其工作项已移出,重建结果会偏少。
 
 `retro write` 会在 `docs/retro/<冲刺名>.md`(或用 `--out`)生成 Markdown 回顾模板,包含日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成工作项,以及空的"What went well / What to improve / Action items"小节。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
 
@@ -492,6 +498,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item list --include-archived` | `H` 切换 Archived 列 |
 | `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
+| `report cfd` | `F`(活跃冲刺或最近关闭冲刺的累积流图) |
 
 已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。
 

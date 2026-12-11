@@ -8,6 +8,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Burndown charts plot snapshots against the sprint's real dates, so a day
+  without a snapshot leaves a visible gap instead of being squeezed out, and
+  draw an ideal line from the sprint's capacity (or first remaining points) to
+  zero. The TUI chart shows actual and ideal lines side by side; CLI
+  `report burndown` marks the ideal position with `|` inside the ASCII bars.
+- `report velocity` prints an ASCII bar chart of points done per sprint below
+  the table.
+- `report cfd` renders a sprint's cumulative flow diagram: daily item counts
+  per status, rebuilt from the item event log (no schema change), as a Markdown
+  table plus stacked ASCII bars or JSON. The TUI opens the same diagram with
+  `F` as a multi-line chart. Only items still in the sprint and not archived
+  are counted.
 - `agent_language` selects the language used for every agent-facing brief
   (`item start`, `item review start`, and the finalize gate) and asks the agent
   to narrate, write `--note` text, and summarize in that language. `en`

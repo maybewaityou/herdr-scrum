@@ -1,4 +1,4 @@
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -15,7 +15,7 @@ use crate::domain::{
 };
 use crate::service::StandupItem;
 use crate::tui::app::{
-    BatchMovePicker, BoardView, BurndownView, ChatRole, CloseSprintPreview, Dropdown,
+    BatchMovePicker, BoardView, BurndownView, CfdView, ChatRole, CloseSprintPreview, Dropdown,
     ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
     NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SprintEditField,
     SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintView, StandupView,
@@ -217,6 +217,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "finalize cancelled" => "收尾已取消",
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
+        "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
         "reload board" => "刷新看板",
         "undo the last single-item move" => "撤销上一次单项移动",
@@ -274,9 +275,14 @@ pub fn tr(text: &'static str) -> &'static str {
         "completed" => "完成时间",
         // Burndown
         "Burndown" => "燃尽图",
+        "Cumulative flow" => "累积流图",
+        "No status history yet. Items appear once they are in the sprint." => {
+            "尚无状态历史。工作项进入冲刺后才会出现。"
+        }
         "capacity" => "容量",
         "remaining" => "剩余",
         "Remaining" => "剩余",
+        "ideal" => "理想",
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
             "尚无快照。请在冲刺进行时运行 `herdr-scrum report snapshot`。"
         }
@@ -366,6 +372,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "no active sprint" => "无活跃冲刺",
         "no active or closed sprint" => "没有活跃或已关闭的冲刺",
         "burndown closed" => "已关闭燃尽图",
+        "cfd closed" => "已关闭累积流图",
         "sprint history closed" => "已关闭冲刺历史",
         "cancelled column shown" => "已显示已取消列",
         "cancelled column hidden" => "已隐藏已取消列",
@@ -491,6 +498,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(burndown) = &view.burndown {
         draw_burndown(frame, burndown, frame.area());
+    }
+    if let Some(cfd) = &view.cfd {
+        draw_cfd(frame, cfd, frame.area());
     }
 
     if let Some(key) = &view.pending_done {
@@ -1643,6 +1653,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("V", "sprint history / all items"),
             ("t", "daily standup"),
             ("B", "burndown for the active/closed sprint"),
+            ("F", "cumulative flow for the active/closed sprint"),
             ("G", "requirements → sprint planner"),
         ],
     },
@@ -2596,51 +2607,231 @@ fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
         return;
     }
 
-    let data: Vec<(f64, f64)> = burndown
-        .snapshots
-        .iter()
-        .enumerate()
-        .map(|(index, snapshot)| (index as f64, f64::from(snapshot.remaining_points)))
-        .collect();
-    let max_x = (burndown.snapshots.len().saturating_sub(1)).max(1) as f64;
-    let max_y = burndown
-        .snapshots
-        .iter()
-        .map(|snapshot| snapshot.remaining_points)
-        .max()
-        .unwrap_or(0)
-        .max(1) as f64;
-    let x_labels: Vec<Line<'static>> = burndown
-        .snapshots
-        .iter()
-        .map(|snapshot| Line::from(short_day(&snapshot.day).to_string()))
-        .collect();
+    // Plot against the sprint's real dates so a day without a snapshot leaves
+    // a real gap instead of being squeezed out of the line.
+    let range = burndown.sprint.date_range();
+    let data: Vec<(f64, f64)> = match range {
+        Some((start, _)) => burndown
+            .snapshots
+            .iter()
+            .filter_map(|snapshot| {
+                let day: Date = snapshot.day.parse().ok()?;
+                let offset = i64::from((day - start).get_days());
+                Some((offset as f64, f64::from(snapshot.remaining_points)))
+            })
+            .collect(),
+        None => burndown
+            .snapshots
+            .iter()
+            .enumerate()
+            .map(|(index, snapshot)| (index as f64, f64::from(snapshot.remaining_points)))
+            .collect(),
+    };
+    let days = burndown
+        .sprint
+        .total_days()
+        .and_then(|days| usize::try_from(days).ok())
+        .unwrap_or_else(|| burndown.snapshots.len().max(1))
+        .max(1);
+    let max_x = (days - 1).max(1) as f64;
+    let ideal_total = burndown
+        .sprint
+        .ideal_burndown_total(&burndown.snapshots)
+        .unwrap_or(0);
+    let ideal: Vec<(f64, f64)> = if ideal_total > 0 {
+        vec![(0.0, f64::from(ideal_total)), (max_x, 0.0)]
+    } else {
+        Vec::new()
+    };
+    let max_y = f64::from(
+        burndown
+            .snapshots
+            .iter()
+            .map(|snapshot| snapshot.remaining_points)
+            .max()
+            .unwrap_or(0)
+            .max(ideal_total)
+            .max(1),
+    );
+    let x_labels: Vec<Line<'static>> = match range {
+        Some((start, _)) => {
+            // One slot per day keeps every label aligned with its date; long
+            // sprints thin the labels out but keep the empty slots.
+            let step = days.div_ceil(14);
+            let mut labels = vec![Line::from(""); days];
+            for snapshot in &burndown.snapshots {
+                if let Ok(day) = snapshot.day.parse::<Date>() {
+                    let offset = i64::from((day - start).get_days());
+                    if offset >= 0 {
+                        let index = offset as usize;
+                        if index < labels.len() && index.is_multiple_of(step) {
+                            labels[index] = Line::from(short_day(&snapshot.day).to_string());
+                        }
+                    }
+                }
+            }
+            labels
+        }
+        None => burndown
+            .snapshots
+            .iter()
+            .map(|snapshot| Line::from(short_day(&snapshot.day).to_string()))
+            .collect(),
+    };
 
-    let chart = Chart::new(vec![
+    let mut datasets = Vec::new();
+    if !ideal.is_empty() {
+        datasets.push(
+            Dataset::default()
+                .name(tr("ideal"))
+                .marker(Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(Style::default().fg(Color::DarkGray))
+                .data(&ideal),
+        );
+    }
+    datasets.push(
         Dataset::default()
             .name(tr("remaining"))
             .marker(Marker::Dot)
             .graph_type(GraphType::Line)
             .style(Style::default().fg(accent()))
             .data(&data),
+    );
+    datasets.push(
         Dataset::default()
             .marker(Marker::Dot)
             .graph_type(GraphType::Scatter)
             .style(Style::default().fg(accent()))
             .data(&data),
-    ])
-    .x_axis(Axis::default().bounds([0.0, max_x]).labels(x_labels))
-    .y_axis(
-        Axis::default()
-            .bounds([0.0, max_y])
-            .labels(vec![Line::from("0"), Line::from(format!("{max_y:.0}"))]),
-    )
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(tr("Remaining")),
     );
+    let chart = Chart::new(datasets)
+        .x_axis(Axis::default().bounds([0.0, max_x]).labels(x_labels))
+        .y_axis(
+            Axis::default()
+                .bounds([0.0, max_y])
+                .labels(vec![Line::from("0"), Line::from(format!("{max_y:.0}"))]),
+        )
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(tr("Remaining")),
+        );
     frame.render_widget(chart, chunks[1]);
+}
+
+fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
+    let popup = centered_rect(90, 80, area);
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} · {} ", tr("Cumulative flow"), cfd.sprint.name));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    if inner.height < 6 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(3)])
+        .split(inner);
+
+    let mut header = vec![Line::from(format!(
+        "{} → {} · {}",
+        cfd.sprint.starts_on, cfd.sprint.ends_on, cfd.sprint.state
+    ))];
+    if let Some(last) = cfd.points.last() {
+        let total: u32 = last.counts.iter().map(|(_, count)| *count).sum();
+        header.push(Line::from(format!("{} {total}", tr("Items"))));
+    }
+    frame.render_widget(Paragraph::new(header), chunks[0]);
+
+    if cfd.points.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::from(tr(
+                "No status history yet. Items appear once they are in the sprint.",
+            )))
+            .block(Block::default().borders(Borders::ALL))
+            .wrap(Wrap { trim: true }),
+            chunks[1],
+        );
+        return;
+    }
+
+    let max_x = (cfd.points.len().saturating_sub(1)).max(1) as f64;
+    let max_y = cfd
+        .points
+        .iter()
+        .flat_map(|point| point.counts.iter().map(|(_, count)| *count))
+        .max()
+        .unwrap_or(0)
+        .max(1) as f64;
+    let series: Vec<Vec<(f64, f64)>> = Status::BOARD
+        .iter()
+        .map(|status| {
+            cfd.points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| {
+                    let count = point
+                        .counts
+                        .iter()
+                        .find(|(candidate, _)| candidate == status)
+                        .map(|(_, count)| *count)
+                        .unwrap_or(0);
+                    (index as f64, f64::from(count))
+                })
+                .collect()
+        })
+        .collect();
+    let step = cfd.points.len().div_ceil(14);
+    let x_labels: Vec<Line<'static>> = cfd
+        .points
+        .iter()
+        .enumerate()
+        .map(|(index, point)| {
+            if index.is_multiple_of(step) {
+                Line::from(short_day(&point.day).to_string())
+            } else {
+                Line::from("")
+            }
+        })
+        .collect();
+    let datasets = Status::BOARD
+        .iter()
+        .zip(&series)
+        .map(|(status, data)| {
+            Dataset::default()
+                .name(tr(status.label()))
+                .marker(Marker::Dot)
+                .graph_type(GraphType::Line)
+                .style(Style::default().fg(status_color(*status)))
+                .data(data.as_slice())
+        })
+        .collect::<Vec<_>>();
+    let chart = Chart::new(datasets)
+        .x_axis(Axis::default().bounds([0.0, max_x]).labels(x_labels))
+        .y_axis(
+            Axis::default()
+                .bounds([0.0, max_y])
+                .labels(vec![Line::from("0"), Line::from(format!("{max_y:.0}"))]),
+        )
+        .block(Block::default().borders(Borders::ALL).title(tr("Items")));
+    frame.render_widget(chart, chunks[1]);
+}
+
+fn status_color(status: Status) -> Color {
+    match status {
+        Status::Backlog => Color::Gray,
+        Status::Ready => Color::Cyan,
+        Status::InProgress => Color::Green,
+        Status::Blocked => Color::Red,
+        Status::Review => Color::Yellow,
+        Status::Done => Color::Blue,
+        Status::Cancelled => Color::DarkGray,
+    }
 }
 
 fn short_day(day: &str) -> &str {
@@ -3363,6 +3554,7 @@ mod tests {
             "contents: {contents}"
         );
         assert!(contents.contains("12-02"), "contents: {contents}");
+        assert!(contents.contains("ideal"), "contents: {contents}");
 
         view.burndown = Some(BurndownView {
             sprint: burndown_sprint(),
@@ -3380,6 +3572,61 @@ mod tests {
             .collect();
         assert!(
             contents.contains("No snapshots recorded"),
+            "contents: {contents}"
+        );
+    }
+
+    #[test]
+    fn renders_cfd_chart_and_empty_state() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.cfd = Some(CfdView {
+            sprint: burndown_sprint(),
+            points: vec![crate::domain::CfdPoint {
+                day: "2026-12-01".to_string(),
+                counts: vec![
+                    (Status::Backlog, 2),
+                    (Status::Ready, 0),
+                    (Status::InProgress, 1),
+                    (Status::Blocked, 0),
+                    (Status::Review, 0),
+                    (Status::Done, 0),
+                ],
+            }],
+        });
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            contents.contains("Cumulative flow · sprint-1"),
+            "contents: {contents}"
+        );
+        assert!(contents.contains("12-01"), "contents: {contents}");
+
+        view.cfd = Some(CfdView {
+            sprint: burndown_sprint(),
+            points: Vec::new(),
+        });
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            contents.contains("No status history yet"),
             "contents: {contents}"
         );
     }

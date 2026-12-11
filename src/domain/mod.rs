@@ -12,6 +12,6 @@ pub use event::ItemEvent;
 pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
-pub use sprint::{Sprint, SprintSnapshot, SprintState};
+pub use sprint::{CfdPoint, Sprint, SprintSnapshot, SprintState};
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;

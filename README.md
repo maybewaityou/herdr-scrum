@@ -218,6 +218,10 @@ herdr-scrum report snapshot
 herdr-scrum report burndown
 herdr-scrum report burndown --sprint sprint-1 --format json --out burndown.json
 
+# Cumulative flow: item count per status per day
+herdr-scrum report cfd
+herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
+
 # Velocity, lead time and cycle time
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
@@ -572,7 +576,8 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`, `focus`,
 `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`, `clear_filter`,
 `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
-`sprint_history`, `standup`, `planner`, `toggle_cancelled`, `burndown`. A character
+`sprint_history`, `standup`, `planner`, `toggle_cancelled`, `toggle_archived`,
+`burndown`, `cfd`. A character
 already used by another action is ignored; arrows, Enter, Esc, Ctrl-* and the
 detail scroll keys stay fixed.
 
@@ -705,9 +710,18 @@ Both event kinds appear in the TUI details overlay and `item show --json`.
 Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 `sprint close`; repeated writes on the same day update that day's row. `report
 burndown` defaults to the active sprint (then the most recently closed one),
-supports `--sprint NAME` and renders a Markdown table plus ASCII bars, or JSON
-with `--format json`. `--out` writes to a file. In the TUI, `B` opens the same
-burndown as a chart over the board; Esc or `q` closes it.
+supports `--sprint NAME` and renders a Markdown table plus ASCII bars whose `|`
+marks the ideal burndown position, or JSON with `--format json`. `--out` writes
+to a file. In the TUI, `B` opens the same burndown as a chart (actual and ideal
+lines) over the board; Esc or `q` closes it. Snapshots are plotted against the
+sprint's real dates, so a day without a snapshot leaves a visible gap.
+
+`report cfd` rebuilds the per-day status counts of a sprint from the item event
+log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
+`I` in progress, `X` blocked, `V` review, `D` done), or JSON with `--format
+json`. It counts items currently in that sprint and not archived; `F` opens the
+same cumulative flow diagram in the TUI. For a closed sprint whose items have
+since moved away, the rebuild undercounts.
 
 `retro write` generates a Markdown retrospective template at
 `docs/retro/<sprint-name>.md` (or `--out`). It includes dates, goal, capacity,
@@ -791,6 +805,7 @@ TUI item actions mirror the CLI:
 | `item list --include-archived` | `H` toggles the Archived column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
+| `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide

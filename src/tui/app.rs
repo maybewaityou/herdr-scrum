@@ -9,8 +9,8 @@ use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::domain::{
-    Board, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, NewItem, Sprint, SprintSnapshot,
-    SprintState, Status, allowed_transitions, can_transition,
+    Board, CfdPoint, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, NewItem, Sprint,
+    SprintSnapshot, SprintState, Status, allowed_transitions, can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::{
@@ -190,6 +190,7 @@ pub enum KeyAction {
     ToggleCancelled,
     ToggleArchived,
     Burndown,
+    Cfd,
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +227,7 @@ pub struct Keymap {
     toggle_cancelled: char,
     toggle_archived: char,
     burndown: char,
+    cfd: char,
 }
 
 impl Default for Keymap {
@@ -263,6 +265,7 @@ impl Default for Keymap {
             toggle_cancelled: 'C',
             toggle_archived: 'H',
             burndown: 'B',
+            cfd: 'F',
         }
     }
 }
@@ -300,6 +303,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("toggle_cancelled", KeyAction::ToggleCancelled),
     ("toggle_archived", KeyAction::ToggleArchived),
     ("burndown", KeyAction::Burndown),
+    ("cfd", KeyAction::Cfd),
 ];
 
 impl Keymap {
@@ -366,6 +370,7 @@ impl Keymap {
             KeyAction::ToggleCancelled => self.toggle_cancelled,
             KeyAction::ToggleArchived => self.toggle_archived,
             KeyAction::Burndown => self.burndown,
+            KeyAction::Cfd => self.cfd,
         }
     }
 
@@ -403,6 +408,7 @@ impl Keymap {
             KeyAction::ToggleCancelled => self.toggle_cancelled = character,
             KeyAction::ToggleArchived => self.toggle_archived = character,
             KeyAction::Burndown => self.burndown = character,
+            KeyAction::Cfd => self.cfd = character,
         }
     }
 }
@@ -1083,6 +1089,13 @@ pub struct BurndownView {
     pub snapshots: Vec<SprintSnapshot>,
 }
 
+/// Cumulative flow overlay for the active (or last closed) sprint.
+#[derive(Debug, Clone)]
+pub struct CfdView {
+    pub sprint: Sprint,
+    pub points: Vec<CfdPoint>,
+}
+
 /// Read-only item detail overlay, opened with Enter on the selected card.
 ///
 /// It holds a snapshot of the item and its events so a background refresh
@@ -1179,6 +1192,8 @@ pub struct BoardView {
     pub standup: Option<StandupView>,
     /// Burndown overlay; `None` when it is closed.
     pub burndown: Option<BurndownView>,
+    /// Cumulative flow overlay; `None` when it is closed.
+    pub cfd: Option<CfdView>,
     /// Full key-binding reference overlay, opened with `?`.
     pub help_open: bool,
     /// Vertical offset of the help overlay, in rendered lines.
@@ -1979,6 +1994,7 @@ impl App {
             || self.view.dropdown.is_some()
             || self.view.standup.is_some()
             || self.view.burndown.is_some()
+            || self.view.cfd.is_some()
             || self.view.help_open
     }
 
@@ -2081,6 +2097,7 @@ impl App {
                 self.reload_requested = true;
             }
             KeyAction::Burndown => self.open_burndown(),
+            KeyAction::Cfd => self.open_cfd(),
         }
     }
 
@@ -2181,6 +2198,20 @@ impl App {
                 KeyCode::Esc | KeyCode::Char('q') => {
                     self.view.burndown = None;
                     self.view.info(super::ui::tr("burndown closed").to_string());
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.view.cfd.is_some() {
+            match code {
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.should_quit = true;
+                }
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    self.view.cfd = None;
+                    self.view.info(super::ui::tr("cfd closed").to_string());
                 }
                 _ => {}
             }
@@ -4677,6 +4708,36 @@ impl App {
         }
     }
 
+    fn open_cfd(&mut self) {
+        let sprint = match self.store.current_sprint(self.board.id) {
+            Ok(Some(sprint)) => sprint,
+            Ok(None) => match self.store.last_closed_sprint(self.board.id) {
+                Ok(Some(sprint)) => sprint,
+                Ok(None) => {
+                    self.view
+                        .error(super::ui::tr("no active or closed sprint").to_string());
+                    return;
+                }
+                Err(error) => {
+                    self.view.error(format!("cfd: {error}"));
+                    return;
+                }
+            },
+            Err(error) => {
+                self.view.error(format!("cfd: {error}"));
+                return;
+            }
+        };
+
+        match self.store.cfd_points(&sprint, ZonedDateTime::now().date()) {
+            Ok(points) => {
+                self.view.cfd = Some(CfdView { sprint, points });
+                self.view.info("cfd: Esc close".to_string());
+            }
+            Err(error) => self.view.error(format!("cfd: {error}")),
+        }
+    }
+
     fn open_standup(&mut self) {
         match self.standup_snapshot() {
             Ok(standup) => {
@@ -5789,6 +5850,24 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.burndown.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn cfd_opens_for_the_active_sprint() {
+        let mut app = test_app();
+        let sprint = app
+            .store
+            .start_sprint(app.board.id, "demo", 7, None)
+            .expect("sprint");
+
+        app.open_cfd();
+        let cfd = app.view.cfd.as_ref().expect("cfd");
+        assert_eq!(cfd.sprint.id, sprint.id);
+        assert_eq!(cfd.points.len(), 1);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.cfd.is_none());
         assert!(!app.should_quit);
     }
 

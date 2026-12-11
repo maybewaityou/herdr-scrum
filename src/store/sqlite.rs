@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
-    BlockedBy, Board, DomainError, FinalizeState, Item, ItemEvent, ItemFinalize, ItemKind,
-    ItemReview, NewItem, ReviewState, ReviewVerdict, Sprint, SprintSnapshot, SprintState, Status,
-    TransitionError, can_transition, ensure_transition,
+    BlockedBy, Board, CfdPoint, DomainError, FinalizeState, Item, ItemEvent, ItemFinalize,
+    ItemKind, ItemReview, NewItem, ReviewState, ReviewVerdict, Sprint, SprintSnapshot, SprintState,
+    Status, TransitionError, can_transition, ensure_transition,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -2278,6 +2278,95 @@ impl Store {
         Ok(count.max(0) as u32)
     }
 
+    /// Rebuild daily status counts for a sprint's cumulative flow diagram.
+    ///
+    /// Only items currently in the sprint and not archived are counted; each
+    /// item's historical status is replayed from its `to_status` events. Days
+    /// after `through` (usually today) are not emitted.
+    pub fn cfd_points(&self, sprint: &Sprint, through: Date) -> Result<Vec<CfdPoint>, StoreError> {
+        let Some((start, end)) = sprint.date_range() else {
+            return Ok(Vec::new());
+        };
+        let end = end.min(through);
+        if end < start {
+            return Ok(Vec::new());
+        }
+
+        let mut item_stmt = self.conn.prepare(
+            "SELECT id, status, created_at FROM item
+             WHERE sprint_id = ?1 AND status != 'cancelled' AND archived_at IS NULL
+             ORDER BY id ASC",
+        )?;
+        let items = item_stmt
+            .query_map([sprint.id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut event_stmt = self.conn.prepare(
+            "SELECT at, from_status, to_status FROM item_event
+             WHERE item_id = ?1 AND to_status IS NOT NULL
+             ORDER BY at ASC, id ASC",
+        )?;
+        let mut replay = Vec::with_capacity(items.len());
+        for (id, status, created_at) in &items {
+            let current = Status::from_str(status).unwrap_or(Status::Backlog);
+            let events = event_stmt
+                .query_map([id], |row| {
+                    let at: String = row.get(0)?;
+                    let from: Option<String> = row.get(1)?;
+                    let to: Option<String> = row.get(2)?;
+                    Ok((at, from, to))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let events = events
+                .into_iter()
+                .filter_map(|(at, from, to)| {
+                    let to = Status::from_str(&to?).ok()?;
+                    let from = from
+                        .as_deref()
+                        .and_then(|value| Status::from_str(value).ok());
+                    Some((at, from, to))
+                })
+                .collect::<Vec<_>>();
+            replay.push((created_at.clone(), events, current));
+        }
+
+        let mut points = Vec::new();
+        let mut date = start;
+        loop {
+            let day = date.strftime("%Y-%m-%d").to_string();
+            let mut counts: Vec<(Status, u32)> =
+                Status::BOARD.iter().map(|status| (*status, 0)).collect();
+            for (created_at, events, current) in &replay {
+                let created_day = created_at.get(..10).unwrap_or(created_at.as_str());
+                if created_day > day.as_str() {
+                    continue;
+                }
+                let status = status_on(events, *current, &day);
+                if let Some(slot) = counts
+                    .iter_mut()
+                    .find(|(candidate, _)| *candidate == status)
+                {
+                    slot.1 += 1;
+                }
+            }
+            points.push(CfdPoint { day, counts });
+            if date >= end {
+                break;
+            }
+            match date.tomorrow().ok() {
+                Some(next) => date = next,
+                None => break,
+            }
+        }
+        Ok(points)
+    }
+
     pub fn list_snapshots(&self, sprint_id: i64) -> Result<Vec<SprintSnapshot>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT sprint_id, day, remaining_points, done_points
@@ -3887,6 +3976,25 @@ pub enum StoreError {
     EmptySprintPlan,
 }
 
+/// The status an item had at the end of `day`, replayed from its events.
+fn status_on(events: &[(String, Option<Status>, Status)], current: Status, day: &str) -> Status {
+    let mut latest = None;
+    for (at, _, to) in events {
+        if day_of(at) > day {
+            break;
+        }
+        latest = Some(*to);
+    }
+    latest
+        .or_else(|| events.first().and_then(|(_, from, _)| *from))
+        .unwrap_or(current)
+}
+
+/// The `YYYY-MM-DD` prefix of an RFC 3339 timestamp.
+fn day_of(stamp: &str) -> &str {
+    stamp.get(..10).unwrap_or(stamp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5255,6 +5363,79 @@ mod tests {
             store.transfer_item(source_board.id, source_board.id, &item.key, true),
             Err(StoreError::SameBoardTransfer)
         ));
+    }
+
+    #[test]
+    fn cfd_counts_current_statuses_for_today() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let first = store
+            .create_item(board.id, &new_item("first", Some(5)), Some(sprint.id))
+            .expect("first");
+        store
+            .create_item(board.id, &new_item("second", Some(3)), Some(sprint.id))
+            .expect("second");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store
+                .move_item(board.id, &first.key, status)
+                .expect("move first");
+        }
+
+        let points = store
+            .cfd_points(&sprint, ZonedDateTime::now().date())
+            .expect("cfd");
+        assert_eq!(points.len(), 1, "one day for a sprint starting today");
+        let count = |status: Status| {
+            points[0]
+                .counts
+                .iter()
+                .find(|(candidate, _)| *candidate == status)
+                .map(|(_, count)| *count)
+        };
+        assert_eq!(count(Status::Done), Some(1));
+        assert_eq!(count(Status::Backlog), Some(1));
+    }
+
+    #[test]
+    fn cfd_replay_uses_the_last_event_on_or_before_the_day() {
+        let events = vec![
+            (
+                "2026-12-03T09:00:00Z".to_string(),
+                Some(Status::Backlog),
+                Status::Ready,
+            ),
+            (
+                "2026-12-05T09:00:00Z".to_string(),
+                Some(Status::Ready),
+                Status::InProgress,
+            ),
+            (
+                "2026-12-07T09:00:00Z".to_string(),
+                Some(Status::InProgress),
+                Status::Done,
+            ),
+        ];
+        assert_eq!(
+            status_on(&events, Status::Done, "2026-12-01"),
+            Status::Backlog
+        );
+        assert_eq!(
+            status_on(&events, Status::Done, "2026-12-04"),
+            Status::Ready
+        );
+        assert_eq!(
+            status_on(&events, Status::Done, "2026-12-05"),
+            Status::InProgress
+        );
+        assert_eq!(status_on(&events, Status::Done, "2026-12-08"), Status::Done);
     }
 
     #[test]
