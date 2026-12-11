@@ -8,12 +8,12 @@ use crate::cli::{
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
-use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
+use crate::domain::{Board, Item, ItemEvent, ItemKind, NewItem, Status};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
     FinalizeOptions, StartOptions, clear_item_badges, edit_item_interactive, prompt_item,
     refresh_after_link_change, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
-    request_finalize, start_item,
+    request_finalize, start_item, uncommitted_review_warning,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -309,6 +309,7 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
             let item = store.move_item(board.id, key, target)?;
             refresh_move(&store, &board, &existing, &item);
             warn_wip(&store, board.id, target);
+            warn_uncommitted(&board, &existing, target);
 
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&item)?);
@@ -355,6 +356,9 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
             }
             refresh_workspace_summary(&herdr, &store, &board);
             warn_wip(&store, board.id, target);
+            for before in &existing {
+                warn_uncommitted(&board, before, target);
+            }
 
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&moved)?);
@@ -385,6 +389,15 @@ fn warn_wip(store: &Store, board_id: i64, status: Status) {
             status.label()
         ),
         _ => {}
+    }
+}
+
+/// Warn when a worktree item enters Review with uncommitted changes. The move
+/// still succeeds; the warning explains that Review/finalize only see commits.
+fn warn_uncommitted(board: &Board, item: &Item, target: Status) {
+    let mode = Config::load().workspace_mode();
+    if let Some(warning) = uncommitted_review_warning(board, item, target, mode) {
+        eprintln!("warning: {warning}");
     }
 }
 

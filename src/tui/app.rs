@@ -18,7 +18,7 @@ use crate::service::{
     StartOutcome, build_standup_report, clear_item_badges, detect_workflow, parse_plan,
     prompt_item, refresh_after_link_change, refresh_item_badges, refresh_workspace_summary,
     release_managed_tab, render_standup_markdown, request_finalize, request_review, run_turn,
-    save_requirements_doc, start_item, system_prompt_with_skills,
+    save_requirements_doc, start_item, system_prompt_with_skills, uncommitted_review_warning,
 };
 use crate::store::{
     AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
@@ -2437,11 +2437,17 @@ impl App {
                                 from: picker.from,
                                 to: item.status,
                             });
-                            self.view.info(format!(
-                                "{} -> {}",
-                                item.key,
-                                super::ui::status_label(item.status)
-                            ));
+                            let mut message =
+                                format!("{} -> {}", item.key, super::ui::status_label(item.status));
+                            if let Some(warning) = uncommitted_review_warning(
+                                &self.board,
+                                &item,
+                                target,
+                                Config::load().workspace_mode(),
+                            ) {
+                                message.push_str(&format!(" · {warning}"));
+                            }
+                            self.view.info(message);
                             self.pending_select = Some(item.key);
                             self.reload_requested = true;
                         }
@@ -3228,9 +3234,7 @@ impl App {
         }
 
         let config = Config::load();
-        let agent_kind = config
-            .default_agent_kind
-            .unwrap_or_else(|| "claude".to_string());
+        let agent_kind = config.review_agent_kind();
         self.view.start_form = Some(StartForm {
             item_key: key,
             agent_kind,
@@ -3636,11 +3640,20 @@ impl App {
                 self.last_move = None;
                 self.view.marked.clear();
                 self.pending_select = items.first().map(|item| item.key.clone());
-                self.view.info(format!(
+                let mode = Config::load().workspace_mode();
+                let warnings: Vec<String> = items
+                    .iter()
+                    .filter_map(|item| uncommitted_review_warning(&self.board, item, target, mode))
+                    .collect();
+                let mut message = format!(
                     "moved {} item(s) to {}",
                     items.len(),
                     super::ui::status_label(target)
-                ));
+                );
+                if !warnings.is_empty() {
+                    message.push_str(&format!(" · {}", warnings.join("; ")));
+                }
+                self.view.info(message);
                 self.reload_requested = true;
             }
             Err(error) => self.view.error(format!("batch move: {error}")),

@@ -584,7 +584,10 @@ fn build_review_prompt(
     let description = item.description.as_deref().unwrap_or("(none)");
     let diff_hint = match branch {
         Some(branch) => format!(
-            "The work is on branch `{branch}`. Inspect it with `git log --oneline -20` and `git diff` against the branch point."
+            "The work is on branch `{branch}`. Inspect it with `git log --oneline -20` and \
+             `git diff` against the branch point. Also run `git status` and `git diff HEAD`: \
+             uncommitted changes are not on the branch and will not be merged, so reject the \
+             review if the implementation depends on them."
         ),
         None => {
             "Inspect the working tree with `git status`, `git diff`, and `git log`.".to_string()

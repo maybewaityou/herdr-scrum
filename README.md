@@ -432,6 +432,12 @@ board's `repo_root` is not inside a Git work tree (for example a workspace
 directory holding several repositories), the start falls back to the default
 `shared` mode and reports a warning instead of failing.
 
+The reviewer diff and the finalize merge only see commits. Commit the item's
+work before moving it to Review; moving a worktree item into Review prints a
+warning when its checkout still has uncommitted changes (the move is not
+blocked), and the review brief asks the reviewer to check `git status` /
+`git diff HEAD` as well.
+
 Use `--dry-run` to inspect the prompt and labels without changing anything.
 Moving an item back to Ready (or Backlog/Cancelled) clears its link; in shared
 mode the managed tab is also closed. A stale link whose agent no longer exists
@@ -477,11 +483,15 @@ Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
 `{repo_root}`, `{description}`, `{acceptance}`. Unset fields render as
 `(none)`. The built-in template is used when neither field is set.
 
-An agent review is human-confirmed by default. Enable direct acceptance only
-when you want an approved verdict to move the item to Done:
+An agent review is human-confirmed by default. `[review] agent` selects the
+reviewer kind pre-selected by the TUI `v` form and `item review start`; it
+falls back to `default_agent_kind`, then `claude`, and the dropdown can still
+override it per review. Enable direct acceptance only when you want an approved
+verdict to move the item to Done:
 
 ```toml
 [review]
+agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
 auto_done = false   # true: Review -> Done on an approved agent verdict
 
 [finalize]
@@ -599,7 +609,10 @@ approved` but leaves it in Review for the human unless `[review] auto_done` is
 enabled. A rejection leaves the note on the item and also keeps it in Review.
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
-verdict. The TUI uses `v` on a Review card for the same start flow.
+verdict. The TUI uses `v` on a Review card for the same start flow;
+`[review] agent` chooses the kind pre-selected there (falling back to
+`default_agent_kind`, then `claude`), and the dropdown can still change it per
+review.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. The agent merges the item's worktree

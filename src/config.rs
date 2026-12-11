@@ -217,14 +217,29 @@ pub struct StartConfig {
 
 /// Policy for an agent review round.
 ///
-/// `auto_done` is off by default: an approval leaves the item in Review with
-/// an "agent approved" marker, and a human accepts it. Enabling it lets an
-/// approved verdict move Review -> Done directly. Rejections never change the
-/// status; the reviewer's note stays for a human to act on.
+/// `agent` selects the default reviewer kind; unset falls back to
+/// `default_agent_kind`, then `claude`. `auto_done` is off by default: an
+/// approval leaves the item in Review with an "agent approved" marker, and a
+/// human accepts it. Enabling it lets an approved verdict move Review -> Done
+/// directly. Rejections never change the status; the reviewer's note stays for
+/// a human to act on.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReviewConfig {
+    /// Herdr agent kind pre-selected by the TUI review form and
+    /// `item review start`.
+    pub agent: Option<String>,
     pub auto_done: bool,
+}
+
+impl ReviewConfig {
+    /// The configured reviewer kind, or `None` when unset/blank.
+    pub fn agent(&self) -> Option<&str> {
+        self.agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
 }
 
 /// What happens when an item is accepted from Review into Done.
@@ -589,6 +604,17 @@ impl Config {
             .map(WorkspaceMode::parse)
             .unwrap_or_default()
     }
+
+    /// Reviewer kind for a review round: `[review] agent`, then
+    /// `default_agent_kind`, then `claude`. An explicit `--agent` on the CLI
+    /// or the TUI dropdown overrides this default.
+    pub fn review_agent_kind(&self) -> String {
+        self.review
+            .agent()
+            .map(str::to_string)
+            .or_else(|| self.default_agent_kind.clone())
+            .unwrap_or_else(|| "claude".to_string())
+    }
 }
 
 fn home_dir() -> PathBuf {
@@ -874,6 +900,33 @@ mod tests {
         std::fs::write(&path, "[review]\nauto_done = true\n").expect("write");
         let config = Config::load_from(&path).expect("config");
         assert!(config.review.auto_done);
+    }
+
+    #[test]
+    fn review_agent_defaults_to_none_and_parses() {
+        assert!(Config::default().review.agent().is_none());
+        assert!(Config::default().review_agent_kind() == "claude");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[review]\nagent = \"  codex  \"\n").expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.review.agent(), Some("codex"));
+        assert_eq!(config.review_agent_kind(), "codex");
+    }
+
+    #[test]
+    fn review_agent_falls_back_to_the_default_agent_kind() {
+        let config: Config = toml::from_str("default_agent_kind = \"pi\"\n").expect("config");
+        assert_eq!(config.review_agent_kind(), "pi");
+
+        let config: Config =
+            toml::from_str("default_agent_kind = \"pi\"\n[review]\nagent = \"claude\"\n")
+                .expect("config");
+        assert_eq!(config.review_agent_kind(), "claude");
+
+        let config: Config = toml::from_str("[review]\nagent = \"   \"\n").expect("config");
+        assert_eq!(config.review_agent_kind(), "claude");
     }
 
     #[test]

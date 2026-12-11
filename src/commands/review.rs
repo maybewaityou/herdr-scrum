@@ -30,10 +30,7 @@ fn start(args: ReviewStartArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
     let config = Config::load();
-    let agent_kind = args
-        .agent
-        .or(config.default_agent_kind.clone())
-        .unwrap_or_else(|| "claude".to_string());
+    let agent_kind = args.agent.unwrap_or_else(|| config.review_agent_kind());
     let agent_args = if args.agent_args.is_empty() {
         config.agent_args_for(&agent_kind)
     } else {

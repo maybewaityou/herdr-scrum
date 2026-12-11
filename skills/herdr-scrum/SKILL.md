@@ -268,6 +268,10 @@ herdr-scrum item move S-12 review --json
 Then summarize what changed, which checks passed, and what the reviewer should
 look at. Do not move it to `done`; the human accepts it from Review.
 
+In `worktree` mode, commit the work on the item's branch before moving it to
+Review. The reviewer diff and the finalize merge only see commits; uncommitted
+changes trigger a warning on the move (but are not blocked).
+
 ### Review an item (reviewer role)
 
 If the task brief says you are the independent reviewer, your only write
@@ -300,6 +304,9 @@ herdr-scrum item review start S-12 --agent claude --dry-run   # preview brief
 herdr-scrum item review start S-12 --agent claude --json      # spawn reviewer
 herdr-scrum item review show S-12 --json                      # rounds and verdicts
 ```
+
+`--agent` is optional: it defaults to `[review] agent`, then
+`default_agent_kind`, then `claude`.
 
 ### Finalize an item (finalizer role)
 

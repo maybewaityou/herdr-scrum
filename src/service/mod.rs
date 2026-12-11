@@ -8,6 +8,7 @@ pub mod prompt;
 pub mod skills;
 pub mod standup;
 pub mod start;
+pub mod worktree;
 
 pub use backup::{auto_backup, build_backup};
 pub use badges::{
@@ -28,3 +29,4 @@ pub use start::{
     ReviewOptions, StartOptions, StartOutcome, release_managed_tab, request_review, start_item,
     unknown_prompt_placeholders,
 };
+pub use worktree::uncommitted_review_warning;

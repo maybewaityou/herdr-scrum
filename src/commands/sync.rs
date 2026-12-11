@@ -5,9 +5,11 @@ use anyhow::{Context, anyhow};
 use crate::cli::SyncArgs;
 use crate::commands::context::resolve_board;
 use crate::config::{BackupConfig, Config, NotificationsConfig};
-use crate::domain::Board;
+use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
-use crate::service::{auto_backup, notify_change, refresh_board_badges, truncate_output};
+use crate::service::{
+    auto_backup, notify_change, refresh_board_badges, truncate_output, uncommitted_review_warning,
+};
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
@@ -37,6 +39,9 @@ pub fn run(args: SyncArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     }
 
     let outcome = sync_once(&mut store, &board)?;
+    for warning in &outcome.warnings {
+        eprintln!("warning: {warning}");
+    }
     if let Err(error) = auto_backup(&store, &board, &config.backup) {
         eprintln!("backup: {error}");
     }
@@ -63,6 +68,8 @@ struct SyncOutcome {
     aborted_reviews: Vec<String>,
     /// Items whose finalizer disappeared before finishing.
     aborted_finalizes: Vec<String>,
+    /// Non-fatal notices, for example uncommitted worktree changes entering Review.
+    warnings: Vec<String>,
 }
 
 fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
@@ -83,6 +90,15 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
         .collect::<Vec<_>>();
 
     let changes = store.apply_agent_states(board.id, &updates)?;
+    // Entering Review in worktree mode only merges what was committed; warn
+    // (without blocking) when the item's checkout still has uncommitted work.
+    let mode = Config::load().workspace_mode();
+    let warnings = changes
+        .iter()
+        .filter(|change| change.to == Status::Review)
+        .filter_map(|change| store.get_item(board.id, &change.key).ok().flatten())
+        .filter_map(|item| uncommitted_review_warning(board, &item, Status::Review, mode))
+        .collect();
     // A reviewer that exits without a verdict must not lock the item out of
     // the next review round. This is independent from the implementation link.
     let aborted_reviews = store.abort_stale_reviews(board.id, &updates)?;
@@ -95,6 +111,7 @@ fn sync_once(store: &mut Store, board: &Board) -> anyhow::Result<SyncOutcome> {
         badged,
         aborted_reviews,
         aborted_finalizes,
+        warnings,
     })
 }
 
@@ -120,6 +137,9 @@ fn watch(
     loop {
         match sync_once(store, board) {
             Ok(outcome) => {
+                for warning in &outcome.warnings {
+                    eprintln!("warning: {warning}");
+                }
                 if let Err(error) = auto_backup(store, board, backup) {
                     eprintln!("backup: {error}");
                 }

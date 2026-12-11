@@ -8,6 +8,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `[review] agent` sets the default reviewer kind. The TUI `v` form
+  pre-selects it (falling back to `default_agent_kind`, then `claude`) and the
+  dropdown can still change it; `item review start` uses the same default when
+  `--agent` is omitted.
+- Worktree Review warnings: moving an item into Review in `worktree` mode
+  prints a warning when its checkout still has uncommitted changes (the move
+  is not blocked). The same check covers CLI `item move`, TUI single/batch
+  moves, and `sync` transitions. The reviewer brief now also asks the reviewer
+  to inspect `git status` / `git diff HEAD`, because uncommitted work is not
+  part of the branch and will not be merged by the finalize gate.
 - Done finalize gate: when `[finalize] agent` is configured, accepting an item
   from Review starts a finalizer agent instead of moving it immediately. The
   agent merges the item's worktree branch into `base_branch` (default: the
