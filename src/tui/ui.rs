@@ -17,7 +17,7 @@ use crate::service::StandupItem;
 use crate::tui::app::{
     BatchMovePicker, BoardView, BurndownView, CfdView, ChatRole, CloseSprintPreview, Dropdown,
     ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
-    NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SprintEditField,
+    NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SpawnKind, SprintEditField,
     SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintView, StandupView,
     StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView, visible_event_note,
 };
@@ -819,7 +819,7 @@ fn card_lines(
     finalize: Option<&ItemFinalize>,
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
-    pending: Option<&str>,
+    pending: Option<SpawnKind>,
     selected: bool,
     dim: bool,
     open_blockers: bool,
@@ -901,10 +901,22 @@ fn card_lines(
         )));
     }
     if let Some(pending) = pending {
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{pending}…"),
-            style.fg(Color::Yellow),
-        )));
+        // Once SQLite records the pending review/finalize round, its own badge
+        // already says the same thing. Keep the optimistic line only until
+        // then, so the card never shows "finalizing" twice.
+        let already_shown = match pending {
+            SpawnKind::Finalize => {
+                finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
+            }
+            SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
+            SpawnKind::Start => false,
+        };
+        if !already_shown {
+            lines.push(Line::from(Span::styled(
+                format!("{CARD_GUTTER}{}…", pending.label()),
+                style.fg(Color::Yellow),
+            )));
+        }
     }
     if let Some(due) = &item.due_on {
         let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
@@ -1040,7 +1052,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         agent_status,
         view.reviews.get(&item.id),
         view.finalizes.get(&item.id),
-        view.pending.get(&item.key).map(|kind| kind.label()),
+        view.pending.get(&item.key).copied(),
         selected,
         view.columns()[column].is_dim(),
         open_blockers,
@@ -1184,10 +1196,23 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             )));
         }
         if let Some(kind) = view.pending.get(&item.key) {
-            lines.push(Line::from(Span::styled(
-                format!("pending:     {}…", kind.label()),
-                Style::default().fg(Color::Yellow),
-            )));
+            let already_shown = match kind {
+                SpawnKind::Finalize => view
+                    .finalizes
+                    .get(&item.id)
+                    .is_some_and(|finalize| finalize.state == FinalizeState::Pending),
+                SpawnKind::Review => view
+                    .reviews
+                    .get(&item.id)
+                    .is_some_and(|review| review.state == ReviewState::Pending),
+                SpawnKind::Start => false,
+            };
+            if !already_shown {
+                lines.push(Line::from(Span::styled(
+                    format!("pending:     {}…", kind.label()),
+                    Style::default().fg(Color::Yellow),
+                )));
+            }
         }
         let sprint_label = match item.sprint_id {
             Some(id) => view
@@ -3273,6 +3298,52 @@ mod tests {
             .join("")
     }
 
+    fn pending_finalize(item_id: i64) -> ItemFinalize {
+        ItemFinalize {
+            id: 1,
+            item_id,
+            agent: "finalize-s-1".to_string(),
+            pane_id: None,
+            workspace_id: None,
+            tab_id: None,
+            token: String::new(),
+            base_ref: None,
+            head_ref: None,
+            worktree_path: None,
+            source_checkout: None,
+            requested_at: "2026-12-10T00:00:00Z".to_string(),
+            state: FinalizeState::Pending,
+            note: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn pending_badge_yields_to_the_recorded_finalize_badge() {
+        let item = sample_view().items.remove(0);
+        let finalize = pending_finalize(item.id);
+        let lines = card_lines(
+            &item,
+            None,
+            None,
+            Some(&finalize),
+            Some(SpawnKind::Finalize),
+            false,
+            false,
+            false,
+            false,
+        );
+        let text = card_text(&lines);
+        assert!(
+            text.contains("finalizing"),
+            "missing finalize badge: {text}"
+        );
+        assert!(
+            !text.contains("finalizing…"),
+            "pending line duplicated the recorded badge: {text}"
+        );
+    }
+
     #[test]
     fn pending_action_renders_immediately_on_the_card() {
         let item = sample_view().items.remove(0);
@@ -3281,7 +3352,7 @@ mod tests {
             None,
             None,
             None,
-            Some("finalizing"),
+            Some(SpawnKind::Finalize),
             false,
             false,
             false,
