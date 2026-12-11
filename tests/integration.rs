@@ -785,6 +785,57 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
 }
 
 #[test]
+fn a_broken_config_warns_instead_of_silently_changing_the_mode() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    fs::create_dir_all(&config).expect("config dir");
+    // `require_commit` is not a field of ReviewConfig, and deny_unknown_fields
+    // rejects the whole file. Starting must stay usable, but it has to say so
+    // instead of quietly falling back to shared mode.
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"worktree\"\n\n[review]\nrequire_commit = true\n",
+    )
+    .expect("write config");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "config typo", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "start", "S-1", "--dry-run", "--json"],
+    );
+    assert!(
+        output.status.success(),
+        "start must stay usable: {output:?}\nstderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("require_commit"), "stderr: {stderr}");
+    assert!(stderr.contains("built-in defaults"), "stderr: {stderr}");
+
+    let outcome: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    assert_eq!(outcome["workspace_mode"], "shared");
+    assert!(outcome["branch"].is_null());
+}
+
+#[test]
 fn m2_start_worktree_mode_falls_back_on_a_non_git_board() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

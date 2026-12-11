@@ -534,9 +534,20 @@ fn codex_args() -> Vec<String> {
 }
 
 impl Config {
-    /// Runtime loader: a broken config falls back to defaults.
+    /// Load the config for a command.
+    ///
+    /// A read or parse error falls back to the built-in defaults so the plugin
+    /// stays usable, but it is reported on stderr: silently ignoring the file
+    /// changes behaviour (for example `workspace_mode` becomes `shared` and the
+    /// finalize gate disappears) without any signal to the user.
     pub fn load() -> Self {
-        Self::try_load().unwrap_or_default()
+        match Self::try_load() {
+            Ok(config) => config,
+            Err(error) => {
+                warn_config_error(&error);
+                Config::default()
+            }
+        }
     }
 
     /// Doctor-facing loader: reports read and parse errors.
@@ -563,6 +574,7 @@ impl Config {
         })
     }
 
+    /// Resolve `sprint_days` within the supported range.
     pub fn sprint_days(&self) -> u32 {
         self.default_sprint_days.unwrap_or(14).clamp(1, 90)
     }
@@ -614,6 +626,21 @@ impl Config {
             .map(str::to_string)
             .or_else(|| self.default_agent_kind.clone())
             .unwrap_or_else(|| "claude".to_string())
+    }
+}
+
+/// Report a broken config once per process and explain the fallback.
+///
+/// Commands load the config more than once; repeating the same warning for each
+/// load would drown the actual message.
+fn warn_config_error(error: &ConfigError) {
+    static WARNED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WARNED.set(()).is_ok() {
+        eprintln!("warning: {error}");
+        eprintln!(
+            "warning: continuing with built-in defaults; config.toml settings are ignored \
+             (workspace_mode falls back to \"shared\")"
+        );
     }
 }
 

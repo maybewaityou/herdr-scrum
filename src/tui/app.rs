@@ -1782,6 +1782,13 @@ impl App {
 
         let mut problems = Vec::new();
 
+        // A broken config silently changes start/review behaviour (including
+        // workspace_mode and the finalize gate), so keep the parse error on the
+        // status line instead of only falling back to defaults.
+        if let Err(error) = Config::try_load() {
+            problems.push(format!("config: {error}"));
+        }
+
         match herdr.agents() {
             Ok(list) => {
                 let mut statuses = HashMap::new();
