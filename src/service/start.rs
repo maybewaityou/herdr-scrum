@@ -295,12 +295,12 @@ pub fn start_item(
     })
 }
 
-struct StartTarget {
-    workspace_id: String,
-    tab_id: Option<String>,
-    pane_id: String,
+pub(crate) struct StartTarget {
+    pub(crate) workspace_id: String,
+    pub(crate) tab_id: Option<String>,
+    pub(crate) pane_id: String,
     /// Checkout path when this target is a worktree workspace.
-    worktree_path: Option<String>,
+    pub(crate) worktree_path: Option<String>,
     cleanup: StartCleanup,
 }
 
@@ -375,7 +375,7 @@ pub fn request_review(
         WorkspaceMode::Shared | WorkspaceMode::PerItem => None,
     };
     let herdr = Herdr::new();
-    let token = review_token();
+    let token = agent_token();
 
     if options.dry_run {
         let prompt = build_review_prompt(item, repo_root, &board.slug, &token, branch.as_deref());
@@ -411,6 +411,15 @@ pub fn request_review(
             "{} already has a pending review by {}; cancel it first",
             item.key,
             review.reviewer_agent
+        ));
+    }
+    if let Some(finalize) = store.current_finalize(item.id)?
+        && finalize.is_pending()
+    {
+        return Err(anyhow!(
+            "{} has a pending finalize by {}; wait for it or cancel it before reviewing",
+            item.key,
+            finalize.agent
         ));
     }
 
@@ -547,7 +556,7 @@ pub fn request_review(
     })
 }
 
-fn review_token() -> String {
+pub(crate) fn agent_token() -> String {
     let mut bytes = [0u8; 16];
     let filled = std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
@@ -734,7 +743,49 @@ fn claimed_workspace(store: &Store, board_id: i64) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow!("could not claim a shared workspace for board {board_id}"))
 }
 
-fn close_start_target(herdr: &Herdr, target: &StartTarget) {
+/// Ensure the board's shared workspace exists and open one tab in `cwd`.
+///
+/// Used by orchestration agents (review/finalize) that should not create a
+/// new workspace or worktree of their own.
+pub(crate) fn create_shared_tab(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    cwd: &Path,
+    label: &str,
+) -> anyhow::Result<StartTarget> {
+    let shared = ensure_shared_workspace(store, herdr, board, cwd)?;
+    if let Some(seed) = shared.root_tab {
+        // The workspace was created for this call; reuse its empty root tab.
+        let _ = herdr.tab_rename(&seed.tab_id, label);
+        return Ok(StartTarget {
+            workspace_id: shared.workspace_id,
+            tab_id: Some(seed.tab_id),
+            pane_id: seed.pane_id,
+            worktree_path: None,
+            cleanup: StartCleanup::Tab,
+        });
+    }
+
+    let created = herdr
+        .tab_create(&shared.workspace_id, cwd, label)
+        .with_context(|| format!("create tab {label}"))?;
+    let tab_id = created.tab.tab_id;
+    let pane_id = created.root_pane.pane_id;
+    if tab_id.is_empty() || pane_id.is_empty() {
+        let _ = herdr.tab_close(&tab_id);
+        return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+    }
+    Ok(StartTarget {
+        workspace_id: shared.workspace_id,
+        tab_id: Some(tab_id),
+        pane_id,
+        worktree_path: None,
+        cleanup: StartCleanup::Tab,
+    })
+}
+
+pub(crate) fn close_start_target(herdr: &Herdr, target: &StartTarget) {
     match target.cleanup {
         StartCleanup::Tab => {
             if let Some(tab_id) = target.tab_id.as_deref() {
@@ -751,7 +802,7 @@ fn close_start_target(herdr: &Herdr, target: &StartTarget) {
 
 /// An item's worktree is identified by a deterministic branch, so restarts
 /// reuse the checkout instead of piling up new ones.
-fn worktree_branch(board: &Board, item: &Item) -> String {
+pub(crate) fn worktree_branch(board: &Board, item: &Item) -> String {
     format!(
         "scrum/{}/{}",
         branch_component(&board.slug),
@@ -951,7 +1002,7 @@ fn review_agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
     unique_agent_name(&base_review_agent_name(item), herdr)
 }
 
-fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
+pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
     let existing = herdr
         .agents()
         .map(|list| {

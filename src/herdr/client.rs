@@ -23,7 +23,7 @@ fn timeout_for(args: &[&str]) -> Duration {
         (args.first().copied(), action),
         (Some("agent"), Some("start" | "prompt"))
             | (Some("workspace" | "tab"), Some("create"))
-            | (Some("worktree"), Some("create" | "open"))
+            | (Some("worktree"), Some("create" | "open" | "remove"))
     );
     if long { WRITE_TIMEOUT } else { READ_TIMEOUT }
 }
@@ -169,6 +169,14 @@ impl Herdr {
             label,
             "--no-focus",
         ])
+    }
+
+    /// Close a worktree workspace and remove its checkout.
+    ///
+    /// Herdr owns the Git worktree here: when it succeeds, callers verify the
+    /// path is gone before falling back to `git worktree remove`.
+    pub fn worktree_remove(&self, workspace_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["worktree", "remove", "--workspace", workspace_id])
     }
 
     pub fn tab_close(&self, tab_id: &str) -> Result<(), HerdrError> {

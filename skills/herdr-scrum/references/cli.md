@@ -52,6 +52,11 @@ Consequences for agents:
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--json]` | **Reviewer-only**: record the verdict |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
+| `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
+| `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: verify merge, clean up, move to Done |
+| `item finalize fail <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: record a failure and stay in Review |
+| `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
+| `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
@@ -511,6 +516,40 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   it explicitly.
 - A pending review is also cancelled when the item leaves Review (accepted,
   blocked, moved back, or cancelled).
+
+### Done finalize gate
+
+With `[finalize] agent` configured, a `Review -> Done` move starts a finalizer
+agent instead of moving the item:
+
+```toml
+[finalize]
+agent = "claude"          # unset: Done is immediate
+base_branch = "main"      # default: the source checkout's current branch
+merge_args = ["--no-ff"]  # default
+```
+
+The agent merges the item's worktree branch (`scrum/<board>/<key>`) into the
+base and then runs:
+
+```bash
+herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>
+herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
+```
+
+`finish`:
+
+1. verifies `git merge-base --is-ancestor <branch> <base>`; a squash or
+   cherry-pick fails this check;
+2. removes the worktree, first with `herdr worktree remove --workspace <id>`,
+   then with `git worktree remove <path>` only if Git still lists the checkout;
+3. closes the implementation workspace/tab (never the finalizer's own tab);
+4. clears the item link and moves Review -> Done.
+
+A failure leaves the item in Review with a `finalize failed` event. `item move
+<key> done --force` skips the gate; bulk Done is rejected while it is enabled.
+`review.auto_done` also routes through the finalizer instead of moving Done
+directly. `sync` / TUI reload cancels a pending finalize whose agent exited.
 
 ### `sync`
 

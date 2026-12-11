@@ -136,6 +136,8 @@ pub enum ItemCommand {
     Start(ItemStartArgs),
     /// Request, record or inspect an independent agent review
     Review(ItemReviewArgs),
+    /// Merge, clean up and accept a Review item into Done
+    Finalize(ItemFinalizeArgs),
     /// Send a follow-up prompt to the item's linked agent
     Prompt(ItemPromptArgs),
     /// Link an item to an existing workspace/pane/agent
@@ -409,6 +411,103 @@ pub struct ReviewShowArgs {
 pub enum ReviewVerdictArg {
     Approved,
     Rejected,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemFinalizeArgs {
+    #[command(subcommand)]
+    pub command: FinalizeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FinalizeCommand {
+    /// Start a finalizer agent for an item in Review
+    Start(FinalizeStartArgs),
+    /// Verify the merge, clean up, and move the item to Done
+    Finish(FinalizeFinishArgs),
+    /// Record a failed finalize and leave the item in Review
+    Fail(FinalizeFailArgs),
+    /// Cancel the pending finalize
+    Cancel(FinalizeCancelArgs),
+    /// Show finalize rounds for an item
+    Show(FinalizeShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeStartArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Herdr agent kind (default: `[finalize] agent`)
+    #[arg(long)]
+    pub agent: Option<String>,
+
+    /// Native argument passed to the agent binary (repeatable, after `--`)
+    #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
+    pub agent_args: Vec<String>,
+
+    /// Print the finalizer brief without starting an agent
+    #[arg(long)]
+    pub dry_run: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeFinishArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// What the finalizer merged and verified
+    #[arg(long)]
+    pub note: Option<String>,
+
+    /// One-time token printed in the finalizer's brief
+    #[arg(long)]
+    pub token: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeFailArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Why the merge or checks failed
+    #[arg(long)]
+    pub note: Option<String>,
+
+    /// One-time token printed in the finalizer's brief
+    #[arg(long)]
+    pub token: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeCancelArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Why the finalize was cancelled
+    #[arg(long)]
+    pub note: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeShowArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

@@ -70,10 +70,14 @@ to see each board's `slug` and `repo_root`.
    independent reviewer, record a verdict with `item review finish` using the
    token from that brief. Do not move the item to `done` yourself; an approval
    stays in Review unless the board enables `review.auto_done`.
+   The **finalizer role** is similar: merge only as instructed by its brief,
+   then call `item finalize finish` (or `item finalize fail`). Never move the
+   item to `done` directly.
 2. **Do not run `item start`.** It creates a Herdr tab and starts another
    coding agent for the item; you are already that agent. Claim work with
-   `item move ... in-progress`. The same applies to `item review start`: it
-   spawns another agent, so run it only when the user explicitly asks.
+   `item move ... in-progress`. The same applies to `item review start` and
+   `item finalize start`: they spawn another agent, so run them only when the
+   user explicitly asks.
 3. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`
@@ -297,6 +301,34 @@ herdr-scrum item review start S-12 --agent claude --json      # spawn reviewer
 herdr-scrum item review show S-12 --json                      # rounds and verdicts
 ```
 
+### Finalize an item (finalizer role)
+
+When the board configures `[finalize] agent`, a Review → Done move starts you
+instead of moving the item. Your brief names the source checkout, the worktree
+branch, and the base ref. Merge locally (never push, never force), run the
+relevant checks, and then record the outcome:
+
+```bash
+herdr-scrum --board <board> item finalize finish S-12 \
+  --note "merged into main; tests pass" --token <token>
+herdr-scrum --board <board> item finalize fail S-12 \
+  --note "merge conflict in auth.rs" --token <token>
+```
+
+The finish command verifies that the branch is an ancestor of the base
+(`git merge-base --is-ancestor`), removes the worktree, closes the
+implementation workspace/tab/agent, and only then moves the item to Done. A
+squash or cherry-pick will fail verification; use a real merge. On failure the
+item stays in Review.
+
+Humans can inspect or bypass the gate:
+
+```bash
+herdr-scrum item finalize show S-12 --json
+herdr-scrum item finalize cancel S-12
+herdr-scrum item move S-12 done --force   # skip merge/cleanup
+```
+
 ### Standup
 
 ```bash
@@ -335,6 +367,8 @@ machine-readable view.
 | Finish | `item move S-12 review --json` |
 | Request a review | `item review start S-12 --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
+| Inspect finalize | `item finalize show S-12 --json` |
+| Record a finalize | `item finalize finish S-12 --token ...` |
 | Standup | `standup --json` |
 | Diagnostics | `doctor` |
 

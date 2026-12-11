@@ -8,6 +8,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Done finalize gate: when `[finalize] agent` is configured, accepting an item
+  from Review starts a finalizer agent instead of moving it immediately. The
+  agent merges the item's worktree branch into `base_branch` (default: the
+  source checkout's current branch) with `merge_args` (default `--no-ff`), then
+  calls `item finalize finish`. The finish command verifies the merge with
+  `git merge-base --is-ancestor`, removes the worktree (preferring
+  `herdr worktree remove`, then falling back to `git worktree remove` only if
+  the checkout is still registered), closes the implementation
+  workspace/tab/agent, clears the item link, and then moves Review -> Done.
+  Failures leave the item in Review with a `finalize failed` event.
+  `item move ... done --force` bypasses the gate, bulk Done is rejected while
+  the gate is enabled, and `review.auto_done` also routes through the
+  finalizer. The TUI `d` flow runs in the background and shows
+  `finalizing` / `finalize failed` on cards.
 - Independent agent review: `item review start` spawns a reviewer in its own
   pane for an item in Review, hands it a read-only brief and a one-time token,
   and records the explicit verdict from `item review finish --verdict

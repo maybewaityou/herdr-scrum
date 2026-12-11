@@ -9,16 +9,16 @@ use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::domain::{
-    Board, Item, ItemEvent, ItemKind, ItemReview, NewItem, Sprint, SprintSnapshot, SprintState,
-    Status, allowed_transitions, can_transition,
+    Board, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, NewItem, Sprint, SprintSnapshot,
+    SprintState, Status, allowed_transitions, can_transition,
 };
 use crate::herdr::Herdr;
 use crate::service::{
-    PLAN_REQUEST, ReviewOptions, SprintPlan, StandupReport, StartOptions, StartOutcome,
-    build_standup_report, clear_item_badges, detect_workflow, parse_plan, prompt_item,
-    refresh_after_link_change, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
-    render_standup_markdown, request_review, run_turn, save_requirements_doc, start_item,
-    system_prompt_with_skills,
+    FinalizeOptions, PLAN_REQUEST, ReviewOptions, SprintPlan, StandupReport, StartOptions,
+    StartOutcome, build_standup_report, clear_item_badges, detect_workflow, parse_plan,
+    prompt_item, refresh_after_link_change, refresh_item_badges, refresh_workspace_summary,
+    release_managed_tab, render_standup_markdown, request_finalize, request_review, run_turn,
+    save_requirements_doc, start_item, system_prompt_with_skills,
 };
 use crate::store::{
     AgentStateUpdate, ItemFilter, ReorderTarget, SprintEdit, SprintFilter, Store, StoreError,
@@ -1131,6 +1131,8 @@ pub struct BoardView {
     pub agent_status: HashMap<String, String>,
     /// Latest review round per item id, shown on Review cards.
     pub reviews: HashMap<i64, ItemReview>,
+    /// Latest finalize round per item id, shown while merging/cleaning up.
+    pub finalizes: HashMap<i64, ItemFinalize>,
     /// `blocked item id -> blocker item ids`.
     pub dependencies: HashMap<i64, Vec<i64>>,
     pub filter: String,
@@ -1468,10 +1470,19 @@ fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpawnKind {
+    Start,
+    Review,
+    Finalize,
+}
+
 struct StartResult {
     key: String,
-    reviewing: bool,
-    outcome: Result<StartOutcome, String>,
+    kind: SpawnKind,
+    /// `None` means the worker performed the Done move itself (no agent was
+    /// needed, for example when finalize has nothing to clean up).
+    outcome: Result<Option<StartOutcome>, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1564,14 +1575,19 @@ impl App {
                 Ok(result) => {
                     self.starting.remove(&result.key);
                     match result.outcome {
-                        Ok(outcome) => {
-                            let mut status = if result.reviewing {
-                                format!(
+                        Ok(Some(outcome)) => {
+                            let mut status = match result.kind {
+                                SpawnKind::Start => {
+                                    format!("started {} as {}", outcome.key, outcome.agent_name)
+                                }
+                                SpawnKind::Review => format!(
                                     "review started for {} as {}",
                                     outcome.key, outcome.agent_name
-                                )
-                            } else {
-                                format!("started {} as {}", outcome.key, outcome.agent_name)
+                                ),
+                                SpawnKind::Finalize => format!(
+                                    "finalize started for {} as {}",
+                                    outcome.key, outcome.agent_name
+                                ),
                             };
                             if let Some(error) = outcome.prompt_error {
                                 status.push_str(&format!(" (prompt warning: {error})"));
@@ -1583,11 +1599,22 @@ impl App {
                             self.pending_select = Some(outcome.key);
                             self.reload_requested = true;
                         }
+                        Ok(None) => {
+                            if let Ok(Some(item)) = self.store.get_item(self.board.id, &result.key)
+                            {
+                                refresh_item_badges(&Herdr::new(), &item);
+                            }
+                            self.pending_status = Some(format!("{} accepted as Done", result.key));
+                            self.pending_select = Some(result.key);
+                            self.reload_requested = true;
+                        }
                         Err(error) => {
-                            self.view.error(format!(
-                                "{}: {error}",
-                                if result.reviewing { "review" } else { "start" }
-                            ));
+                            let prefix = match result.kind {
+                                SpawnKind::Start => "start",
+                                SpawnKind::Review => "review",
+                                SpawnKind::Finalize => "finalize",
+                            };
+                            self.view.error(format!("{prefix}: {error}"));
                         }
                     }
                 }
@@ -1791,6 +1818,9 @@ impl App {
                 if let Err(error) = self.store.abort_stale_reviews(self.board.id, &updates) {
                     problems.push(format!("review sync: {error}"));
                 }
+                if let Err(error) = self.store.abort_stale_finalizes(self.board.id, &updates) {
+                    problems.push(format!("finalize sync: {error}"));
+                }
             }
             Err(error) => {
                 self.view.agent_status.clear();
@@ -1814,6 +1844,10 @@ impl App {
         match self.store.current_reviews(self.board.id) {
             Ok(reviews) => self.view.reviews = reviews,
             Err(error) => problems.push(format!("reviews: {error}")),
+        }
+        match self.store.current_finalizes(self.board.id) {
+            Ok(finalizes) => self.view.finalizes = finalizes,
+            Err(error) => problems.push(format!("finalizes: {error}")),
         }
         self.view
             .marked
@@ -2201,18 +2235,8 @@ impl App {
         if let Some(key) = self.view.pending_done.clone() {
             match code {
                 KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    match self.store.move_item(self.board.id, &key, Status::Done) {
-                        Ok(item) => {
-                            refresh_item_badges(&Herdr::new(), &item);
-                            self.view.info(format!("{} accepted as Done", item.key));
-                            self.view.pending_done = None;
-                            self.reload_requested = true;
-                        }
-                        Err(error) => {
-                            self.view.pending_done = None;
-                            self.view.error(format!("done: {error}"));
-                        }
-                    }
+                    self.view.pending_done = None;
+                    self.spawn_done_flow(key);
                 }
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                     self.view.pending_done = None;
@@ -2379,6 +2403,11 @@ impl App {
                                 "unblock: type a note (Enter to submit)".to_string()
                             }
                         });
+                        return;
+                    }
+
+                    if target == Status::Done && picker.from == Status::Review {
+                        self.spawn_done_flow(picker.item_key.clone());
                         return;
                     }
 
@@ -3183,6 +3212,20 @@ impl App {
                 return;
             }
         }
+        match self.store.current_finalize(item.id) {
+            Ok(Some(finalize)) if finalize.is_pending() => {
+                self.view.error(format!(
+                    "{key} has a pending finalize by {}; wait for it or cancel it first",
+                    finalize.agent
+                ));
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.view.error(format!("review: {error}"));
+                return;
+            }
+        }
 
         let config = Config::load();
         let agent_kind = config
@@ -3319,7 +3362,76 @@ impl App {
             })();
             let _ = tx.send(StartResult {
                 key,
-                reviewing,
+                kind: if reviewing {
+                    SpawnKind::Review
+                } else {
+                    SpawnKind::Start
+                },
+                outcome: result.map(Some).map_err(|error| format!("{error:#}")),
+            });
+        });
+    }
+
+    /// Accept a Review item as Done.
+    ///
+    /// When `[finalize]` is configured, the worker starts a finalizer agent;
+    /// otherwise it performs the ordinary move. `Ok(None)` from the worker
+    /// means the move already happened without an agent.
+    fn spawn_done_flow(&mut self, key: String) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(item) = self.store.get_item(self.board.id, &key).ok().flatten() else {
+            self.view.error("done: item not found".to_string());
+            return;
+        };
+        if item.status != Status::Review {
+            self.view.error(format!(
+                "{} is {}; Done can only be accepted from Review",
+                key,
+                super::ui::status_label(item.status)
+            ));
+            return;
+        }
+        if self.starting.contains(&key) {
+            self.view.error(format!("{key} is already starting"));
+            return;
+        }
+
+        self.starting.insert(key.clone());
+        self.view
+            .info(format!("accepting {key} (merge/cleanup before Done)…"));
+
+        let tx = self.start_tx.clone();
+        let board = self.board.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> anyhow::Result<Option<StartOutcome>> {
+                let mut store = Store::open_default()?;
+                let config = Config::load();
+                let item = store
+                    .get_item(board.id, &key)?
+                    .ok_or_else(|| anyhow::anyhow!("item not found: {key}"))?;
+
+                if let Some(agent_kind) = config.finalize.agent() {
+                    let agent_kind = agent_kind.to_string();
+                    let options = FinalizeOptions {
+                        agent_kind: agent_kind.clone(),
+                        agent_args: config.agent_args_for(&agent_kind),
+                        dry_run: false,
+                    };
+                    if let Some(outcome) =
+                        request_finalize(&mut store, &board, &item, &config.finalize, &options)?
+                    {
+                        return Ok(Some(outcome));
+                    }
+                }
+
+                store.move_item(board.id, &key, Status::Done)?;
+                Ok(None)
+            })();
+            let _ = tx.send(StartResult {
+                key: key.clone(),
+                kind: SpawnKind::Finalize,
                 outcome: result.map_err(|error| format!("{error:#}")),
             });
         });
@@ -3471,6 +3583,13 @@ impl App {
     }
 
     fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {
+        if target == Status::Done && Config::load().finalize.agent().is_some() {
+            self.view.error(
+                "batch Done is disabled while [finalize] is enabled; accept Review items one at a time (or use the CLI with --force)"
+                    .to_string(),
+            );
+            return;
+        }
         if target == Status::InProgress {
             for key in &keys {
                 match self.store.open_blockers(self.board.id, key) {
@@ -5797,8 +5916,8 @@ mod tests {
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
-                reviewing: false,
-                outcome: Ok(outcome("S-1")),
+                kind: SpawnKind::Start,
+                outcome: Ok(Some(outcome("S-1"))),
             })
             .unwrap();
 
@@ -5820,8 +5939,8 @@ mod tests {
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
-                reviewing: true,
-                outcome: Ok(outcome("S-1")),
+                kind: SpawnKind::Review,
+                outcome: Ok(Some(outcome("S-1"))),
             })
             .unwrap();
 
@@ -5834,13 +5953,33 @@ mod tests {
     }
 
     #[test]
+    fn polls_a_finalize_that_completed_without_an_agent() {
+        let mut app = test_app();
+        app.starting.insert("S-1".to_string());
+        app.start_tx
+            .send(StartResult {
+                key: "S-1".to_string(),
+                kind: SpawnKind::Finalize,
+                outcome: Ok(None),
+            })
+            .unwrap();
+
+        app.poll_start_results();
+
+        assert!(app.starting.is_empty());
+        assert!(app.reload_requested);
+        assert_eq!(app.pending_select.as_deref(), Some("S-1"));
+        assert_eq!(app.pending_status.as_deref(), Some("S-1 accepted as Done"));
+    }
+
+    #[test]
     fn polls_a_failed_background_start() {
         let mut app = test_app();
         app.starting.insert("S-1".to_string());
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
-                reviewing: false,
+                kind: SpawnKind::Start,
                 outcome: Err("herdr timed out".to_string()),
             })
             .unwrap();

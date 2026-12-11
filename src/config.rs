@@ -92,6 +92,8 @@ pub struct Config {
     pub start: StartConfig,
     /// Agent review policy for items in Review.
     pub review: ReviewConfig,
+    /// Merge and cleanup policy applied when an item moves Review -> Done.
+    pub finalize: FinalizeConfig,
     /// Soft WIP limits shown as warnings; they never block a move.
     pub wip_limits: WipLimitsConfig,
     /// TUI behaviour: polling interval and mouse capture.
@@ -223,6 +225,50 @@ pub struct StartConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct ReviewConfig {
     pub auto_done: bool,
+}
+
+/// What happens when an item is accepted from Review into Done.
+///
+/// With `agent` unset the move is immediate, as before. When it is set, the
+/// transition starts a finalizer agent instead: the agent merges the item's
+/// worktree branch into `base_branch` (default: the source checkout's current
+/// branch) using `merge_args` (default `--no-ff`), then calls
+/// `item finalize finish`. That command verifies the merge, removes the Git
+/// worktree, closes the implementation workspace/tab/agent, and only then
+/// moves the item to Done. `item move ... done --force` bypasses this gate.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct FinalizeConfig {
+    /// Herdr agent kind (same names as the Start dropdown). Empty disables.
+    pub agent: Option<String>,
+    /// Local branch to merge into. Default: the source checkout's HEAD branch.
+    pub base_branch: Option<String>,
+    /// Arguments passed to `git merge`. Default: `["--no-ff"]`.
+    pub merge_args: Option<Vec<String>>,
+}
+
+impl FinalizeConfig {
+    /// The configured finalizer kind, or `None` when the gate is disabled.
+    pub fn agent(&self) -> Option<&str> {
+        self.agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
+
+    pub fn base_branch(&self) -> Option<&str> {
+        self.base_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
+
+    pub fn merge_args(&self) -> Vec<String> {
+        self.merge_args
+            .clone()
+            .filter(|args| !args.is_empty())
+            .unwrap_or_else(|| vec!["--no-ff".to_string()])
+    }
 }
 
 /// Desktop notifications sent by `sync` when an item reaches Review or Blocked.
@@ -798,6 +844,25 @@ mod tests {
         assert!(!WorkspaceMode::Shared.is_dedicated());
         assert!(WorkspaceMode::PerItem.is_dedicated());
         assert!(WorkspaceMode::Worktree.is_dedicated());
+    }
+
+    #[test]
+    fn finalize_defaults_to_disabled_and_parses() {
+        let defaults = Config::default();
+        assert!(defaults.finalize.agent().is_none());
+        assert_eq!(defaults.finalize.merge_args(), vec!["--no-ff"]);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[finalize]\nagent = \"codex\"\nbase_branch = \"main\"\nmerge_args = [\"--squash\"]\n",
+        )
+        .expect("write");
+        let config = Config::load_from(&path).expect("config");
+        assert_eq!(config.finalize.agent(), Some("codex"));
+        assert_eq!(config.finalize.base_branch.as_deref(), Some("main"));
+        assert_eq!(config.finalize.merge_args(), vec!["--squash"]);
     }
 
     #[test]

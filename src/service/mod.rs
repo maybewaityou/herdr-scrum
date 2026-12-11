@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod badges;
 pub mod edit;
+pub mod finalize;
 pub mod notify;
 pub mod planner;
 pub mod prompt;
@@ -14,6 +15,7 @@ pub use badges::{
     refresh_item_badges, refresh_workspace_summary,
 };
 pub use edit::{edit_item_interactive, edit_text_interactive};
+pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use notify::notify_change;
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,

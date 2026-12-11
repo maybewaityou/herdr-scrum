@@ -8,7 +8,9 @@ use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::{ItemReview, ReviewVerdict, Status};
 use crate::herdr::Herdr;
-use crate::service::{ReviewOptions, refresh_item_badges, request_review};
+use crate::service::{
+    FinalizeOptions, ReviewOptions, refresh_item_badges, request_finalize, request_review,
+};
 use crate::store::Store;
 
 pub fn run(args: crate::cli::ItemReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -108,35 +110,89 @@ fn finish(args: ReviewFinishArgs, board_arg: Option<&str>) -> anyhow::Result<()>
         ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
     };
 
-    let outcome = store
+    let finalize_enabled = config.finalize.agent().is_some();
+    // A configured finalizer owns the Review -> Done transition, so record the
+    // approval without auto-done and start it below.
+    let auto_done_now = config.review.auto_done && !finalize_enabled;
+    let mut outcome = store
         .finish_review(
             board.id,
             &args.key,
             verdict,
             args.note.as_deref(),
             &args.token,
-            config.review.auto_done,
+            auto_done_now,
         )
         .context("record review verdict")?;
+
+    let mut finalize_started = None;
+    if verdict == ReviewVerdict::Approved && config.review.auto_done && finalize_enabled {
+        let agent_kind = config
+            .finalize
+            .agent()
+            .expect("finalize_enabled checked")
+            .to_string();
+        let agent_args = config.agent_args_for(&agent_kind);
+        let mut started = request_finalize(
+            &mut store,
+            &board,
+            &outcome.item,
+            &config.finalize,
+            &FinalizeOptions {
+                agent_kind,
+                agent_args,
+                dry_run: false,
+            },
+        )?;
+        match started.as_mut() {
+            Some(started) => {
+                // Never serialize the one-time token.
+                started.prompt.clear();
+                finalize_started = Some(started.clone());
+            }
+            None => {
+                outcome.item = store.move_item(board.id, &args.key, Status::Done)?;
+            }
+        }
+    }
+
     refresh_item_badges(&Herdr::new(), &outcome.item);
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        match &finalize_started {
+            Some(started) => println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "review": outcome.review,
+                    "item": outcome.item,
+                    "finalize_started": true,
+                    "finalize": started,
+                }))?
+            ),
+            None => println!("{}", serde_json::to_string_pretty(&outcome)?),
+        }
         return Ok(());
     }
 
-    match (verdict, outcome.item.status) {
-        (ReviewVerdict::Approved, Status::Done) => {
-            println!("{} review approved; item moved to Done", outcome.item.key)
+    if let Some(started) = &finalize_started {
+        println!(
+            "{} review approved; finalize started as {} (item stays in Review until `item finalize finish`)",
+            outcome.item.key, started.agent_name
+        );
+    } else {
+        match (verdict, outcome.item.status) {
+            (ReviewVerdict::Approved, Status::Done) => {
+                println!("{} review approved; item moved to Done", outcome.item.key)
+            }
+            (ReviewVerdict::Approved, _) => println!(
+                "{} review approved; item stays in Review (accept with `item move {} done`)",
+                outcome.item.key, outcome.item.key
+            ),
+            (ReviewVerdict::Rejected, _) => println!(
+                "{} review rejected; item stays in Review (move it to in-progress to request changes)",
+                outcome.item.key
+            ),
         }
-        (ReviewVerdict::Approved, _) => println!(
-            "{} review approved; item stays in Review (accept with `item move {} done`)",
-            outcome.item.key, outcome.item.key
-        ),
-        (ReviewVerdict::Rejected, _) => println!(
-            "{} review rejected; item stays in Review (move it to in-progress to request changes)",
-            outcome.item.key
-        ),
     }
     if let Some(note) = &outcome.review.note {
         println!("note: {note}");

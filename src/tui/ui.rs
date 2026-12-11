@@ -9,7 +9,10 @@ use ratatui::widgets::{
     ListState, Paragraph, Row, Table, Wrap,
 };
 
-use crate::domain::{Item, ItemEvent, ItemReview, ReviewState, Sprint, SprintState, Status};
+use crate::domain::{
+    FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState,
+    Status,
+};
 use crate::service::StandupItem;
 use crate::tui::app::{
     BatchMovePicker, BoardView, BurndownView, ChatRole, CloseSprintPreview, Dropdown,
@@ -179,6 +182,9 @@ pub fn tr(text: &'static str) -> &'static str {
         "start Ready item as tab + agent" => "把 Ready 项作为标签页 + Agent 启动",
         "prompt the item's linked agent" => "向已关联 Agent 发送消息",
         "mark Done (human confirm)" => "标记完成(需人工确认)",
+        "mark Done (human confirm; runs finalize when configured)" => {
+            "标记完成(需人工确认;配置 finalize 时先合并并清理)"
+        }
         "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
         "rename item" => "重命名工作项",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
@@ -205,6 +211,10 @@ pub fn tr(text: &'static str) -> &'static str {
         "agent rejected" => "Agent 已驳回",
         "review cancelled" => "审核已取消",
         "review" => "审核",
+        "finalizing" => "收尾中",
+        "finalized" => "已完成合并与清理",
+        "finalize failed" => "收尾失败",
+        "finalize cancelled" => "收尾已取消",
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
@@ -778,10 +788,12 @@ fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
         .map(|item| item.key.as_str())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn card_lines(
     item: &Item,
     agent_status: Option<&str>,
     review: Option<&ItemReview>,
+    finalize: Option<&ItemFinalize>,
     selected: bool,
     dim: bool,
     open_blockers: bool,
@@ -841,6 +853,20 @@ fn card_lines(
         };
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{}", tr(review.state.label())),
+            style.fg(color),
+        )));
+    }
+    if let Some(finalize) = finalize
+        && finalize.state != FinalizeState::Cancelled
+    {
+        let color = match finalize.state {
+            FinalizeState::Pending => Color::Yellow,
+            FinalizeState::Completed => Color::Green,
+            FinalizeState::Failed => Color::Red,
+            FinalizeState::Cancelled => Color::DarkGray,
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{}", tr(finalize.state.label())),
             style.fg(color),
         )));
     }
@@ -977,6 +1003,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         item,
         agent_status,
         view.reviews.get(&item.id),
+        view.finalizes.get(&item.id),
         selected,
         view.columns()[column].is_dim(),
         open_blockers,
@@ -1101,6 +1128,21 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 "review:      {} · {}{}",
                 tr(review.state.label()),
                 review.reviewer_agent,
+                note
+            )));
+        }
+        if let Some(finalize) = view.finalizes.get(&item.id)
+            && finalize.state != FinalizeState::Cancelled
+        {
+            let note = finalize
+                .note
+                .as_deref()
+                .map(|note| format!(" · {note}"))
+                .unwrap_or_default();
+            lines.push(Line::from(format!(
+                "finalize:    {} · {}{}",
+                tr(finalize.state.label()),
+                finalize.agent,
                 note
             )));
         }
@@ -1574,7 +1616,10 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("s", "start Ready item as tab + agent"),
             ("v", "request an independent agent review"),
             ("p", "prompt the item's linked agent"),
-            ("d", "mark Done (human confirm)"),
+            (
+                "d",
+                "mark Done (human confirm; runs finalize when configured)",
+            ),
             ("b / u", "block (reason) / unblock (note)"),
             ("R", "rename item"),
             ("L / U", "link workspace/tab/pane/agent / unlink"),

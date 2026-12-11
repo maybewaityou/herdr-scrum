@@ -17,6 +17,8 @@
 - Agent 状态会回传到看板,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
+- 可选的 Review → Done 收尾门禁:配置的 Agent 先合并 worktree 分支,随后由
+  CLI 移除 worktree、关闭实现 agent 的 workspace/tab/pane,最后才进入 Done。
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
   Herdr 侧边栏中可见
 - 带 `--json` 的 CLI,Agent 也可以通过它创建和移动工作项
@@ -110,6 +112,11 @@ herdr-scrum item review show S-1
 # 审核 Agent 使用任务简介中的 token 回写结论:
 herdr-scrum item review finish S-1 --verdict approved --note "tests pass" --token <token>
 herdr-scrum item review cancel S-1
+
+# Review → Done 收尾(配置 [finalize] 时)
+herdr-scrum item move S-1 done          # 启动收尾 Agent,工作项仍在 Review
+herdr-scrum item finalize show S-1
+herdr-scrum item move S-1 done --force  # 跳过合并/清理,立即接受
 
 # 依赖:S-2 等待 S-1
 herdr-scrum item depend S-2 --on S-1
@@ -325,7 +332,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。
 
-设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
 
@@ -379,6 +386,8 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。TUI 在 Review 卡片上按 `v` 可发起同样的审核。
 
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree(优先 `herdr worktree remove`,若 Herdr 未删除检出再回退到 `git worktree remove`),关闭实现 agent 的 workspace/tab/pane,清除工作项关联,最后才 `Review → Done`。合并或清理失败会留在 Review 并记录 `finalize failed` 事件。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。
+
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
 
 ```toml
@@ -414,6 +423,11 @@ enabled = true
 
 [review]
 auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
+
+[finalize]
+# agent = "claude"        # 不设置:Done 立即生效;设置:先合并/清理再 Done
+# base_branch = "main"    # 默认:源检出的当前分支
+# merge_args = ["--no-ff"] # 默认;传给 `git merge`
 # 可选:以 `<command> <title> <body>` 调用。
 # 默认 macOS 使用 osascript,Linux 使用 notify-send。
 command = "my-notifier"
@@ -461,6 +475,7 @@ TUI 的工作项操作与 CLI 对应:
 | 撤销上一次移动 | `Ctrl-Z`(仅单项移动) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单) |
+| Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item link` | `L` |
 | `item unlink` | `U`(需确认) |

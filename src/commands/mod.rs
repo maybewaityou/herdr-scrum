@@ -5,6 +5,7 @@ pub mod boards;
 pub mod context;
 pub mod doctor;
 pub mod export;
+pub mod finalize;
 pub mod import;
 pub mod item;
 pub mod plan;

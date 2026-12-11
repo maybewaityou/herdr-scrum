@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -62,6 +62,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 12 {
         conn.execute_batch(SCHEMA_V12)?;
+        conn.pragma_update(None, "user_version", 12)?;
+    }
+
+    if version < 13 {
+        conn.execute_batch(SCHEMA_V13)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -233,4 +238,32 @@ CREATE TABLE item_review (
 CREATE INDEX idx_review_item ON item_review(item_id, id);
 CREATE UNIQUE INDEX one_pending_review
   ON item_review(item_id) WHERE state = 'pending';
+"#;
+
+/// v13 adds the finalize round used when an item leaves Review for Done.
+/// The merge is performed by a configured finalizer agent; the finish command
+/// verifies it, removes the worktree and implementation surfaces, then moves
+/// the item to Done. One pending round per item.
+const SCHEMA_V13: &str = r#"
+CREATE TABLE item_finalize (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  agent TEXT NOT NULL,
+  pane_id TEXT,
+  workspace_id TEXT,
+  tab_id TEXT,
+  token TEXT NOT NULL,
+  base_ref TEXT,
+  head_ref TEXT,
+  worktree_path TEXT,
+  source_checkout TEXT,
+  requested_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK(state IN ('pending','completed','failed','cancelled')),
+  note TEXT,
+  finished_at TEXT
+);
+CREATE INDEX idx_finalize_item ON item_finalize(item_id, id);
+CREATE UNIQUE INDEX one_pending_finalize
+  ON item_finalize(item_id) WHERE state = 'pending';
 "#;

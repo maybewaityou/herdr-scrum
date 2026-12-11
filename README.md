@@ -23,6 +23,9 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
+- Optional finalize gate on Review → Done: a configured agent merges the
+  worktree branch, then the CLI removes the worktree and closes the
+  implementation workspace/tab/agent before the item reaches Done.
 - Pane metadata badges per tab, plus a workspace-level summary, so task state
   is visible in the Herdr sidebar
 - CLI with `--json`, so agents can create and move work items too
@@ -125,6 +128,11 @@ herdr-scrum item review show S-1
 # The reviewer agent records its own verdict with the token from its brief:
 herdr-scrum item review finish S-1 --verdict approved --note "tests pass" --token <token>
 herdr-scrum item review cancel S-1
+
+# Review -> Done finalization (when [finalize] is configured)
+herdr-scrum item move S-1 done          # starts the finalizer agent, item stays Review
+herdr-scrum item finalize show S-1
+herdr-scrum item move S-1 done --force  # skip merge/cleanup and accept immediately
 
 # Dependencies: S-2 waits for S-1
 herdr-scrum item depend S-2 --on S-1
@@ -413,9 +421,11 @@ workspace grouped with the repository workspace, and runs the agent there; the
 task brief's `{repo_root}` points at the worktree path. Restarting the same
 item reuses its worktree by branch instead of creating another checkout, and a
 failed start only closes the Herdr tab/workspace — the checkout and any
-uncommitted work are left on disk. This mode never removes a worktree
-automatically: finish with `herdr worktree remove --workspace <id>` (or
-`git worktree remove <path>`) once the work is merged. When running
+uncommitted work are left on disk. With `[finalize] agent` configured, the
+Review → Done gate removes the worktree after the merge. Otherwise this mode
+never removes a worktree automatically: finish with `herdr worktree remove
+--workspace <id>` (or `git worktree remove <path>`) once the work is merged.
+When running
 `herdr-scrum` from inside a worktree, pin `--board <slug>` or set
 `default_board`, because board resolution uses the worktree's git root. If the
 board's `repo_root` is not inside a Git work tree (for example a workspace
@@ -473,7 +483,16 @@ when you want an approved verdict to move the item to Done:
 ```toml
 [review]
 auto_done = false   # true: Review -> Done on an approved agent verdict
+
+[finalize]
+# agent = "claude"   # unset: Done is immediate; set: merge/cleanup before Done
+# base_branch = "main"  # default: the source checkout's current branch
+# merge_args = ["--no-ff"]  # default; passed to `git merge`
 ```
+
+When `[finalize] agent` is set, the Done gate runs after the human accepts the
+item (or after an `auto_done` approval). The finalizer never bypasses the human
+decision; it only performs the merge and cleanup required by that decision.
 
 Any item can be a parent for another (no extra `kind` is introduced).
 `item new --parent KEY` and `item edit --parent KEY` / `--clear-parent` set or
@@ -581,6 +600,18 @@ enabled. A rejection leaves the note on the item and also keeps it in Review.
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
 verdict. The TUI uses `v` on a Review card for the same start flow.
+
+When `[finalize] agent` is set, accepting a Review item starts a finalizer
+agent instead of moving it immediately. The agent merges the item's worktree
+branch into `base_branch` (default: the source checkout's current branch) with
+`merge_args` (default `--no-ff`), then calls `item finalize finish`. That
+command verifies the branch is merged, removes the Git worktree (preferring
+`herdr worktree remove`, then falling back to `git worktree remove`), closes
+the implementation workspace/tab/agent, clears the item link, and only then
+moves Review → Done. A failed merge or cleanup leaves the item in Review with a
+`finalize failed` event. `item move ... done --force` bypasses the gate, and
+bulk Done is rejected while the gate is enabled. The TUI `d` confirmation runs
+the same background flow; cards show `finalizing` / `finalize failed`.
 
 `sync --watch` keeps syncing on an interval without the TUI open, so agent
 state still lands in the database when the board is closed. `--notify` (or
@@ -714,6 +745,7 @@ TUI item actions mirror the CLI:
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
+| Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |

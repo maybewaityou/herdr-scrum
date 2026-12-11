@@ -11,8 +11,9 @@ use crate::config::Config;
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::{
-    StartOptions, clear_item_badges, edit_item_interactive, prompt_item, refresh_after_link_change,
-    refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
+    FinalizeOptions, StartOptions, clear_item_badges, edit_item_interactive, prompt_item,
+    refresh_after_link_change, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
+    request_finalize, start_item,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -24,6 +25,7 @@ pub fn run(args: ItemArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         ItemCommand::Move(args) => move_item(args, board_arg),
         ItemCommand::Start(args) => start(args, board_arg),
         ItemCommand::Review(args) => crate::commands::review::run(args, board_arg),
+        ItemCommand::Finalize(args) => crate::commands::finalize::run(args, board_arg),
         ItemCommand::Prompt(args) => prompt(args, board_arg),
         ItemCommand::Link(args) => link(args, board_arg),
         ItemCommand::Unlink(args) => unlink(args, board_arg),
@@ -301,6 +303,9 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
                 .get_item(board.id, key)?
                 .ok_or_else(|| anyhow!("item not found: {key}"))?;
             guard_move(&store, board.id, key, target, args.force)?;
+            if maybe_start_finalize(&mut store, &board, &existing, target, args.force, args.json)? {
+                return Ok(());
+            }
             let item = store.move_item(board.id, key, target)?;
             refresh_move(&store, &board, &existing, &item);
             warn_wip(&store, board.id, target);
@@ -313,6 +318,12 @@ fn move_item(args: ItemMoveArgs, board_arg: Option<&str>) -> anyhow::Result<()> 
         }
         (None, None, Some(to)) if !args.keys.is_empty() => {
             let target: Status = to.into();
+            if target == Status::Done && !args.force && Config::load().finalize.agent().is_some() {
+                return Err(anyhow!(
+                    "bulk Done is disabled while [finalize] is enabled; move Review items one at \
+                     a time, or pass --force to skip the merge/cleanup gate"
+                ));
+            }
             let mut keys: Vec<String> = Vec::new();
             for key in &args.keys {
                 if !keys.iter().any(|seen| seen == key) {
@@ -375,6 +386,63 @@ fn warn_wip(store: &Store, board_id: i64, status: Status) {
         ),
         _ => {}
     }
+}
+
+/// Intercept Review -> Done and start the configured finalizer instead.
+///
+/// Returns true when a finalizer was started (the item stays in Review).
+fn maybe_start_finalize(
+    store: &mut Store,
+    board: &crate::domain::Board,
+    item: &Item,
+    target: Status,
+    force: bool,
+    json: bool,
+) -> anyhow::Result<bool> {
+    if target != Status::Done || force || item.status != Status::Review {
+        return Ok(false);
+    }
+    let config = Config::load();
+    let Some(agent_kind) = config.finalize.agent() else {
+        return Ok(false);
+    };
+    let agent_kind = agent_kind.to_string();
+    let agent_args = config.agent_args_for(&agent_kind);
+    let outcome = request_finalize(
+        store,
+        board,
+        item,
+        &config.finalize,
+        &FinalizeOptions {
+            agent_kind,
+            agent_args,
+            dry_run: false,
+        },
+    )?;
+    let Some(outcome) = outcome else {
+        return Ok(false);
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(item)?);
+        eprintln!(
+            "finalize started for {} as {}",
+            item.key, outcome.agent_name
+        );
+    } else {
+        println!(
+            "finalize started for {} as {}",
+            item.key, outcome.agent_name
+        );
+        println!("the item stays in Review until `item finalize finish` succeeds");
+        if let Some(branch) = &outcome.branch {
+            println!("branch:    {branch}");
+        }
+        if let Some(path) = &outcome.worktree_path {
+            println!("worktree:  {path}");
+        }
+    }
+    Ok(true)
 }
 
 fn guard_move(

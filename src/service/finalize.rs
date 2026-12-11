@@ -1,0 +1,588 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, anyhow};
+use serde::Serialize;
+
+use crate::config::FinalizeConfig;
+use crate::domain::{Board, Item, ItemFinalize, Status};
+use crate::herdr::{Herdr, WorktreeEntry};
+use crate::service::start::{
+    StartOutcome, agent_token, close_start_target, create_shared_tab, unique_agent_name,
+    worktree_branch,
+};
+use crate::store::{NewFinalize, Store};
+
+/// Options for starting a finalizer agent.
+#[derive(Debug, Clone)]
+pub struct FinalizeOptions {
+    pub agent_kind: String,
+    pub agent_args: Vec<String>,
+    pub dry_run: bool,
+}
+
+/// The worktree/source information collected before starting a finalizer.
+#[derive(Debug, Clone)]
+pub struct FinalizeTarget {
+    /// Git repository used for worktree listing and removal.
+    pub repo: PathBuf,
+    /// Checkout where the merge runs (the source checkout, not the worktree).
+    pub source: PathBuf,
+    pub worktree: Option<WorktreeEntry>,
+    /// Branch to merge, when a linked worktree exists.
+    pub branch: Option<String>,
+    /// Ref to merge into, when a merge is needed.
+    pub base_ref: Option<String>,
+}
+
+impl FinalizeTarget {
+    pub fn worktree_path(&self) -> Option<String> {
+        self.worktree.as_ref().map(|worktree| worktree.path.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FinalizeFinish {
+    pub finalize: ItemFinalize,
+    pub item: Item,
+    /// Non-fatal cleanup problems, for example closing an already-gone tab.
+    pub warnings: Vec<String>,
+}
+
+/// Resolve the merge/cleanup target for an item.
+///
+/// `None` means there is nothing for a finalizer to do: no worktree branch and
+/// no Herdr surfaces. Boards without a repository also resolve to `None`.
+pub fn finalize_target(
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    config: &FinalizeConfig,
+) -> anyhow::Result<Option<FinalizeTarget>> {
+    let has_link = item.workspace_id.is_some()
+        || item.pane_id.is_some()
+        || item.tab_id.is_some()
+        || item.agent_name.is_some();
+
+    let Some(repo_root) = board.repo_root.as_deref().map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !repo_root.is_dir() {
+        return Ok(None);
+    }
+
+    let branch = worktree_branch(board, item);
+    let listed = herdr.worktree_list(&repo_root).ok();
+    let worktree = listed.as_ref().and_then(|listed| {
+        listed
+            .worktrees
+            .iter()
+            .find(|entry| entry.branch.as_deref() == Some(branch.as_str()))
+            .cloned()
+    });
+    if worktree.is_none() && !has_link {
+        return Ok(None);
+    }
+
+    let source = listed
+        .as_ref()
+        .and_then(|listed| listed.source.as_ref())
+        .and_then(|source| source.source_checkout_path.clone())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root.clone());
+
+    let base_ref = match &worktree {
+        Some(_) => match config.base_branch() {
+            Some(base) => Some(base.to_string()),
+            None => Some(git_current_branch(&source).with_context(|| {
+                "resolve the merge base; set [finalize] base_branch if the source checkout is detached"
+            })?),
+        },
+        None => config.base_branch().map(str::to_string),
+    };
+
+    Ok(Some(FinalizeTarget {
+        repo: repo_root,
+        source,
+        branch: worktree.as_ref().map(|_| branch.clone()),
+        worktree,
+        base_ref,
+    }))
+}
+
+/// Start a finalizer agent for a Review item.
+///
+/// Returns `Ok(None)` when there is nothing to finalize; the caller should
+/// perform the ordinary Review -> Done move in that case. The item stays in
+/// Review until the finalizer calls `item finalize finish`.
+pub fn request_finalize(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    config: &FinalizeConfig,
+    options: &FinalizeOptions,
+) -> anyhow::Result<Option<StartOutcome>> {
+    if item.status != Status::Review {
+        return Err(anyhow!(
+            "{} is {}; only Review items can be finalized",
+            item.key,
+            item.status.label()
+        ));
+    }
+    let herdr = Herdr::new();
+    let Some(target) = finalize_target(&herdr, board, item, config)? else {
+        return Ok(None);
+    };
+
+    if let Some(review) = store.current_review(item.id)?
+        && review.is_pending()
+    {
+        return Err(anyhow!(
+            "{} has a pending agent review by {}; finish or cancel it before finalizing",
+            item.key,
+            review.reviewer_agent
+        ));
+    }
+    if let Some(finalize) = store.current_finalize(item.id)?
+        && finalize.is_pending()
+    {
+        return Err(anyhow!(
+            "{} already has a pending finalize by {}; run `herdr-scrum item finalize show {}`",
+            item.key,
+            finalize.agent,
+            item.key
+        ));
+    }
+
+    let label = format!("{} · finalize", item_label(item));
+    let token = agent_token();
+    let agent = unique_agent_name(
+        &format!("finalize-{}", item.key.to_ascii_lowercase()),
+        &herdr,
+    )?;
+    let prompt = build_finalize_prompt(board, item, &target, config, &token);
+
+    if options.dry_run {
+        return Ok(Some(StartOutcome {
+            key: item.key.clone(),
+            workspace_id: None,
+            tab_id: None,
+            pane_id: None,
+            agent_name: agent,
+            workspace_label: format!("{} · scrum", board.name),
+            tab_label: label,
+            workspace_mode: "shared".to_string(),
+            branch: target.branch.clone(),
+            worktree_path: target.worktree_path(),
+            prompt,
+            agent_args: options.agent_args.clone(),
+            dry_run: true,
+            prompt_error: None,
+            warning: None,
+        }));
+    }
+
+    let spawn = create_shared_tab(store, &herdr, board, &target.source, &label)?;
+    if let Err(error) = herdr.agent_start(
+        &agent,
+        &options.agent_kind,
+        &spawn.pane_id,
+        &options.agent_args,
+    ) {
+        close_start_target(&herdr, &spawn);
+        return Err(error).with_context(|| format!("start finalizer agent {agent}"));
+    }
+
+    let worktree_path = target.worktree_path();
+    let source = target.source.to_string_lossy().to_string();
+    if let Err(error) = store.start_finalize(NewFinalize {
+        board_id: board.id,
+        key: &item.key,
+        agent: &agent,
+        pane_id: Some(&spawn.pane_id),
+        workspace_id: Some(&spawn.workspace_id),
+        tab_id: spawn.tab_id.as_deref(),
+        token: &token,
+        base_ref: target.base_ref.as_deref(),
+        head_ref: target.branch.as_deref(),
+        worktree_path: worktree_path.as_deref(),
+        source_checkout: Some(source.as_str()),
+    }) {
+        close_start_target(&herdr, &spawn);
+        return Err(error.into());
+    }
+
+    if let Err(error) = herdr.agent_prompt(&agent, &prompt) {
+        let _ = store.cancel_finalize(
+            board.id,
+            &item.key,
+            Some("finalizer prompt delivery failed"),
+        );
+        close_start_target(&herdr, &spawn);
+        return Err(error).with_context(|| format!("send the finalize brief to agent {agent}"));
+    }
+
+    let worktree_path = target.worktree_path();
+    Ok(Some(StartOutcome {
+        key: item.key.clone(),
+        workspace_id: Some(spawn.workspace_id),
+        tab_id: spawn.tab_id,
+        pane_id: Some(spawn.pane_id),
+        agent_name: agent,
+        workspace_label: format!("{} · scrum", board.name),
+        tab_label: label,
+        workspace_mode: "shared".to_string(),
+        branch: target.branch,
+        worktree_path,
+        prompt,
+        agent_args: options.agent_args.clone(),
+        dry_run: false,
+        prompt_error: None,
+        warning: None,
+    }))
+}
+
+/// Verify the merge, clean up the worktree and implementation surfaces, then
+/// move the item to Done.
+pub fn finish_finalize(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    token: &str,
+    note: Option<&str>,
+) -> anyhow::Result<FinalizeFinish> {
+    let finalize = store
+        .current_finalize(item.id)?
+        .filter(ItemFinalize::is_pending)
+        .ok_or_else(|| anyhow!("{} has no pending finalize", item.key))?;
+    if finalize.token != token {
+        return Err(anyhow!(
+            "finalize token for {} does not match the finalizer's token",
+            item.key
+        ));
+    }
+    if item.status != Status::Review {
+        return Err(anyhow!(
+            "{} is {}; only Review items can be finalized",
+            item.key,
+            item.status.label()
+        ));
+    }
+
+    if let (Some(head), Some(base)) = (finalize.head_ref.as_deref(), finalize.base_ref.as_deref()) {
+        let source = finalize
+            .source_checkout
+            .as_deref()
+            .map(PathBuf::from)
+            .or_else(|| board.repo_root.as_deref().map(PathBuf::from))
+            .ok_or_else(|| anyhow!("no source checkout recorded for this finalize"))?;
+        if !branch_is_merged(&source, head, base)? {
+            return Err(anyhow!(
+                "branch {head} is not merged into {base}; merge it first, then retry finalize"
+            ));
+        }
+    }
+
+    let herdr = Herdr::new();
+    let mut warnings = Vec::new();
+    let removed_workspace = match remove_worktree(&herdr, board, &finalize, &mut warnings) {
+        Ok(workspace) => workspace,
+        Err(error) => {
+            let _ = store.fail_finalize(board.id, &item.key, token, Some(&error.to_string()));
+            return Err(error);
+        }
+    };
+    close_implementation_surfaces(
+        &herdr,
+        board,
+        item,
+        &finalize,
+        removed_workspace.as_deref(),
+        &mut warnings,
+    );
+
+    let outcome = store
+        .finish_finalize(board.id, &item.key, token, note)
+        .context("complete finalize")?;
+    Ok(FinalizeFinish {
+        finalize: outcome.finalize,
+        item: outcome.item,
+        warnings,
+    })
+}
+
+fn remove_worktree(
+    herdr: &Herdr,
+    board: &Board,
+    finalize: &ItemFinalize,
+    warnings: &mut Vec<String>,
+) -> anyhow::Result<Option<String>> {
+    let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let listed = match herdr.worktree_list(&repo) {
+        Ok(listed) => Some(listed),
+        Err(error) => {
+            warnings.push(format!("herdr worktree list failed: {error}"));
+            None
+        }
+    };
+    let entry = listed.as_ref().and_then(|listed| {
+        listed.worktrees.iter().find(|entry| {
+            (finalize.head_ref.is_some() && entry.branch.as_deref() == finalize.head_ref.as_deref())
+                || (finalize.worktree_path.is_some()
+                    && Some(entry.path.as_str()) == finalize.worktree_path.as_deref())
+        })
+    });
+    let Some(entry) = entry else {
+        // Herdr no longer knows the worktree; make sure Git does not either.
+        if let Some(path) = finalize.worktree_path.as_deref()
+            && worktree_registered(&repo, path)?
+        {
+            git_worktree_remove(&repo, path)?;
+        }
+        return Ok(None);
+    };
+    if !entry.is_linked_worktree {
+        // Never remove the source checkout.
+        return Ok(None);
+    }
+
+    let path = entry.path.clone();
+    let workspace = entry
+        .open_workspace_id
+        .clone()
+        .filter(|workspace| !workspace.is_empty());
+    if let Some(workspace) = &workspace
+        && let Err(error) = herdr.worktree_remove(workspace)
+    {
+        // A user may already have closed the workspace; the checkout is then
+        // handled by the Git fallback below.
+        if error.to_string().to_ascii_lowercase().contains("not found") {
+            warnings.push(format!("worktree workspace {workspace} was already gone"));
+        } else {
+            return Err(error).with_context(|| format!("remove worktree workspace {workspace}"));
+        }
+    }
+
+    // Herdr may or may not remove the Git checkout itself. Verify before
+    // falling back to `git worktree remove`, so a Herdr-owned removal is not
+    // repeated.
+    if worktree_registered(&repo, &path)? {
+        git_worktree_remove(&repo, &path)?;
+    } else if workspace.is_none() {
+        warnings.push(format!("worktree {path} was already gone"));
+    }
+    Ok(workspace)
+}
+
+fn close_implementation_surfaces(
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    finalize: &ItemFinalize,
+    removed_workspace: Option<&str>,
+    warnings: &mut Vec<String>,
+) {
+    let item_workspace = item.workspace_id.as_deref();
+    let finalizer_workspace = finalize.workspace_id.as_deref();
+    let board_workspace = board.workspace_id.as_deref();
+
+    // A shared-mode item is one tab in the board workspace. A dedicated item
+    // workspace (per-item/worktree) is closed as a whole, unless the worktree
+    // removal already handled it or it is the finalizer's own workspace.
+    if let Some(workspace) = item_workspace
+        && Some(workspace) != board_workspace
+        && Some(workspace) != finalizer_workspace
+        && Some(workspace) != removed_workspace
+        && let Err(error) = herdr.workspace_close(workspace)
+    {
+        warnings.push(format!("close workspace {workspace}: {error}"));
+    }
+
+    if let Some(tab) = item.tab_id.as_deref()
+        && Some(tab) != finalize.tab_id.as_deref()
+        && (item_workspace == board_workspace || item_workspace.is_none())
+        && let Err(error) = herdr.tab_close(tab)
+    {
+        warnings.push(format!("close tab {tab}: {error}"));
+    }
+}
+
+fn build_finalize_prompt(
+    board: &Board,
+    item: &Item,
+    target: &FinalizeTarget,
+    config: &FinalizeConfig,
+    token: &str,
+) -> String {
+    let acceptance = item.acceptance.as_deref().unwrap_or("(none)");
+    let description = item.description.as_deref().unwrap_or("(none)");
+    let merge = match (
+        target.branch.as_deref(),
+        target.base_ref.as_deref(),
+        target.worktree_path().as_deref(),
+    ) {
+        (Some(branch), Some(base), worktree) => {
+            let args = config.merge_args().join(" ");
+            let worktree = worktree.unwrap_or("(not reported)");
+            format!(
+                "The item's checkout is {worktree} on branch `{branch}`.\n\
+Merge it into `{base}` in {source}. Start by checking out the base branch:\n\
+  git -C {source} checkout {base}\n\
+  git -C {source} merge {args} {branch}\n\
+The finish command verifies that `{branch}` is an ancestor of `{base}`, so use a merge \
+(not a squash or cherry-pick). Do not push and do not use `--force`.",
+                source = target.source.display(),
+                args = args,
+                branch = branch,
+                base = base,
+            )
+        }
+        _ => "There is no linked worktree branch to merge. Verify the result and continue; \
+the finish command only closes the implementation workspace/tab/agent."
+            .to_string(),
+    };
+
+    format!(
+        "Finalize Scrum item {key}: {title}\n\n\
+Source checkout: {source}\n\
+Repository: {repo}\n\
+Board: {board}\n\
+Type: {kind}\n\
+Priority: P{priority}\n\n\
+Description:\n{description}\n\n\
+Acceptance criteria:\n{acceptance}\n\n\
+You are the finalizer. A human accepted this item from Review, so it must not move to Done \
+until your merge and cleanup succeed.\n\n\
+{merge}\n\n\
+Rules:\n\
+- Merge locally only. Do not push, do not rewrite history, and do not force a merge.\n\
+- If the merge conflicts, resolve it only when the resolution is obvious. Otherwise stop \
+and record the failure.\n\
+- Run the relevant tests or build commands after merging.\n\
+- Never print or share the token; use it only in the commands below.\n\n\
+On success, record completion with:\n\
+  herdr-scrum --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
+If the merge or tests fail, leave the item in Review and record why:\n\
+  herdr-scrum --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
+The finish command verifies the merge, removes the Git worktree, closes the implementation \
+workspace/tab/agent, and only then moves the item to Done.",
+        key = item.key,
+        title = item.title,
+        kind = item.kind,
+        priority = item.priority,
+        description = description,
+        acceptance = acceptance,
+        source = target.source.display(),
+        repo = target.repo.display(),
+        board = board.slug,
+        merge = merge,
+        token = token,
+    )
+}
+
+fn item_label(item: &Item) -> String {
+    let mut label = format!("[{}] {}", item.key, item.title);
+    if label.chars().count() > 80 {
+        label = label.chars().take(77).collect::<String>() + "...";
+    }
+    label
+}
+
+fn git_current_branch(repo: &Path) -> anyhow::Result<String> {
+    let output = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let branch = String::from_utf8_lossy(&output).trim().to_string();
+    if branch.is_empty() || branch == "HEAD" {
+        return Err(anyhow!(
+            "the source checkout {} is detached; set [finalize] base_branch",
+            repo.display()
+        ));
+    }
+    Ok(branch)
+}
+
+pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<bool> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["merge-base", "--is-ancestor", head, base])
+        .output()
+        .with_context(|| format!("run git merge-base in {}", repo.display()))?;
+    if output.status.success() {
+        return Ok(true);
+    }
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    Err(anyhow!(
+        "git merge-base --is-ancestor {head} {base} failed in {}: {}",
+        repo.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
+fn worktree_registered(repo: &Path, path: &str) -> anyhow::Result<bool> {
+    let target = Path::new(path);
+    Ok(git_worktree_paths(repo)?
+        .iter()
+        .any(|entry| same_path(entry, target)))
+}
+
+/// Git canonicalises worktree paths (`/var/...` may be reported as
+/// `/private/var/...` on macOS), so compare resolved paths when possible.
+fn same_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn git_worktree_paths(repo: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let output = git(repo, &["worktree", "list", "--porcelain"])?;
+    let mut paths = Vec::new();
+    for line in String::from_utf8_lossy(&output).lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            paths.push(PathBuf::from(path.trim()));
+        }
+    }
+    Ok(paths)
+}
+
+fn git_worktree_remove(repo: &Path, path: &str) -> anyhow::Result<()> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["worktree", "remove", path])
+        .output()
+        .with_context(|| format!("run git worktree remove in {}", repo.display()))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "git worktree remove {path} failed in {}: {}",
+        repo.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
+fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .with_context(|| format!("run git {} in {}", args.join(" "), repo.display()))?;
+    if !output.status.success() {
+        return Err(anyhow!(
+            "git {} failed in {}: {}",
+            args.join(" "),
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
