@@ -36,13 +36,13 @@ herdr-scrum item new <TITLE> [flags]
 |---|---|---|
 | `--label TEXT`（可重复） | `labels` | 标签列表，落库时序列化成 JSON 数组 |
 | `--external-ref TEXT` | `external_ref` | 外部系统引用，如 `github:owner/repo#123` |
-| `--parent KEY` | `parent_id` | 父工作项（epic/子任务层级）。创建前先校验父项存在，创建后再调用 `set_parent()` 写入，并拒绝自指和成环（`src/store/sqlite.rs:871`） |
+| `--parent KEY` | `parent_id` | 父工作项（epic/子任务层级）。创建前先校验父项存在，创建后再调用 `set_parent()` 写入，并拒绝自指和成环（`src/store/sqlite/relations.rs:90`） |
 
 ### 时间与工作量字段
 
 | 输入 | 对应存储 | 含义 |
 |---|---|---|
-| `--due YYYY-MM-DD` | `due_on` | 到期日。用 `jiff::Date` 严格解析，非法日期直接报错（`src/store/sqlite.rs:3576`） |
+| `--due YYYY-MM-DD` | `due_on` | 到期日。用 `jiff::Date` 严格解析，非法日期直接报错（`src/store/sqlite/items.rs:106`） |
 | `--estimate MINUTES` | `estimate_minutes` | 预估耗时（分钟） |
 | `--spent MINUTES` | `spent_minutes` | 已花费时间（分钟） |
 
@@ -65,7 +65,7 @@ herdr-scrum item new <TITLE> [flags]
 
 > **实现要点**
 >
-> - **状态与冲刺分离**：`create_item` 的 INSERT 里状态是硬编码的 `'backlog'`（`src/store/sqlite.rs:600`），冲刺只影响 `sprint_id`。这让「创建」成为一个纯粹、可预测的操作，状态推进全部走状态机。
+> - **状态与冲刺分离**：`create_item` 的 INSERT 里状态是硬编码的 `'backlog'`（`src/store/sqlite/items.rs:168`），冲刺只影响 `sprint_id`。这让「创建」成为一个纯粹、可预测的操作，状态推进全部走状态机。
 > - **校验分两层**：CLI 用 clap 做范围校验，domain 的 `NewItem::validate` 再做一次空标题/优先级/点数校验，存储层还能兜底。对 agent 调用来说，错误会尽早、明确地暴露。
 > - **`kind` 目前是纯分类维度**：代码里 `ItemKind` 只参与显示、过滤和 TUI 表单，不分支任何业务流程。选择 story/task/bug/spike 不会改变状态机行为。
 
@@ -79,7 +79,7 @@ herdr-scrum item new <TITLE> [flags]
 |---|---|
 | `id` | SQLite 自增主键，内部用；对外主要用 `key` |
 | `board_id` | 所属看板 id |
-| `key` | 看板内人类可读编号，形如 `S-1`。生成逻辑是取该看板现有 `S-N` 的最大 N 再加 1（`src/store/sqlite.rs:588`） |
+| `key` | 看板内人类可读编号，形如 `S-1`。生成逻辑是取该看板现有 `S-N` 的最大 N 再加 1（`src/store/sqlite/items.rs:151`） |
 | `status` | 新建恒为 `backlog` |
 | `sprint_id` | 由 `--sprint` 决定 |
 | `workspace_id` / `pane_id` / `tab_id` / `agent_name` | Herdr 运行时绑定。默认 `NULL`，只有 `--from-context`、`item link` 或 `item start` 才填 |
@@ -91,13 +91,13 @@ herdr-scrum item new <TITLE> [flags]
 | `parent_id` | 由 `--parent` 写入 |
 | `awaiting_agent_work` | 内部状态，`#[serde(skip)]`，**不属于 JSON 契约**，不落库 |
 
-排序规则统一是 `priority ASC, rank ASC, id ASC`（`src/store/sqlite.rs:666`），所以 `priority` 是首要排序键，`rank` 是同优先级内的微调。
+排序规则统一是 `priority ASC, rank ASC, id ASC`（`src/store/sqlite/items.rs:237`），所以 `priority` 是首要排序键，`rank` 是同优先级内的微调。
 
 ---
 
 ## 三、创建过程中还发生了什么
 
-`Store::create_item()`（`src/store/sqlite.rs:579`）在一个 SQLite 事务里完成：
+`Store::create_item()`（`src/store/sqlite/items.rs:141`）在一个 SQLite 事务里完成：
 
 1. `NewItem::validate()` 校验标题、优先级、点数；
 2. 计算 `S-N` key 和 `created_at`；
@@ -153,9 +153,9 @@ labels=["auth","backend"]
 | `Item` / `NewItem` / 校验 | `src/domain/item.rs:72`、`src/domain/item.rs:133`、`src/domain/item.rs:152` |
 | `ItemKind` / `BlockedBy` | `src/domain/item.rs:8`、`src/domain/item.rs:47` |
 | 状态枚举 | `src/domain/status.rs:5` |
-| `create_item` 实现 | `src/store/sqlite.rs:579` |
-| key 生成 | `src/store/sqlite.rs:588` |
-| `set_parent` | `src/store/sqlite.rs:871` |
-| 到期日校验 | `src/store/sqlite.rs:3576` |
-| 列表排序 | `src/store/sqlite.rs:666` |
+| `create_item` 实现 | `src/store/sqlite/items.rs:141` |
+| key 生成 | `src/store/sqlite/items.rs:151` |
+| `set_parent` | `src/store/sqlite/relations.rs:90` |
+| 到期日校验 | `src/store/sqlite/items.rs:106` |
+| 列表排序 | `src/store/sqlite/items.rs:237` |
 | 插件上下文 | `src/herdr/dto.rs:173` |
