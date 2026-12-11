@@ -1,3 +1,4 @@
+pub mod agent_sync;
 pub mod board;
 pub mod dod;
 pub mod event;
@@ -9,6 +10,7 @@ pub mod sprint;
 pub mod state_machine;
 pub mod status;
 
+pub use agent_sync::{AGENT_GONE, AgentStatus, agent_sync_transition};
 pub use board::Board;
 pub use dod::{
     DodCheckResult, DodEntryStatus, DodItem, DodStatus, DodVerdict, Enforce, parse_dod_verdicts,

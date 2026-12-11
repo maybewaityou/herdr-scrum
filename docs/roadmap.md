@@ -136,7 +136,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
   改为每个操作(以及每次 reload)加载一次并向下传 `&Config`。
 - [ ] **TUI reload 成本(S–M)** —— 每次 reload 都通过 `events_for_board` 加载全部事件历史
   (包括 `agent_output` 大字段)。改为只加载所选工作项的事件,或做增量缓存。
-- [ ] **Agent 同步状态机移出 store(M)** —— `apply_agent_states` 在 SQLite 层用原始字符串
+- [x] **Agent 同步状态机移出 store(M)** —— `apply_agent_states` 在 SQLite 层用原始字符串
   (`"working"`/`"idle"`…)判断流转。抽出纯函数
   `domain::agent_sync_transition(&Item, AgentStatus, now)`,并在 `herdr/dto.rs` 中把状态解析为枚举。
 - [x] **`start.rs` 目标创建去重(S)** —— `start_item` 与 `request_review` 的 Shared/PerItem

@@ -1875,10 +1875,7 @@ impl App {
                         AgentStateUpdate {
                             pane_id: agent.pane_id.clone(),
                             agent_name: agent.name.clone(),
-                            status: agent
-                                .agent_status
-                                .clone()
-                                .unwrap_or_else(|| "unknown".to_string()),
+                            status: agent.status(),
                         }
                     })
                     .collect::<Vec<_>>();

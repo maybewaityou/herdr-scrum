@@ -106,6 +106,13 @@ pub struct Agent {
     pub agent_session: Option<AgentSession>,
 }
 
+impl Agent {
+    /// The agent's status parsed into the states sync acts on.
+    pub fn status(&self) -> crate::domain::AgentStatus {
+        crate::domain::AgentStatus::from_field(self.agent_status.as_deref())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AgentSession {

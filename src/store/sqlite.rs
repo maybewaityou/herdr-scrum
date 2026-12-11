@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use super::migrations;
 use crate::domain::{
-    BlockedBy, Board, CfdPoint, DodCheckResult, DodVerdict, DomainError, EventKind, FinalizeState,
-    GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
-    MAX_SPRINT_DAYS, NewItem, ProductGoal, ProductGoalState, ReviewState, ReviewVerdict, Sprint,
-    SprintSnapshot, SprintState, Status, TransitionError, can_transition, ensure_transition,
-    is_valid_sprint_length,
+    AGENT_GONE, AgentStatus, BlockedBy, Board, CfdPoint, DodCheckResult, DodVerdict, DomainError,
+    EventKind, FinalizeState, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind,
+    ItemReview, MAX_SPRINT_DAYS, NewItem, ProductGoal, ProductGoalState, ReviewState,
+    ReviewVerdict, Sprint, SprintSnapshot, SprintState, Status, TransitionError,
+    agent_sync_transition, ensure_transition, is_valid_sprint_length,
 };
 
 const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -1624,104 +1624,30 @@ impl Store {
         let now = Timestamp::now();
         let mut changes = Vec::new();
         for item in items {
-            let settled = !link_is_fresh(&item, now);
-
-            let Some(update) = find_agent_update(&item, updates) else {
-                // Herdr only lists live agents. A linked item whose agent or
-                // pane disappeared (agent exited, workspace closed) would
-                // otherwise stay In Progress forever; bring it back for a
-                // human instead.
-                if settled && is_active_work(&item) && can_transition(item.status, Status::Review) {
-                    apply_transition(
-                        &tx,
-                        &item,
-                        Status::Review,
-                        None,
-                        EventKind::AgentSync,
-                        Some("agent exited"),
-                    )?;
-                    changes.push(AgentSyncChange {
-                        key: item.key.clone(),
-                        from: item.status,
-                        to: Status::Review,
-                        agent_status: "gone".to_string(),
-                    });
-                }
-                continue;
-            };
-
-            // The agent has picked the item up again; the rework wait is over.
-            // `apply_transition` clears the flag on status changes, but
-            // `working` while already In Progress produces no transition.
-            if item.awaiting_agent_work && matches!(update.status.as_str(), "working" | "blocked") {
+            let agent = find_agent_update(&item, updates).map(|update| &update.status);
+            let decision = agent_sync_transition(&item, agent, now);
+            if decision.resume_work {
                 tx.execute(
                     "UPDATE item SET awaiting_agent_work = 0 WHERE id = ?1",
                     params![item.id],
                 )?;
             }
-
-            let (target, blocked_by, note): (Option<Status>, Option<BlockedBy>, &str) =
-                match update.status.as_str() {
-                    "working" => {
-                        if item.status == Status::Ready
-                            || (item.status == Status::Blocked
-                                && item.blocked_by == Some(BlockedBy::Agent))
-                        {
-                            (Some(Status::InProgress), None, "agent working")
-                        } else {
-                            (None, None, "")
-                        }
-                    }
-                    "blocked" => {
-                        if item.status == Status::InProgress {
-                            (
-                                Some(Status::Blocked),
-                                Some(BlockedBy::Agent),
-                                "agent blocked",
-                            )
-                        } else {
-                            (None, None, "")
-                        }
-                    }
-                    "done" => {
-                        if matches!(item.status, Status::InProgress | Status::Blocked)
-                            && item.blocked_by != Some(BlockedBy::Human)
-                            && !item.awaiting_agent_work
-                        {
-                            (Some(Status::Review), None, "agent done")
-                        } else {
-                            (None, None, "")
-                        }
-                    }
-                    // A finished turn is reported as `done` until the user has
-                    // seen it, then as `idle`. Treat idle as completion, but
-                    // only after a short grace period so the immediate reload
-                    // after `start`/`link` (agent still idle, prompt not yet
-                    // picked up) cannot bounce the item into Review.
-                    "idle" if settled && is_active_work(&item) && !item.awaiting_agent_work => {
-                        (Some(Status::Review), None, "agent finished")
-                    }
-                    _ => (None, None, ""),
-                };
-
-            let Some(target) = target else { continue };
-            if !can_transition(item.status, target) {
+            let Some(transition) = decision.transition else {
                 continue;
-            }
-
+            };
             apply_transition(
                 &tx,
                 &item,
-                target,
-                blocked_by,
+                transition.to,
+                transition.blocked_by,
                 EventKind::AgentSync,
-                Some(note),
+                Some(transition.note),
             )?;
             changes.push(AgentSyncChange {
                 key: item.key.clone(),
                 from: item.status,
-                to: target,
-                agent_status: update.status.clone(),
+                to: transition.to,
+                agent_status: agent.map_or(AGENT_GONE, AgentStatus::as_str).to_string(),
             });
         }
 
@@ -3899,28 +3825,6 @@ fn find_agent_update<'a>(
     None
 }
 
-/// How long a freshly started/linked run is protected from the agent's
-/// initial `idle` state. Covers the window between `agent prompt` returning
-/// and the agent actually transitioning to `working`.
-const AGENT_SETTLE_GRACE_SECS: i64 = 20;
-
-/// True while the link is younger than the settle grace. An unreadable
-/// timestamp counts as fresh so we never make a transition we cannot justify.
-fn link_is_fresh(item: &Item, now: Timestamp) -> bool {
-    let Ok(updated_at) = item.updated_at.parse::<Timestamp>() else {
-        return true;
-    };
-    let age = now.duration_since(updated_at);
-    age < jiff::SignedDuration::from_secs(AGENT_SETTLE_GRACE_SECS)
-}
-
-/// The item is in a state where an agent is (or should be) actively working.
-/// Blocked-by-human items are excluded: a human owns their next transition.
-fn is_active_work(item: &Item) -> bool {
-    item.status == Status::InProgress
-        || (item.status == Status::Blocked && item.blocked_by != Some(BlockedBy::Human))
-}
-
 /// Moving back into the queue or cancelling ends a run. Reopening an accepted
 /// item also starts a new run, so the old agent link is meaningless.
 fn clears_link_on_move(from: Status, to: Status) -> bool {
@@ -4390,7 +4294,7 @@ pub struct SprintEdit {
 pub struct AgentStateUpdate {
     pub pane_id: Option<String>,
     pub agent_name: Option<String>,
-    pub status: String,
+    pub status: AgentStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5695,7 +5599,7 @@ mod tests {
                 &[AgentStateUpdate {
                     pane_id: Some("w9:p1".to_string()),
                     agent_name: Some("scrum-s-1".to_string()),
-                    status: "blocked".to_string(),
+                    status: AgentStatus::Blocked,
                 }],
             )
             .unwrap();
@@ -6738,7 +6642,7 @@ mod tests {
         let update = |status: &str| AgentStateUpdate {
             pane_id: Some("w9:p1".to_string()),
             agent_name: Some("scrum-s-1".to_string()),
-            status: status.to_string(),
+            status: AgentStatus::parse(status),
         };
 
         let changes = store
@@ -6846,7 +6750,7 @@ mod tests {
         let update = AgentStateUpdate {
             pane_id: Some("w9:p1".to_string()),
             agent_name: Some("scrum-s-1".to_string()),
-            status: "idle".to_string(),
+            status: AgentStatus::Idle,
         };
 
         // Right after start the agent is idle before it picks up the prompt.
@@ -7030,7 +6934,7 @@ mod tests {
         let update = |status: &str| AgentStateUpdate {
             pane_id: Some("w1:p1".to_string()),
             agent_name: Some("reviewer".to_string()),
-            status: status.to_string(),
+            status: AgentStatus::parse(status),
         };
 
         store
@@ -7133,7 +7037,7 @@ mod tests {
         let update = |status: &str| AgentStateUpdate {
             pane_id: Some("w9:p1".to_string()),
             agent_name: Some("scrum-s-1".to_string()),
-            status: status.to_string(),
+            status: AgentStatus::parse(status),
         };
 
         // The agent finishes: Review.
@@ -7197,7 +7101,7 @@ mod tests {
         let update = |status: &str| AgentStateUpdate {
             pane_id: Some("w9:p1".to_string()),
             agent_name: Some("scrum-s-1".to_string()),
-            status: status.to_string(),
+            status: AgentStatus::parse(status),
         };
         let changes = store
             .apply_agent_states(board.id, &[update("done")])
