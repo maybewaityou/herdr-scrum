@@ -8,7 +8,7 @@ use crate::config::{AgentLanguage, FinalizeConfig};
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::start::{
-    StartOutcome, agent_token, close_start_target, create_shared_tab, unique_agent_name,
+    StartOutcome, agent_token, close_start_target, create_finalize_tab, unique_agent_name,
     worktree_branch,
 };
 use crate::store::{NewFinalize, Store};
@@ -184,17 +184,11 @@ pub fn request_finalize(
         }));
     }
 
-    let spawn = create_shared_tab(store, &herdr, board, &target.source, &label)?;
-    if let Err(error) = herdr.agent_start(
-        &agent,
-        &options.agent_kind,
-        &spawn.pane_id,
-        &options.agent_args,
-    ) {
-        close_start_target(&herdr, &spawn);
-        return Err(error).with_context(|| format!("start finalizer agent {agent}"));
-    }
+    let spawn = create_finalize_tab(store, &herdr, board, item, &target.source, &label)?;
 
+    // Write the pending row before booting the agent: the TUI can then show
+    // "finalizing…" as soon as the tab exists, instead of waiting for herdr to
+    // start the agent. Roll the row back if the agent cannot be started.
     let worktree_path = target.worktree_path();
     let source = target.source.to_string_lossy().to_string();
     if let Err(error) = store.start_finalize(NewFinalize {
@@ -212,6 +206,17 @@ pub fn request_finalize(
     }) {
         close_start_target(&herdr, &spawn);
         return Err(error.into());
+    }
+
+    if let Err(error) = herdr.agent_start(
+        &agent,
+        &options.agent_kind,
+        &spawn.pane_id,
+        &options.agent_args,
+    ) {
+        let _ = store.cancel_finalize(board.id, &item.key, Some("finalizer agent failed to start"));
+        close_start_target(&herdr, &spawn);
+        return Err(error).with_context(|| format!("start finalizer agent {agent}"));
     }
 
     if let Err(error) = herdr.agent_prompt(&agent, &prompt) {
@@ -404,7 +409,9 @@ fn close_implementation_surfaces(
 
     if let Some(tab) = item.tab_id.as_deref()
         && Some(tab) != finalize.tab_id.as_deref()
-        && (item_workspace == board_workspace || item_workspace.is_none())
+        && (item_workspace == board_workspace
+            || item_workspace.is_none()
+            || item_workspace == finalizer_workspace)
         && let Err(error) = herdr.tab_close(tab)
     {
         warnings.push(format!("close tab {tab}: {error}"));

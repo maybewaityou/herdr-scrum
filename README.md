@@ -815,6 +815,13 @@ TUI item actions mirror the CLI:
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |
 
+Start, review and finalize runs happen on background workers. After you
+confirm, the card immediately shows `starting…`, `reviewing…` or
+`finalizing…`, before herdr has created the tab or booted the agent; a second
+action for the same item is rejected while it runs. A finalizer prefers a tab
+in the item's own dedicated workspace (per-item/worktree mode) and falls back
+to the board's shared workspace when that workspace is shared or already closed.
+
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide
 the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
@@ -849,7 +856,8 @@ read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 `r` reloads the snapshot in place (keeping the scroll position), and Esc /
 Enter closes it. Background refreshes leave the popup untouched so the text
-does not shift while it is being read.
+does not shift while it is being read, except that an async review or finalize
+round changing state refreshes it once in place (scroll position kept).
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a

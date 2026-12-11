@@ -817,6 +817,9 @@ fn card_lines(
     agent_status: Option<&str>,
     review: Option<&ItemReview>,
     finalize: Option<&ItemFinalize>,
+    // Worker operation in flight for this item, shown before SQLite knows
+    // about it (herdr may take seconds to create the tab and boot the agent).
+    pending: Option<&str>,
     selected: bool,
     dim: bool,
     open_blockers: bool,
@@ -895,6 +898,12 @@ fn card_lines(
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{}", tr(finalize.state.label())),
             style.fg(color),
+        )));
+    }
+    if let Some(pending) = pending {
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{pending}…"),
+            style.fg(Color::Yellow),
         )));
     }
     if let Some(due) = &item.due_on {
@@ -1031,6 +1040,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         agent_status,
         view.reviews.get(&item.id),
         view.finalizes.get(&item.id),
+        view.pending.get(&item.key).map(|kind| kind.label()),
         selected,
         view.columns()[column].is_dim(),
         open_blockers,
@@ -1171,6 +1181,12 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 tr(finalize.state.label()),
                 finalize.agent,
                 note
+            )));
+        }
+        if let Some(kind) = view.pending.get(&item.key) {
+            lines.push(Line::from(Span::styled(
+                format!("pending:     {}…", kind.label()),
+                Style::default().fg(Color::Yellow),
             )));
         }
         let sprint_label = match item.sprint_id {
@@ -3258,6 +3274,23 @@ mod tests {
     }
 
     #[test]
+    fn pending_action_renders_immediately_on_the_card() {
+        let item = sample_view().items.remove(0);
+        let lines = card_lines(
+            &item,
+            None,
+            None,
+            None,
+            Some("finalizing"),
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(card_text(&lines).contains("finalizing…"));
+    }
+
+    #[test]
     fn a_review_badge_only_renders_while_the_item_is_in_review() {
         let mut item = sample_view().items.remove(0);
         let rejected = finished_review(ReviewState::Rejected);
@@ -3267,6 +3300,7 @@ mod tests {
             &item,
             None,
             Some(&rejected),
+            None,
             None,
             false,
             false,
@@ -3282,6 +3316,7 @@ mod tests {
             &item,
             None,
             Some(&rejected),
+            None,
             None,
             false,
             false,

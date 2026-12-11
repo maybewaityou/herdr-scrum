@@ -1186,6 +1186,13 @@ pub struct BoardView {
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
     pub finalizes: HashMap<i64, ItemFinalize>,
+    /// Item key -> operation currently being spawned in the background.
+    ///
+    /// Unlike `reviews`/`finalizes` (which only appear after the worker has
+    /// written to SQLite), this is set the moment the user confirms, so the
+    /// card and detail overlay show "starting…/reviewing…/finalizing…"
+    /// immediately instead of after herdr has booted an agent.
+    pub pending: HashMap<String, SpawnKind>,
     /// `blocked item id -> blocker item ids`.
     pub dependencies: HashMap<i64, Vec<i64>>,
     pub filter: String,
@@ -1528,10 +1535,21 @@ fn note_action_for_move(from: Status, to: Status) -> Option<NoteAction> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpawnKind {
+pub enum SpawnKind {
     Start,
     Review,
     Finalize,
+}
+
+impl SpawnKind {
+    /// Label used on cards, the detail overlay and the status line.
+    pub fn label(self) -> &'static str {
+        match self {
+            SpawnKind::Start => "starting",
+            SpawnKind::Review => "reviewing",
+            SpawnKind::Finalize => "finalizing",
+        }
+    }
 }
 
 struct StartResult {
@@ -1569,14 +1587,19 @@ pub struct App {
     pending_select: Option<String>,
     /// Last successful single-item move, for Ctrl-Z.
     last_move: Option<UndoMove>,
-    /// Item keys whose start is running on a worker thread.
-    starting: HashSet<String>,
+    /// Item key -> worker operation in flight (also mirrored into
+    /// `view.pending` for immediate card feedback).
+    starting: HashMap<String, SpawnKind>,
     start_tx: Sender<StartResult>,
     start_rx: Receiver<StartResult>,
     planner_tx: Sender<PlannerResult>,
     planner_rx: Receiver<PlannerResult>,
     /// Status to show after the next reload (e.g. "started S-1 as claude").
     pending_status: Option<String>,
+    /// Review/finalize state captured when the detail overlay was opened.
+    /// A reload that changes it refreshes the overlay once, so an async
+    /// `finalized` / `finalize failed` verdict appears without pressing `r`.
+    detail_stamp: Option<String>,
     last_refresh: Instant,
     /// Last mtime observed for the SQLite database and its WAL file.
     db_mtime: Option<std::time::SystemTime>,
@@ -1612,12 +1635,13 @@ impl App {
             long_text_request: None,
             pending_select: None,
             last_move: None,
-            starting: HashSet::new(),
+            starting: HashMap::new(),
             start_tx,
             start_rx,
             planner_tx,
             planner_rx,
             pending_status: None,
+            detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,
         };
@@ -1631,6 +1655,7 @@ impl App {
             match self.start_rx.try_recv() {
                 Ok(result) => {
                     self.starting.remove(&result.key);
+                    self.view.pending.remove(&result.key);
                     match result.outcome {
                         Ok(Some(outcome)) => {
                             let mut status = match result.kind {
@@ -1949,9 +1974,13 @@ impl App {
             problems.join(" | ")
         };
         if !self.starting.is_empty() {
-            let mut keys: Vec<&str> = self.starting.iter().map(String::as_str).collect();
-            keys.sort_unstable();
-            status.push_str(&format!(" · starting {}", keys.join(", ")));
+            let mut pending: Vec<String> = self
+                .starting
+                .iter()
+                .map(|(key, kind)| format!("{} {}", kind.label(), key))
+                .collect();
+            pending.sort_unstable();
+            status.push_str(&format!(" · {}", pending.join(", ")));
         }
         if !has_problems {
             let limits = Config::load().wip_limits;
@@ -1981,6 +2010,19 @@ impl App {
         self.view.clamp_selection();
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
+        }
+        // Keep the optimistic badges in sync with workers that may have died
+        // without sending a result.
+        self.view
+            .pending
+            .retain(|key, _| self.starting.contains_key(key));
+        // An open detail overlay is a snapshot; refresh it once when an async
+        // review/finalize round changes state so the verdict appears in place.
+        if let Some(item_id) = self.view.item_detail.as_ref().map(|detail| detail.item.id) {
+            let stamp = self.detail_stamp_for(item_id);
+            if self.detail_stamp.as_deref() != Some(stamp.as_str()) {
+                self.refresh_item_detail(true);
+            }
         }
         self.view.clamp_details_scroll();
         self.last_refresh = Instant::now();
@@ -2336,7 +2378,7 @@ impl App {
                         && !modifiers.contains(KeyModifiers::ALT)
                         && self.keymap.action_for(character) == Some(KeyAction::Reload) =>
                 {
-                    self.refresh_item_detail();
+                    self.refresh_item_detail(false);
                 }
                 _ => {}
             }
@@ -3443,16 +3485,23 @@ impl App {
             return;
         }
 
-        if self.starting.contains(&item.key) {
+        if self.starting.contains_key(&item.key) {
             self.view.error(format!("{} is already starting", item.key));
             return;
         }
 
         // A real start waits for herdr to boot the agent (up to 30s). Close the
         // form now and run it on a worker so the board stays responsive and a
-        // second Enter cannot start the same item twice.
+        // second Enter cannot start the same item twice. `pending` is set
+        // immediately so the card shows the operation before SQLite changes.
+        let kind = if reviewing {
+            SpawnKind::Review
+        } else {
+            SpawnKind::Start
+        };
         self.view.start_form = None;
-        self.starting.insert(item.key.clone());
+        self.starting.insert(item.key.clone(), kind);
+        self.view.pending.insert(item.key.clone(), kind);
         self.view.info(if reviewing {
             format!(
                 "starting review for {} as {} (waiting for agent)…",
@@ -3510,12 +3559,15 @@ impl App {
             ));
             return;
         }
-        if self.starting.contains(&key) {
+        if self.starting.contains_key(&key) {
             self.view.error(format!("{key} is already starting"));
             return;
         }
 
-        self.starting.insert(key.clone());
+        // Show "finalizing…" on the card immediately; the DB round only
+        // appears after herdr has created the tab and written the finalize row.
+        self.starting.insert(key.clone(), SpawnKind::Finalize);
+        self.view.pending.insert(key.clone(), SpawnKind::Finalize);
         self.view
             .info(format!("accepting {key} (merge/cleanup before Done)…"));
 
@@ -4877,11 +4929,13 @@ impl App {
             return;
         };
         let events = self.view.events.get(&item.id).cloned().unwrap_or_default();
+        let stamp = self.detail_stamp_for(item.id);
         self.view.item_detail = Some(ItemDetailView {
             item,
             events,
             scroll: 0,
         });
+        self.detail_stamp = Some(stamp);
         self.view
             .info("details: ↑/↓ scroll · Esc close".to_string());
     }
@@ -4893,11 +4947,46 @@ impl App {
         }
     }
 
+    /// Stamp identifying the current review/finalize round for an item.
+    ///
+    /// The detail overlay is a snapshot; comparing this before and after a
+    /// reload lets an async verdict (`finalized`, `finalize failed`, a review
+    /// result) refresh the overlay once, without reshuffling text every poll.
+    fn detail_stamp_for(&self, item_id: i64) -> String {
+        let review = self
+            .view
+            .reviews
+            .get(&item_id)
+            .map(|review| {
+                format!(
+                    "{}:{}",
+                    review.state.as_str(),
+                    review.finished_at.as_deref().unwrap_or("")
+                )
+            })
+            .unwrap_or_default();
+        let finalize = self
+            .view
+            .finalizes
+            .get(&item_id)
+            .map(|finalize| {
+                format!(
+                    "{}:{}",
+                    finalize.state.as_str(),
+                    finalize.finished_at.as_deref().unwrap_or("")
+                )
+            })
+            .unwrap_or_default();
+        format!("{review}|{finalize}")
+    }
+
     /// Reload an open detail overlay from the store, keeping its scroll offset.
     /// Rendering clamps the offset to the new content, so a shorter snapshot is
     /// safe. This is deliberately separate from [`App::reload`]: background
     /// refreshes must not reshuffle text while it is being read.
-    fn refresh_item_detail(&mut self) {
+    ///
+    /// `quiet` suppresses the status message for automatic refreshes.
+    fn refresh_item_detail(&mut self, quiet: bool) {
         let Some(key) = self
             .view
             .item_detail
@@ -4926,11 +5015,15 @@ impl App {
                 return;
             }
         };
+        let item_id = item.id;
         if let Some(detail) = &mut self.view.item_detail {
             detail.item = item;
             detail.events = events;
         }
-        self.view.info("details refreshed".to_string());
+        self.detail_stamp = Some(self.detail_stamp_for(item_id));
+        if !quiet {
+            self.view.info("details refreshed".to_string());
+        }
     }
 
     /// Write the Markdown report next to the repository (or in the current
@@ -5002,12 +5095,13 @@ mod tests {
             long_text_request: None,
             pending_select: None,
             last_move: None,
-            starting: HashSet::new(),
+            starting: HashMap::new(),
             start_tx,
             start_rx,
             planner_tx,
             planner_rx,
             pending_status: None,
+            detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,
         }
@@ -5884,12 +5978,13 @@ mod tests {
             long_text_request: None,
             pending_select: None,
             last_move: None,
-            starting: HashSet::new(),
+            starting: HashMap::new(),
             start_tx,
             start_rx,
             planner_tx,
             planner_rx,
             pending_status: None,
+            detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,
         };
@@ -6250,7 +6345,7 @@ mod tests {
     #[test]
     fn polls_a_finished_background_start() {
         let mut app = test_app();
-        app.starting.insert("S-1".to_string());
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
@@ -6273,7 +6368,7 @@ mod tests {
     #[test]
     fn polls_a_finished_background_review() {
         let mut app = test_app();
-        app.starting.insert("S-1".to_string());
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
@@ -6293,7 +6388,7 @@ mod tests {
     #[test]
     fn polls_a_finalize_that_completed_without_an_agent() {
         let mut app = test_app();
-        app.starting.insert("S-1".to_string());
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),
@@ -6313,7 +6408,7 @@ mod tests {
     #[test]
     fn polls_a_failed_background_start() {
         let mut app = test_app();
-        app.starting.insert("S-1".to_string());
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
             .send(StartResult {
                 key: "S-1".to_string(),

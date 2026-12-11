@@ -525,21 +525,8 @@ pub fn request_review(
         &options.language,
     );
 
-    if let Err(error) = herdr.agent_start(
-        &reviewer_agent,
-        &options.agent_kind,
-        &target.pane_id,
-        &options.agent_args,
-    ) {
-        close_start_target(&herdr, &target);
-        return Err(error).with_context(|| {
-            format!(
-                "start reviewer agent {} in workspace {}",
-                reviewer_agent, target.workspace_id
-            )
-        });
-    }
-
+    // Record the pending round before booting the reviewer so the TUI can show
+    // "reviewing…" immediately; roll it back if herdr cannot start the agent.
     if let Err(error) = store.start_review(NewReview {
         board_id: board.id,
         key: &item.key,
@@ -553,6 +540,22 @@ pub fn request_review(
     }) {
         close_start_target(&herdr, &target);
         return Err(error.into());
+    }
+
+    if let Err(error) = herdr.agent_start(
+        &reviewer_agent,
+        &options.agent_kind,
+        &target.pane_id,
+        &options.agent_args,
+    ) {
+        let _ = store.cancel_review(board.id, &item.key, Some("reviewer agent failed to start"));
+        close_start_target(&herdr, &target);
+        return Err(error).with_context(|| {
+            format!(
+                "start reviewer agent {} in workspace {}",
+                reviewer_agent, target.workspace_id
+            )
+        });
     }
 
     if let Err(error) = herdr.agent_prompt(&reviewer_agent, &prompt) {
@@ -867,6 +870,49 @@ pub(crate) fn create_shared_tab(
         worktree_path: None,
         cleanup: StartCleanup::Tab,
     })
+}
+
+/// Create the finalizer's tab.
+///
+/// Prefer the item's own workspace when it is dedicated and still open, so
+/// finalize runs next to the implementation instead of in the shared board
+/// workspace. Shared-mode items already use the board workspace, and a closed
+/// dedicated workspace falls back to the shared one.
+pub(crate) fn create_finalize_tab(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    cwd: &Path,
+    label: &str,
+) -> anyhow::Result<StartTarget> {
+    if let Some(workspace_id) = item.workspace_id.as_deref()
+        && Some(workspace_id) != board.workspace_id.as_deref()
+        && let Ok(workspaces) = herdr.workspaces()
+        && workspaces
+            .workspaces
+            .iter()
+            .any(|workspace| workspace.workspace_id == workspace_id)
+    {
+        // A worktree workspace may reject a cwd outside its checkout; fall
+        // through to the shared workspace instead of failing the finalize.
+        if let Ok(created) = herdr.tab_create(workspace_id, cwd, label) {
+            let tab_id = created.tab.tab_id;
+            let pane_id = created.root_pane.pane_id;
+            if tab_id.is_empty() || pane_id.is_empty() {
+                let _ = herdr.tab_close(&tab_id);
+                return Err(anyhow!("herdr returned an incomplete tab/pane id"));
+            }
+            return Ok(StartTarget {
+                workspace_id: workspace_id.to_string(),
+                tab_id: Some(tab_id),
+                pane_id,
+                worktree_path: None,
+                cleanup: StartCleanup::Tab,
+            });
+        }
+    }
+    create_shared_tab(store, herdr, board, cwd, label)
 }
 
 pub(crate) fn close_start_target(herdr: &Herdr, target: &StartTarget) {
