@@ -166,6 +166,8 @@ pub struct Config {
     pub keys: std::collections::HashMap<String, String>,
     /// Definition of Done applied to every board unless overridden.
     pub dod: DodConfig,
+    /// Sprint Review / Increment options.
+    pub sprint_review: SprintReviewConfig,
     /// Per-board overrides keyed by board slug.
     ///
     /// ```toml
@@ -231,6 +233,29 @@ impl DodConfig {
             );
         }
         problems
+    }
+}
+
+/// Sprint Review options.
+///
+/// `tag = true` tags the base branch (`[finalize] base_branch`, else the
+/// repository's current branch) as `<tag_prefix><sprint>` when a sprint
+/// closes, anchoring the Increment.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct SprintReviewConfig {
+    pub tag: bool,
+    /// Default `sprint/`.
+    pub tag_prefix: Option<String>,
+}
+
+impl SprintReviewConfig {
+    pub fn tag_prefix(&self) -> &str {
+        self.tag_prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|prefix| !prefix.is_empty())
+            .unwrap_or("sprint/")
     }
 }
 

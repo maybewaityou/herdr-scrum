@@ -5,12 +5,13 @@ use jiff::ZonedDateTime;
 
 use crate::cli::{
     SprintArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs, SprintEditArgs,
-    SprintScheduleArgs, SprintStartArgs,
+    SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
 use crate::commands::context::resolve_board;
 use crate::config::Config;
 use crate::domain::Status;
 use crate::herdr::Herdr;
+use crate::service::increment;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
@@ -21,7 +22,94 @@ pub fn run(args: SprintArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         SprintCommand::Edit(args) => edit(args, board_arg),
         SprintCommand::Current(args) => current(args, board_arg),
         SprintCommand::Close(args) => close(args, board_arg),
+        SprintCommand::Review(args) => review(args, board_arg),
     }
+}
+
+fn review(args: SprintReviewArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let config = Config::load();
+    let sprint = match args.sprint.as_deref() {
+        Some(name) => store
+            .sprint_by_name(board.id, name)?
+            .ok_or_else(|| anyhow!("sprint not found: {name}"))?,
+        None => match store.current_sprint(board.id)? {
+            Some(sprint) => sprint,
+            None => store
+                .last_closed_sprint(board.id)?
+                .ok_or_else(|| anyhow!("no active or closed sprint on this board"))?,
+        },
+    };
+
+    let mut created = Vec::new();
+    for text in &args.feedback {
+        created.push(increment::add_feedback(&mut store, &board, &sprint, text)?);
+    }
+
+    let review = increment::build_sprint_review(&store, &config, &board, &sprint)?;
+    let markdown = increment::render_sprint_review_markdown(&review);
+
+    let mut written = None;
+    let mut skipped = None;
+    if !args.print {
+        let path = match args.out.as_deref() {
+            Some(path) => std::path::PathBuf::from(path),
+            None => increment::review_doc_path(&board, &sprint).ok_or_else(|| {
+                anyhow!(
+                    "board {} has no repository root; pass --out or --print",
+                    board.slug
+                )
+            })?,
+        };
+        if path.exists() && !args.force {
+            skipped = Some(path);
+        } else {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("create {}", parent.display()))?;
+            }
+            std::fs::write(&path, &markdown)
+                .with_context(|| format!("write {}", path.display()))?;
+            written = Some(path);
+        }
+    }
+
+    if args.json {
+        let mut payload = serde_json::to_value(&review)?;
+        payload["created_feedback"] = serde_json::to_value(&created)?;
+        payload["path"] =
+            serde_json::json!(written.as_ref().map(|path| path.display().to_string()));
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    if args.print {
+        print!("{markdown}");
+    }
+    for item in &created {
+        println!(
+            "feedback {} added to the Product Backlog: {}",
+            item.key, item.title
+        );
+    }
+    println!(
+        "increment: {} item(s), {} points; {} excluded by the Definition of Done",
+        review.increment.len(),
+        review.increment_points,
+        review.excluded.len()
+    );
+    if let Some(path) = written {
+        println!("wrote {}", path.display());
+    }
+    if let Some(path) = skipped {
+        println!(
+            "{} already exists; pass --force to regenerate it",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 fn default_sprint_name() -> String {
@@ -284,6 +372,14 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
         args.goal_note.as_deref(),
     )?;
     let progress = summary.sprint.goal_progress.unwrap_or_default();
+    let config = Config::load();
+    let tag = match increment::tag_increment(&config, &board, &summary.sprint) {
+        Ok(tag) => tag,
+        Err(error) => {
+            eprintln!("warning: increment tag: {error:#}");
+            None
+        }
+    };
 
     let herdr = Herdr::new();
     for item in &summary.carryover {
@@ -296,6 +392,7 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     if args.json {
         let mut payload = serde_json::to_value(&summary)?;
         payload["goal_progress"] = serde_json::to_value(progress)?;
+        payload["tag"] = serde_json::json!(tag);
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
@@ -306,6 +403,9 @@ fn close(args: SprintCloseArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     );
     if let Some(goal) = &summary.sprint.goal {
         println!("sprint goal: {goal}");
+    }
+    if let Some(tag) = &tag {
+        println!("tagged the increment as {tag}");
     }
     if progress.total > 0 {
         println!("goal items:  {}/{} done", progress.done, progress.total);

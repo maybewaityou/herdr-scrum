@@ -45,12 +45,12 @@ const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.rev
 
 const FINALIZE_COLUMNS: &str = "id, item_id, agent, pane_id, workspace_id, tab_id, token, \
                                 base_ref, head_ref, worktree_path, source_checkout, requested_at, \
-                                state, note, finished_at";
+                                state, note, finished_at, merge_commit";
 
 const FINALIZE_COLUMNS_QUALIFIED: &str = "f.id, f.item_id, f.agent, f.pane_id, f.workspace_id, \
                                           f.tab_id, f.token, f.base_ref, f.head_ref, \
                                           f.worktree_path, f.source_checkout, f.requested_at, \
-                                          f.state, f.note, f.finished_at";
+                                          f.state, f.note, f.finished_at, f.merge_commit";
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
@@ -3126,6 +3126,7 @@ impl Store {
         key: &str,
         token: &str,
         note: Option<&str>,
+        merge_commit: Option<&str>,
     ) -> Result<FinalizeOutcome, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -3146,9 +3147,10 @@ impl Store {
             None => format!("finalizer {}", finalize.agent),
         };
         tx.execute(
-            "UPDATE item_finalize SET state = 'completed', note = ?1, finished_at = ?2
+            "UPDATE item_finalize
+             SET state = 'completed', note = ?1, finished_at = ?2, merge_commit = ?4
              WHERE id = ?3 AND state = 'pending'",
-            params![note, now, finalize.id],
+            params![note, now, finalize.id, merge_commit],
         )?;
         clear_link(&tx, item.id)?;
         apply_transition(
@@ -3650,6 +3652,7 @@ fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
         state: FinalizeState::parse(&state).unwrap_or(FinalizeState::Cancelled),
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
+        merge_commit: row.get("merge_commit")?,
     })
 }
 
@@ -7026,7 +7029,7 @@ mod tests {
         let item = item_in_review(&mut store, board.id, "reopened after finalize");
         start_test_finalize(&mut store, board.id, &item.key);
         store
-            .finish_finalize(board.id, &item.key, "finalize-token", Some("merged"))
+            .finish_finalize(board.id, &item.key, "finalize-token", Some("merged"), None)
             .expect("finish");
 
         // Reopening a Done item and returning it to Review starts a new visit.
@@ -7128,7 +7131,7 @@ mod tests {
         start_test_finalize(&mut store, board.id, &item.key);
 
         let outcome = store
-            .finish_finalize(board.id, &item.key, "finalize-token", Some("merged"))
+            .finish_finalize(board.id, &item.key, "finalize-token", Some("merged"), None)
             .expect("finish");
         assert_eq!(outcome.finalize.state, FinalizeState::Completed);
         assert_eq!(outcome.item.status, Status::Done);
@@ -7152,7 +7155,7 @@ mod tests {
         let item = item_in_review(&mut store, board.id, "cleanup finalize");
         let finalize = start_test_finalize(&mut store, board.id, &item.key);
         store
-            .finish_finalize(board.id, &item.key, "finalize-token", None)
+            .finish_finalize(board.id, &item.key, "finalize-token", None, None)
             .expect("finish");
 
         let open = store.finalizes_with_open_tabs(board.id).expect("open tabs");
@@ -7171,7 +7174,7 @@ mod tests {
         start_test_finalize(&mut store, board.id, &item.key);
 
         let error = store
-            .finish_finalize(board.id, &item.key, "wrong", None)
+            .finish_finalize(board.id, &item.key, "wrong", None, None)
             .expect_err("wrong token");
         assert!(
             matches!(error, StoreError::FinalizeTokenMismatch(_)),
@@ -7192,7 +7195,7 @@ mod tests {
             FinalizeState::Failed
         );
         let error = store
-            .finish_finalize(board.id, &item.key, "finalize-token", None)
+            .finish_finalize(board.id, &item.key, "finalize-token", None, None)
             .expect_err("no pending after failure");
         assert!(
             matches!(error, StoreError::FinalizeNotFound(_)),

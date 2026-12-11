@@ -5635,3 +5635,270 @@ fn doctor_validates_the_definition_of_done() {
     assert!(stdout.contains("[dod]: WARNING"), "stdout: {stdout}");
     assert!(stdout.contains("empty text"), "stdout: {stdout}");
 }
+
+// ---------------------------------------------------------------------------
+// M9: Sprint Review, Increment and the retrospective loop
+// ---------------------------------------------------------------------------
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[test]
+fn sprint_review_writes_the_increment_and_turns_feedback_into_backlog_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    write_config(
+        &config,
+        "[dod]\nitems = [{ text = \"built\", check = \"test -f built\" }]\n",
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "s1", "--goal", "ship it", "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "shipped", "--points", "3", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "broken", "--points", "2", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "open", "--json"],
+    );
+    walk_to_review(&state, &config, &project, "S-1");
+    walk_to_review(&state, &config, &project, "S-2");
+    fs::write(project.join("built"), "").expect("marker");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "done", "--json"],
+    );
+    fs::remove_file(project.join("built")).expect("rm");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "done", "--json"],
+    );
+
+    let review = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "review",
+            "--feedback",
+            "Export to CSV",
+            "--feedback",
+            "Faster search",
+            "--json",
+        ],
+    );
+    assert_eq!(review["increment"].as_array().unwrap().len(), 1);
+    assert_eq!(review["increment"][0]["key"], "S-1");
+    assert_eq!(review["increment_points"], 3);
+    assert_eq!(review["excluded"][0]["key"], "S-2");
+    assert_eq!(review["unfinished"][0]["key"], "S-3");
+    assert_eq!(review["feedback"].as_array().unwrap().len(), 2);
+    let path = review["path"].as_str().expect("path");
+    assert!(path.ends_with("docs/review/s1.md"), "{path}");
+    let doc = fs::read_to_string(path).expect("review doc");
+    assert!(doc.contains("## Increment"), "{doc}");
+    assert!(doc.contains("## Not in the Increment"), "{doc}");
+    assert!(doc.contains("Export to CSV"), "{doc}");
+
+    let backlog = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--sprint", "backlog", "--json"],
+    );
+    let feedback: Vec<&Value> = backlog
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["external_ref"] == "review:s1")
+        .collect();
+    assert_eq!(feedback.len(), 2);
+
+    // A second run does not overwrite the document without --force.
+    let again = scrum(&state, &config, &project, &["sprint", "review"]);
+    assert!(String::from_utf8_lossy(&again.stdout).contains("--force"));
+}
+
+#[test]
+fn closing_a_sprint_can_tag_the_increment() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    fs::write(project.join("README"), "hi").expect("file");
+    git(&project, &["add", "README"]);
+    git(&project, &["commit", "-q", "-m", "init"]);
+    write_config(&config, "[sprint_review]\ntag = true\n");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "s 1", "--goal", "tag me", "--json",
+        ],
+    );
+    let closed = scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    assert_eq!(closed["tag"], "sprint/s-1");
+    let tags = git(&project, &["tag", "--list"]);
+    assert!(tags.contains("sprint/s-1"), "{tags}");
+
+    let review = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "review", "--print", "--json"],
+    );
+    assert_eq!(review["tag"], "sprint/s-1");
+}
+
+#[test]
+fn retro_actions_become_improvements_and_carry_into_the_next_retro() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    let action = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["retro", "add-action", "Write smaller PRs", "--json"],
+    );
+    assert_eq!(action["kind"], "improvement");
+    assert_eq!(action["external_ref"], "retro:s1");
+    assert!(action["sprint_id"].is_null());
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+
+    let open = scrum_json(&state, &config, &project, &["retro", "actions", "--json"]);
+    assert_eq!(open.as_array().unwrap().len(), 1);
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s2", "--json"],
+    );
+    let retro_path = temp.path().join("s2.md");
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["retro", "write", "--out", retro_path.to_str().unwrap()],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let retro = fs::read_to_string(&retro_path).expect("retro");
+    assert!(
+        retro.contains("Open action items from earlier retrospectives"),
+        "{retro}"
+    );
+    assert!(
+        retro.contains("Write smaller PRs — Backlog (from s1)"),
+        "{retro}"
+    );
+
+    // Finishing the improvement closes the loop.
+    let key = action["key"].as_str().unwrap();
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", key, status, "--json"],
+        );
+    }
+    let open = scrum_json(&state, &config, &project, &["retro", "actions", "--json"]);
+    assert!(open.as_array().unwrap().is_empty());
+    let all = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["retro", "actions", "--all", "--json"],
+    );
+    assert_eq!(all.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn planner_plans_can_pull_improvements_and_mark_goal_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "Pair on reviews",
+            "--kind",
+            "improvement",
+            "--json",
+        ],
+    );
+    let plan = temp.path().join("plan.json");
+    fs::write(
+        &plan,
+        r#"{"goal":"ship","days":7,"items":[
+            {"title":"Login","goal_item":true},
+            {"title":"reuse","existing_key":"S-1","goal_item":true}
+        ]}"#,
+    )
+    .expect("plan");
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", plan.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(applied["items"][0]["goal_item"], true);
+    assert_eq!(applied["reused"][0]["goal_item"], true);
+    assert_eq!(applied["reused"][0]["kind"], "improvement");
+}

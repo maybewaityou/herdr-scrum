@@ -226,9 +226,15 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
 
-# Retrospective template (docs/retro/<sprint>.md)
+# Retrospective template (docs/retro/<sprint>.md) and tracked action items
 herdr-scrum retro write --sprint sprint-1
 herdr-scrum retro write --sprint sprint-1 --force --edit
+herdr-scrum retro add-action --sprint sprint-1 "Keep PRs under 300 lines"
+herdr-scrum retro actions            # open improvements (--all for history)
+
+# Sprint Review: Increment summary (docs/review/<sprint>.md) + feedback items
+herdr-scrum sprint review --feedback "Export to CSV" --feedback "Faster search"
+herdr-scrum sprint review --sprint sprint-1 --print
 # The `standup` plugin action opens the same report in a popup.
 
 # Sync agent states and refresh workspace/pane badges
@@ -797,6 +803,35 @@ committed points, velocity, remaining points at close, the completed items,
 and empty "What went well / What to improve / Action items" sections. An
 existing file is not overwritten unless `--force`; `--edit` opens it in
 `$VISUAL` / `$EDITOR` when running in a terminal.
+
+Retrospective action items are tracked work, not checkboxes in a document.
+`retro add-action [--sprint NAME] "..."` creates an `improvement` item in the
+Product Backlog (priority 2 by default, `external_ref = retro:<sprint>`);
+`retro actions` lists the open ones (`--all` includes finished ones).
+`retro write` lists open actions from earlier retrospectives first and the
+sprint's own actions under *Action items*. The sprint planner sees open
+improvements and recommends pulling at least one into the next sprint.
+`improvement` is also a regular kind for `item new --kind`.
+
+`sprint review [--sprint NAME]` collects the sprint's Increment into
+`docs/review/<sprint>.md` (`--out PATH`, or `--print` for stdout; an existing
+document is kept unless `--force`). Only Done items that meet the Definition
+of Done are part of the Increment; Done items whose DoD failed, or that were
+forced past the gate, are listed separately under *Not in the Increment*.
+Each entry shows the merged branch and the base-branch commit recorded by the
+finalize gate. `--feedback "..."` (repeatable) turns each piece of stakeholder
+feedback into a Product Backlog story (`external_ref = review:<sprint>`,
+label `feedback`). The TUI `I` key opens the same review; `a` adds feedback
+and `w` writes the document. With
+
+```toml
+[sprint_review]
+tag = true             # tag the base branch when a sprint closes
+# tag_prefix = "sprint/"
+```
+
+closing a sprint tags the base branch (`[finalize] base_branch`, else the
+current branch) as `sprint/<name>`, anchoring the Increment.
 
 `sprint start`, `sprint schedule` and `sprint edit` accept `--capacity N`
 (story points); `sprint edit --clear-capacity` removes it. Capacity is shown

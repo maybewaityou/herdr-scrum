@@ -89,16 +89,16 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 #### Sprint Review 与 Increment
 
-- [ ] `sprint review [--sprint NAME]`:汇总本冲刺 Done 项、DoD 结论、finalize 事件中的合并 commit,生成 `docs/review/<sprint>.md`(增量说明)。
-- [ ] `sprint review --feedback "..."`(可重复)/ TUI 录入:每条反馈生成 Backlog 项,`external_ref = review:<sprint>`。
-- [ ] 可选 `[review_event] tag = true`:冲刺关闭时在 base 分支打 `sprint/<name>` tag,作为增量锚点。
-- [ ] 未满足 DoD 的项不进入增量说明,并在报告中单独列出(符合 Scrum Guide:「不满足 DoD 的工作不能在 Sprint Review 上展示」)。
+- [x] `sprint review [--sprint NAME]`:汇总本冲刺 Done 项、DoD 结论、finalize 事件中的合并 commit,生成 `docs/review/<sprint>.md`(增量说明)。
+- [x] `sprint review --feedback "..."`(可重复)/ TUI 录入:每条反馈生成 Backlog 项,`external_ref = review:<sprint>`。
+- [x] 可选 `[sprint_review] tag = true`(实现时改名,避免与 Agent 审核的 `[review]` 混淆):冲刺关闭时在 base 分支打 `sprint/<name>` tag,作为增量锚点。
+- [x] 未满足 DoD 的项不进入增量说明,并在报告中单独列出(符合 Scrum Guide:「不满足 DoD 的工作不能在 Sprint Review 上展示」)。
 
 #### Retro 闭环
 
-- [ ] 新增工作项类型 `improvement`(或独立表 `retro_actions`,实现前再定),`retro add-action --sprint NAME "..."` 入库。
-- [ ] `retro write` 列出上一轮未完成的行动项。
-- [ ] 规划器的系统提示词包含未完成行动项,并建议至少纳入一项到新冲刺。
+- [x] 新增工作项类型 `improvement`(已定:选用工作项类型,可直接被规划器 `existing_key` 纳入冲刺),`retro add-action --sprint NAME "..."` 入库。
+- [x] `retro write` 列出上一轮未完成的行动项。
+- [x] 规划器的系统提示词包含未完成行动项,并建议至少纳入一项到新冲刺。
 
 ### M10:Backlog Refinement + Product Goal
 

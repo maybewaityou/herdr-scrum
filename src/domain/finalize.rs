@@ -82,6 +82,9 @@ pub struct ItemFinalize {
     pub note: Option<String>,
     #[serde(default)]
     pub finished_at: Option<String>,
+    /// Tip of the base branch after the verified merge.
+    #[serde(default)]
+    pub merge_commit: Option<String>,
 }
 
 impl ItemFinalize {

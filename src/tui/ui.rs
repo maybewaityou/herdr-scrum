@@ -18,8 +18,9 @@ use crate::tui::app::{
     BatchMovePicker, BoardView, BurndownView, CfdView, ChatRole, CloseSprintPreview, Dropdown,
     ItemDetailView, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
     NoteForm, PendingArchive, PlannerPreview, PromptForm, RenameForm, SpawnKind, SprintEditField,
-    SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintView, StandupView,
-    StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView, visible_event_note,
+    SprintEditForm, SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView,
+    SprintView, StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+    visible_event_note,
 };
 
 // Colour palette. The default is Tokyo Night (Night variant); `mono` keeps
@@ -210,6 +211,12 @@ pub fn tr(text: &'static str) -> &'static str {
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
+        "Sprint Review" => "冲刺评审",
+        "feedback" => "反馈",
+        "Enter add · Esc cancel" => "Enter 添加 · Esc 取消",
+        "a add feedback · w write docs/review · r refresh · Esc close" => {
+            "a 添加反馈 · w 写入 docs/review · r 刷新 · Esc 关闭"
+        }
         "Sprint Goal progress" => "冲刺目标进度",
         "  goal items: {}/{} done" => "  目标项：已完成 {}/{}",
         "Open goal items" => "未完成的目标项",
@@ -240,6 +247,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",
         "swimlanes by kind/label/agent" => "按类型/标签/Agent 的泳道图",
+        "sprint review: increment + feedback" => "冲刺评审:增量与反馈",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
         "reload board" => "刷新看板",
         "undo the last single-item move" => "撤销上一次单项移动",
@@ -525,6 +533,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
     if let Some(standup) = &view.standup {
         draw_standup(frame, standup, frame.area());
+    }
+    if let Some(review) = &view.sprint_review {
+        draw_sprint_review(frame, review, frame.area());
     }
 
     if let Some(burndown) = &view.burndown {
@@ -1752,6 +1763,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("B", "burndown for the active/closed sprint"),
             ("F", "cumulative flow for the active/closed sprint"),
             ("W", "swimlanes by kind/label/agent"),
+            ("I", "sprint review: increment + feedback"),
             ("G", "requirements → sprint planner"),
         ],
     },
@@ -3163,6 +3175,84 @@ fn short_day(day: &str) -> &str {
     if day.len() >= 10 { &day[5..10] } else { day }
 }
 
+fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, area: Rect) {
+    let markdown = crate::service::increment::render_sprint_review_markdown(&view.review);
+    let lines: Vec<Line<'static>> = markdown
+        .lines()
+        .map(|line| {
+            if let Some(heading) = line.strip_prefix("## ") {
+                Line::from(Span::styled(
+                    heading.to_string(),
+                    Style::default().fg(accent()).add_modifier(Modifier::BOLD),
+                ))
+            } else if line.starts_with("# ") {
+                Line::from("")
+            } else if line.contains("[!]") {
+                Line::from(Span::styled(
+                    line.to_string(),
+                    Style::default().fg(Color::Red),
+                ))
+            } else {
+                Line::from(line.replace("**", ""))
+            }
+        })
+        .collect();
+
+    let width = (area.width.saturating_mul(84) / 100)
+        .min(area.width.saturating_sub(2))
+        .max(1);
+    let height = (area.height.saturating_mul(85) / 100).max(8);
+    let popup = centered_rect_fixed(width, height, area);
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(
+            " {} · {} ",
+            tr("Sprint Review"),
+            view.review.sprint.name
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .split(inner);
+
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let total = paragraph.line_count(chunks[0].width.max(1));
+    let max_scroll = total
+        .saturating_sub(usize::from(chunks[0].height))
+        .min(usize::from(u16::MAX)) as u16;
+    frame.render_widget(
+        paragraph.scroll((view.scroll.min(max_scroll), 0)),
+        chunks[0],
+    );
+
+    let footer = match (&view.feedback_input, &view.message) {
+        (Some(input), _) => Line::from(vec![
+            Span::styled(
+                format!("{}: ", tr("feedback")),
+                Style::default().fg(accent()),
+            ),
+            Span::raw(format!("{input}▏")),
+            Span::styled(
+                format!("  {}", tr("Enter add · Esc cancel")),
+                Style::default().fg(Color::DarkGray),
+            ),
+        ]),
+        (None, Some(message)) => Line::from(Span::styled(
+            message.clone(),
+            Style::default().fg(Color::Yellow),
+        )),
+        (None, None) => Line::from(Span::styled(
+            tr("a add feedback · w write docs/review · r refresh · Esc close"),
+            Style::default().fg(Color::DarkGray),
+        )),
+    };
+    frame.render_widget(Paragraph::new(footer), chunks[1]);
+}
+
 fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
     let mut lines = Vec::new();
     if let Some(goal) = &standup.report.sprint_goal {
@@ -3461,6 +3551,7 @@ mod tests {
             state: FinalizeState::Pending,
             note: None,
             finished_at: None,
+            merge_commit: None,
         }
     }
 
@@ -4292,7 +4383,7 @@ mod tests {
         view.dropdown = Some(Dropdown {
             target: DropdownTarget::NewItem(NewItemField::Kind),
             title: "Kind",
-            options: ["story", "task", "bug", "spike"]
+            options: ["story", "task", "bug", "spike", "improvement"]
                 .into_iter()
                 .map(str::to_string)
                 .collect(),

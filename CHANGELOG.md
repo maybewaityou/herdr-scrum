@@ -8,6 +8,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Sprint Review: `sprint review [--sprint NAME]` writes the Increment to
+  `docs/review/<sprint>.md` (`--out`, `--print`, `--force`, `--json`). Only
+  Done items that meet the Definition of Done enter the Increment; items whose
+  DoD failed or was bypassed with `--force` are listed separately. Entries show
+  the merged branch and the base-branch commit, which finalize now records
+  (`item_finalize.merge_commit`). `--feedback "..."` (repeatable) adds each
+  piece of feedback to the Product Backlog with `external_ref =
+  review:<sprint>`. The TUI `I` key opens the review with `a` (add feedback)
+  and `w` (write). `[sprint_review] tag = true` tags the base branch as
+  `sprint/<name>` when a sprint closes (CLI and TUI).
+- Retrospective loop: the new `improvement` item kind holds retrospective
+  action items. `retro add-action` records one in the backlog (`external_ref =
+  retro:<sprint>`), `retro actions` lists them, `retro write` carries open
+  actions from earlier retros forward, and the sprint planner recommends
+  pulling at least one open improvement into the next sprint.
+
 - Definition of Done (`[dod]`, overridable per board with
   `[boards.<slug>.dod]`): entries are briefed to agents through the new
   `{definition_of_done}` placeholder (appended to custom briefs that omit it),
@@ -121,6 +137,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `review.auto_done`. The TUI now reports WIP warnings on moves like the CLI.
 - Schema v16 adds `item.goal_item`, `item_review.dod_json` and the sprint goal
   outcome columns. Newer migrations add columns idempotently.
+- Schema v17 rebuilds the `item` table to accept the `improvement` kind (using
+  SQLite's documented table-rebuild procedure) and adds
+  `item_finalize.merge_commit`.
 
 ### Fixed
 

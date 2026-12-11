@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -82,6 +82,17 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 16 {
         add_columns(conn, SCHEMA_V16_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 16)?;
+    }
+
+    if version < 17 {
+        widen_check(
+            conn,
+            "item",
+            "CHECK(kind IN ('story','task','bug','spike'))",
+            "CHECK(kind IN ('story','task','bug','spike','improvement'))",
+        )?;
+        add_columns(conn, SCHEMA_V17_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -362,6 +373,90 @@ DROP TABLE stranded;
 COMMIT;
 "#;
 
+/// Replace a CHECK constraint by rebuilding `table` (SQLite cannot alter one).
+///
+/// Follows SQLite's documented rebuild procedure: with foreign keys off, create
+/// a copy of the table from its current definition with the constraint
+/// replaced, copy the rows, drop the original, rename the copy, recreate its
+/// indexes, then verify foreign keys. Idempotent: a table that already carries
+/// `new_check` (or has no CHECK on that column) is left alone.
+fn widen_check(
+    conn: &Connection,
+    table: &str,
+    old_check: &str,
+    new_check: &str,
+) -> Result<(), rusqlite::Error> {
+    let sql: String = conn.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+        [table],
+        |row| row.get(0),
+    )?;
+    if sql.contains(new_check) {
+        return Ok(());
+    }
+    if !sql.contains(old_check) {
+        // A table without this column's CHECK (hand-made legacy fixtures)
+        // already accepts the new values; a different CHECK is a surprise.
+        let marker = &old_check[..old_check.find(" IN").unwrap_or(old_check.len())];
+        if !sql.contains(marker) {
+            return Ok(());
+        }
+        return Err(migration_error(format!(
+            "migration: {table} does not contain the expected constraint {old_check}"
+        )));
+    }
+    let temp = format!("{table}__rebuild");
+    let header_end = sql.find('(').unwrap_or(0);
+    let create = format!(
+        "CREATE TABLE {temp} {}",
+        sql[header_end..].replacen(old_check, new_check, 1)
+    );
+    let indexes: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT sql FROM sqlite_schema
+             WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL",
+        )?;
+        stmt.query_map([table], |row| row.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let result = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        conn.execute_batch(&create)?;
+        conn.execute_batch(&format!(
+            "INSERT INTO {temp} SELECT * FROM {table};
+             DROP TABLE {table};
+             ALTER TABLE {temp} RENAME TO {table};"
+        ))?;
+        for index in &indexes {
+            conn.execute_batch(index)?;
+        }
+        let violations: i64 =
+            conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if violations > 0 {
+            return Err(migration_error(format!(
+                "migration: rebuilding {table} left {violations} foreign key violation(s)"
+            )));
+        }
+        conn.execute_batch("COMMIT;")
+    })();
+    if result.is_err() {
+        let _ = conn.execute_batch("ROLLBACK;");
+    }
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    result
+}
+
+fn migration_error(message: String) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+        Some(message),
+    )
+}
+
 /// Add columns that do not exist yet.
 ///
 /// `ALTER TABLE ... ADD COLUMN` is not idempotent, and a database can be
@@ -404,3 +499,8 @@ const SCHEMA_V16_COLUMNS: &[(&str, &str, &str)] = &[
     ("sprint", "goal_items_done", "INTEGER"),
     ("sprint", "goal_items_total", "INTEGER"),
 ];
+
+/// v17 (M9) widens `item.kind` with `improvement` (retrospective action items,
+/// see `widen_check`) and records the merge commit a finalize produced, so the
+/// Sprint Review can anchor the Increment to commits.
+const SCHEMA_V17_COLUMNS: &[(&str, &str, &str)] = &[("item_finalize", "merge_commit", "TEXT")];

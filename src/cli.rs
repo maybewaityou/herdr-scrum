@@ -836,6 +836,45 @@ pub struct RetroArgs {
 pub enum RetroCommand {
     /// Write a Markdown retrospective template for a sprint
     Write(RetroWriteArgs),
+    /// Record a retrospective action item as an `improvement` backlog item
+    AddAction(RetroAddActionArgs),
+    /// List retrospective action items (open ones by default)
+    Actions(RetroActionsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RetroAddActionArgs {
+    /// What the team will change
+    pub text: String,
+
+    /// Sprint whose retrospective produced the action (default: the active
+    /// sprint, then the most recently closed)
+    #[arg(long)]
+    pub sprint: Option<String>,
+
+    /// Priority, 1 (highest) to 5 (lowest)
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(1..=5))]
+    pub priority: u8,
+
+    #[arg(long)]
+    pub points: Option<u32>,
+
+    /// How to tell the improvement worked
+    #[arg(long, alias = "acceptance")]
+    pub accept: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RetroActionsArgs {
+    /// Include finished and cancelled actions
+    #[arg(long)]
+    pub all: bool,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1027,6 +1066,34 @@ pub enum SprintCommand {
     Current(SprintCurrentArgs),
     /// Close the active sprint and return unfinished items to the backlog
     Close(SprintCloseArgs),
+    /// Sprint Review: write the Increment summary and record feedback
+    Review(SprintReviewArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SprintReviewArgs {
+    /// Sprint to review (default: the active sprint, else the last closed one)
+    #[arg(long, value_name = "NAME")]
+    pub sprint: Option<String>,
+
+    /// Feedback to add to the Product Backlog (repeatable)
+    #[arg(long, value_name = "TEXT")]
+    pub feedback: Vec<String>,
+
+    /// Write to this path instead of docs/review/<sprint>.md
+    #[arg(long)]
+    pub out: Option<String>,
+
+    /// Print the Markdown instead of writing a file
+    #[arg(long, conflicts_with = "out")]
+    pub print: bool,
+
+    /// Overwrite an existing review document
+    #[arg(long)]
+    pub force: bool,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1193,6 +1260,7 @@ pub enum KindArg {
     Task,
     Bug,
     Spike,
+    Improvement,
 }
 
 impl From<KindArg> for ItemKind {
@@ -1202,6 +1270,7 @@ impl From<KindArg> for ItemKind {
             KindArg::Task => ItemKind::Task,
             KindArg::Bug => ItemKind::Bug,
             KindArg::Spike => ItemKind::Spike,
+            KindArg::Improvement => ItemKind::Improvement,
         }
     }
 }

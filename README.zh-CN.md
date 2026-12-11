@@ -213,6 +213,12 @@ herdr-scrum report cycle --format json
 # 回顾模板(docs/retro/<冲刺名>.md)
 herdr-scrum retro write --sprint sprint-1
 herdr-scrum retro write --sprint sprint-1 --force --edit
+herdr-scrum retro add-action --sprint sprint-1 "PR 控制在 300 行以内"
+herdr-scrum retro actions            # 未完成的改进项(--all 包含历史)
+
+# 冲刺评审:增量说明(docs/review/<sprint>.md)+ 反馈入 Backlog
+herdr-scrum sprint review --feedback "导出 CSV" --feedback "搜索更快"
+herdr-scrum sprint review --sprint sprint-1 --print
 # `standup` 插件动作会在弹窗中打开同一份报告。
 
 # 同步 Agent 状态并刷新工作区/窗格徽章
@@ -492,6 +498,18 @@ command = "my-notifier"
 TUI 中按 `W` 打开泳道图:行为泳道、列为六种状态,格子内是该状态下的工作项 key。默认按工作项类型分组,按 `g` 可在类型、标签、Agent 之间循环;按标签分组时一个工作项会出现在它的每个标签泳道中。泳道图读取的是当前看板正在显示的工作项(受冲刺视图与过滤影响),归档项和已取消项不显示;`Esc` 或 `q` 关闭。
 
 `retro write` 会在 `docs/retro/<冲刺名>.md`(或用 `--out`)生成 Markdown 回顾模板,包含日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成工作项,以及空的"What went well / What to improve / Action items"小节。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
+
+回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也可用于 `item new --kind`。
+
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档。配置
+
+```toml
+[sprint_review]
+tag = true             # 关闭冲刺时给 base 分支打 tag
+# tag_prefix = "sprint/"
+```
+
+后,关闭冲刺会在 base 分支(`[finalize] base_branch`,否则为当前分支)上打 `sprint/<name>` tag,作为增量锚点。
 
 `sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。
 

@@ -66,7 +66,7 @@ Consequences for agents:
 
 ### `item new` flags
 
-- `--kind story|task|bug|spike` (default `task`)
+- `--kind story|task|bug|spike|improvement` (default `task`; `improvement` = retrospective action)
 - `--priority 1..5` (default `3`, lower number is higher priority)
 - `--points N`
 - `--desc TEXT` (alias `--description`)
@@ -193,7 +193,7 @@ when resolving a board from the current repository; reach it explicitly with
 - `--sprint all|current|backlog` (default `all`)
 - `--ready` only Ready items with no open blockers (overrides the other filters)
 - `--include-archived` include soft-archived items (hidden by default)
-- `--kind story|task|bug|spike`
+- `--kind story|task|bug|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
 - `--priority 1..5`
 - `--text QUERY` matches key, title, description, acceptance, external ref and
@@ -287,13 +287,14 @@ in one SQLite transaction.
   "items": [
     {
       "title": "Implement the API",
-      "kind": "story|task|bug|spike",
+      "kind": "story|task|bug|spike|improvement",
       "priority": 1,
       "points": 3,
       "labels": ["api"],
       "description": "...",
       "acceptance": "...",
-      "existing_key": null
+      "existing_key": null,
+      "goal_item": true
     }
   ]
 }
@@ -369,6 +370,9 @@ in one SQLite transaction.
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
 | `retro write [--sprint NAME] [--out FILE] [--force] [--edit] [--json]` | Write a retrospective Markdown template |
+| `retro add-action [--sprint NAME] TEXT [--priority N] [--points N] [--accept TEXT] [--json]` | Record a retrospective action as an `improvement` backlog item |
+| `retro actions [--all] [--json]` | List retrospective action items (open by default) |
+| `sprint review [--sprint NAME] [--feedback TEXT ...] [--out FILE\|--print] [--force] [--json]` | Sprint Review: write the Increment summary and add feedback to the backlog |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
@@ -437,7 +441,15 @@ completed items and empty reflection sections. Defaults to the active sprint,
 then the most recently closed one; `--sprint NAME` selects explicitly.
 Existing files are kept unless `--force`; `--edit` opens `$VISUAL`/`$EDITOR`
 and requires a terminal. The file is written even if `--edit` is rejected for
-a missing terminal.
+a missing terminal. It lists open action items from earlier retrospectives
+and this sprint's own actions.
+
+`retro add-action` and `sprint review --feedback` write to the Product
+Backlog, so run them only when the user asks. `sprint review --print --json`
+is read-only apart from feedback and is safe for summarizing the Increment:
+`increment` (Done items meeting the DoD), `excluded` (Done but failing or
+bypassing the DoD, with `reason`), `unfinished`, `feedback`, `goal_progress`
+and `tag`.
 
 ### Capacity and WIP warnings
 

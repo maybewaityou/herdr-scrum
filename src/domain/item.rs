@@ -11,15 +11,26 @@ pub enum ItemKind {
     Task,
     Bug,
     Spike,
+    /// A retrospective action item: an improvement to how the team works.
+    Improvement,
 }
 
 impl ItemKind {
+    pub const ALL: [ItemKind; 5] = [
+        ItemKind::Story,
+        ItemKind::Task,
+        ItemKind::Bug,
+        ItemKind::Spike,
+        ItemKind::Improvement,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             ItemKind::Story => "story",
             ItemKind::Task => "task",
             ItemKind::Bug => "bug",
             ItemKind::Spike => "spike",
+            ItemKind::Improvement => "improvement",
         }
     }
 }
@@ -39,6 +50,7 @@ impl FromStr for ItemKind {
             "task" => Ok(ItemKind::Task),
             "bug" => Ok(ItemKind::Bug),
             "spike" => Ok(ItemKind::Spike),
+            "improvement" => Ok(ItemKind::Improvement),
             other => Err(ParseStatusError(other.to_string())),
         }
     }

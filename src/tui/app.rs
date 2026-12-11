@@ -84,7 +84,7 @@ impl NewItemField {
 
     pub fn options(self) -> Option<Vec<&'static str>> {
         match self {
-            Self::Kind => Some(vec!["story", "task", "bug", "spike"]),
+            Self::Kind => Some(ItemKind::ALL.iter().map(|kind| kind.as_str()).collect()),
             Self::Priority => Some(vec!["1", "2", "3", "4", "5"]),
             Self::Sprint => Some(vec!["auto", "current", "backlog"]),
             _ => None,
@@ -194,6 +194,7 @@ pub enum KeyAction {
     Burndown,
     Cfd,
     Swimlane,
+    SprintReview,
 }
 
 #[derive(Debug, Clone)]
@@ -232,6 +233,7 @@ pub struct Keymap {
     burndown: char,
     cfd: char,
     swimlane: char,
+    sprint_review: char,
 }
 
 impl Default for Keymap {
@@ -271,6 +273,7 @@ impl Default for Keymap {
             burndown: 'B',
             cfd: 'F',
             swimlane: 'W',
+            sprint_review: 'I',
         }
     }
 }
@@ -310,6 +313,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("burndown", KeyAction::Burndown),
     ("cfd", KeyAction::Cfd),
     ("swimlane", KeyAction::Swimlane),
+    ("sprint_review", KeyAction::SprintReview),
 ];
 
 impl Keymap {
@@ -378,6 +382,7 @@ impl Keymap {
             KeyAction::Burndown => self.burndown,
             KeyAction::Cfd => self.cfd,
             KeyAction::Swimlane => self.swimlane,
+            KeyAction::SprintReview => self.sprint_review,
         }
     }
 
@@ -417,6 +422,7 @@ impl Keymap {
             KeyAction::Burndown => self.burndown = character,
             KeyAction::Cfd => self.cfd = character,
             KeyAction::Swimlane => self.swimlane = character,
+            KeyAction::SprintReview => self.sprint_review = character,
         }
     }
 }
@@ -926,12 +932,7 @@ impl NewItemForm {
     pub fn apply_choice(&mut self, field: NewItemField, selected: usize) {
         match field {
             NewItemField::Kind => {
-                let kinds = [
-                    ItemKind::Story,
-                    ItemKind::Task,
-                    ItemKind::Bug,
-                    ItemKind::Spike,
-                ];
+                let kinds = ItemKind::ALL;
                 self.kind = kinds[selected % kinds.len()];
             }
             NewItemField::Priority => {
@@ -961,25 +962,14 @@ impl NewItemForm {
     }
 
     fn kind_index(&self) -> usize {
-        let kinds = [
-            ItemKind::Story,
-            ItemKind::Task,
-            ItemKind::Bug,
-            ItemKind::Spike,
-        ];
-        kinds
+        ItemKind::ALL
             .iter()
             .position(|kind| *kind == self.kind)
             .unwrap_or(1)
     }
 
     fn cycle_kind(&mut self, delta: i32) {
-        let kinds = [
-            ItemKind::Story,
-            ItemKind::Task,
-            ItemKind::Bug,
-            ItemKind::Spike,
-        ];
+        let kinds = ItemKind::ALL;
         let next = (self.kind_index() as i32 + delta).rem_euclid(kinds.len() as i32) as usize;
         self.kind = kinds[next];
     }
@@ -1094,6 +1084,16 @@ fn new_planner_session() -> String {
 pub struct PlannerPreview {
     pub plan: SprintPlan,
     pub scroll: u16,
+}
+
+/// Sprint Review overlay: the Increment summary plus a feedback input.
+#[derive(Debug, Clone)]
+pub struct SprintReviewView {
+    pub review: crate::service::increment::SprintReview,
+    pub scroll: u16,
+    /// `Some` while typing a feedback entry.
+    pub feedback_input: Option<String>,
+    pub message: Option<String>,
 }
 
 /// Daily standup snapshot shown as a scrollable overlay.
@@ -1258,6 +1258,8 @@ pub struct BoardView {
     pub planner_preview: Option<PlannerPreview>,
     /// Daily standup overlay; `None` when it is closed.
     pub standup: Option<StandupView>,
+    /// Sprint Review overlay; `None` when it is closed.
+    pub sprint_review: Option<SprintReviewView>,
     /// Burndown overlay; `None` when it is closed.
     pub burndown: Option<BurndownView>,
     /// Cumulative flow overlay; `None` when it is closed.
@@ -2130,6 +2132,7 @@ impl App {
             || self.view.new_item.is_some()
             || self.view.dropdown.is_some()
             || self.view.standup.is_some()
+            || self.view.sprint_review.is_some()
             || self.view.burndown.is_some()
             || self.view.cfd.is_some()
             || self.view.swimlane.is_some()
@@ -2237,6 +2240,7 @@ impl App {
             KeyAction::Burndown => self.open_burndown(),
             KeyAction::Cfd => self.open_cfd(),
             KeyAction::Swimlane => self.open_swimlane(),
+            KeyAction::SprintReview => self.open_sprint_review(),
         }
     }
 
@@ -2373,6 +2377,11 @@ impl App {
                 }
                 _ => {}
             }
+            return;
+        }
+
+        if self.view.sprint_review.is_some() {
+            self.handle_sprint_review_key(code, modifiers);
             return;
         }
 
@@ -4479,14 +4488,24 @@ impl App {
                 refresh_workspace_summary(&herdr, &self.store, &self.board);
 
                 self.view.pending_close_sprint = None;
-                self.view.info(format!(
+                let mut message = format!(
                     "closed {}: {} done ({} pts), {} to backlog, {} archived",
                     summary.sprint.name,
                     summary.done_count,
                     summary.done_points,
                     summary.carryover_count,
                     summary.archived_count
-                ));
+                );
+                match crate::service::increment::tag_increment(
+                    &Config::load(),
+                    &self.board,
+                    &summary.sprint,
+                ) {
+                    Ok(Some(tag)) => message.push_str(&format!(" · tagged {tag}")),
+                    Ok(None) => {}
+                    Err(error) => message.push_str(&format!(" · tag: {error:#}")),
+                }
+                self.view.info(message);
                 self.reload_requested = true;
             }
             Err(error) => {
@@ -5089,6 +5108,141 @@ impl App {
 
     /// Write the Markdown report next to the repository (or in the current
     /// directory when the board has no repo root).
+    /// The sprint a review covers: the active one, else the last closed.
+    fn review_sprint(&self) -> anyhow::Result<Sprint> {
+        match self.store.current_sprint(self.board.id)? {
+            Some(sprint) => Ok(sprint),
+            None => self
+                .store
+                .last_closed_sprint(self.board.id)?
+                .ok_or_else(|| anyhow::anyhow!("no active or closed sprint")),
+        }
+    }
+
+    fn sprint_review_snapshot(&self) -> anyhow::Result<crate::service::increment::SprintReview> {
+        let sprint = self.review_sprint()?;
+        crate::service::increment::build_sprint_review(
+            &self.store,
+            &Config::load(),
+            &self.board,
+            &sprint,
+        )
+    }
+
+    fn open_sprint_review(&mut self) {
+        match self.sprint_review_snapshot() {
+            Ok(review) => {
+                self.view.sprint_review = Some(SprintReviewView {
+                    review,
+                    scroll: 0,
+                    feedback_input: None,
+                    message: None,
+                });
+                self.view.info(
+                    "sprint review: ↑/↓ scroll · a add feedback · w write · Esc close".to_string(),
+                );
+            }
+            Err(error) => self.view.error(format!("sprint review: {error:#}")),
+        }
+    }
+
+    fn handle_sprint_review_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
+            self.should_quit = true;
+            return;
+        }
+        let Some(view) = &mut self.view.sprint_review else {
+            return;
+        };
+        if let Some(input) = &mut view.feedback_input {
+            match code {
+                KeyCode::Esc => view.feedback_input = None,
+                KeyCode::Enter => {
+                    let text = input.trim().to_string();
+                    view.feedback_input = None;
+                    if !text.is_empty() {
+                        self.add_review_feedback(&text);
+                    }
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char(character) => input.push(character),
+                _ => {}
+            }
+            return;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('I') => {
+                self.view.sprint_review = None;
+                self.view.info("sprint review closed".to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
+                view.scroll = view.scroll.saturating_sub(3);
+            }
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+                view.scroll = view.scroll.saturating_add(3);
+            }
+            KeyCode::Home => view.scroll = 0,
+            KeyCode::Char('a') => view.feedback_input = Some(String::new()),
+            KeyCode::Char('w') => self.write_sprint_review(),
+            KeyCode::Char('r') => self.refresh_sprint_review(None),
+            _ => {}
+        }
+    }
+
+    fn add_review_feedback(&mut self, text: &str) {
+        let result = self.review_sprint().and_then(|sprint| {
+            crate::service::increment::add_feedback(&mut self.store, &self.board, &sprint, text)
+        });
+        let message = match result {
+            Ok(item) => {
+                self.reload_requested = true;
+                format!("{} added to the Product Backlog", item.key)
+            }
+            Err(error) => format!("feedback: {error:#}"),
+        };
+        self.refresh_sprint_review(Some(message));
+    }
+
+    fn refresh_sprint_review(&mut self, message: Option<String>) {
+        let snapshot = self.sprint_review_snapshot();
+        if let Some(view) = &mut self.view.sprint_review {
+            match snapshot {
+                Ok(review) => {
+                    view.review = review;
+                    view.message = message.or_else(|| Some("sprint review refreshed".to_string()));
+                }
+                Err(error) => view.message = Some(format!("refresh: {error:#}")),
+            }
+        }
+    }
+
+    fn write_sprint_review(&mut self) {
+        let Some(view) = &self.view.sprint_review else {
+            return;
+        };
+        let markdown = crate::service::increment::render_sprint_review_markdown(&view.review);
+        let message =
+            match crate::service::increment::review_doc_path(&self.board, &view.review.sprint) {
+                Some(path) => {
+                    let written = path
+                        .parent()
+                        .map(std::fs::create_dir_all)
+                        .unwrap_or(Ok(()))
+                        .and_then(|()| std::fs::write(&path, markdown));
+                    match written {
+                        Ok(()) => format!("wrote {}", path.display()),
+                        Err(error) => format!("write: {error}"),
+                    }
+                }
+                None => "write: the board has no repository root".to_string(),
+            };
+        if let Some(view) = &mut self.view.sprint_review {
+            view.message = Some(message);
+        }
+    }
+
     fn write_standup(&mut self) {
         let Some(standup) = &self.view.standup else {
             return;
@@ -6148,6 +6302,69 @@ mod tests {
         let keymap = Keymap::from_config(&keys);
         assert_eq!(keymap.action_for('e'), Some(KeyAction::Edit));
         assert_eq!(keymap.action_for('n'), Some(KeyAction::NewItem));
+    }
+
+    #[test]
+    fn sprint_review_overlay_records_feedback_as_backlog_items() {
+        let mut app = test_app();
+        app.store
+            .start_sprint(app.board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        assert!(app.view.sprint_review.is_some(), "overlay opens on I");
+
+        app.handle_key(KeyCode::Char('a'), KeyModifiers::NONE);
+        for character in "dark mode".chars() {
+            app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let review = app.view.sprint_review.as_ref().expect("still open");
+        assert_eq!(review.review.feedback.len(), 1);
+        assert_eq!(review.review.feedback[0].title, "dark mode");
+        let item = app
+            .store
+            .get_item(app.board.id, &review.review.feedback[0].key)
+            .expect("get")
+            .expect("item");
+        assert_eq!(item.external_ref.as_deref(), Some("review:s1"));
+        assert_eq!(item.sprint_id, None);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.sprint_review.is_none());
+    }
+
+    #[test]
+    fn close_dialog_cycles_and_records_the_goal_outcome() {
+        let mut app = test_app();
+        let sprint = app
+            .store
+            .start_sprint(app.board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        let mut new = sample_new_item("goal work");
+        new.goal_item = true;
+        app.store
+            .create_item(app.board.id, &new, Some(sprint.id))
+            .expect("item");
+        app.request_close_sprint();
+        let preview = app.view.pending_close_sprint.clone().expect("preview");
+        assert_eq!(preview.goal_progress.total, 1);
+        assert_eq!(preview.goal_met, Some(GoalOutcome::No));
+        app.handle_key(KeyCode::Char('g'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.pending_close_sprint.as_ref().unwrap().goal_met,
+            None
+        );
+        app.handle_key(KeyCode::Char('g'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('g'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.pending_close_sprint.as_ref().unwrap().goal_met,
+            Some(GoalOutcome::Partial)
+        );
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+        let closed = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert_eq!(closed.goal_met, Some(GoalOutcome::Partial));
+        assert_eq!(closed.goal_progress.unwrap().total, 1);
     }
 
     #[test]

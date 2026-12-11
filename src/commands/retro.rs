@@ -4,15 +4,119 @@ use std::process::Command;
 
 use anyhow::{Context, anyhow, bail};
 
-use crate::cli::{RetroArgs, RetroCommand, RetroWriteArgs};
+use crate::cli::{RetroActionsArgs, RetroAddActionArgs, RetroArgs, RetroCommand, RetroWriteArgs};
 use crate::commands::context::resolve_board;
-use crate::domain::{GoalProgress, Item, Sprint, SprintSnapshot, SprintState, Status};
-use crate::store::Store;
+use crate::domain::{
+    GoalProgress, Item, ItemKind, NewItem, Sprint, SprintSnapshot, SprintState, Status,
+};
+use crate::store::{ItemFilter, SprintFilter, Store};
 
 pub fn run(args: RetroArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     match args.command {
         RetroCommand::Write(args) => write(args, board_arg),
+        RetroCommand::AddAction(args) => add_action(args, board_arg),
+        RetroCommand::Actions(args) => actions(args, board_arg),
     }
+}
+
+/// Prefix of `external_ref` on retrospective action items.
+pub const RETRO_REF_PREFIX: &str = "retro:";
+
+fn add_action(args: RetroAddActionArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
+    let text = args.text.trim();
+    if text.is_empty() {
+        bail!("the action text must not be empty");
+    }
+    let new = NewItem {
+        kind: ItemKind::Improvement,
+        title: text.to_string(),
+        description: Some(format!(
+            "Action item from the retrospective of {}.",
+            sprint.name
+        )),
+        acceptance: args.accept,
+        priority: args.priority,
+        points: args.points,
+        labels: Vec::new(),
+        external_ref: Some(format!("{RETRO_REF_PREFIX}{}", sprint.name)),
+        workspace_id: None,
+        pane_id: None,
+        tab_id: None,
+        agent_name: None,
+        due_on: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+        goal_item: false,
+    };
+    let item = store.create_item(board.id, &new, None)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&item)?);
+    } else {
+        println!(
+            "{} added to the Product Backlog as an improvement (from {})",
+            item.key, sprint.name
+        );
+    }
+    Ok(())
+}
+
+fn actions(args: RetroActionsArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, board_arg)?.board;
+    let mut items = improvement_items(&store, board.id)?;
+    if !args.all {
+        items.retain(is_open);
+    }
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&items)?);
+        return Ok(());
+    }
+    if items.is_empty() {
+        println!("no retrospective action items");
+        return Ok(());
+    }
+    for item in &items {
+        println!(
+            "{:<6} {:<12} {:<20} {}",
+            item.key,
+            item.status.label(),
+            action_origin(item).unwrap_or("-"),
+            item.title
+        );
+    }
+    Ok(())
+}
+
+/// Every improvement item on the board, oldest first.
+pub fn improvement_items(store: &Store, board_id: i64) -> anyhow::Result<Vec<Item>> {
+    let mut items: Vec<Item> = store
+        .list_items(
+            board_id,
+            ItemFilter {
+                status: None,
+                sprint: SprintFilter::All,
+                include_archived: false,
+            },
+        )?
+        .into_iter()
+        .filter(|item| item.kind == ItemKind::Improvement)
+        .collect();
+    items.sort_by_key(|item| item.id);
+    Ok(items)
+}
+
+fn is_open(item: &Item) -> bool {
+    !matches!(item.status, Status::Done | Status::Cancelled)
+}
+
+/// The sprint whose retrospective produced an action, from `retro:<sprint>`.
+fn action_origin(item: &Item) -> Option<&str> {
+    item.external_ref
+        .as_deref()
+        .and_then(|reference| reference.strip_prefix(RETRO_REF_PREFIX))
 }
 
 fn write(args: RetroWriteArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
@@ -23,7 +127,8 @@ fn write(args: RetroWriteArgs, board_arg: Option<&str>) -> anyhow::Result<()> {
     // `sprint close` recorded (archived Done items still count as delivered).
     let items = store.list_items_for_sprint(board.id, sprint.id, true)?;
     let snapshots = store.list_snapshots(sprint.id)?;
-    let content = render_retro(&sprint, &items, &snapshots);
+    let actions = improvement_items(&store, board.id)?;
+    let content = render_retro(&sprint, &items, &snapshots, &actions);
 
     let path = match args.out.as_deref() {
         Some(path) => PathBuf::from(path),
@@ -89,7 +194,12 @@ fn select_sprint(store: &Store, board_id: i64, name: Option<&str>) -> anyhow::Re
         .ok_or_else(|| anyhow!("no active or closed sprint on this board"))
 }
 
-fn render_retro(sprint: &Sprint, items: &[Item], snapshots: &[SprintSnapshot]) -> String {
+fn render_retro(
+    sprint: &Sprint,
+    items: &[Item],
+    snapshots: &[SprintSnapshot],
+    actions: &[Item],
+) -> String {
     let done: Vec<&Item> = items
         .iter()
         .filter(|item| item.status == Status::Done)
@@ -158,11 +268,55 @@ fn render_retro(sprint: &Sprint, items: &[Item], snapshots: &[SprintSnapshot]) -
         }
     }
 
+    // Close the loop: earlier actions still open are reviewed first.
+    let carried: Vec<&Item> = actions
+        .iter()
+        .filter(|action| is_open(action) && action_origin(action) != Some(sprint.name.as_str()))
+        .collect();
+    if !carried.is_empty() {
+        out.push_str("\n## Open action items from earlier retrospectives\n\n");
+        for action in carried {
+            let origin = action_origin(action)
+                .map(|origin| format!(" (from {origin})"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "- [ ] {} {} — {}{origin}\n",
+                action.key,
+                action.title,
+                action.status.label()
+            ));
+        }
+    }
+
     out.push_str(
         "\n## What went well\n\n-\n\
          \n## What to improve\n\n-\n\
-         \n## Action items\n\n- [ ]\n",
+         \n## Action items\n\n",
     );
+    let own: Vec<&Item> = actions
+        .iter()
+        .filter(|action| action_origin(action) == Some(sprint.name.as_str()))
+        .collect();
+    if own.is_empty() {
+        out.push_str(&format!(
+            "- [ ]\n\nRecord each action with `herdr-scrum retro add-action --sprint {} \"...\"` so it lands in the Product Backlog.\n",
+            sprint.name
+        ));
+    } else {
+        for action in own {
+            let mark = if action.status == Status::Done {
+                "x"
+            } else {
+                " "
+            };
+            out.push_str(&format!(
+                "- [{mark}] {} {} — {}\n",
+                action.key,
+                action.title,
+                action.status.label()
+            ));
+        }
+    }
     out
 }
 
@@ -271,7 +425,7 @@ mod tests {
             remaining_points: 3,
             done_points: 5,
         }];
-        let markdown = render_retro(&sprint(), &[item()], &snapshots);
+        let markdown = render_retro(&sprint(), &[item()], &snapshots, &[]);
         assert!(markdown.contains("# Retrospective · sprint-1"));
         assert!(markdown.contains("- Capacity: 20 points"));
         assert!(markdown.contains("- Committed: 8 points"));

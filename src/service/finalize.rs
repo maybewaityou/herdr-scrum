@@ -276,6 +276,7 @@ pub fn finish_finalize(
         ));
     }
 
+    let mut merge_commit = None;
     if let (Some(head), Some(base)) = (finalize.head_ref.as_deref(), finalize.base_ref.as_deref()) {
         let source = finalize
             .source_checkout
@@ -288,6 +289,9 @@ pub fn finish_finalize(
                 "branch {head} is not merged into {base}; merge it first, then retry finalize"
             ));
         }
+        // The base tip right after the verified merge anchors the Increment
+        // in the Sprint Review. Best effort: a missing commit is not fatal.
+        merge_commit = rev_parse(&source, base);
     }
 
     let herdr = Herdr::new();
@@ -309,13 +313,28 @@ pub fn finish_finalize(
     );
 
     let outcome = store
-        .finish_finalize(board.id, &item.key, token, note)
+        .finish_finalize(board.id, &item.key, token, note, merge_commit.as_deref())
         .context("complete finalize")?;
     Ok(FinalizeFinish {
         finalize: outcome.finalize,
         item: outcome.item,
         warnings,
     })
+}
+
+fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("{reference}^{{commit}}"))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!commit.is_empty()).then_some(commit)
 }
 
 fn remove_worktree(

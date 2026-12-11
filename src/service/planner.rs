@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use jiff::civil::Date;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
-use crate::domain::{Board, Item, ItemKind, NewItem};
+use crate::domain::{Board, Item, ItemKind, NewItem, Status};
 use crate::service::skills::SkillWorkflow;
 
 /// Sent as the final user message when the board asks for a structured plan.
@@ -105,7 +105,7 @@ Today: {today}
 Talk with the user to turn rough requirements into exactly one sprint plan.
 - Ask short, focused clarifying questions when scope, priorities or acceptance criteria are unclear.
 - Prefer 3-10 deliverable work items; each item must be something a coding agent can finish.
-- Use kind story/task/bug/spike, priority 1 (highest) to 5 (lowest), and Fibonacci story points.
+- Use kind story/task/bug/spike/improvement, priority 1 (highest) to 5 (lowest), and Fibonacci story points.
 - Do not invent unrelated work, and do not write code.
 "#,
         board = board.name,
@@ -133,6 +133,29 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
                 item.priority,
                 points,
                 item.title
+            ));
+        }
+    }
+
+    let actions: Vec<&Item> = backlog
+        .iter()
+        .filter(|item| {
+            item.kind == ItemKind::Improvement
+                && !matches!(item.status, Status::Done | Status::Cancelled)
+        })
+        .collect();
+    if !actions.is_empty() {
+        prompt.push_str(
+            "\n## Open retrospective action items\n\
+             These improvements came out of earlier retrospectives and are still open.\n\
+             Recommend pulling at least one into this sprint (via `existing_key`) so the\n\
+             retrospective has an effect; mention which one you chose and why, and drop it\n\
+             only if the user declines.\n",
+        );
+        for item in actions.iter().take(MAX_ITEMS) {
+            prompt.push_str(&format!(
+                "- {} | P{} | {}\n",
+                item.key, item.priority, item.title
             ));
         }
     }
@@ -174,7 +197,7 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
   "items": [
     {{
       "title": "short imperative title",
-      "kind": "story|task|bug|spike",
+      "kind": "story|task|bug|spike|improvement",
       "priority": 1,
       "points": 3,
       "labels": ["area"],

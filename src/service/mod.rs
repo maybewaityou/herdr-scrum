@@ -4,6 +4,7 @@ pub mod cleanup;
 pub mod dod;
 pub mod edit;
 pub mod finalize;
+pub mod increment;
 pub mod moves;
 pub mod notify;
 pub mod planner;
