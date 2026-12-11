@@ -180,10 +180,10 @@ herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
 herdr-scrum standup --json
 
-# 每日点数快照与燃尽图
+# 每日点数快照与燃尽图(默认使用活跃冲刺)
 herdr-scrum report snapshot
-herdr-scrum report burndown --sprint current
-herdr-scrum report burndown --format json --out burndown.json
+herdr-scrum report burndown
+herdr-scrum report burndown --sprint sprint-1 --format json --out burndown.json
 
 # 速率、前置时间与周期时间
 herdr-scrum report velocity --last 5

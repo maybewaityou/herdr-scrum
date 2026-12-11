@@ -195,10 +195,10 @@ herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
 herdr-scrum standup --json
 
-# Daily point snapshots and burndown
+# Daily point snapshots and burndown (defaults to the active sprint)
 herdr-scrum report snapshot
-herdr-scrum report burndown --sprint current
-herdr-scrum report burndown --format json --out burndown.json
+herdr-scrum report burndown
+herdr-scrum report burndown --sprint sprint-1 --format json --out burndown.json
 
 # Velocity, lead time and cycle time
 herdr-scrum report velocity --last 5
