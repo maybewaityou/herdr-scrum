@@ -1,0 +1,21 @@
+//! End-to-end tests that drive the `herdr-scrum` binary.
+//!
+//! Everything here compiles into one test binary; `common` holds the shared
+//! fixtures, including a fake `herdr` executable that records its calls.
+
+mod backup;
+mod common;
+mod doctor;
+mod dod;
+mod finalize;
+mod import_export;
+mod increment;
+mod items;
+mod planning;
+mod product_goal;
+mod prompt;
+mod reports;
+mod review;
+mod sprints;
+mod start;
+mod sync;

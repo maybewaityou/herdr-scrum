@@ -1,0 +1,987 @@
+//! Boards and backlog items: moves, edits, blocks, dependencies, hierarchy,
+//! archiving, ranking, due dates and transfers.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+
+use serde_json::Value;
+
+use crate::common::{scrum, scrum_json};
+
+#[test]
+fn boards_rename_updates_only_the_display_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    // The first board-scoped command creates the board from the project dir.
+    scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+
+    let renamed = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "rename", "我的新项目", "--json"],
+    );
+    assert_eq!(renamed["name"], "我的新项目");
+    assert_eq!(renamed["slug"], "demo-project");
+
+    let boards = scrum_json(&state, &config, &project, &["boards", "--json"]);
+    assert!(
+        boards
+            .as_array()
+            .expect("boards array")
+            .iter()
+            .any(|board| board["name"] == "我的新项目")
+    );
+}
+
+#[test]
+fn rejects_skipping_ready() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "story", "--json"],
+    );
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress"],
+    );
+    assert!(!output.status.success(), "move should fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot move"), "stderr: {stderr}");
+}
+
+#[test]
+fn m3_block_and_unblock_cli() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "block me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "in-progress", "--json"],
+    );
+
+    let blocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "block", "S-1", "--reason", "need API key", "--json"],
+    );
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["blocked_by"], "human");
+
+    let unblocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "unblock", "S-1", "--json"],
+    );
+    assert_eq!(unblocked["status"], "in_progress");
+    assert!(unblocked["blocked_by"].is_null());
+}
+
+#[test]
+fn m4_item_edit_flags_and_editor() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "original", "--json"],
+    );
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--title",
+            "new title",
+            "--kind",
+            "bug",
+            "--points",
+            "5",
+            "--priority",
+            "1",
+            "--desc",
+            "new desc",
+            "--accept",
+            "new accept",
+            "--label",
+            "a",
+            "--label",
+            "b",
+            "--json",
+        ],
+    );
+    assert_eq!(edited["title"], "new title");
+    assert_eq!(edited["kind"], "bug");
+    assert_eq!(edited["priority"], 1);
+    assert_eq!(edited["points"], 5);
+    assert_eq!(edited["description"], "new desc");
+    assert_eq!(edited["acceptance"], "new accept");
+    assert_eq!(edited["labels"][0], "a");
+    assert_eq!(edited["labels"][1], "b");
+
+    let editor = temp.path().join("editor.sh");
+    fs::write(
+        &editor,
+        r#"#!/bin/sh
+cat > "$1" <<'EOF'
+title: Edited by editor
+kind: spike
+priority: 1
+points: 8
+labels: edited
+
+# Description
+Edited description.
+
+# Acceptance
+Edited acceptance.
+EOF
+"#,
+    )
+    .expect("write editor");
+    let mut permissions = fs::metadata(&editor).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&editor, permissions).expect("chmod");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(["item", "edit", "S-1", "--json"])
+        .current_dir(&project)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+        .env("EDITOR", &editor)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run edit");
+
+    assert!(output.status.success(), "edit failed: {output:?}");
+    let edited: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(edited["title"], "Edited by editor");
+    assert_eq!(edited["kind"], "spike");
+    assert_eq!(edited["priority"], 1);
+    assert_eq!(edited["points"], 8);
+    assert_eq!(edited["labels"][0], "edited");
+    assert_eq!(edited["description"], "Edited description.");
+    assert_eq!(edited["acceptance"], "Edited acceptance.");
+}
+
+#[test]
+fn external_ref_round_trips_through_new_and_edit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+
+    let created = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "linked",
+            "--external-ref",
+            "github:o/r#7",
+            "--json",
+        ],
+    );
+    assert_eq!(created["external_ref"], "github:o/r#7");
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--external-ref",
+            "linear:ABC-1",
+            "--json",
+        ],
+    );
+    assert_eq!(edited["external_ref"], "linear:ABC-1");
+
+    let cleared = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--clear-external-ref", "--json"],
+    );
+    assert!(cleared["external_ref"].is_null());
+}
+
+#[test]
+fn m7_item_dependencies_guard_in_progress() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "first", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "second", "--json"],
+    );
+    for key in ["S-1", "S-2"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", key, "ready", "--json"],
+        );
+    }
+
+    let added = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1", "--json"],
+    );
+    assert_eq!(added["key"], "S-2");
+    assert_eq!(added["depends_on"], "S-1");
+    assert_eq!(added["added"], true);
+
+    let blocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert_eq!(blocked["dependencies"]["blocked_by"][0], "S-1");
+    let blocker = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(blocker["dependencies"]["blocks"][0], "S-2");
+
+    let ready = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--ready", "--json"],
+    );
+    let keys: Vec<&str> = ready
+        .as_array()
+        .expect("ready items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, vec!["S-1"], "S-2 waits on S-1");
+
+    let refused = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress"],
+    );
+    assert!(!refused.status.success(), "open blockers must refuse");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("blocked by S-1"), "stderr: {stderr}");
+
+    let forced = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress", "--force", "--json"],
+    );
+    assert_eq!(forced["status"], "in_progress");
+
+    let removed = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "undepend", "S-2", "--on", "S-1", "--json"],
+    );
+    assert_eq!(removed["added"], false);
+    let blocked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert!(
+        blocked["dependencies"]["blocked_by"]
+            .as_array()
+            .expect("array")
+            .is_empty()
+    );
+}
+
+#[test]
+fn m7_archive_hides_items_until_unarchived() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "old work", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let archived = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "archive", "S-1", "--json"],
+    );
+    assert!(archived["archived_at"].as_str().is_some());
+
+    let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(visible.as_array().expect("items").is_empty());
+    let ready = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--ready", "--json"],
+    );
+    assert!(ready.as_array().expect("ready").is_empty());
+
+    let all = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--include-archived", "--json"],
+    );
+    assert_eq!(all.as_array().expect("items").len(), 1);
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert!(shown["item"]["archived_at"].as_str().is_some());
+
+    let backup = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", "backup.json", "--json"],
+    );
+    assert!(
+        backup["items"][0]["archived_at"].as_str().is_some(),
+        "backups keep archived items"
+    );
+
+    let unarchived = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "unarchive", "S-1", "--json"],
+    );
+    assert!(unarchived["archived_at"].is_null());
+    let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert_eq!(visible.as_array().expect("items").len(), 1);
+}
+
+#[test]
+fn m7_archived_board_is_excluded_from_repo_resolution() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "on a board", "--json"],
+    );
+
+    let archived = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "archive", "demo-project", "--json"],
+    );
+    assert!(archived["archived_at"].as_str().is_some());
+
+    let active = scrum_json(&state, &config, &project, &["boards", "--json"]);
+    assert!(active.as_array().expect("boards").is_empty());
+
+    let archived_list = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "--archived", "--json"],
+    );
+    assert_eq!(
+        archived_list.as_array().expect("boards")[0]["slug"],
+        "demo-project"
+    );
+
+    let denied = scrum(&state, &config, &project, &["item", "list"]);
+    assert!(
+        !denied.status.success(),
+        "repo lookup must skip archived boards"
+    );
+    let stderr = String::from_utf8_lossy(&denied.stderr);
+    assert!(stderr.contains("archived"), "stderr: {stderr}");
+
+    // An explicit --board still reaches the archived board.
+    let explicit = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["--board", "demo-project", "item", "list", "--json"],
+    );
+    assert_eq!(explicit.as_array().expect("items").len(), 1);
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["boards", "unarchive", "demo-project", "--json"],
+    );
+    let visible = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert_eq!(visible.as_array().expect("items").len(), 1);
+}
+
+#[test]
+fn m7_bulk_move_filters_and_rank() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "bug one",
+            "--kind",
+            "bug",
+            "--priority",
+            "1",
+            "--label",
+            "ui",
+            "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "task two",
+            "--priority",
+            "2",
+            "--label",
+            "api",
+            "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "story three",
+            "--priority",
+            "2",
+            "--desc",
+            "needs pagination",
+            "--json",
+        ],
+    );
+
+    let moved = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item", "move", "--to", "ready", "--key", "S-1", "--key", "S-2", "--key", "S-3",
+            "--json",
+        ],
+    );
+    let moved_items = moved.as_array().expect("moved");
+    assert_eq!(moved_items.len(), 3);
+    assert!(moved_items.iter().all(|item| item["status"] == "ready"));
+
+    let by_kind = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--kind", "bug", "--json"],
+    );
+    assert_eq!(by_kind.as_array().expect("items")[0]["key"], "S-1");
+
+    let by_label = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--label", "api", "--json"],
+    );
+    let keys: Vec<&str> = by_label
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, vec!["S-2"]);
+
+    let by_priority = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--priority", "2", "--json"],
+    );
+    assert_eq!(by_priority.as_array().expect("items").len(), 2);
+
+    let by_text = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--text", "pagination", "--json"],
+    );
+    assert_eq!(by_text.as_array().expect("items")[0]["key"], "S-3");
+
+    let limited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--priority", "2", "--limit", "1", "--json"],
+    );
+    assert_eq!(limited.as_array().expect("items").len(), 1);
+
+    let ranked = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "rank", "S-3", "--top", "--json"],
+    );
+    assert_eq!(ranked["rank"], 0);
+    let ordered = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--priority", "2", "--json"],
+    );
+    let keys: Vec<&str> = ordered
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, vec!["S-3", "S-2"]);
+}
+
+#[test]
+fn m7_item_parent_hierarchy() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "epic", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "child", "--parent", "S-1", "--json"],
+    );
+
+    let child = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert_eq!(child["hierarchy"]["parent"], "S-1");
+    let parent = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(parent["hierarchy"]["children"][0], "S-2");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-2", "--clear-parent", "--json"],
+    );
+    let child = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert!(child["hierarchy"]["parent"].is_null());
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-2", "--parent", "S-1", "--json"],
+    );
+    let cycle = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--parent", "S-2"],
+    );
+    assert!(!cycle.status.success(), "cycle must be rejected");
+    let stderr = String::from_utf8_lossy(&cycle.stderr);
+    assert!(stderr.contains("cycle"), "stderr: {stderr}");
+
+    let self_parent = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--parent", "S-1"],
+    );
+    assert!(!self_parent.status.success());
+
+    let before = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let before_count = before.as_array().expect("items").len();
+    let unknown = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "orphan", "--parent", "S-99"],
+    );
+    assert!(!unknown.status.success(), "unknown parent must fail");
+    let after = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert_eq!(
+        after.as_array().expect("items").len(),
+        before_count,
+        "a bad parent must not create the item"
+    );
+}
+
+#[test]
+fn m7_due_dates_and_time_tracking() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let created = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "new",
+            "timed",
+            "--due",
+            "2020-01-01",
+            "--estimate",
+            "90",
+            "--spent",
+            "30",
+            "--json",
+        ],
+    );
+    assert_eq!(created["due_on"], "2020-01-01");
+    assert_eq!(created["estimate_minutes"], 90);
+    assert_eq!(created["spent_minutes"], 30);
+
+    let overdue = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--overdue", "--json"],
+    );
+    assert_eq!(overdue.as_array().expect("items")[0]["key"], "S-1");
+
+    let edited = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--due",
+            "2099-01-01",
+            "--estimate",
+            "120",
+            "--spent",
+            "60",
+            "--json",
+        ],
+    );
+    assert_eq!(edited["due_on"], "2099-01-01");
+    assert_eq!(edited["estimate_minutes"], 120);
+    assert_eq!(edited["spent_minutes"], 60);
+
+    let overdue = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "list", "--overdue", "--json"],
+    );
+    assert!(overdue.as_array().expect("items").is_empty());
+
+    let cleared = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "item",
+            "edit",
+            "S-1",
+            "--clear-due",
+            "--clear-estimate",
+            "--clear-spent",
+            "--json",
+        ],
+    );
+    assert!(cleared["due_on"].is_null());
+    assert!(cleared["estimate_minutes"].is_null());
+    assert!(cleared["spent_minutes"].is_null());
+
+    let invalid = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "bad", "--due", "tomorrow"],
+    );
+    assert!(!invalid.status.success(), "invalid due date must fail");
+    let invalid_edit = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "edit", "S-1", "--due", "not-a-date"],
+    );
+    assert!(
+        !invalid_edit.status.success(),
+        "invalid due date must fail on edit"
+    );
+
+    let backup = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", "backup.json", "--json"],
+    );
+    assert!(backup["items"][0].get("due_on").is_some());
+}
+
+#[test]
+fn m7_transfer_and_copy_items_between_boards() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project_a = temp.path().join("project-a");
+    let project_b = temp.path().join("project-b");
+    fs::create_dir_all(&project_a).expect("project a");
+    fs::create_dir_all(&project_b).expect("project b");
+
+    // Create the target board first.
+    scrum_json(
+        &state,
+        &config,
+        &project_b,
+        &["item", "new", "seed", "--json"],
+    );
+
+    let created = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &[
+            "item",
+            "new",
+            "moved work",
+            "--desc",
+            "details",
+            "--points",
+            "3",
+            "--label",
+            "api",
+            "--due",
+            "2099-01-01",
+            "--estimate",
+            "90",
+            "--json",
+        ],
+    );
+    assert_eq!(created["key"], "S-1");
+
+    let moved = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &[
+            "item",
+            "transfer",
+            "S-1",
+            "--to-board",
+            "project-b",
+            "--json",
+        ],
+    );
+    assert_eq!(moved["copy"], false);
+    assert_eq!(moved["target_board"], "project-b");
+    assert_eq!(moved["item"]["title"], "moved work");
+
+    let source = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert!(
+        source["item"]["archived_at"].as_str().is_some(),
+        "moving archives the source item"
+    );
+
+    let target_items = scrum_json(&state, &config, &project_b, &["item", "list", "--json"]);
+    let transferred = target_items
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["title"] == "moved work")
+        .expect("transferred item");
+    assert_eq!(transferred["points"], 3);
+    assert_eq!(transferred["labels"][0], "api");
+    assert_eq!(transferred["due_on"], "2099-01-01");
+    assert_eq!(transferred["estimate_minutes"], 90);
+    assert!(transferred["sprint_id"].is_null());
+
+    scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["item", "new", "keep me", "--json"],
+    );
+    let copied = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &[
+            "item",
+            "transfer",
+            "S-2",
+            "--to-board",
+            "project-b",
+            "--copy",
+            "--json",
+        ],
+    );
+    assert_eq!(copied["copy"], true);
+    let source = scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert!(
+        source["item"]["archived_at"].is_null(),
+        "a copy leaves the source visible"
+    );
+
+    let same = scrum(
+        &state,
+        &config,
+        &project_a,
+        &["item", "transfer", "S-2", "--to-board", "project-a"],
+    );
+    assert!(!same.status.success(), "same-board transfer must fail");
+    let stderr = String::from_utf8_lossy(&same.stderr);
+    assert!(stderr.contains("same"), "stderr: {stderr}");
+
+    scrum_json(
+        &state,
+        &config,
+        &project_a,
+        &["boards", "archive", "project-b", "--json"],
+    );
+    let archived_target = scrum(
+        &state,
+        &config,
+        &project_a,
+        &["item", "transfer", "S-2", "--to-board", "project-b"],
+    );
+    assert!(
+        !archived_target.status.success(),
+        "archived target must fail"
+    );
+    let stderr = String::from_utf8_lossy(&archived_target.stderr);
+    assert!(stderr.contains("archived"), "stderr: {stderr}");
+}

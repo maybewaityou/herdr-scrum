@@ -1,0 +1,429 @@
+//! Shared fixtures: temp boards, the fake `herdr` binary and CLI runners.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::Value;
+
+const FAKE_HERDR: &str = r#"#!/bin/sh
+log="${FAKE_HERDR_LOG:-/dev/null}"
+state="${log}.state"
+mkdir -p "$state"
+echo "$*" >> "$log"
+
+flag_value() {
+  wanted="$1"
+  shift
+  prev=""
+  value=""
+  for arg in "$@"; do
+    if [ "$prev" = "$wanted" ]; then
+      value="$arg"
+    fi
+    prev="$arg"
+  done
+  printf '%s' "$value"
+}
+
+case "$1" in
+  --version)
+    echo 'herdr 0.9.5'
+    ;;
+  workspace)
+    case "$2" in
+      list)
+        if [ -f "$state/workspace_id" ]; then
+          ws=$(cat "$state/workspace_id")
+          label=$(cat "$state/workspace_label")
+          printf '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"%s","label":"%s","focused":false}]}}\n' "$ws" "$label"
+        else
+          echo '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[]}}'
+        fi
+        ;;
+      create)
+        label=$(flag_value --label "$@")
+        printf 'w9' > "$state/workspace_id"
+        printf '%s' "$label" > "$state/workspace_label"
+        echo '{"id":"cli:workspace:create","result":{"workspace":{"workspace_id":"w9","label":"demo"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","tab_id":"w9:t1"}}}'
+        ;;
+      close)
+        echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
+        ;;
+      report-metadata)
+        echo '{"id":"cli:workspace:report-metadata","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected workspace command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  tab)
+    case "$2" in
+      create)
+        count_file="$state/tab_count"
+        count=$(cat "$count_file" 2>/dev/null || echo 0)
+        count=$((count + 1))
+        printf '%s' "$count" > "$count_file"
+        ws=$(flag_value --workspace "$@")
+        number=$((count + 1))
+        tab="$ws:t$number"
+        pane="$ws:p$number"
+        printf '{"id":"cli:tab:create","result":{"tab":{"tab_id":"%s","workspace_id":"%s"},"root_pane":{"pane_id":"%s","tab_id":"%s"}}}\n' "$tab" "$ws" "$pane" "$tab"
+        ;;
+      close)
+        echo '{"id":"cli:tab:close","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected tab command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  pane)
+    case "$2" in
+      report-metadata)
+        echo '{"id":"cli:pane:report-metadata","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected pane command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  worktree)
+    case "$2" in
+      list)
+        if [ -f "$state/worktree_path" ]; then
+          path=$(cat "$state/worktree_path")
+          branch=$(cat "$state/worktree_branch")
+          label=$(cat "$state/worktree_label")
+          ws=$(cat "$state/worktree_workspace" 2>/dev/null || echo "")
+          if [ -n "$ws" ]; then open="\"$ws\""; else open="null"; fi
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}]}}\n' "$path" "$branch" "$label" "$open"
+        else
+          echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[]}}'
+        fi
+        ;;
+      create|open)
+        branch=$(flag_value --branch "$@")
+        if [ -z "$branch" ]; then branch=$(cat "$state/worktree_branch" 2>/dev/null || echo ""); fi
+        path=$(flag_value --path "$@")
+        if [ -z "$path" ]; then path="$state/wt-checkout"; fi
+        label=$(flag_value --label "$@")
+        printf '%s' "$branch" > "$state/worktree_branch"
+        printf '%s' "$path" > "$state/worktree_path"
+        printf '%s' "$label" > "$state/worktree_label"
+        printf 'w9' > "$state/worktree_workspace"
+        printf '{"id":"cli:worktree:create","result":{"type":"worktree_created","workspace":{"workspace_id":"w9","label":"demo"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","tab_id":"w9:t1"},"worktree":{"path":"%s","branch":"%s","label":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}}}\n' "$path" "$branch" "$label"
+        ;;
+      remove)
+        rm -f "$state/worktree_workspace"
+        echo '{"id":"cli:worktree:remove","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected worktree command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  agent)
+    case "$2" in
+      list)
+        if [ -n "${FAKE_AGENT_STATUS:-}" ]; then
+          printf '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[{"agent":"claude","name":"reviewer","agent_status":"%s","pane_id":"w1:p1","workspace_id":"w1","tokens":{}}]}}\n' "$FAKE_AGENT_STATUS"
+        else
+          echo '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
+        fi
+        ;;
+      start|prompt)
+        pane=$(flag_value --pane "$@")
+        printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
+        ;;
+      read)
+        printf 'recent output for %s\n' "$3"
+        ;;
+      focus)
+        echo '{"id":"cli:agent:focus","result":{"type":"ok"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected agent command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo '{"error":{"code":"unexpected","message":"unexpected command"}}' >&2
+    exit 1
+    ;;
+esac
+"#;
+
+pub fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/herdr")
+        .join(name)
+}
+
+pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
+    let script = dir.join("herdr");
+    let log = dir.join("herdr.log");
+    fs::write(&script, FAKE_HERDR).expect("write fake herdr");
+    let mut permissions = fs::metadata(&script).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).expect("chmod");
+    (script, log)
+}
+
+/// Worktree mode checks `git rev-parse --is-inside-work-tree` before calling
+/// Herdr, so tests that exercise it need a real Git working tree.
+pub fn git_init(dir: &Path) {
+    let status = Command::new("git")
+        .arg("init")
+        .arg("--quiet")
+        .arg(dir)
+        .status()
+        .expect("run git init");
+    assert!(status.success(), "git init failed in {}", dir.display());
+}
+
+pub fn scrum(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run herdr-scrum")
+}
+
+pub fn scrum_json(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Value {
+    let output = scrum(state, config, cwd, args);
+    assert!(
+        output.status.success(),
+        "command failed: {output:?}\nstderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("valid json")
+}
+
+pub fn scrum_with_fake(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    herdr: &Path,
+    log: &Path,
+    agent_status: Option<&str>,
+    args: &[&str],
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env("HERDR_BIN_PATH", herdr)
+        .env("FAKE_HERDR_LOG", log)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+
+    if let Some(status) = agent_status {
+        command.env("FAKE_AGENT_STATUS", status);
+    } else {
+        command.env_remove("FAKE_AGENT_STATUS");
+    }
+
+    command.output().expect("run herdr-scrum")
+}
+
+pub fn scrum_json_with_fake(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    herdr: &Path,
+    log: &Path,
+    agent_status: Option<&str>,
+    args: &[&str],
+) -> Value {
+    let output = scrum_with_fake(state, config, cwd, herdr, log, agent_status, args);
+    assert!(
+        output.status.success(),
+        "command failed: {output:?}\nstderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("valid json")
+}
+
+pub fn scrum_with_path(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    bin_dir: &Path,
+    args: &[&str],
+) -> Output {
+    let path = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env("PATH", path)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run herdr-scrum")
+}
+
+pub fn scrum_with_stdin(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    args: &[&str],
+    input: &str,
+) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HERDR_PLUGIN_STATE_DIR", state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn herdr-scrum");
+
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(input.as_bytes()).expect("write stdin");
+    }
+
+    child.wait_with_output().expect("wait for herdr-scrum")
+}
+
+/// The token is only sent to the reviewer agent, so tests recover it from the
+/// fake herdr prompt log rather than from CLI output.
+fn token_from_log(log: &Path, needle: &str) -> String {
+    let text = fs::read_to_string(log).expect("read fake herdr log");
+    // Badge metadata also uses `--token`, so anchor on the agent's command.
+    let command = text
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle} in agent prompt"));
+    let marker = "--token ";
+    let start =
+        command + text[command..].find(marker).expect("token in agent prompt") + marker.len();
+    text[start..]
+        .split_whitespace()
+        .next()
+        .expect("token value")
+        .to_string()
+}
+
+pub fn review_token_from_log(log: &Path) -> String {
+    token_from_log(log, "item review finish")
+}
+
+pub fn finalize_token_from_log(log: &Path) -> String {
+    token_from_log(log, "item finalize finish")
+}
+
+pub fn item_in_review_with_fake(
+    state: &Path,
+    config: &Path,
+    project: &Path,
+    herdr: &Path,
+    log: &Path,
+) -> String {
+    scrum_json(
+        state,
+        config,
+        project,
+        &["item", "new", "review me", "--json"],
+    );
+    scrum_json(
+        state,
+        config,
+        project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    scrum_json_with_fake(
+        state,
+        config,
+        project,
+        herdr,
+        log,
+        None,
+        &["item", "start", "S-1", "--agent", "claude", "--json"],
+    );
+    scrum_json(
+        state,
+        config,
+        project,
+        &["item", "move", "S-1", "review", "--json"],
+    );
+    "S-1".to_string()
+}
+
+pub fn git_run(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed in {}", dir.display());
+}
+
+pub fn write_config(config: &Path, body: &str) {
+    fs::create_dir_all(config).expect("config dir");
+    fs::write(config.join("config.toml"), body).expect("write config");
+}
+
+pub fn walk_to_review(state: &Path, config: &Path, project: &Path, key: &str) {
+    for status in ["ready", "in-progress", "review"] {
+        scrum_json(
+            state,
+            config,
+            project,
+            &["item", "move", key, status, "--json"],
+        );
+    }
+}
+
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A planner backend that ignores its input and prints `reply`.
+pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
+    let script = dir.join("fake-planner");
+    let reply_file = dir.join("fake-planner-reply.json");
+    fs::write(&reply_file, reply).expect("reply");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\ncat '{}'\n", reply_file.display()),
+    )
+    .expect("script");
+    let mut permissions = fs::metadata(&script).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).expect("chmod");
+    script
+}
