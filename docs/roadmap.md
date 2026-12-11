@@ -1,0 +1,160 @@
+# herdr-scrum 路线图:补齐 Scrum 框架
+
+> 基线:`0.2.0 / M7+`(commit `30632e3`),撰写于 2026-12-11。
+> 对照标准:[Scrum Guide 2020](scrum-guide-2020.zh-CN.md)。
+> 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
+
+## 1. 定位
+
+herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 Scrum Master 的职责,
+编码 Agent 承担 Developers 的大部分执行工作。因此本路线图优先补齐「让 Agent 交付可检视、可验证」
+的部分,而不追求多人协作与角色权限。
+
+## 2. 现状对照
+
+按 Scrum Guide 2020 的「3 个职责 + 5 个事件 + 3 个工件(各带 1 个承诺)」逐项对照:
+
+| Scrum 要素 | 现状 | 结论 |
+|---|---|---|
+| **Product Backlog** | Backlog 列、优先级 + rank 排序、标签、父子层级、依赖 | ✅ 已具备 |
+| └ 承诺:**Product Goal** | 无 | ❌ 缺失 |
+| **Sprint Backlog** | 冲刺归属、容量(`capacity_points`)、WIP 限制 | ✅ 已具备 |
+| └ 承诺:**Sprint Goal** | `sprints.goal` 自由文本 | ⚠️ 不可追踪:工作项与目标无关联,关闭冲刺时不评估是否达成 |
+| **Increment** | 无。finalize 会合并分支,但没有沉淀成「本冲刺交付物」 | ❌ 缺失 |
+| └ 承诺:**Definition of Done** | 无。Done 仅依赖人工确认 / Agent 审核结论 | ❌ **最关键缺口** |
+| **Sprint** | Planned / Active / Closed;关闭时未完成项回 Backlog | ⚠️ 不能取消冲刺;过期后无持续提醒 |
+| **Sprint Planning** | TUI 规划器(`G`)、`plan` JSON、需求文档、容量 | ✅ 强项;缺基于历史速率的承诺建议 |
+| **Daily Scrum** | `standup` 报告(yesterday / today / blockers) | ⚠️ 按工作项罗列,未围绕 Sprint Goal 进度 |
+| **Sprint Review** | 无 | ❌ 缺失 |
+| **Sprint Retrospective** | `retro write` 生成 Markdown 模板 | ⚠️ 行动项只是 `- [ ]`,不入库、不跟进 |
+| **Backlog Refinement** | 无专门支持 | ❌ 缺 Definition of Ready、估算辅助、拆分 |
+| **职责**(PO / SM / Developers) | 单人;Agent 作为 Developers;工作项仅有 `agent_name` | ➖ 个人工具可不做 |
+| 范围变更 | 事件日志未记录「加入/移出冲刺」 | ⚠️ 燃尽图无法区分「完成」与「范围变化」 |
+| 度量 | 燃尽 + 理想线、CFD、速率、前置/周期时间 | ✅ 已具备;缺预测与目标达成率 |
+
+## 3. 缺口优先级
+
+按「对 Agent 驱动的 Scrum 的价值」排序:
+
+1. **Definition of Done** —— Agent 最大的风险是「自称完成」。DoD 给 review / finalize 门禁一份明确清单。
+2. **Sprint Goal 可追踪** —— 让冲刺从「一堆任务」变成「一个目标」。
+3. **回顾行动项闭环** —— 否则 Retro 只是文档。
+4. **Sprint Review + Increment** —— 补上「检视成果 → 反馈进 Backlog」。
+5. **Backlog Refinement / Definition of Ready** —— 规划器输入质量的上游保障。
+6. **Product Goal** —— 为 Backlog 排序提供方向。
+7. 冲刺取消、范围变更、过期提醒、预测 —— 完整性与度量。
+
+## 4. 里程碑
+
+每个里程碑可独立发布,按顺序推进。
+
+### M8:质量承诺(DoD + Sprint Goal)
+
+**目标**:每个 Done 的工作项都能说明「它满足了哪些完成标准」,每个冲刺结束都能回答「目标达成了吗」。
+
+#### Definition of Done
+
+- [ ] 配置 `[dod]`,支持看板级覆盖:
+
+  ```toml
+  [dod]
+  items = [
+    { text = "单元测试通过", check = "cargo test" },
+    { text = "无 clippy 警告", check = "cargo clippy -- -D warnings" },
+    { text = "CHANGELOG 已更新" },
+  ]
+  enforce = "warn"   # off | warn | block
+  ```
+
+- [ ] 任务简报模板新增 `{definition_of_done}` 占位符;内置简报(en / zh)默认包含,自定义模板省略时自动追加(与 `{commit_instructions}` 的处理方式一致)。
+- [ ] 审核简报要求审核 Agent 逐条给出 DoD 结论;`item review finish` 新增 `--dod-json`,结果记入审核轮次。
+- [ ] Review → Done 前运行带 `check` 的条目(worktree 模式在该检出内执行);失败时按 `enforce` 警告或拒绝,`--force` 可绕过并记录事件。
+- [ ] TUI 的 Done 确认框与详情面板显示 DoD 勾选状态;`item show --json` 输出 `dod`。
+- [ ] `doctor` 校验 `[dod]` 配置。
+
+#### Sprint Goal
+
+- [ ] 工作项新增 `goal_item`(是否直接服务于 Sprint Goal);`item new/edit --goal-item`,规划器 JSON 计划支持同名字段。
+- [ ] `sprint close` 新增 `--goal-met yes|partial|no [--goal-note "..."]`,写入 sprint;TUI 的 `X` 关闭对话框同步询问。
+- [ ] `standup` 新增「Sprint Goal 进度」一节:目标项完成数 / 总数、未完成目标项及其阻塞。
+- [ ] `report velocity` 增加「目标达成」列;`retro write` 写入目标达成结论。
+
+**涉及文件**:`config.rs`、`service/prompt.rs`、`domain/review.rs`、`commands/review.rs`、`service/finalize.rs`、`commands/sprint.rs`、`service/standup.rs`、`commands/report.rs`、`store/migrations.rs`、`tui/app.rs`、`tui/ui.rs`。
+
+**验收**:配置 `enforce = "block"` 且 `cargo test` 失败时,`item move S-1 done` 被拒绝并给出失败条目;`--force` 可通过并留下事件。
+
+### M9:检视与改进闭环(Sprint Review + Increment + Retro)
+
+**目标**:冲刺结束时有一份可检视的增量说明,反馈与改进项自动回到 Backlog。
+
+#### Sprint Review 与 Increment
+
+- [ ] `sprint review [--sprint NAME]`:汇总本冲刺 Done 项、DoD 结论、finalize 事件中的合并 commit,生成 `docs/review/<sprint>.md`(增量说明)。
+- [ ] `sprint review --feedback "..."`(可重复)/ TUI 录入:每条反馈生成 Backlog 项,`external_ref = review:<sprint>`。
+- [ ] 可选 `[review_event] tag = true`:冲刺关闭时在 base 分支打 `sprint/<name>` tag,作为增量锚点。
+- [ ] 未满足 DoD 的项不进入增量说明,并在报告中单独列出(符合 Scrum Guide:「不满足 DoD 的工作不能在 Sprint Review 上展示」)。
+
+#### Retro 闭环
+
+- [ ] 新增工作项类型 `improvement`(或独立表 `retro_actions`,实现前再定),`retro add-action --sprint NAME "..."` 入库。
+- [ ] `retro write` 列出上一轮未完成的行动项。
+- [ ] 规划器的系统提示词包含未完成行动项,并建议至少纳入一项到新冲刺。
+
+### M10:Backlog Refinement + Product Goal
+
+**目标**:进入冲刺的工作项都「准备好了」,且 Backlog 有明确的长期方向。
+
+- [ ] **Product Goal**:看板级字段;`boards goal set "..."` / `boards goal show`;TUI 标题栏显示;注入规划器提示词与 `sprint review` 报告。支持「达成 / 放弃」后再设新目标,历史保留。
+- [ ] **Definition of Ready**:可配置条件(有验收标准、有估点、依赖已明确等)。不满足的项卡片标 `⚠ not ready`;移动到 Ready 时按 `enforce` 警告或拒绝。
+- [ ] **`item refine KEY`**:复用规划器的无头后端(只读),建议补全验收标准、估点、拆分方案;确认后写回,拆出的子项自动设置 `parent`。
+- [ ] **估算辅助**(可选):多个 Agent 背靠背估点,展示分歧,由人决定最终点数。
+
+### M11:完整性与度量
+
+- [ ] **冲刺取消**:`sprint cancel --reason "..."`,新增 `SprintState::Cancelled`;未完成项回 Backlog,不计入速率。
+- [ ] **范围变更**:记录 `added_to_sprint` / `removed_from_sprint` 事件;燃尽图增加范围线(burnup);关闭摘要报告中途新增点数。
+- [ ] **时间盒**:过期冲刺在 TUI 与 `sync --watch` 中持续提醒;可选 `[sprint] auto_close = true`。
+- [ ] **预测**:`sprint start` / 规划器提示近 N 个冲刺平均速率作为容量建议。
+- [ ] **WIP 老化**:`report aging` 列出在 In Progress / Review 停留过久的项。
+- [ ] **障碍日志**(可选):Blocked 原因结构化、记录持续时长,在站会与回顾中汇总。
+
+## 5. 技术债(重构计划)
+
+2026-12-11 的代码审查已修复:closed sprint 中「孤儿」工作项(含 v15 修复迁移)、sprint close
+未结束待处理审核、worktree 回退项的 tab/徽章处理、撤销绕过只读保护、DEFERRED 事务、
+`move_item`/`move_items` 重复实现、冲刺长度上限(90 → 31 天)。以下为尚未处理、按优先级排列的项:
+
+- [ ] **统一移动服务(M)** —— 「移动 + 依赖检查 + finalize 门禁 + WIP/未提交警告 + 徽章/tab 副作用」
+  在 `commands/item.rs`、`commands/review.rs` 与 `tui/app.rs` 中实现了约 6 次,已出现漂移
+  (例如 WIP 警告在 CLI 与 TUI 表现不同)。抽出 `service::moves::{move_one, move_many}`,
+  返回 `MoveOutcome { items, warnings, finalize_started }`,两个前端只负责渲染。
+  **这也是 M8 DoD 门禁的落点**,建议在 M8 之前完成。
+- [ ] **配置按操作加载一次(M)** —— `Config::load()` 有约 33 处调用,每次重新解析 TOML;
+  TUI 的主题/键位启动时加载一次,而 WIP/finalize/workspace_mode 每次实时读取,语义不一致。
+  改为每个操作(以及每次 reload)加载一次并向下传 `&Config`。
+- [ ] **TUI reload 成本(S–M)** —— 每次 reload 都通过 `events_for_board` 加载全部事件历史
+  (包括 `agent_output` 大字段)。改为只加载所选工作项的事件,或做增量缓存。
+- [ ] **Agent 同步状态机移出 store(M)** —— `apply_agent_states` 在 SQLite 层用原始字符串
+  (`"working"`/`"idle"`…)判断流转。抽出纯函数
+  `domain::agent_sync_transition(&Item, AgentStatus, now)`,并在 `herdr/dto.rs` 中把状态解析为枚举。
+- [ ] **`start.rs` 目标创建去重(S)** —— `start_item` 与 `request_review` 的 Shared/PerItem
+  分支几乎相同,与 `create_shared_tab` 重复;合并为一个 `create_target(mode, …)`。
+- [ ] **拆分 `handle_key`(M,机械)** —— `tui/app.rs` 中约 900 行,由约 30 个弹层分支组成。
+  拆成 `key_<overlay>` 方法,并引入 `enum Modal` + `active_modal()`,让按键、`has_modal`
+  与绘制共用同一优先级顺序;Ctrl-C 在顶部统一处理一次。
+- [ ] **事件类型枚举(S)** —— 事件 `kind` 是散落在约 20 处 SQL 中的字符串字面量。报表不依赖它
+  (只用于展示),风险低;可在 M11 新增 `added_to_sprint` 等事件时一并引入 `EventKind`。
+- [ ] **「承诺点数」语义(设计)** —— `committed_points` 在关闭时按冲刺最终范围计算,包含冲刺中途
+  加入的项,因此速率报告中的「完成率」并非相对 Sprint Planning 时的预测。与 M11「范围变更」一起设计。
+
+## 6. 暂不规划
+
+- **多人与角色权限**(PO / SM 账号体系):与「个人 + Agent」定位不符。若将来需要,先只加 `owner` 字段。
+- **发布 / 版本规划**:父子层级 + M9 的 sprint tag 基本够用,等有真实需求再设计。
+- **多团队共享 DoD**:单人场景下以看板级 / 全局配置覆盖即可。
+
+## 7. 推进建议
+
+先做 **M8 的 DoD**:改动面小(配置、简报模板、审核结论、Done 门禁),能直接复用现有的
+review / finalize 基础设施,对 Agent 交付质量的提升最大。建议以 TDD 方式先固定配置格式、
+简报注入与门禁行为的测试,再实现。
