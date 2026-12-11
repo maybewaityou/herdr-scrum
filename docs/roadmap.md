@@ -3,8 +3,9 @@
 > 基线:`0.2.0 / M7+`(commit `30632e3`),撰写于 2026-12-11。
 > 对照标准:[Scrum Guide 2020](scrum-guide-2020.zh-CN.md)。
 > 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
-> 进展(2026-12-11):M8–M11 与第 5 节的技术债已全部完成(分支 `feat/scrum-roadmap`);
-> 第 2 节「现状对照」保留为基线记录。
+> 进展(2026-12-11):M8–M11 与第 5 节的技术债已全部完成,已合并到 `main`(`f8a09fd`),
+> 尚未发布版本(`Cargo.toml` 仍为 `0.2.0`,改动记录在 `CHANGELOG.md` 的 `[Unreleased]`)。
+> 第 2 节「基线」列保留撰写时的状态,「现在」列为 M11 之后的状态。
 
 ## 1. 定位
 
@@ -16,23 +17,23 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 按 Scrum Guide 2020 的「3 个职责 + 5 个事件 + 3 个工件(各带 1 个承诺)」逐项对照:
 
-| Scrum 要素 | 现状 | 结论 |
-|---|---|---|
-| **Product Backlog** | Backlog 列、优先级 + rank 排序、标签、父子层级、依赖 | ✅ 已具备 |
-| └ 承诺:**Product Goal** | 无 | ❌ 缺失 |
-| **Sprint Backlog** | 冲刺归属、容量(`capacity_points`)、WIP 限制 | ✅ 已具备 |
-| └ 承诺:**Sprint Goal** | `sprints.goal` 自由文本 | ⚠️ 不可追踪:工作项与目标无关联,关闭冲刺时不评估是否达成 |
-| **Increment** | 无。finalize 会合并分支,但没有沉淀成「本冲刺交付物」 | ❌ 缺失 |
-| └ 承诺:**Definition of Done** | 无。Done 仅依赖人工确认 / Agent 审核结论 | ❌ **最关键缺口** |
-| **Sprint** | Planned / Active / Closed;关闭时未完成项回 Backlog | ⚠️ 不能取消冲刺;过期后无持续提醒 |
-| **Sprint Planning** | TUI 规划器(`G`)、`plan` JSON、需求文档、容量 | ✅ 强项;缺基于历史速率的承诺建议 |
-| **Daily Scrum** | `standup` 报告(yesterday / today / blockers) | ⚠️ 按工作项罗列,未围绕 Sprint Goal 进度 |
-| **Sprint Review** | 无 | ❌ 缺失 |
-| **Sprint Retrospective** | `retro write` 生成 Markdown 模板 | ⚠️ 行动项只是 `- [ ]`,不入库、不跟进 |
-| **Backlog Refinement** | 无专门支持 | ❌ 缺 Definition of Ready、估算辅助、拆分 |
-| **职责**(PO / SM / Developers) | 单人;Agent 作为 Developers;工作项仅有 `agent_name` | ➖ 个人工具可不做 |
-| 范围变更 | 事件日志未记录「加入/移出冲刺」 | ⚠️ 燃尽图无法区分「完成」与「范围变化」 |
-| 度量 | 燃尽 + 理想线、CFD、速率、前置/周期时间 | ✅ 已具备;缺预测与目标达成率 |
+| Scrum 要素 | 基线(`0.2.0 / M7+`) | 基线结论 | 现在(M11 之后) |
+|---|---|---|---|
+| **Product Backlog** | Backlog 列、优先级 + rank 排序、标签、父子层级、依赖 | ✅ 已具备 | ✅ 不变 |
+| └ 承诺:**Product Goal** | 无 | ❌ 缺失 | ✅ `boards goal`,保留历史;注入规划器与 Sprint Review(M10) |
+| **Sprint Backlog** | 冲刺归属、容量(`capacity_points`)、WIP 限制 | ✅ 已具备 | ✅ 不变 |
+| └ 承诺:**Sprint Goal** | `sprints.goal` 自由文本 | ⚠️ 不可追踪:工作项与目标无关联,关闭冲刺时不评估是否达成 | ✅ `goal_item` + `sprint close --goal-met`,站会与速率报告追踪(M8) |
+| **Increment** | 无。finalize 会合并分支,但没有沉淀成「本冲刺交付物」 | ❌ 缺失 | ✅ `sprint review` 增量说明 + 可选 `sprint/<name>` tag(M9) |
+| └ 承诺:**Definition of Done** | 无。Done 仅依赖人工确认 / Agent 审核结论 | ❌ **最关键缺口** | ✅ `[dod]` 门禁:简报、审核结论、Done 前检查(M8) |
+| **Sprint** | Planned / Active / Closed;关闭时未完成项回 Backlog | ⚠️ 不能取消冲刺;过期后无持续提醒 | ✅ `sprint cancel`、过期提醒与可选自动关闭(M11) |
+| **Sprint Planning** | TUI 规划器(`G`)、`plan` JSON、需求文档、容量 | ✅ 强项;缺基于历史速率的承诺建议 | ✅ 基于近 N 个冲刺速率的容量建议(M11) |
+| **Daily Scrum** | `standup` 报告(yesterday / today / blockers) | ⚠️ 按工作项罗列,未围绕 Sprint Goal 进度 | ✅ 「Sprint Goal 进度」一节 + 结构化障碍(M8 / M11) |
+| **Sprint Review** | 无 | ❌ 缺失 | ✅ `sprint review`,反馈回流为 Backlog 项(M9) |
+| **Sprint Retrospective** | `retro write` 生成 Markdown 模板 | ⚠️ 行动项只是 `- [ ]`,不入库、不跟进 | ✅ `improvement` 工作项 + `retro add-action`,规划器跟进(M9) |
+| **Backlog Refinement** | 无专门支持 | ❌ 缺 Definition of Ready、估算辅助、拆分 | ✅ `[dor]`、`item refine`、`item estimate`(M10) |
+| **职责**(PO / SM / Developers) | 单人;Agent 作为 Developers;工作项仅有 `agent_name` | ➖ 个人工具可不做 | ➖ 不变(见第 6 节) |
+| 范围变更 | 事件日志未记录「加入/移出冲刺」 | ⚠️ 燃尽图无法区分「完成」与「范围变化」 | ✅ `added_to_sprint` / `removed_from_sprint` 事件 + burnup(M11) |
+| 度量 | 燃尽 + 理想线、CFD、速率、前置/周期时间 | ✅ 已具备;缺预测与目标达成率 | ✅ 增加预测、目标达成、`report aging`、`report impediments`(M8 / M11) |
 
 ## 3. 缺口优先级
 
@@ -124,7 +125,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 2026-12-11 的代码审查已修复:closed sprint 中「孤儿」工作项(含 v15 修复迁移)、sprint close
 未结束待处理审核、worktree 回退项的 tab/徽章处理、撤销绕过只读保护、DEFERRED 事务、
-`move_item`/`move_items` 重复实现、冲刺长度上限(90 → 31 天)。以下为尚未处理、按优先级排列的项:
+`move_item`/`move_items` 重复实现、冲刺长度上限(90 → 31 天)。下列各项为当时列出的技术债,现已全部完成:
 
 - [x] **统一移动服务(M)** —— 「移动 + 依赖检查 + finalize 门禁 + WIP/未提交警告 + 徽章/tab 副作用」
   在 `commands/item.rs`、`commands/review.rs` 与 `tui/app.rs` 中实现了约 6 次,已出现漂移
@@ -157,8 +158,14 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 - **发布 / 版本规划**:父子层级 + M9 的 sprint tag 基本够用,等有真实需求再设计。
 - **多团队共享 DoD**:单人场景下以看板级 / 全局配置覆盖即可。
 
-## 7. 推进建议
+## 7. 后续建议
 
-先做 **M8 的 DoD**:改动面小(配置、简报模板、审核结论、Done 门禁),能直接复用现有的
-review / finalize 基础设施,对 Agent 交付质量的提升最大。建议以 TDD 方式先固定配置格式、
-简报注入与门禁行为的测试,再实现。
+本路线图的里程碑与技术债已全部完成。原先的推进建议(先做 M8 的 DoD,以 TDD 方式先固定配置格式、
+简报注入与门禁行为的测试)已按此执行。接下来:
+
+- **发布**:把 `CHANGELOG.md` 的 `[Unreleased]` 整理为新版本(含 schema v16–v19 迁移说明),
+  同步 `Cargo.toml` 与 `herdr-plugin.toml` 的版本号。
+- **真实使用验证**:用一到两个完整冲刺走通「规划 → DoD 门禁 → Sprint Review → 回顾行动项」,
+  按反馈再决定是否推进第 6 节的暂不规划项。
+- **已知限制**:TUI 的主题、语言、鼠标与刷新间隔仅在启动时读取(其余配置在每次 reload 时重新加载),
+  修改这几项需重启 TUI。
