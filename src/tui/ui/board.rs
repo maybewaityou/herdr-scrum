@@ -1,0 +1,780 @@
+//! The board itself: header, columns, cards and mouse hit-testing.
+
+use jiff::ZonedDateTime;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+
+use super::i18n::{fill, tr};
+use super::theme::{accent, on_accent, selection_bg};
+use super::truncate_chars;
+use crate::domain::{
+    FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState, Status,
+};
+use crate::tui::app::{BoardView, SpawnKind, SprintView};
+
+/// Fixed two-cell card gutter: one cell for the selection arrow, one for the
+/// gap after it. Both selected and unselected rows reserve it, so changing
+/// the selection never shifts the card text sideways.
+const CARD_GUTTER: &str = "  ";
+
+/// Sprint cycle: its date range, plus days left while it is active.
+fn sprint_schedule(sprint: &Sprint) -> String {
+    let dates = format!("{} → {}", sprint.starts_on, sprint.ends_on);
+    if sprint.state == SprintState::Active {
+        let days = sprint.days_left(ZonedDateTime::now().date()).unwrap_or(0);
+        format!("{dates} · {days}d left")
+    } else {
+        dates
+    }
+}
+
+pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let sprint_label = match view.sprint_view {
+        SprintView::Sprint(id) => view
+            .sprints
+            .iter()
+            .find(|sprint| sprint.id == id)
+            .map(|sprint| {
+                format!(
+                    "viewing {} · {} · {}",
+                    sprint.name,
+                    sprint.state.as_str(),
+                    sprint_schedule(sprint)
+                )
+            })
+            .unwrap_or_else(|| format!("viewing #{id}")),
+        SprintView::All => match &view.sprint {
+            Some(sprint) => format!("{} · {}", sprint.name, sprint_schedule(sprint)),
+            None => tr("no active sprint").to_string(),
+        },
+    };
+
+    let filter = if view.filter_mode {
+        format!("  ·  filter: {}_", view.filter)
+    } else if !view.filter.is_empty() {
+        format!("  ·  filter: {}", view.filter)
+    } else {
+        String::new()
+    };
+
+    // An active sprint in its last day gets a warning-coloured header.
+    let viewed_sprint = match view.sprint_view {
+        SprintView::Sprint(id) => view.sprints.iter().find(|sprint| sprint.id == id),
+        SprintView::All => view.sprint.as_ref(),
+    };
+    let sprint_ending = viewed_sprint
+        .filter(|sprint| sprint.state == SprintState::Active)
+        .and_then(|sprint| sprint.days_left(ZonedDateTime::now().date()))
+        .is_some_and(|days| days <= 1);
+    let overdue = viewed_sprint
+        .and_then(|sprint| crate::service::flow::days_overdue(sprint, ZonedDateTime::now().date()));
+    let sprint_ending = sprint_ending || overdue.is_some();
+    let sprint_label = match overdue {
+        Some(days) => format!(
+            "⚠ {sprint_label} · {}",
+            fill("overdue {}d · X to close", &[days.to_string()])
+        ),
+        None if sprint_ending => format!("⚠ {sprint_label}"),
+        None => sprint_label,
+    };
+    let sprint_style = if sprint_ending {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+
+    // Errors stand out in red so a failed action is not mistaken for the
+    // normal item count.
+    let status_style = if view.status_is_error {
+        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    let title = Line::from(vec![
+        Span::styled(
+            " Scrum ",
+            Style::default()
+                .fg(on_accent())
+                .bg(accent())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(format!("  {}  ·  ", view.board_name)),
+        Span::styled(
+            view.product_goal
+                .as_deref()
+                .map(|goal| format!("◆ {}  ·  ", truncate_chars(goal, 48)))
+                .unwrap_or_default(),
+            Style::default().fg(accent()),
+        ),
+        Span::styled(sprint_label, sprint_style),
+        Span::raw(format!("{filter}  ·  ")),
+        Span::styled(view.status.as_str(), status_style),
+    ]);
+
+    let header = Paragraph::new(title).block(Block::default().borders(Borders::ALL));
+    frame.render_widget(header, area);
+}
+
+pub(super) fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
+    view.items
+        .iter()
+        .find(|item| item.id == id)
+        .map(|item| item.key.as_str())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card_lines(
+    item: &Item,
+    agent_status: Option<&str>,
+    review: Option<&ItemReview>,
+    finalize: Option<&ItemFinalize>,
+    // Worker operation in flight for this item, shown before SQLite knows
+    // about it (herdr may take seconds to create the tab and boot the agent).
+    pending: Option<SpawnKind>,
+    selected: bool,
+    dim: bool,
+    open_blockers: bool,
+    marked: bool,
+) -> Vec<Line<'static>> {
+    let style = if selected {
+        Style::default()
+            .bg(selection_bg())
+            .add_modifier(Modifier::BOLD)
+    } else if dim {
+        Style::default().add_modifier(Modifier::DIM)
+    } else {
+        Style::default()
+    };
+    // The arrow occupies the gutter only; the text run always starts at the
+    // same column, so switching rows cannot shift the card.
+    let arrow = if selected { "▸" } else { " " };
+    let agent = item.agent_name.as_deref().unwrap_or("-");
+    let meta = match agent_status {
+        Some(status) => format!(
+            "{CARD_GUTTER}{} · {} · {}:{}",
+            item.points_label(),
+            item.priority_label(),
+            agent,
+            status
+        ),
+        None => format!(
+            "{CARD_GUTTER}{} · {} · {}",
+            item.points_label(),
+            item.priority_label(),
+            agent
+        ),
+    };
+
+    let mut title = vec![Span::styled(format!("{arrow} "), style.fg(accent()))];
+    if marked {
+        title.push(Span::styled("✓ ", style.fg(Color::Green)));
+    }
+    title.push(Span::styled(format!("{} ", item.key), style.fg(accent())));
+    if open_blockers {
+        title.push(Span::styled("⛓ ", style.fg(Color::Yellow)));
+    }
+    if item.goal_item {
+        title.push(Span::styled("◎ ", style.fg(accent())));
+    }
+    title.push(Span::styled(item.title.clone(), style));
+
+    let mut lines = vec![
+        Line::from(title),
+        Line::from(Span::styled(meta, style.fg(Color::Gray))),
+    ];
+    // A verdict describes the Review column, not the item forever. Once the
+    // item leaves Review (changes requested, blocked, accepted, cancelled) the
+    // badge is stale; the round itself stays in `item review show` history.
+    if let Some(review) = review
+        && item.status == Status::Review
+        && review.state != ReviewState::Cancelled
+    {
+        let color = match review.state {
+            ReviewState::Pending => Color::Yellow,
+            ReviewState::Approved => Color::Green,
+            ReviewState::Rejected => Color::Red,
+            ReviewState::Cancelled => Color::DarkGray,
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{}", tr(review.state.label())),
+            style.fg(color),
+        )));
+    }
+    if let Some(finalize) = finalize
+        && finalize.state != FinalizeState::Cancelled
+    {
+        let color = match finalize.state {
+            FinalizeState::Pending => Color::Yellow,
+            FinalizeState::Completed => Color::Green,
+            FinalizeState::Failed => Color::Red,
+            FinalizeState::Cancelled => Color::DarkGray,
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{}", tr(finalize.state.label())),
+            style.fg(color),
+        )));
+    }
+    if let Some(pending) = pending {
+        // Once SQLite records the pending review/finalize round, its own badge
+        // already says the same thing. Keep the optimistic line only until
+        // then, so the card never shows "finalizing" twice.
+        let already_shown = match pending {
+            SpawnKind::Finalize => {
+                finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
+            }
+            SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
+            SpawnKind::Start => false,
+        };
+        if !already_shown {
+            lines.push(Line::from(Span::styled(
+                format!("{CARD_GUTTER}{}…", pending.label()),
+                style.fg(Color::Yellow),
+            )));
+        }
+    }
+    if let Some(due) = &item.due_on {
+        let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
+        let overdue = due.as_str() < today.as_str()
+            && item.archived_at.is_none()
+            && !matches!(item.status, Status::Done | Status::Cancelled);
+        lines.push(Line::from(Span::styled(
+            format!(
+                "{CARD_GUTTER}due {due}{}",
+                if overdue { " · overdue" } else { "" }
+            ),
+            if overdue {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default().fg(Color::Gray)
+            },
+        )));
+    }
+    lines
+}
+
+fn card_height(lines: &[Line<'_>], width: u16) -> u16 {
+    let count = Paragraph::new(lines.to_vec())
+        .wrap(Wrap { trim: false })
+        .line_count(width.max(1));
+    u16::try_from(count).unwrap_or(u16::MAX)
+}
+
+/// Line offset that keeps `selected` inside a `viewport`-row window.
+///
+/// Cards are rendered in order; when the selected card does not fit, anchor
+/// its bottom edge to the bottom of the viewport. Returns 0 when everything
+/// fits or the column is empty.
+fn selected_offset(cards: &[Vec<Line<'_>>], selected: usize, viewport: u16, width: u16) -> u16 {
+    if cards.is_empty() || viewport == 0 {
+        return 0;
+    }
+    let selected = selected.min(cards.len() - 1);
+    let mut top = 0u16;
+    for card in &cards[..selected] {
+        top = top.saturating_add(card_height(card, width));
+    }
+    let selected_height = card_height(&cards[selected], width);
+    top.saturating_add(selected_height).saturating_sub(viewport)
+}
+
+pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let statuses = view.columns();
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(vec![
+            Constraint::Ratio(1, statuses.len() as u32);
+            statuses.len()
+        ])
+        .split(area);
+
+    for (index, column_area) in columns.iter().enumerate() {
+        let column = statuses[index];
+        let items = view.items_in_column(index);
+        let selected_column = index == view.selected_col;
+        let border_style = if selected_column {
+            Style::default().fg(accent())
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(border_style)
+            .title(Span::styled(
+                format!(" {} ({}) ", tr(column.label()), items.len()),
+                if selected_column {
+                    Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::Gray)
+                },
+            ));
+        let inner = block.inner(*column_area);
+
+        let cards: Vec<Vec<Line<'static>>> = items
+            .iter()
+            .enumerate()
+            .map(|(row, item)| card_lines_for(view, index, row, item))
+            .collect();
+
+        let offset = if selected_column {
+            selected_offset(&cards, view.selected_row, inner.height, inner.width)
+        } else {
+            0
+        };
+
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if cards.is_empty() {
+            lines.push(Line::from(Span::styled(
+                format!("  {}", tr("empty")),
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+        for card in cards {
+            lines.extend(card);
+        }
+
+        // `trim: false` keeps the reserved gutter: trimming would delete the
+        // two leading spaces on unselected rows and reintroduce the jitter.
+        let paragraph = Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false })
+            .scroll((offset, 0));
+        frame.render_widget(paragraph, *column_area);
+    }
+}
+
+fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> Vec<Line<'static>> {
+    let selected = column == view.selected_col && row == view.selected_row;
+    let agent_status = item
+        .pane_id
+        .as_ref()
+        .and_then(|pane_id| view.agent_status.get(pane_id))
+        .map(String::as_str);
+    let open_blockers = view.dependencies.get(&item.id).is_some_and(|blockers| {
+        blockers.iter().any(|id| {
+            view.items
+                .iter()
+                .find(|item| item.id == *id)
+                .is_some_and(|blocker| {
+                    blocker.archived_at.is_none()
+                        && !matches!(blocker.status, Status::Done | Status::Cancelled)
+                })
+        })
+    });
+    let mut lines = card_lines(
+        item,
+        agent_status,
+        view.reviews.get(&item.id),
+        view.finalizes.get(&item.id),
+        view.pending.get(&item.key).copied(),
+        selected,
+        view.columns()[column].is_dim(),
+        open_blockers,
+        view.marked.contains(&item.key),
+    );
+    // Appended to the meta line so the card keeps its height.
+    if view.not_ready.contains_key(&item.id)
+        && let Some(meta) = lines.get_mut(1)
+    {
+        meta.spans.push(Span::styled(
+            format!(" · ⚠ {}", tr("not ready")),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
+    lines
+}
+
+/// Map a terminal cell to a (column, card row), or `None` outside the board.
+///
+/// The layout mirrors `draw_columns`: 3 header rows, a flexible column area,
+/// 9 detail rows and a 1-row footer, with equal-width columns.
+pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(6),
+            Constraint::Length(9),
+            Constraint::Length(1),
+        ])
+        .split(area);
+    let columns_area = chunks[1];
+    if !contains(columns_area, x, y) {
+        return None;
+    }
+
+    let statuses = view.columns();
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(vec![
+            Constraint::Ratio(1, statuses.len() as u32);
+            statuses.len()
+        ])
+        .split(columns_area);
+    let column = columns.iter().position(|rect| contains(*rect, x, y))?;
+
+    let column_area = columns[column];
+    let inner = Rect::new(
+        column_area.x + 1,
+        column_area.y + 1,
+        column_area.width.saturating_sub(2),
+        column_area.height.saturating_sub(2),
+    );
+    if !contains(inner, x, y) {
+        return None;
+    }
+
+    let items = view.items_in_column(column);
+    if items.is_empty() {
+        return None;
+    }
+    let cards: Vec<Vec<Line<'static>>> = items
+        .iter()
+        .enumerate()
+        .map(|(row, item)| card_lines_for(view, column, row, item))
+        .collect();
+    let offset = if column == view.selected_col {
+        selected_offset(&cards, view.selected_row, inner.height, inner.width)
+    } else {
+        0
+    };
+
+    let target = (y - inner.y).saturating_add(offset);
+    let mut cursor = 0u16;
+    for (row, card) in cards.iter().enumerate() {
+        let height = card_height(card, inner.width);
+        if target >= cursor && target < cursor.saturating_add(height) {
+            return Some((column, row));
+        }
+        cursor = cursor.saturating_add(height);
+    }
+    None
+}
+
+pub(super) fn contains(rect: Rect, x: u16, y: u16) -> bool {
+    rect.contains(Position { x, y })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use ratatui::layout::Rect;
+
+    use ratatui::text::Line;
+
+    use crate::domain::{ReviewState, Status};
+    use crate::tui::app::{BoardView, SpawnKind};
+    use crate::tui::ui::draw;
+    use crate::tui::ui::test_support::*;
+
+    #[test]
+    fn renders_empty_board_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let view = BoardView::default();
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_items_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let view = sample_view();
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn pending_badge_yields_to_the_recorded_finalize_badge() {
+        let item = sample_view().items.remove(0);
+        let finalize = pending_finalize(item.id);
+        let lines = card_lines(
+            &item,
+            None,
+            None,
+            Some(&finalize),
+            Some(SpawnKind::Finalize),
+            false,
+            false,
+            false,
+            false,
+        );
+        let text = card_text(&lines);
+        assert!(
+            text.contains("finalizing"),
+            "missing finalize badge: {text}"
+        );
+        assert!(
+            !text.contains("finalizing…"),
+            "pending line duplicated the recorded badge: {text}"
+        );
+    }
+
+    #[test]
+    fn pending_action_renders_immediately_on_the_card() {
+        let item = sample_view().items.remove(0);
+        let lines = card_lines(
+            &item,
+            None,
+            None,
+            None,
+            Some(SpawnKind::Finalize),
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(card_text(&lines).contains("finalizing…"));
+    }
+
+    #[test]
+    fn a_review_badge_only_renders_while_the_item_is_in_review() {
+        let mut item = sample_view().items.remove(0);
+        let rejected = finished_review(ReviewState::Rejected);
+
+        item.status = Status::Review;
+        let lines = card_lines(
+            &item,
+            None,
+            Some(&rejected),
+            None,
+            None,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(card_text(&lines).contains("agent rejected"));
+
+        // Requesting changes moves the item out of Review; the stale verdict
+        // must not keep painting the card. `item review show` keeps the round.
+        item.status = Status::InProgress;
+        let lines = card_lines(
+            &item,
+            None,
+            Some(&rejected),
+            None,
+            None,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(!card_text(&lines).contains("agent rejected"));
+    }
+
+    #[test]
+    fn selection_arrow_keeps_card_text_aligned() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        let mut second = view.items[0].clone();
+        second.id = 2;
+        second.key = "S-2".to_string();
+        second.title = "second item".to_string();
+        view.items.push(second);
+
+        // Both keys start at the same column whether or not their row owns
+        // the arrow; the gutter is reserved for every card.
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let first_x = text_x(&terminal, "S-1");
+        let second_x = text_x(&terminal, "S-2");
+        assert_eq!(first_x, second_x);
+
+        view.selected_row = 1;
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        assert_eq!(text_x(&terminal, "S-1"), first_x);
+        assert_eq!(text_x(&terminal, "S-2"), second_x);
+    }
+
+    #[test]
+    fn selected_offset_keeps_the_last_card_visible() {
+        let cards: Vec<Vec<Line<'static>>> = (0..30)
+            .map(|i| vec![Line::from(format!("item {i}")), Line::from("meta")])
+            .collect();
+
+        // 30 cards * 2 lines = 60 lines; the selected card is row 25 (lines 50-51).
+        // A 20-row viewport must start at line 32 so the card's bottom is visible.
+        assert_eq!(selected_offset(&cards, 25, 20, 80), 32);
+        assert_eq!(selected_offset(&cards, 29, 20, 80), 40);
+    }
+
+    #[test]
+    fn selected_offset_is_zero_when_everything_fits() {
+        let cards: Vec<Vec<Line<'static>>> = (0..3)
+            .map(|i| vec![Line::from(format!("item {i}")), Line::from("meta")])
+            .collect();
+        assert_eq!(selected_offset(&cards, 2, 20, 80), 0);
+        assert_eq!(selected_offset(&[], 0, 20, 80), 0);
+        assert_eq!(selected_offset(&cards, 1, 0, 80), 0);
+    }
+
+    #[test]
+    fn long_columns_scroll_to_the_selected_card() {
+        let mut view = sample_view();
+        let template = view.items[0].clone();
+        view.items = (1..=30)
+            .map(|n| {
+                let mut item = template.clone();
+                item.id = n;
+                item.key = format!("S-{n}");
+                item.title = format!("item {n}");
+                item.status = Status::Ready;
+                item
+            })
+            .collect();
+        view.selected_col = 1; // Ready is the second column
+        view.selected_row = 25;
+
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        // Layout: header 3 rows, columns 17 rows, details 9 rows, footer 1 row.
+        // The Details panel starts at row 20 and also shows "S-26", so restrict
+        // the scan to rows 3..20 to prove the card itself is visible.
+        assert!(
+            text_in_rows(&terminal, "S-26", 3, 20),
+            "selected card must be visible inside the columns area"
+        );
+    }
+
+    #[test]
+    fn renders_cancelled_column_only_when_enabled() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        let mut cancelled = view.items[0].clone();
+        cancelled.id = 2;
+        cancelled.key = "S-2".to_string();
+        cancelled.title = "dropped".to_string();
+        cancelled.status = Status::Cancelled;
+        view.items.push(cancelled);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let hidden: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(!hidden.contains("dropped"));
+
+        view.show_cancelled = true;
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(shown.contains("Cancelled"));
+        assert!(shown.contains("dropped"));
+    }
+
+    #[test]
+    fn renders_archived_column_only_when_enabled() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        let mut archived = view.items[0].clone();
+        archived.id = 3;
+        archived.key = "S-3".to_string();
+        archived.title = "stashed".to_string();
+        archived.archived_at = Some("2026-01-01T00:00:00Z".to_string());
+        view.items.push(archived);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let hidden: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(!hidden.contains("stashed"));
+        assert!(!hidden.contains("Archived"));
+
+        view.show_archived = true;
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(shown.contains("Archived"));
+        assert!(shown.contains("stashed"));
+    }
+
+    #[test]
+    fn filter_narrows_the_ready_column() {
+        let mut view = sample_view();
+        view.filter = "nomatch".to_string();
+        assert!(view.items_in_column(1).is_empty());
+
+        view.filter = "render".to_string();
+        assert_eq!(view.items_in_column(1).len(), 1);
+    }
+
+    #[test]
+    fn hit_test_maps_a_click_to_a_card() {
+        let view = sample_view();
+        let area = Rect::new(0, 0, 120, 40);
+        assert_eq!(hit_test(&view, area, 25, 4), Some((1, 0)));
+        assert_eq!(hit_test(&view, area, 5, 4), None, "Backlog is empty");
+        assert_eq!(hit_test(&view, area, 25, 39), None, "footer is outside");
+    }
+
+    #[test]
+    fn renders_a_due_date_on_the_card() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.items[0].due_on = Some("2099-01-15".to_string());
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("due 2099-01-15"), "contents: {contents}");
+    }
+}

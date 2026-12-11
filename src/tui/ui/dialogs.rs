@@ -1,0 +1,659 @@
+//! Pickers, previews and confirmation dialogs.
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
+};
+
+use super::i18n::{Locale, fill, locale, status_label, tr};
+use super::theme::accent;
+use super::{active_style, centered_rect, centered_rect_fixed};
+use crate::domain::{DodEntryStatus, DodStatus, GoalOutcome, Sprint};
+use crate::tui::app::{
+    BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, SprintHistory, SprintView,
+};
+
+pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
+    let popup = centered_rect_fixed(76, 12, area);
+    frame.render_widget(Clear, popup);
+
+    // Keep the dialog predictable: long mark batches would otherwise push the
+    // key hints out of a fixed-height popup.
+    const SHOWN: usize = 3;
+    let mut active = pending
+        .active
+        .iter()
+        .take(SHOWN)
+        .map(|(key, status)| format!("{key} ({})", status_label(*status)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let remaining = pending.active.len().saturating_sub(SHOWN);
+    if remaining > 0 {
+        active.push_str(&format!(" +{remaining} more"));
+    }
+    let text = Paragraph::new(vec![
+        Line::from(tr("Confirm archiving the marked items?")),
+        Line::from(fill(
+            "{} already in the flow: {}",
+            &[pending.active.len().to_string(), active],
+        )),
+        Line::from(tr(
+            "Archiving removes them from sprint stats (remaining, WIP, carryover).",
+        )),
+        Line::from(tr(
+            "Cancel and set a final status (Done / Cancelled) instead.",
+        )),
+        Line::from(""),
+        Line::from(tr("[y] archive   [n] cancel")),
+    ])
+    .wrap(Wrap { trim: false })
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" {} ", tr("Confirm archive"))),
+    );
+    frame.render_widget(text, popup);
+}
+
+pub(super) fn draw_done_modal(
+    frame: &mut Frame,
+    key: &str,
+    agent_approved: bool,
+    dod: Option<&DodStatus>,
+    area: Rect,
+) {
+    let mut lines = vec![
+        Line::from(if locale() == Locale::En {
+            format!("Accept {key} as Done?")
+        } else {
+            format!("接受 {key} 为完成？")
+        }),
+        Line::from(tr(if agent_approved {
+            "Agent review approved; verify the acceptance criteria."
+        } else {
+            "Agent reported completion; verify the acceptance criteria."
+        })),
+    ];
+    if let Some(dod) = dod.filter(|dod| !dod.is_empty()) {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!("{} ({})", tr("Definition of Done"), dod.summary()),
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for entry in &dod.entries {
+            lines.push(dod_entry_line(entry));
+        }
+        if dod.entries.iter().any(|entry| entry.check.is_some()) {
+            lines.push(Line::from(Span::styled(
+                tr("checks run when you accept"),
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(tr("[y] accept   [n] cancel")));
+
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let width = area.width.saturating_sub(4).min(72);
+    let popup = centered_rect_fixed(width, height, area);
+    frame.render_widget(Clear, popup);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {} ", tr("Confirm Done"))),
+    );
+    frame.render_widget(text, popup);
+}
+
+/// One DoD checklist row: mark, text and where the verdict came from.
+pub(super) fn dod_entry_line(entry: &DodEntryStatus) -> Line<'static> {
+    let color = match entry.met() {
+        Some(true) => Color::Green,
+        Some(false) => Color::Red,
+        None => Color::DarkGray,
+    };
+    let mut sources = Vec::new();
+    if let Some(met) = entry.review {
+        sources.push(if met { "review ✓" } else { "review ✗" });
+    }
+    if let Some(passed) = entry.check_passed {
+        sources.push(if passed { "check ✓" } else { "check ✗" });
+    }
+    let suffix = if sources.is_empty() {
+        String::new()
+    } else {
+        format!("  ({})", sources.join(", "))
+    };
+    Line::from(vec![
+        Span::styled(format!("  {} ", entry.mark()), Style::default().fg(color)),
+        Span::raw(entry.text.clone()),
+        Span::styled(suffix, Style::default().fg(Color::DarkGray)),
+    ])
+}
+
+pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
+    let mut lines = vec![
+        Line::from(fill("Close {}?", std::slice::from_ref(&preview.name))),
+        Line::from(fill(
+            "{} done item(s) · {} points counted as velocity",
+            &[
+                preview.done_count.to_string(),
+                preview.done_points.to_string(),
+            ],
+        )),
+        Line::from(fill(
+            "{} unfinished item(s) return to the backlog",
+            &[preview.carryover_count.to_string()],
+        )),
+        Line::from(fill(
+            "{} archived item(s) stay archived ({} points)",
+            &[
+                preview.archived_count.to_string(),
+                preview.archived_points.to_string(),
+            ],
+        )),
+    ];
+    if let Some(goal) = &preview.goal {
+        lines.push(Line::from(""));
+        lines.push(Line::from(format!("{}: {goal}", tr("Sprint Goal"))));
+        if preview.goal_progress.total > 0 {
+            lines.push(Line::from(fill(
+                "goal items: {}/{} done",
+                &[
+                    preview.goal_progress.done.to_string(),
+                    preview.goal_progress.total.to_string(),
+                ],
+            )));
+        }
+    }
+    let outcome = match preview.goal_met {
+        Some(GoalOutcome::Yes) => tr("met"),
+        Some(GoalOutcome::Partial) => tr("partially met"),
+        Some(GoalOutcome::No) => tr("not met"),
+        None => tr("not recorded"),
+    };
+    lines.push(Line::from(vec![
+        Span::raw(format!("{}: ", tr("Goal outcome"))),
+        Span::styled(
+            outcome.to_string(),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("  [g] {}", tr("change")),
+            Style::default().fg(Color::DarkGray),
+        ),
+    ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(tr("[y] close sprint   [n] cancel")));
+
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let popup = centered_rect_fixed(66, height, area);
+    frame.render_widget(Clear, popup);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" {} ", tr("Close sprint"))),
+    );
+    frame.render_widget(text, popup);
+}
+
+pub(super) fn draw_sprint_history(
+    frame: &mut Frame,
+    history: &SprintHistory,
+    sprints: &[Sprint],
+    current: SprintView,
+    area: Rect,
+) {
+    let count = sprints.len() as u16 + 1; // "All items" + sprints
+    let max_height = area.height.saturating_sub(2).max(5);
+    let height = (count + 3).min(max_height);
+    let popup = centered_rect_fixed(90, height, area);
+    frame.render_widget(Clear, popup);
+
+    let mut items = Vec::new();
+
+    let all_selected = history.selected == 0;
+    let all_current = current == SprintView::All;
+    items.push(ListItem::new(Line::from(Span::styled(
+        format!(
+            "{}{}{}",
+            if all_selected { "▸ " } else { "  " },
+            tr("All items"),
+            if all_current { "  •" } else { "" }
+        ),
+        if all_selected {
+            active_style()
+        } else {
+            Style::default()
+        },
+    ))));
+
+    for (index, sprint) in sprints.iter().enumerate() {
+        let selected = history.selected == index + 1;
+        let is_current = current == SprintView::Sprint(sprint.id);
+        let velocity = sprint
+            .velocity_points
+            .map(|points| format!("{points} pts"))
+            .unwrap_or_else(|| "-".to_string());
+        let marker = if selected { "▸ " } else { "  " };
+        let current_marker = if is_current { "  •" } else { "" };
+        let text = format!(
+            "{marker}{:<20}  {:<7}  {} → {}  {} {}{}",
+            sprint.name,
+            tr(sprint.state.as_str()),
+            sprint.starts_on,
+            sprint.ends_on,
+            tr("velocity"),
+            velocity,
+            current_marker
+        );
+        items.push(ListItem::new(Line::from(Span::styled(
+            text,
+            if selected {
+                active_style()
+            } else {
+                Style::default()
+            },
+        ))));
+    }
+
+    // `List` adjusts the state's offset so the selected row stays visible,
+    // which keeps long histories navigable without manual scrolling.
+    let selected = history.selected.min(items.len().saturating_sub(1));
+    let mut state = ListState::default().with_selected(Some(selected));
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(
+                " {} · {}/{} · {} ",
+                tr("Sprint history"),
+                selected + 1,
+                count,
+                tr("Enter view · Esc close")
+            )),
+    );
+    frame.render_stateful_widget(list, popup, &mut state);
+}
+
+pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
+    let height = picker.options.len() as u16 + 2;
+    let popup = centered_rect_fixed(36, height, area);
+    frame.render_widget(Clear, popup);
+
+    let items = picker
+        .options
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let selected = index == picker.selected;
+            let style = if selected {
+                active_style()
+            } else {
+                Style::default()
+            };
+            let prefix = if selected { "▸ " } else { "  " };
+            ListItem::new(Line::from(Span::styled(
+                format!("{prefix}{}", tr(status.label())),
+                style,
+            )))
+        })
+        .collect::<Vec<_>>();
+
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(
+                " Move {} · from {} ",
+                picker.item_key,
+                tr(picker.from.label())
+            )),
+    );
+    frame.render_widget(list, popup);
+}
+
+pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rect) {
+    let height = picker.options.len() as u16 + 2;
+    let popup = centered_rect_fixed(46, height, area);
+    frame.render_widget(Clear, popup);
+
+    let items = picker
+        .options
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let selected = index == picker.selected;
+            let style = if selected {
+                active_style()
+            } else {
+                Style::default()
+            };
+            let prefix = if selected { "▸ " } else { "  " };
+            ListItem::new(Line::from(Span::styled(
+                format!("{prefix}{}", tr(status.label())),
+                style,
+            )))
+        })
+        .collect::<Vec<_>>();
+
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(
+                " {} ",
+                fill(
+                    "Move {} marked item(s)",
+                    &[picker.item_keys.len().to_string()]
+                )
+            )),
+    );
+    frame.render_widget(list, popup);
+}
+
+pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
+    let popup = centered_rect_fixed(52, 7, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(vec![
+        Line::from(fill("Unlink {}?", &[key.to_string()])),
+        Line::from(tr("This clears workspace, pane and agent.")),
+        Line::from(""),
+        Line::from(tr("[y] unlink   [n] cancel")),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(format!(" {} ", tr("Unlink"))),
+    );
+    frame.render_widget(text, popup);
+}
+
+pub(super) fn draw_prompt_preview(frame: &mut Frame, prompt: &str, area: Rect) {
+    let popup = centered_rect(80, 82, area);
+    frame.render_widget(Clear, popup);
+
+    let text = Paragraph::new(prompt).wrap(Wrap { trim: false }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Dry run prompt · Esc to close "),
+    );
+    frame.render_widget(text, popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use crate::domain::{Sprint, SprintState, Status};
+    use crate::tui::app::{
+        BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, SprintHistory, SprintView,
+    };
+    use crate::tui::ui::draw;
+    use crate::tui::ui::test_support::*;
+
+    #[test]
+    fn renders_move_picker_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.move_picker = Some(MovePicker {
+            item_key: "S-1".to_string(),
+            from: Status::Backlog,
+            options: vec![Status::Ready, Status::Cancelled],
+            selected: 0,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_batch_move_picker_and_marks() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.marked.insert(view.items[0].key.clone());
+        view.batch_move = Some(BatchMovePicker {
+            item_keys: vec!["S-7".to_string()],
+            options: vec![Status::InProgress, Status::Cancelled],
+            selected: 0,
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            contents.contains("Move 1 marked item(s)"),
+            "contents: {contents}"
+        );
+        assert!(contents.contains('✓'), "contents: {contents}");
+    }
+
+    #[test]
+    fn renders_unlink_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_unlink = Some("S-1".to_string());
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_prompt_preview_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.prompt_preview = Some("You are working on Scrum item S-1".to_string());
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_done_confirmation_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_done = Some("S-1".to_string());
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+    }
+
+    #[test]
+    fn renders_close_sprint_modal_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_close_sprint = Some(CloseSprintPreview {
+            name: "sprint-1".to_string(),
+            done_points: 5,
+            done_count: 2,
+            carryover_count: 1,
+            archived_count: 1,
+            archived_points: 3,
+            goal: None,
+            goal_met: None,
+            goal_progress: Default::default(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Close sprint"));
+    }
+
+    #[test]
+    fn renders_archive_confirmation_modal() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_archive = Some(PendingArchive {
+            keys: vec!["S-1".to_string()],
+            active: vec![("S-1".to_string(), Status::Review)],
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Confirm archive"));
+        assert!(contents.contains("Confirm archiving the marked items?"));
+        assert!(contents.contains("S-1 (Review)"));
+    }
+
+    #[test]
+    fn archive_confirmation_truncates_long_batches() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.pending_archive = Some(PendingArchive {
+            keys: (1..=5).map(|n| format!("S-{n}")).collect(),
+            active: (1..=5)
+                .map(|n| (format!("S-{n}"), Status::Review))
+                .collect(),
+        });
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("S-3 (Review)"));
+        assert!(contents.contains("+2 more"));
+        assert!(contents.contains("[y] archive"));
+    }
+
+    #[test]
+    fn renders_sprint_history_without_panicking() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprints = vec![Sprint {
+            id: 1,
+            board_id: 1,
+            name: "sprint-1".to_string(),
+            goal: None,
+            starts_on: "2026-12-01".to_string(),
+            ends_on: "2026-12-14".to_string(),
+            state: SprintState::Closed,
+            velocity_points: Some(5),
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+            closed_at: Some("2026-12-14T00:00:00Z".to_string()),
+            requirements_path: None,
+            capacity_points: None,
+            committed_points: None,
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
+        }];
+        view.sprint_history = Some(SprintHistory { selected: 1 });
+        view.sprint_view = SprintView::Sprint(1);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("Sprint history"));
+    }
+
+    #[test]
+    fn sprint_history_scrolls_to_the_selected_row() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let mut view = sample_view();
+        view.sprints = (0..60)
+            .map(|index| Sprint {
+                id: index + 1,
+                board_id: 1,
+                name: format!("sprint-{index:02}"),
+                goal: None,
+                starts_on: "2026-12-01".to_string(),
+                ends_on: "2026-12-14".to_string(),
+                state: SprintState::Closed,
+                velocity_points: Some(5),
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+                closed_at: Some("2026-12-14T00:00:00Z".to_string()),
+                requirements_path: None,
+                capacity_points: None,
+                committed_points: None,
+                goal_met: None,
+                goal_note: None,
+                goal_progress: None,
+                cancel_reason: None,
+                scope_added_points: None,
+                scope_removed_points: None,
+            })
+            .collect();
+        // Entry 0 is "All items", so 60 selects the last sprint.
+        view.sprint_history = Some(SprintHistory { selected: 60 });
+        view.sprint_view = SprintView::Sprint(60);
+
+        terminal
+            .draw(|frame| draw(frame, &view))
+            .expect("draw should succeed");
+
+        let contents: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(contents.contains("sprint-59"));
+        assert!(!contents.contains("sprint-00"));
+    }
+}

@@ -1,0 +1,268 @@
+//! Rendering the board and its overlays with ratatui.
+//!
+//! [`draw`] renders the board and then the topmost modal; each overlay family
+//! lives in its own child module. Layout helpers shared by the overlays stay
+//! here.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+
+use crate::domain::ReviewState;
+use crate::tui::app::{BoardView, Modal};
+
+mod board;
+mod charts;
+mod details;
+mod dialogs;
+mod forms;
+mod help;
+mod i18n;
+mod planner;
+mod reports;
+mod theme;
+
+#[cfg(test)]
+mod test_support;
+
+pub use self::board::hit_test;
+pub use self::i18n::{set_locale, status_label, tr};
+pub use self::theme::set_theme;
+
+use self::board::{draw_columns, draw_header};
+use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
+use self::details::{draw_details, draw_item_detail};
+use self::dialogs::{
+    draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal, draw_done_modal,
+    draw_move_picker, draw_prompt_preview, draw_sprint_history, draw_unlink_modal,
+};
+use self::forms::{
+    draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
+    draw_rename_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
+};
+use self::help::{draw_footer, draw_help};
+use self::planner::{draw_planner, draw_planner_preview};
+use self::reports::{draw_sprint_review, draw_standup};
+use self::theme::{accent, on_accent};
+
+pub fn draw(frame: &mut Frame, view: &BoardView) {
+    if view.planner_open {
+        draw_planner(frame, view, frame.area());
+        if let Some(preview) = &view.planner_preview {
+            draw_planner_preview(frame, view, preview, frame.area());
+        }
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(6),
+            Constraint::Length(9),
+            Constraint::Length(1),
+        ])
+        .split(frame.area());
+
+    draw_header(frame, view, chunks[0]);
+    draw_columns(frame, view, chunks[1]);
+    draw_details(frame, view, chunks[2]);
+    draw_footer(frame, chunks[3]);
+
+    // Paint bottom-up so the overlay that owns the keyboard is on top.
+    for modal in view.open_modals().into_iter().rev() {
+        draw_modal(frame, view, modal);
+    }
+}
+
+fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
+    let area = frame.area();
+    match modal {
+        // Full-screen; drawn by `draw` before the board.
+        Modal::Planner | Modal::PlannerPreview => {}
+        Modal::ItemDetail => {
+            if let Some(detail) = &view.item_detail {
+                draw_item_detail(frame, view, detail, area);
+            }
+        }
+        Modal::PromptPreview => {
+            if let Some(prompt) = &view.prompt_preview {
+                draw_prompt_preview(frame, prompt, area);
+            }
+        }
+        Modal::PendingUnlink => {
+            if let Some(key) = &view.pending_unlink {
+                draw_unlink_modal(frame, key, area);
+            }
+        }
+        Modal::MovePicker => {
+            if let Some(picker) = &view.move_picker {
+                draw_move_picker(frame, picker, area);
+            }
+        }
+        Modal::BatchMove => {
+            if let Some(picker) = &view.batch_move {
+                draw_batch_move_picker(frame, picker, area);
+            }
+        }
+        Modal::StartForm => {
+            if let Some(form) = &view.start_form {
+                draw_start_form(frame, form, area);
+            }
+        }
+        Modal::LinkForm => {
+            if let Some(form) = &view.link_form {
+                draw_link_form(frame, form, area);
+            }
+        }
+        Modal::NoteForm => {
+            if let Some(form) = &view.note_form {
+                draw_note_form(frame, form, area);
+            }
+        }
+        Modal::PromptForm => {
+            if let Some(form) = &view.prompt_form {
+                draw_prompt_form(frame, form, area);
+            }
+        }
+        Modal::RenameForm => {
+            if let Some(form) = &view.rename_form {
+                draw_rename_form(frame, form, area);
+            }
+        }
+        Modal::SprintForm => {
+            if let Some(form) = &view.sprint_form {
+                draw_sprint_form(frame, form, area);
+            }
+        }
+        Modal::SprintEditForm => {
+            if let Some(form) = &view.sprint_edit_form {
+                draw_sprint_edit_form(frame, form, area);
+            }
+        }
+        Modal::PendingCloseSprint => {
+            if let Some(preview) = &view.pending_close_sprint {
+                draw_close_sprint_modal(frame, preview, area);
+            }
+        }
+        Modal::SprintHistory => {
+            if let Some(history) = &view.sprint_history {
+                draw_sprint_history(frame, history, &view.sprints, view.sprint_view, area);
+            }
+        }
+        Modal::NewItem => {
+            if let Some(form) = &view.new_item {
+                draw_new_item_modal(frame, form, area);
+            }
+        }
+        Modal::Dropdown => {
+            if let Some(dropdown) = &view.dropdown {
+                draw_dropdown(frame, dropdown, area);
+            }
+        }
+        Modal::Standup => {
+            if let Some(standup) = &view.standup {
+                draw_standup(frame, standup, area);
+            }
+        }
+        Modal::SprintReview => {
+            if let Some(review) = &view.sprint_review {
+                draw_sprint_review(frame, review, area);
+            }
+        }
+        Modal::Burndown => {
+            if let Some(burndown) = &view.burndown {
+                draw_burndown(frame, burndown, area);
+            }
+        }
+        Modal::Cfd => {
+            if let Some(cfd) = &view.cfd {
+                draw_cfd(frame, cfd, area);
+            }
+        }
+        Modal::Swimlane => {
+            if let Some(swimlane) = &view.swimlane {
+                draw_swimlane(frame, swimlane, area);
+            }
+        }
+        Modal::PendingDone => {
+            if let Some(key) = &view.pending_done {
+                let item = view.items.iter().find(|item| &item.key == key);
+                let approved = item
+                    .and_then(|item| view.reviews.get(&item.id))
+                    .is_some_and(|review| review.state == ReviewState::Approved);
+                let dod = item.and_then(|item| view.dod.get(&item.id));
+                draw_done_modal(frame, key, approved, dod, area);
+            }
+        }
+        Modal::PendingArchive => {
+            if let Some(pending) = &view.pending_archive {
+                draw_archive_modal(frame, pending, area);
+            }
+        }
+        Modal::Help => draw_help(frame, view.help_scroll, area),
+    }
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        text.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
+    }
+}
+
+fn active_style() -> Style {
+    Style::default()
+        .fg(on_accent())
+        .bg(accent())
+        .add_modifier(Modifier::BOLD)
+}
+
+fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(area.height.saturating_sub(height) / 2),
+            Constraint::Length(height),
+            Constraint::Min(0),
+        ])
+        .split(area);
+    let horizontal = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(area.width.saturating_sub(width) / 2),
+            Constraint::Length(width),
+            Constraint::Min(0),
+        ])
+        .split(vertical[1]);
+    horizontal[1]
+}
+
+fn active_text(active: bool, value: &str) -> String {
+    if active {
+        format!("{value}_")
+    } else {
+        value.to_string()
+    }
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(area);
+    let horizontal = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(vertical[1]);
+    horizontal[1]
+}

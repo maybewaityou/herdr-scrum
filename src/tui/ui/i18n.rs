@@ -1,0 +1,346 @@
+//! TUI translations, chosen once before the first draw.
+
+use crate::domain::Status;
+
+/// Localized label for a status, for use in TUI messages.
+pub fn status_label(status: Status) -> &'static str {
+    tr(status.label())
+}
+
+/// Fill `{}` placeholders in a translated template, left to right.
+pub(super) fn fill(template: &'static str, values: &[String]) -> String {
+    let mut output = tr(template).to_string();
+    for value in values {
+        output = output.replacen("{}", value, 1);
+    }
+    output
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Locale {
+    En,
+    Zh,
+}
+
+static LOCALE: std::sync::OnceLock<Locale> = std::sync::OnceLock::new();
+
+/// Select the TUI language once, before the first draw.
+pub fn set_locale(name: &str) {
+    let locale = match name.trim().to_ascii_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh_cn" | "chinese" => Locale::Zh,
+        _ => Locale::En,
+    };
+    let _ = LOCALE.set(locale);
+}
+
+pub(super) fn locale() -> Locale {
+    *LOCALE.get_or_init(|| Locale::En)
+}
+
+/// Translate a fixed TUI string. Unknown strings fall back to English.
+pub fn tr(text: &'static str) -> &'static str {
+    if locale() == Locale::En {
+        return text;
+    }
+    match text {
+        // Statuses
+        "Backlog" => "待办",
+        "Ready" => "就绪",
+        "In Progress" => "进行中",
+        "Blocked" => "阻塞",
+        "Review" => "评审",
+        "Done" => "完成",
+        "Cancelled" => "已取消",
+        "Archived" => "已归档",
+        "backlog" => "待办",
+        // Footer
+        "Navigate" => "导航",
+        "Details" => "详情",
+        "New" => "新建",
+        "Move" => "移动",
+        "Start" => "启动",
+        "Prompt" => "消息",
+        "Filter" => "过滤",
+        "Reload" => "刷新",
+        "Help" => "帮助",
+        "Quit" => "退出",
+        // Help titles
+        "Items" => "工作项",
+        "Sprints & reports" => "冲刺与报告",
+        "General" => "通用",
+        "Planner (G)" => "规划器 (G)",
+        "Planner preview" => "规划预览",
+        "Standup (t)" => "站会 (t)",
+        "Details (Enter)" => "详情 (Enter)",
+        "Forms & pickers" => "表单与选择器",
+        "Filter mode (/)" => "过滤模式 (/)",
+        // Help descriptions
+        "previous / next column" => "上一列 / 下一列",
+        "next / previous item" => "下一项 / 上一项",
+        "full details (read-only)" => "完整详情(只读)",
+        "scroll details" => "滚动详情",
+        "details top / bottom" => "详情顶部 / 底部",
+        "toggle Cancelled column" => "切换已取消列",
+        "toggle Archived column" => "切换已归档列",
+        "filter items" => "过滤工作项",
+        "clear filter" => "清除过滤",
+        "new item" => "新建工作项",
+        "edit item in $EDITOR" => "在 $EDITOR 中编辑",
+        "move item (or marked items)" => "移动工作项(或已标记项)",
+        "mark / unmark for batch actions" => "标记/取消标记以批量操作",
+        "archive / restore marked items" => "归档/恢复已标记项",
+        "move within the priority group" => "在同一优先级组内移动",
+        "start Ready item as tab + agent" => "把 Ready 项作为标签页 + Agent 启动",
+        "prompt the item's linked agent" => "向已关联 Agent 发送消息",
+        "mark Done (human confirm)" => "标记完成(需人工确认)",
+        "mark Done (human confirm; runs finalize when configured)" => {
+            "标记完成(需人工确认;配置 finalize 时先合并并清理)"
+        }
+        "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
+        "rename item" => "重命名工作项",
+        "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
+        "focus item's agent pane" => "聚焦工作项的 Agent 窗格",
+        "plan selected item" => "把选中项加入冲刺",
+        "start or plan a sprint" => "开始或计划冲刺",
+        "edit the viewed active/planned sprint" => "编辑当前查看的活跃/计划冲刺",
+        "close sprint" => "关闭冲刺",
+        "Confirm archive" => "确认归档",
+        "Confirm archiving the marked items?" => "确认归档已标记项?",
+        "{} already in the flow: {}" => "{} 个已进入流程:{}",
+        "Archiving removes them from sprint stats (remaining, WIP, carryover)." => {
+            "归档会使它们退出冲刺统计(剩余点数、WIP、结转)。"
+        }
+        "Cancel and set a final status (Done / Cancelled) instead." => {
+            "请取消并先设置终态(Done / Cancelled)。"
+        }
+        "[y] archive   [n] cancel" => "[y] 归档   [n] 取消",
+        "archive cancelled · marks kept" => "已取消归档 · 标记保留",
+        "sprint history / all items" => "冲刺历史 / 全部工作项",
+        "request an independent agent review" => "请求独立的 Agent 审核",
+        "reviewing" => "审核中",
+        "agent approved" => "Agent 已通过",
+        "Definition of Done" => "完成定义",
+        "Sprint Goal" => "冲刺目标",
+        "overdue {}d · X to close" => "已超期 {} 天 · 按 X 关闭",
+        "scope" => "范围",
+        "not ready" => "未就绪",
+        "Sprint Review" => "冲刺评审",
+        "feedback" => "反馈",
+        "Enter add · Esc cancel" => "Enter 添加 · Esc 取消",
+        "a add feedback · w write docs/review · r refresh · Esc close" => {
+            "a 添加反馈 · w 写入 docs/review · r 刷新 · Esc 关闭"
+        }
+        "Sprint Goal progress" => "冲刺目标进度",
+        "  goal items: {}/{} done" => "  目标项：已完成 {}/{}",
+        "Open goal items" => "未完成的目标项",
+        "goal items: {}/{} done" => "目标项：已完成 {}/{}",
+        "met" => "已达成",
+        "partially met" => "部分达成",
+        "not met" => "未达成",
+        "not recorded" => "未记录",
+        "Goal outcome" => "目标达成",
+        "change" => "切换",
+        "DoD" => "完成定义",
+        "checks run when you accept" => "接受时运行校验命令",
+        "serves the Sprint Goal" => "服务于冲刺目标",
+        "Agent review approved; verify the acceptance criteria." => {
+            "Agent 审核已通过；请核对验收标准。"
+        }
+        "Agent reported completion; verify the acceptance criteria." => {
+            "Agent 报告已完成；请核对验收标准。"
+        }
+        "agent rejected" => "Agent 已驳回",
+        "review cancelled" => "审核已取消",
+        "review" => "审核",
+        "finalizing" => "收尾中",
+        "finalized" => "已完成合并与清理",
+        "finalize failed" => "收尾失败",
+        "finalize cancelled" => "收尾已取消",
+        "daily standup" => "每日站会",
+        "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
+        "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",
+        "swimlanes by kind/label/agent" => "按类型/标签/Agent 的泳道图",
+        "sprint review: increment + feedback" => "冲刺评审:增量与反馈",
+        "requirements → sprint planner" => "需求 → 冲刺规划器",
+        "reload board" => "刷新看板",
+        "undo the last single-item move" => "撤销上一次单项移动",
+        "toggle this help" => "显示/隐藏帮助",
+        "quit" => "退出",
+        "send message" => "发送消息",
+        "generate sprint plan" => "生成冲刺计划",
+        "clear conversation" => "清空对话",
+        "scroll transcript" => "滚动对话记录",
+        "close planner" => "关闭规划器",
+        "accept plan and create sprint" => "接受计划并创建冲刺",
+        "close preview" => "关闭预览",
+        "scroll" => "滚动",
+        "refresh" => "刷新",
+        "write Markdown" => "写入 Markdown",
+        "close" => "关闭",
+        "scroll faster" => "快速滚动",
+        "top / bottom" => "顶部 / 底部",
+        "next / previous field" => "下一字段 / 上一字段",
+        "choose option" => "选择选项",
+        "open / select / confirm" => "打开 / 选择 / 确认",
+        "cycle option" => "循环选项",
+        "cancel" => "取消",
+        "filter by key, title, agent, label, description, ref" => {
+            "按键、标题、Agent、标签、描述、外部引用过滤"
+        }
+        "delete character / clear" => "删除字符 / 清空",
+        "apply / exit" => "应用 / 退出",
+        // Form labels
+        "Title" => "标题",
+        "Kind" => "类型",
+        "Priority" => "优先级",
+        "Sprint" => "冲刺",
+        "Points" => "点数",
+        "Labels" => "标签",
+        "Description" => "描述",
+        "Acceptance" => "验收",
+        "Dry run" => "试运行",
+        "Workspace" => "工作区",
+        "Tab" => "标签页",
+        "Pane" => "窗格",
+        "Days" => "天数",
+        "Goal" => "目标",
+        "Mode" => "模式",
+        "Name" => "名称",
+        // Details
+        "Meta" => "元信息",
+        "History" => "历史",
+        "sprint" => "冲刺",
+        "labels" => "标签",
+        "external_ref" => "外部引用",
+        "link" => "关联",
+        "created" => "创建",
+        "updated" => "更新",
+        "completed" => "完成时间",
+        // Burndown
+        "Burndown" => "燃尽图",
+        "Cumulative flow" => "累积流图",
+        "Swimlanes" => "泳道图",
+        "by kind" => "按类型",
+        "by label" => "按标签",
+        "by agent" => "按 Agent",
+        "unlabeled" => "未标记",
+        "unassigned" => "未分配",
+        "No items to show." => "没有可显示的工作项。",
+        "Swimlanes need a wider window." => "窗口太窄,无法显示泳道图。",
+        "No status history yet. Items appear once they are in the sprint." => {
+            "尚无状态历史。工作项进入冲刺后才会出现。"
+        }
+        "capacity" => "容量",
+        "remaining" => "剩余",
+        "Remaining" => "剩余",
+        "ideal" => "理想",
+        "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
+            "尚无快照。请在冲刺进行时运行 `herdr-scrum report snapshot`。"
+        }
+        // Overlay titles and buttons
+        "New item" => "新建工作项",
+        "Start sprint" => "开始冲刺",
+        "Plan sprint" => "计划冲刺",
+        "Confirm Done" => "确认完成",
+        "Rename board" => "重命名看板",
+        "Edit sprint" => "编辑冲刺",
+        "Close sprint" => "关闭冲刺",
+        "Unlink" => "解除关联",
+        "Help · key bindings" => "帮助 · 键位",
+        "Sprint plan preview · y create · n back" => "冲刺计划预览 · y 创建 · n 返回",
+        "Sprint history" => "冲刺历史",
+        "Standup" => "站会",
+        "Block" => "阻塞",
+        "Unblock" => "解除阻塞",
+        "Link" => "关联",
+        "read-only" => "只读",
+        "Enter view · Esc close" => "Enter 查看 · Esc 关闭",
+        "Message:" => "消息:",
+        "Message" => "消息",
+        "Message · planner is thinking…" => "消息 · 规划器思考中…",
+        "You: " => "你: ",
+        "Planner: " => "规划器: ",
+        "Unlink {}?" => "解除 {} 的关联?",
+        "Move {} marked item(s)" => "移动 {} 个标记项",
+        "This clears workspace, pane and agent." => "这会清除工作区、窗格与 Agent 关联。",
+        "last 24h" => "最近 24 小时",
+        "Close {}?" => "关闭 {}?",
+        "{} done item(s) · {} points counted as velocity" => "{} 个已完成项 · {} 点计入速率",
+        "{} unfinished item(s) return to the backlog" => "{} 个未完成项返回 Backlog",
+        "{} archived item(s) stay archived ({} points)" => "{} 个已归档项保持归档({} 点)",
+        "All items" => "全部工作项",
+        "velocity" => "速率",
+        "active" => "活跃",
+        "closed" => "已关闭",
+        "planned" => "计划中",
+        "Reason" => "原因",
+        "Note" => "备注",
+        "Board name:" => "看板名称:",
+        "[ Create item ]" => "[ 新建工作项 ]",
+        "[ Start ]" => "[ 启动 ]",
+        "[ Link ]" => "[ 关联 ]",
+        "[ Start sprint ]" => "[ 开始冲刺 ]",
+        "[ Schedule sprint ]" => "[ 计划冲刺 ]",
+        "[ Save sprint ]" => "[ 保存冲刺 ]",
+        "[y/Enter] create sprint & items    [n/Esc] back to conversation" => {
+            "[y/Enter] 创建冲刺与工作项    [n/Esc] 返回对话"
+        }
+        "[y] accept   [n] cancel" => "[y] 接受   [n] 取消",
+        "[Enter] submit   [Esc] cancel" => "[Enter] 提交   [Esc] 取消",
+        "[Enter] send   [Esc] cancel" => "[Enter] 发送   [Esc] 取消",
+        "[Enter] save   [Esc] cancel" => "[Enter] 保存   [Esc] 取消",
+        "[y] close sprint   [n] cancel" => "[y] 关闭冲刺   [n] 取消",
+        "[y] unlink   [n] cancel" => "[y] 解除关联   [n] 取消",
+        "Tab/Shift-Tab field · Enter open/select/edit · Esc cancel" => {
+            "Tab/Shift-Tab 切字段 · Enter 打开/选择/编辑 · Esc 取消"
+        }
+        "Tab field · Enter open/select/run · Esc cancel" => {
+            "Tab 切字段 · Enter 打开/选择/运行 · Esc 取消"
+        }
+        "Tab cycles fields · Enter next/link · Esc cancel" => {
+            "Tab 循环字段 · Enter 下一个/关联 · Esc 取消"
+        }
+        "Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel" => {
+            "Tab 切字段 · Space/←/→ 切换模式 · Enter 下一个/提交 · Esc 取消"
+        }
+        "Tab field · Enter next/save · Esc cancel" => "Tab 切字段 · Enter 下一个/保存 · Esc 取消",
+        "↑/↓ scroll · r refresh · w write markdown · Esc close" => {
+            "↑/↓ 滚动 · r 刷新 · w 写入 Markdown · Esc 关闭"
+        }
+        "Enter send · Ctrl+G generate sprint · Ctrl+L clear · Esc close · ↑/↓ scroll" => {
+            "Enter 发送 · Ctrl+G 生成冲刺 · Ctrl+L 清空 · Esc 关闭 · ↑/↓ 滚动"
+        }
+        "? / Esc close" => "? / Esc 关闭",
+        "Esc / Enter close" => "Esc / Enter 关闭",
+        // Status messages
+        "no item selected" => "未选择工作项",
+        "selection cleared" => "已清除选择",
+        "nothing to undo" => "没有可撤销的操作",
+        "no items marked" => "没有已标记的工作项",
+        "mark items with Space before archiving" => "归档前请先用 Space 标记工作项",
+        "move cancelled" => "已取消移动",
+        "batch move cancelled" => "已取消批量移动",
+        "no active sprint" => "无活跃冲刺",
+        "no active or closed sprint" => "没有活跃或已关闭的冲刺",
+        "burndown closed" => "已关闭燃尽图",
+        "cfd closed" => "已关闭累积流图",
+        "swimlane closed" => "已关闭泳道图",
+        "sprint history closed" => "已关闭冲刺历史",
+        "cancelled column shown" => "已显示已取消列",
+        "cancelled column hidden" => "已隐藏已取消列",
+        "archived column shown" => "已显示已归档列",
+        "archived column hidden" => "已隐藏已归档列",
+        "historical sprint is read-only · V → All items to edit" => {
+            "历史冲刺为只读 · 按 V 选择 All items 再编辑"
+        }
+        "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
+        "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
+        // Misc
+        "yes" => "是",
+        "no" => "否",
+        "empty" => "空",
+        "◀ start now ▶" => "◀ 立即开始 ▶",
+        "◀ plan only ▶" => "◀ 仅计划 ▶",
+        _ => text,
+    }
+}
