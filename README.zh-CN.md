@@ -502,7 +502,7 @@ TUI 的工作项操作与 CLI 对应:
 `import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
 `backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
 
-详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,Esc / Enter 关闭。
+详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动。
 
 在 `m` 选择器中移动时仍保持阻塞语义:选择 Blocked 会打开与 `b` 相同的原因为提示框,并记录 `blocked_by=human`;把被阻塞的工作项移回 In Progress 会打开与 `u` 相同的备注提示框。
 

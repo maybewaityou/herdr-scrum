@@ -1086,7 +1086,8 @@ pub struct BurndownView {
 /// Read-only item detail overlay, opened with Enter on the selected card.
 ///
 /// It holds a snapshot of the item and its events so a background refresh
-/// cannot reshuffle the text while it is being read.
+/// cannot reshuffle the text while it is being read. Pressing the reload key
+/// (`r` by default) re-snapshots it in place while keeping the scroll offset.
 #[derive(Debug, Clone)]
 pub struct ItemDetailView {
     pub item: Item,
@@ -2233,6 +2234,16 @@ impl App {
                     if let Some(detail) = &mut self.view.item_detail {
                         detail.scroll = u16::MAX;
                     }
+                }
+                // Re-snapshot on the reload key so a task that finished in the
+                // background can be read without closing and reopening the
+                // overlay. Background refreshes keep the snapshot stable.
+                KeyCode::Char(character)
+                    if !modifiers.contains(KeyModifiers::CONTROL)
+                        && !modifiers.contains(KeyModifiers::ALT)
+                        && self.keymap.action_for(character) == Some(KeyAction::Reload) =>
+                {
+                    self.refresh_item_detail();
                 }
                 _ => {}
             }
@@ -4751,6 +4762,46 @@ impl App {
         }
     }
 
+    /// Reload an open detail overlay from the store, keeping its scroll offset.
+    /// Rendering clamps the offset to the new content, so a shorter snapshot is
+    /// safe. This is deliberately separate from [`App::reload`]: background
+    /// refreshes must not reshuffle text while it is being read.
+    fn refresh_item_detail(&mut self) {
+        let Some(key) = self
+            .view
+            .item_detail
+            .as_ref()
+            .map(|detail| detail.item.key.clone())
+        else {
+            return;
+        };
+        // Query by key instead of looking in `view.items`: the item may have
+        // moved out of the current sprint view since the overlay opened.
+        let item = match self.store.get_item(self.board.id, &key) {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                self.view.error(format!("{key} is no longer available"));
+                return;
+            }
+            Err(error) => {
+                self.view.error(format!("refresh: {error}"));
+                return;
+            }
+        };
+        let events = match self.store.events_for_item(item.id) {
+            Ok(events) => events,
+            Err(error) => {
+                self.view.error(format!("refresh: {error}"));
+                return;
+            }
+        };
+        if let Some(detail) = &mut self.view.item_detail {
+            detail.item = item;
+            detail.events = events;
+        }
+        self.view.info("details refreshed".to_string());
+    }
+
     /// Write the Markdown report next to the repository (or in the current
     /// directory when the board has no repo root).
     fn write_standup(&mut self) {
@@ -4949,6 +5000,98 @@ mod tests {
 
         assert!(app.view.item_detail.is_none());
         assert!(app.view.status_is_error);
+    }
+
+    fn detail_test_item(app: &mut App) -> Item {
+        app.store
+            .create_item(
+                app.board.id,
+                &NewItem {
+                    kind: ItemKind::Task,
+                    title: "review me".to_string(),
+                    description: None,
+                    acceptance: None,
+                    priority: 3,
+                    points: None,
+                    labels: Vec::new(),
+                    external_ref: None,
+                    workspace_id: None,
+                    pane_id: None,
+                    tab_id: None,
+                    agent_name: None,
+                    due_on: None,
+                    estimate_minutes: None,
+                    spent_minutes: None,
+                },
+                None,
+            )
+            .expect("item")
+    }
+
+    #[test]
+    fn reload_key_refreshes_an_open_detail_snapshot() {
+        let mut app = test_app();
+        let item = detail_test_item(&mut app);
+        let events = app.store.events_for_item(item.id).expect("events");
+        app.view.item_detail = Some(ItemDetailView {
+            item: item.clone(),
+            events,
+            scroll: 11,
+        });
+
+        // A background task finishes while the overlay is open.
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .expect("move");
+
+        app.handle_key(KeyCode::Char('r'), KeyModifiers::NONE);
+
+        let detail = app.view.item_detail.as_ref().expect("detail stays open");
+        assert_eq!(detail.item.status, Status::Ready);
+        assert_eq!(detail.events.len(), 2, "move event is picked up");
+        assert_eq!(detail.scroll, 11, "the scroll offset is preserved");
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn a_configured_reload_key_also_refreshes_the_detail() {
+        let mut app = test_app();
+        app.keymap = Keymap::from_config(&HashMap::from([("reload".to_string(), "z".to_string())]));
+        let item = detail_test_item(&mut app);
+        let events = app.store.events_for_item(item.id).expect("events");
+        app.view.item_detail = Some(ItemDetailView {
+            item: item.clone(),
+            events,
+            scroll: 0,
+        });
+        app.store
+            .move_item(app.board.id, &item.key, Status::Ready)
+            .expect("move");
+
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+
+        let detail = app.view.item_detail.as_ref().expect("detail stays open");
+        assert_eq!(detail.item.status, Status::Ready);
+    }
+
+    #[test]
+    fn refreshing_a_detail_for_a_deleted_item_reports_an_error() {
+        let mut app = test_app();
+        let item = detail_test_item(&mut app);
+        app.view.item_detail = Some(ItemDetailView {
+            item,
+            events: Vec::new(),
+            scroll: 0,
+        });
+        // Point the snapshot at a key that is not in the store.
+        if let Some(detail) = &mut app.view.item_detail {
+            detail.item.key = "S-999".to_string();
+        }
+
+        app.handle_key(KeyCode::Char('r'), KeyModifiers::NONE);
+
+        assert!(app.view.status_is_error);
+        assert!(app.view.item_detail.is_some(), "the overlay stays open");
     }
 
     #[test]

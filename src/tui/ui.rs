@@ -1316,7 +1316,8 @@ fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
 ///
 /// It mirrors the Details panel but drops the ten-event cap, shows the
 /// timestamps and wrapping long text, so Enter is the "read everything" view
-/// without leaving the board.
+/// without leaving the board. The snapshot is stable across background
+/// refreshes; the reload key re-reads it in place.
 fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView, area: Rect) {
     let item = &detail.item;
     let mut lines = Vec::new();
@@ -1465,9 +1466,11 @@ fn draw_item_detail(frame: &mut Frame, view: &BoardView, detail: &ItemDetailView
     frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
 
     let footer = if max_scroll > 0 {
-        format!("↑/↓, j/k scroll · PgUp/PgDn · Home/End · Esc close  ({offset}/{max_scroll})")
+        format!(
+            "↑/↓, j/k scroll · PgUp/PgDn · Home/End · r refresh · Esc close  ({offset}/{max_scroll})"
+        )
     } else {
-        "Esc / Enter close".to_string()
+        "r refresh · Esc / Enter close".to_string()
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(

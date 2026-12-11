@@ -824,7 +824,9 @@ unblock notes). `J` / `K` (or PageDown / PageUp) scroll it when the content is
 taller than the panel. Press Enter on a card to open the same information as a
 read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
-and Esc / Enter closes it.
+`r` reloads the snapshot in place (keeping the scroll position), and Esc /
+Enter closes it. Background refreshes leave the popup untouched so the text
+does not shift while it is being read.
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a
