@@ -252,16 +252,15 @@ fn impediments(args: ReportImpedimentsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> 
     };
     let items = board_items(&store, board.id, true)?;
     let events = store.events_for_board(board.id)?;
-    let since = sprint.as_ref().map(|sprint| sprint.starts_on.clone());
-    let until = sprint
+    let bounds = sprint
         .as_ref()
-        .map(|sprint| format!("{}T23:59:59Z", sprint.ends_on));
+        .and_then(|sprint| sprint.utc_bounds(&jiff::tz::TimeZone::system()));
     let found = flow::impediments(
         &items,
         &events,
         Timestamp::now(),
-        since.as_deref(),
-        until.as_deref(),
+        bounds.as_ref().map(|(since, _)| since.as_str()),
+        bounds.as_ref().map(|(_, until)| until.as_str()),
     );
     let title = sprint
         .as_ref()

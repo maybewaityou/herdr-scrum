@@ -212,6 +212,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The cumulative flow diagram buckets events by local day instead of the UTC
+  date, so evening work (after UTC midnight) no longer lands on the next day.
+  `report impediments --sprint` and the retro *Impediments* window use the
+  sprint's local days converted to UTC the same way.
+
 - Reviewer and finalizer tabs no longer linger after their round ends. The TUI
   reload loop and `sync` close the tabs of finished review/finalize rounds
   (including failed or cancelled retries), then close the board's shared

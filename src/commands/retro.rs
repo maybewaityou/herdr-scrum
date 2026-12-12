@@ -129,12 +129,13 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let snapshots = store.list_snapshots(sprint.id)?;
     let actions = improvement_items(&store, board.id)?;
     let events = store.events_for_board(board.id)?;
+    let bounds = sprint.utc_bounds(&jiff::tz::TimeZone::system());
     let impediments = crate::service::flow::impediments(
         &items,
         &events,
         jiff::Timestamp::now(),
-        Some(&sprint.starts_on),
-        Some(&format!("{}T23:59:59Z", sprint.ends_on)),
+        bounds.as_ref().map(|(since, _)| since.as_str()),
+        bounds.as_ref().map(|(_, until)| until.as_str()),
     );
     let mut content = render_retro(&sprint, &items, &snapshots, &actions);
     if !impediments.is_empty() {

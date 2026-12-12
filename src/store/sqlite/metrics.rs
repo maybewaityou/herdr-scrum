@@ -2,7 +2,8 @@
 
 use std::str::FromStr;
 
-use jiff::{ZonedDateTime, civil::Date};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
@@ -19,10 +20,12 @@ pub struct ItemTiming {
 }
 
 /// The status an item had at the end of `day`, replayed from its events.
-fn status_on(events: &[(String, Option<Status>, Status)], current: Status, day: &str) -> Status {
+///
+/// `events` carry the local day each one happened on, in chronological order.
+fn status_on(events: &[(Date, Option<Status>, Status)], current: Status, day: Date) -> Status {
     let mut latest = None;
     for (at, _, to) in events {
-        if day_of(at) > day {
+        if *at > day {
             break;
         }
         latest = Some(*to);
@@ -32,9 +35,16 @@ fn status_on(events: &[(String, Option<Status>, Status)], current: Status, day: 
         .unwrap_or(current)
 }
 
-/// The `YYYY-MM-DD` prefix of an RFC 3339 timestamp.
-fn day_of(stamp: &str) -> &str {
-    stamp.get(..10).unwrap_or(stamp)
+/// The day an RFC 3339 timestamp falls on in `tz`.
+///
+/// Sprint days are local dates while timestamps are stored in UTC, so the
+/// UTC date prefix would move evening events to the next day. A value that
+/// does not parse falls back to its `YYYY-MM-DD` prefix.
+fn local_day(stamp: &str, tz: &TimeZone) -> Option<Date> {
+    match stamp.parse::<Timestamp>() {
+        Ok(at) => Some(at.to_zoned_datetime(tz.clone()).date()),
+        Err(_) => stamp.get(..10)?.parse().ok(),
+    }
 }
 
 impl Store {
@@ -183,6 +193,16 @@ impl Store {
     /// item's historical status is replayed from its `to_status` events. Days
     /// after `through` (usually today) are not emitted.
     pub fn cfd_points(&self, sprint: &Sprint, through: Date) -> Result<Vec<CfdPoint>, StoreError> {
+        self.cfd_points_in(sprint, through, &TimeZone::system())
+    }
+
+    /// [`Store::cfd_points`] with event times bucketed into days of `tz`.
+    pub(crate) fn cfd_points_in(
+        &self,
+        sprint: &Sprint,
+        through: Date,
+        tz: &TimeZone,
+    ) -> Result<Vec<CfdPoint>, StoreError> {
         let Some((start, end)) = sprint.date_range() else {
             return Ok(Vec::new());
         };
@@ -229,10 +249,10 @@ impl Store {
                     let from = from
                         .as_deref()
                         .and_then(|value| Status::from_str(value).ok());
-                    Some((at, from, to))
+                    Some((local_day(&at, tz)?, from, to))
                 })
                 .collect::<Vec<_>>();
-            replay.push((created_at.clone(), events, current));
+            replay.push((local_day(created_at, tz), events, current));
         }
 
         let mut points = Vec::new();
@@ -241,12 +261,11 @@ impl Store {
             let day = date.strftime("%Y-%m-%d").to_string();
             let mut counts: Vec<(Status, u32)> =
                 Status::BOARD.iter().map(|status| (*status, 0)).collect();
-            for (created_at, events, current) in &replay {
-                let created_day = created_at.get(..10).unwrap_or(created_at.as_str());
-                if created_day > day.as_str() {
+            for (created_on, events, current) in &replay {
+                if created_on.is_some_and(|created_on| created_on > date) {
                     continue;
                 }
-                let status = status_on(events, *current, &day);
+                let status = status_on(events, *current, date);
                 if let Some(slot) = counts
                     .iter_mut()
                     .find(|(candidate, _)| *candidate == status)
@@ -332,37 +351,81 @@ mod tests {
     }
 
     #[test]
+    fn cfd_buckets_events_by_local_day() {
+        // UTC-5: the evening of 2026-12-11 is already 2026-12-12 in UTC.
+        let tz = TimeZone::fixed(jiff::tz::offset(-5));
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 1, None)
+            .expect("sprint");
+        let done = store
+            .create_item(
+                board.id,
+                &new_item("done tonight", Some(5)),
+                Some(sprint.id),
+            )
+            .expect("first");
+        walk_to_done(&mut store, board.id, &done.key);
+        let late = store
+            .create_item(
+                board.id,
+                &new_item("created tonight", Some(3)),
+                Some(sprint.id),
+            )
+            .expect("second");
+        store
+            .conn
+            .execute_batch(&format!(
+                "UPDATE sprint SET starts_on = '2026-12-11', ends_on = '2026-12-11';
+                 UPDATE item SET created_at = '2026-12-11T20:00:00Z' WHERE id = {done};
+                 UPDATE item SET created_at = '2026-12-12T02:00:00Z' WHERE id = {late};
+                 UPDATE item_event SET at = '2026-12-12T01:30:00Z' WHERE item_id = {done};",
+                done = done.id,
+                late = late.id,
+            ))
+            .expect("backdate");
+        let sprint = store.sprint_by_id(sprint.id).unwrap().unwrap();
+
+        let points = store
+            .cfd_points_in(&sprint, jiff::civil::date(2026, 12, 11), &tz)
+            .expect("cfd");
+        assert_eq!(points.len(), 1);
+        let count = |status: Status| {
+            points[0]
+                .counts
+                .iter()
+                .find(|(candidate, _)| *candidate == status)
+                .map(|(_, count)| *count)
+        };
+        assert_eq!(count(Status::Done), Some(1), "done at 20:30 local");
+        assert_eq!(count(Status::Backlog), Some(1), "created at 21:00 local");
+    }
+
+    #[test]
     fn cfd_replay_uses_the_last_event_on_or_before_the_day() {
+        let d = |day: &str| day.parse::<Date>().unwrap();
         let events = vec![
-            (
-                "2026-12-03T09:00:00Z".to_string(),
-                Some(Status::Backlog),
-                Status::Ready,
-            ),
-            (
-                "2026-12-05T09:00:00Z".to_string(),
-                Some(Status::Ready),
-                Status::InProgress,
-            ),
-            (
-                "2026-12-07T09:00:00Z".to_string(),
-                Some(Status::InProgress),
-                Status::Done,
-            ),
+            (d("2026-12-03"), Some(Status::Backlog), Status::Ready),
+            (d("2026-12-05"), Some(Status::Ready), Status::InProgress),
+            (d("2026-12-07"), Some(Status::InProgress), Status::Done),
         ];
         assert_eq!(
-            status_on(&events, Status::Done, "2026-12-01"),
+            status_on(&events, Status::Done, d("2026-12-01")),
             Status::Backlog
         );
         assert_eq!(
-            status_on(&events, Status::Done, "2026-12-04"),
+            status_on(&events, Status::Done, d("2026-12-04")),
             Status::Ready
         );
         assert_eq!(
-            status_on(&events, Status::Done, "2026-12-05"),
+            status_on(&events, Status::Done, d("2026-12-05")),
             Status::InProgress
         );
-        assert_eq!(status_on(&events, Status::Done, "2026-12-08"), Status::Done);
+        assert_eq!(
+            status_on(&events, Status::Done, d("2026-12-08")),
+            Status::Done
+        );
     }
 
     #[test]

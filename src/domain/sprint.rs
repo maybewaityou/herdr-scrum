@@ -209,6 +209,25 @@ impl Sprint {
         Some((start, end))
     }
 
+    /// The sprint's local days as UTC timestamps (`%Y-%m-%dT%H:%M:%SZ`, the
+    /// stored format): from the start of its first day to the last second of
+    /// its last day in `tz`. Sprint days are local dates while event times
+    /// are UTC, so appending `T00:00:00Z` to a date would be off by the
+    /// zone's offset.
+    pub fn utc_bounds(&self, tz: &jiff::tz::TimeZone) -> Option<(String, String)> {
+        let (start, end) = self.date_range()?;
+        let first = start.to_zoned_datetime(tz.clone()).ok()?.timestamp();
+        let after = end
+            .tomorrow()
+            .ok()?
+            .to_zoned_datetime(tz.clone())
+            .ok()?
+            .timestamp();
+        let last = after.checked_sub(jiff::SignedDuration::from_secs(1)).ok()?;
+        let format = |at: jiff::Timestamp| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+        Some((format(first), format(last)))
+    }
+
     pub fn total_days(&self) -> Option<i64> {
         let (start, end) = self.date_range()?;
         Some(i64::from((end - start).get_days()) + 1)
@@ -238,5 +257,35 @@ impl Sprint {
         let offset = i64::from((date - start).get_days());
         let ratio = (span_days - offset).max(0) as f64 / span_days as f64;
         Some(f64::from(total) * ratio)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_bounds_cover_the_local_days() {
+        let sprint: Sprint = serde_json::from_value(serde_json::json!({
+            "id": 1, "board_id": 1, "name": "s1", "goal": null,
+            "starts_on": "2026-12-01", "ends_on": "2026-12-11", "state": "active",
+            "velocity_points": null, "created_at": "2026-12-01T00:00:00Z", "closed_at": null
+        }))
+        .expect("sprint");
+        let utc_minus_5 = jiff::tz::TimeZone::fixed(jiff::tz::offset(-5));
+        assert_eq!(
+            sprint.utc_bounds(&utc_minus_5),
+            Some((
+                "2026-12-01T05:00:00Z".to_string(),
+                "2026-12-12T04:59:59Z".to_string()
+            ))
+        );
+        assert_eq!(
+            sprint.utc_bounds(&jiff::tz::TimeZone::UTC),
+            Some((
+                "2026-12-01T00:00:00Z".to_string(),
+                "2026-12-11T23:59:59Z".to_string()
+            ))
+        );
     }
 }
