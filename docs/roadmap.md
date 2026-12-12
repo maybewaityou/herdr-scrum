@@ -121,6 +121,49 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 - [x] **WIP 老化**:`report aging` 列出在 In Progress / Review 停留过久的项。
 - [x] **障碍日志**(可选):Blocked 原因结构化、记录持续时长,在站会与回顾中汇总。
 
+### M12:Facilitator(Agent 代行 Scrum Master 的推动工作)
+
+**目标**:人不盯着看板也不会漏掉卡住的 Agent、当天的进展和该开的事件。
+术语见 [`GLOSSARY.md`](../GLOSSARY.md),权限边界见
+[ADR 0001](adr/0001-facilitator-never-decides.md):Facilitator 只推动、不决定。
+
+**原则**:首批为纯规则(阈值 + 状态判断),不调用 LLM;规则写成纯函数(同
+`domain::agent_sync_transition`),以 TDD 先固定行为。
+
+#### 运行与配置
+
+- [ ] `[facilitator] enabled = true` 显式开启(默认关闭),作为 `sync --watch` 循环的一步运行。
+- [ ] `sync --watch --all-boards`:一个进程覆盖所有看板,通知带看板名。
+- [ ] `[facilitator]` 全部设置(`enabled`、`standup_at`、两个阈值)支持 `[boards.<slug>.facilitator]` 覆盖;时间按本机时区。
+- [ ] `doctor` 校验 `[facilitator]` 配置,并在未开启时提示开启方式。
+
+#### Escalation(障碍升级)
+
+- [ ] **Waiting for Approval**(`blocked_by = agent`)持续 ≥ 10 分钟 → 通知人;每段等待只通知一次,Agent 恢复后重新计时。**从不**向该 Agent 发消息。
+- [ ] **Impediment**(`item block --reason`)持续 ≥ 4 小时 → 通知人;此后每 24 小时最多重复一次。
+- [ ] Escalation 记为工作项事件,`report impediments` 与 `retro write` 可统计。
+- [ ] 与现有 `--notify` 共存:即时通知报告「发生了」,Escalation 报告「已持续多久」,不重复同样内容。
+
+#### 每日站会
+
+- [ ] 每天 `standup_at` 发一条系统通知摘要(围绕 Sprint Goal 进度),不落盘;全文由 `standup` 动作查看。
+- [ ] 错过时间点(如机器睡眠)则当天下一次轮询补发,每天最多一次;无活跃冲刺时不发。
+
+#### 事件节奏
+
+- [ ] 冲刺到期前一天提醒。
+- [ ] 冲刺上记录 Sprint Review / Retro 的举行时间(由 `sprint review`、`retro write` 写入)。
+- [ ] 冲刺关闭后第二天起,每天提醒尚未举行的 Review / Retro;取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒上一个;不阻止开新冲刺。
+- [ ] 无活跃冲刺时每天提醒一次,仅限近 7 天内有过事件的看板。
+- [ ] 看板级提醒的去重状态单独存表,不属于领域记录,不进备份。
+
+**验收**:开启 Facilitator 并运行 `sync --watch --all-boards`;某 Agent 停在审批界面 10 分钟后收到
+一条 Escalation 且不重复;`item block --reason` 4 小时后收到 Escalation;到 `standup_at` 收到站会摘要;
+冲刺关闭次日未执行 `sprint review` 时收到提醒,执行后提醒停止。
+
+**第二批(M12 之后)**:回顾草稿、Refinement 督促(对不满足 DoR 的项跑 `item refine`)、
+WIP 老化督促;需要 LLM 时复用 `[sprint_planner]` 的无头后端,仍受 ADR 0001 约束。
+
 ## 5. 技术债(重构计划)
 
 2026-12-11 的代码审查已修复:closed sprint 中「孤儿」工作项(含 v15 修复迁移)、sprint close
@@ -160,12 +203,12 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 
 ## 7. 后续建议
 
-本路线图的里程碑与技术债已全部完成。原先的推进建议(先做 M8 的 DoD,以 TDD 方式先固定配置格式、
+M8–M11 与技术债已全部完成;M12(Facilitator)为下一个里程碑。原先的推进建议(先做 M8 的 DoD,以 TDD 方式先固定配置格式、
 简报注入与门禁行为的测试)已按此执行。接下来:
 
 - **发布**:把 `CHANGELOG.md` 的 `[Unreleased]` 整理为新版本(含 schema v16–v19 迁移说明),
   同步 `Cargo.toml` 与 `herdr-plugin.toml` 的版本号。
-- **真实使用验证**:用一到两个完整冲刺走通「规划 → DoD 门禁 → Sprint Review → 回顾行动项」,
-  按反馈再决定是否推进第 6 节的暂不规划项。
+- **真实使用验证**:在 herdr-scrum 自己的看板上,把实现 M12 作为第一个真实冲刺,走通
+  「规划 → DoD 门禁 → Sprint Review → 回顾行动项」,按反馈再决定是否推进第 6 节的暂不规划项。
 - **已知限制**:TUI 的主题、语言、鼠标与刷新间隔仅在启动时读取(其余配置在每次 reload 时重新加载),
   修改这几项需重启 TUI。
