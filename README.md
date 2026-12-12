@@ -244,6 +244,8 @@ herdr-scrum sprint review --sprint sprint-1 --print
 herdr-scrum sync --json
 # Keep syncing without the TUI open; notify on Review/Blocked and capture output
 herdr-scrum sync --watch --interval 10s --notify --capture
+# One watcher for every board; runs the Facilitator when [facilitator] is on
+herdr-scrum sync --watch --all-boards
 herdr-scrum badges
 
 # Export the board
@@ -615,6 +617,55 @@ in the background for one item at a time.
   its unblock: reason, who raised it (human/agent), duration and resolution.
   `standup` shows each open block's reason and age, and `retro write` adds an
   *Impediments* section for the sprint.
+
+### Facilitator
+
+The Facilitator carries out Scrum Master facilitation while `sync --watch`
+runs, so a stuck agent, the day's progress and a due Scrum event are not missed
+when nobody is watching the board. It only notifies the human and records its
+own events; it never changes an item's status, order, points or Sprint scope,
+and never messages an agent ([ADR 0001](docs/adr/0001-facilitator-never-decides.md);
+terms in [`GLOSSARY.md`](GLOSSARY.md)). It is off by default:
+
+```toml
+[facilitator]
+enabled = true
+standup_at = "09:00"         # local time; "off" disables the digest
+approval_after_mins = 10     # Waiting for Approval -> Escalation
+impediment_after_hours = 4   # Impediment -> Escalation
+
+# Any setting can be overridden per board; unset fields are inherited.
+[boards.my-repo.facilitator]
+standup_at = "off"
+```
+
+Run it with `herdr-scrum sync --watch --all-boards` (one process for every
+board; notifications are titled `herdr-scrum · <board>`) or with
+`sync --watch` for the current board. Notifications use `[notifications]
+command` or the platform default, independent of `--notify`.
+
+- **Escalations**: an agent Waiting for Approval (`blocked_by = agent`) for
+  10 minutes is escalated once per wait (the clock restarts when the agent
+  resumes); an Impediment (`item block --reason`) after 4 hours, then at most
+  once a day. `--notify` says that something happened; an Escalation says how
+  long it has lasted. Each one is an `escalated` item event, counted by
+  `report impediments` and `retro write`.
+- **Daily standup**: after `standup_at` a one-notification digest around the
+  Sprint Goal (goal items done, open goal items, in progress / review /
+  blocked counts). A poll that missed the time (the machine slept) sends it
+  later the same day; at most once a day, never without an active sprint.
+  Nothing is written to disk; `herdr-scrum standup` shows the full report.
+- **Sprint events**: the day before the active sprint's last day (or on it,
+  if that day was missed). From the day after a sprint closes, once a day
+  until its Sprint Review (`sprint review`) and Retrospective (`retro write`)
+  are held; a cancelled sprint only needs the Retro. These reminders stop when
+  the next sprint starts and never block starting it. Without an active sprint
+  the board is reminded once a day. Reminders that need no active sprint only
+  go to boards with item activity in the last 7 days.
+
+`sprint review` and `retro write` record when they were held on the sprint
+(`review_held_at`, `retro_held_at`). Which reminders were already sent is kept
+in a separate table that is not backed up. `doctor` validates `[facilitator]`.
 
 ### Product Goal
 

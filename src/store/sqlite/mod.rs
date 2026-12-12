@@ -15,6 +15,7 @@ mod agents;
 mod boards;
 mod error;
 mod events;
+mod facilitator;
 mod finalize;
 mod goals;
 mod items;

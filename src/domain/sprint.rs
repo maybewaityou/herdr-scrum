@@ -167,6 +167,20 @@ pub struct Sprint {
     pub scope_added_points: Option<u32>,
     #[serde(default)]
     pub scope_removed_points: Option<u32>,
+    /// When the Sprint Review was last held (`sprint review`).
+    #[serde(default)]
+    pub review_held_at: Option<String>,
+    /// When the Sprint Retrospective was last held (`retro write`).
+    #[serde(default)]
+    pub retro_held_at: Option<String>,
+}
+
+/// The Scrum events whose holding is recorded on a sprint, so the
+/// Facilitator can remind about the ones still missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrumEvent {
+    SprintReview,
+    Retrospective,
 }
 
 /// One day's burndown point for a sprint.

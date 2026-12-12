@@ -37,6 +37,7 @@ pub fn run() -> anyhow::Result<()> {
             println!("agent language: {}", config.agent_language().label());
             report_dod(config);
             report_dor(&config.dor);
+            report_facilitator(config);
         }
         Err(error) => println!("config: ERROR {error}"),
     }
@@ -167,6 +168,59 @@ fn report_dor(dor: &config::DorConfig) {
         "[dor]: OK ({}; enforce = {})",
         rules.join(", "),
         dor.enforce.as_str()
+    );
+}
+
+/// Validate `[facilitator]` and its board overrides; hint how to turn it on.
+fn report_facilitator(config: &config::Config) {
+    let mut sections = vec![("facilitator".to_string(), &config.facilitator)];
+    let mut overrides: Vec<_> = config
+        .boards
+        .iter()
+        .filter_map(|(slug, overrides)| overrides.facilitator.as_ref().map(|f| (slug, f)))
+        .collect();
+    overrides.sort_by(|left, right| left.0.cmp(right.0));
+    for (slug, facilitator) in overrides {
+        sections.push((format!("boards.{slug}.facilitator"), facilitator));
+    }
+    for (name, section) in &sections {
+        let problems = section.problems();
+        if !problems.is_empty() {
+            println!("[{name}]: WARNING {}", problems.join("; "));
+        }
+    }
+
+    let global = config.facilitator_for("");
+    let enabled_boards: Vec<&String> = config
+        .boards
+        .iter()
+        .filter(|(slug, _)| config.facilitator_for(slug).enabled)
+        .map(|(slug, _)| slug)
+        .collect();
+    if !global.enabled && enabled_boards.is_empty() {
+        println!(
+            "facilitator: off (set `[facilitator] enabled = true` and run \
+             `herdr-scrum sync --watch --all-boards` to get escalations, a daily standup \
+             digest and Sprint event reminders)"
+        );
+        return;
+    }
+    let standup = global
+        .standup_at
+        .map(|at| format!("standup at {}", at.strftime("%H:%M")))
+        .unwrap_or_else(|| "no standup digest".to_string());
+    println!(
+        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h); \
+         runs inside `sync --watch`",
+        if global.enabled {
+            String::new()
+        } else {
+            let mut slugs: Vec<&str> = enabled_boards.iter().map(|slug| slug.as_str()).collect();
+            slugs.sort_unstable();
+            format!(" for {}", slugs.join(", "))
+        },
+        global.approval_after.as_mins(),
+        global.impediment_after.as_hours(),
     );
 }
 

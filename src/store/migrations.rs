@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -109,6 +109,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             "CHECK(state IN ('planned','active','closed','cancelled'))",
         )?;
         add_columns(conn, SCHEMA_V19_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 19)?;
+    }
+
+    if version < 20 {
+        add_columns(conn, SCHEMA_V20_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V20)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -545,3 +551,21 @@ const SCHEMA_V19_COLUMNS: &[(&str, &str, &str)] = &[
     ("sprint", "scope_added_points", "INTEGER"),
     ("sprint", "scope_removed_points", "INTEGER"),
 ];
+
+/// v20 (M12) records when a sprint's Review and Retrospective were held, and
+/// gives the Facilitator a table for its board-level reminder marks. The
+/// marks are not domain records: they are not backed up or restored.
+const SCHEMA_V20_COLUMNS: &[(&str, &str, &str)] = &[
+    ("sprint", "review_held_at", "TEXT"),
+    ("sprint", "retro_held_at", "TEXT"),
+];
+
+const SCHEMA_V20: &str = r#"
+CREATE TABLE IF NOT EXISTS facilitator_mark (
+  board_id INTEGER NOT NULL REFERENCES board(id),
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (board_id, key)
+);
+"#;

@@ -7,6 +7,7 @@ mod backup;
 mod common;
 mod doctor;
 mod dod;
+mod facilitator;
 mod finalize;
 mod import_export;
 mod increment;

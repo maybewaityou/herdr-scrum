@@ -7,7 +7,7 @@ use anyhow::{Context, anyhow, bail};
 use crate::cli::{RetroActionsArgs, RetroAddActionArgs, RetroArgs, RetroCommand, RetroWriteArgs};
 use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{
-    GoalProgress, Item, ItemKind, NewItem, Sprint, SprintSnapshot, SprintState, Status,
+    GoalProgress, Item, ItemKind, NewItem, ScrumEvent, Sprint, SprintSnapshot, SprintState, Status,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
 
@@ -146,7 +146,7 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         );
         for impediment in &impediments {
             section.push_str(&format!(
-                "- {} {} — {} by {}{}\n",
+                "- {} {} — {} by {}{}{}\n",
                 impediment.key,
                 impediment.title,
                 crate::service::flow::format_age(impediment.hours),
@@ -155,7 +155,8 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                     .reason
                     .as_deref()
                     .map(|reason| format!(": {reason}"))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                crate::service::flow::escalation_suffix(impediment.escalations)
             ));
         }
         // Before the reflection sections so it frames the discussion.
@@ -193,6 +194,8 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
     std::fs::write(&path, &content).with_context(|| format!("write {}", path.display()))?;
+    // Writing the retro is holding it; the Facilitator stops reminding.
+    store.record_scrum_event_held(sprint.id, ScrumEvent::Retrospective)?;
 
     if args.edit {
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -418,6 +421,8 @@ mod tests {
             cancel_reason: None,
             scope_added_points: None,
             scope_removed_points: None,
+            review_held_at: None,
+            retro_held_at: None,
         }
     }
 

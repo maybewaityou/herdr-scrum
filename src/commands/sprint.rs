@@ -8,7 +8,7 @@ use crate::cli::{
     SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
 use crate::commands::context::{Ctx, resolve_board};
-use crate::domain::Status;
+use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::service::{flow, increment};
@@ -102,6 +102,8 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let review = increment::build_sprint_review(&store, config, &board, &sprint)?;
     let markdown = increment::render_sprint_review_markdown(&review);
+    // Running the review is holding it; the Facilitator stops reminding.
+    store.record_scrum_event_held(sprint.id, ScrumEvent::SprintReview)?;
 
     let mut written = None;
     let mut skipped = None;

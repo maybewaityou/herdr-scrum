@@ -205,6 +205,8 @@ pub struct Impediment {
     pub hours: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
+    /// Facilitator Escalations raised while it lasted.
+    pub escalations: u32,
 }
 
 /// Blocked periods from the event log, overlapping `[since, until]` when
@@ -222,6 +224,7 @@ pub fn impediments(
             continue;
         };
         let mut open: Option<&ItemEvent> = None;
+        let mut escalations = 0;
         for event in item_events {
             let enters = event.to_status == Some(Status::Blocked)
                 && event.from_status != Some(Status::Blocked);
@@ -229,12 +232,15 @@ pub fn impediments(
                 && event.to_status.is_some_and(|to| to != Status::Blocked);
             if enters {
                 open = Some(event);
+                escalations = 0;
             } else if leaves && let Some(start) = open.take() {
-                found.push(period(item, start, Some(event), now));
+                found.push(period(item, start, Some(event), now, escalations));
+            } else if open.is_some() && event.is(EventKind::Escalated) {
+                escalations += 1;
             }
         }
         if let Some(start) = open {
-            found.push(period(item, start, None, now));
+            found.push(period(item, start, None, now, escalations));
         }
     }
     found.retain(|impediment| {
@@ -246,7 +252,13 @@ pub fn impediments(
     found
 }
 
-fn period(item: &Item, start: &ItemEvent, end: Option<&ItemEvent>, now: Timestamp) -> Impediment {
+fn period(
+    item: &Item,
+    start: &ItemEvent,
+    end: Option<&ItemEvent>,
+    now: Timestamp,
+    escalations: u32,
+) -> Impediment {
     let raised_by = match start.event_kind() {
         Some(EventKind::AgentSync) => BlockedBy::Agent.as_str(),
         _ => BlockedBy::Human.as_str(),
@@ -269,6 +281,7 @@ fn period(item: &Item, start: &ItemEvent, end: Option<&ItemEvent>, now: Timestam
         to: end.map(|event| event.at.clone()),
         hours,
         resolution: end.and_then(resolution),
+        escalations,
     }
 }
 
@@ -295,6 +308,15 @@ fn resolution(event: &ItemEvent) -> Option<String> {
     }
 }
 
+/// ` · escalated 2×`, or nothing when never escalated.
+pub fn escalation_suffix(escalations: u32) -> String {
+    if escalations == 0 {
+        String::new()
+    } else {
+        format!(" · escalated {escalations}×")
+    }
+}
+
 pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> String {
     let mut out = format!("# Impediments · {title}\n\n");
     if impediments.is_empty() {
@@ -303,23 +325,29 @@ pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> S
     }
     let open = impediments.iter().filter(|item| item.to.is_none()).count();
     let total_hours: i64 = impediments.iter().map(|item| item.hours).sum();
+    let escalated = impediments
+        .iter()
+        .filter(|item| item.escalations > 0)
+        .count();
     out.push_str(&format!(
-        "{} blocked period(s), {} still open, {} blocked in total.\n\n",
+        "{} blocked period(s), {} still open, {} blocked in total, {} escalated.\n\n",
         impediments.len(),
         open,
-        format_age(total_hours)
+        format_age(total_hours),
+        escalated
     ));
     out.push_str("| Item | Raised by | From | Duration | Reason | Resolution |\n");
     out.push_str("|---|---|---|---:|---|---|\n");
     for item in impediments {
         out.push_str(&format!(
-            "| {} {} | {} | {} | {}{} | {} | {} |\n",
+            "| {} {} | {} | {} | {}{}{} | {} | {} |\n",
             item.key,
             item.title,
             item.raised_by,
             item.from.get(..10).unwrap_or(&item.from),
             format_age(item.hours),
             if item.to.is_none() { " (open)" } else { "" },
+            escalation_suffix(item.escalations),
             item.reason.as_deref().unwrap_or("-"),
             item.resolution.as_deref().unwrap_or("-"),
         ));
@@ -424,6 +452,42 @@ mod tests {
     }
 
     #[test]
+    fn impediments_count_the_escalations_raised_while_they_lasted() {
+        let events = HashMap::from([(
+            1,
+            vec![
+                event(
+                    1,
+                    "2026-12-01T00:00:00Z",
+                    "escalated",
+                    None,
+                    None,
+                    Some("impediment for 4h"),
+                ),
+                event(
+                    2,
+                    "2026-12-02T00:00:00Z",
+                    "blocked",
+                    Some(Status::InProgress),
+                    Some(Status::Blocked),
+                    None,
+                ),
+                event(3, "2026-12-02T04:00:00Z", "escalated", None, None, None),
+                event(4, "2026-12-03T04:00:00Z", "escalated", None, None, None),
+            ],
+        )]);
+        let now: Timestamp = "2026-12-03T05:00:00Z".parse().unwrap();
+        let found = impediments(&[item(Status::Blocked)], &events, now, None, None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].escalations, 2,
+            "the stray escalation before the block is not counted"
+        );
+        let markdown = render_impediments_markdown("s1", &found);
+        assert!(markdown.contains("escalated 2×"), "{markdown}");
+    }
+
+    #[test]
     fn aging_uses_the_last_entry_into_the_status() {
         let events = HashMap::from([(
             1,
@@ -466,6 +530,8 @@ mod tests {
             cancel_reason: None,
             scope_added_points: None,
             scope_removed_points: None,
+            review_held_at: None,
+            retro_held_at: None,
         };
         let sprints = vec![
             sprint(SprintState::Active, None),

@@ -172,6 +172,9 @@ pub struct Config {
     pub sprint_review: SprintReviewConfig,
     /// Sprint timebox behaviour.
     pub sprint: SprintConfig,
+    /// The Facilitator run by `sync --watch`: escalations, the daily standup
+    /// digest and Sprint event reminders. Off by default.
+    pub facilitator: FacilitatorConfig,
     /// Per-board overrides keyed by board slug.
     ///
     /// ```toml
@@ -288,6 +291,110 @@ impl SprintReviewConfig {
 pub struct BoardOverrides {
     pub dod: Option<DodConfig>,
     pub dor: Option<DorConfig>,
+    /// Merged field by field over the global `[facilitator]`.
+    pub facilitator: Option<FacilitatorConfig>,
+}
+
+/// The Facilitator (see `GLOSSARY.md` and ADR 0001): a rule-based step of
+/// `sync --watch` that escalates long Impediments and Waiting for Approval,
+/// sends a daily standup digest and reminds about Sprint events. It only
+/// notifies and records its own events; it never changes the board.
+///
+/// Every field is optional so `[boards.<slug>.facilitator]` can override
+/// single settings; [`Config::facilitator_for`] resolves the defaults.
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FacilitatorConfig {
+    /// Default `false`.
+    pub enabled: Option<bool>,
+    /// Local time of the daily standup digest, `HH:MM` (default `09:00`);
+    /// `"off"` disables the digest.
+    pub standup_at: Option<String>,
+    /// Escalate Waiting for Approval after this many minutes (default 10).
+    pub approval_after_mins: Option<u64>,
+    /// Escalate an Impediment after this many hours (default 4).
+    pub impediment_after_hours: Option<u64>,
+}
+
+const DEFAULT_STANDUP_AT: jiff::civil::Time = jiff::civil::time(9, 0, 0, 0);
+const DEFAULT_APPROVAL_AFTER_MINS: u64 = 10;
+const DEFAULT_IMPEDIMENT_AFTER_HOURS: u64 = 4;
+
+impl FacilitatorConfig {
+    /// `self` with every unset field taken from `base`.
+    fn over(&self, base: &FacilitatorConfig) -> FacilitatorConfig {
+        FacilitatorConfig {
+            enabled: self.enabled.or(base.enabled),
+            standup_at: self.standup_at.clone().or_else(|| base.standup_at.clone()),
+            approval_after_mins: self.approval_after_mins.or(base.approval_after_mins),
+            impediment_after_hours: self.impediment_after_hours.or(base.impediment_after_hours),
+        }
+    }
+
+    /// `Ok(None)` for `"off"`; `Err` for a value that is not `HH:MM`.
+    fn parse_standup_at(&self) -> Result<Option<jiff::civil::Time>, String> {
+        let Some(raw) = self.standup_at.as_deref().map(str::trim) else {
+            return Ok(Some(DEFAULT_STANDUP_AT));
+        };
+        if raw.eq_ignore_ascii_case("off") {
+            return Ok(None);
+        }
+        let parsed = raw
+            .split_once(':')
+            .and_then(|(hour, minute)| Some((hour.parse::<i8>().ok()?, minute.parse::<i8>().ok()?)))
+            .filter(|(hour, minute)| {
+                (0..24).contains(hour) && (0..60).contains(minute) && raw.len() <= 5
+            });
+        match parsed {
+            Some((hour, minute)) => Ok(Some(jiff::civil::time(hour, minute, 0, 0))),
+            None => Err(format!("standup_at {raw:?} is not HH:MM or \"off\"")),
+        }
+    }
+
+    /// Configuration problems that do not make the TOML invalid. Bad values
+    /// fall back to their defaults.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if let Err(problem) = self.parse_standup_at() {
+            problems.push(problem);
+        }
+        if self.approval_after_mins == Some(0) {
+            problems.push("approval_after_mins must be at least 1".to_string());
+        }
+        if self.impediment_after_hours == Some(0) {
+            problems.push("impediment_after_hours must be at least 1".to_string());
+        }
+        problems
+    }
+
+    fn resolve(&self) -> FacilitatorSettings {
+        FacilitatorSettings {
+            enabled: self.enabled.unwrap_or(false),
+            standup_at: self.parse_standup_at().unwrap_or(Some(DEFAULT_STANDUP_AT)),
+            approval_after: jiff::SignedDuration::from_mins(
+                self.approval_after_mins
+                    .filter(|mins| *mins > 0)
+                    .unwrap_or(DEFAULT_APPROVAL_AFTER_MINS)
+                    .min(7 * 24 * 60) as i64,
+            ),
+            impediment_after: jiff::SignedDuration::from_hours(
+                self.impediment_after_hours
+                    .filter(|hours| *hours > 0)
+                    .unwrap_or(DEFAULT_IMPEDIMENT_AFTER_HOURS)
+                    .min(30 * 24) as i64,
+            ),
+        }
+    }
+}
+
+/// The Facilitator settings in effect for one board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacilitatorSettings {
+    pub enabled: bool,
+    /// Local time of the daily standup digest; `None` when disabled.
+    pub standup_at: Option<jiff::civil::Time>,
+    pub approval_after: jiff::SignedDuration,
+    pub impediment_after: jiff::SignedDuration,
 }
 
 /// The Definition of Ready: what an item needs before it may enter Ready.
@@ -888,6 +995,19 @@ impl Config {
             .unwrap_or(&self.dod)
     }
 
+    /// Facilitator settings for a board: `[boards.<slug>.facilitator]` merged
+    /// field by field over `[facilitator]`, then the defaults.
+    pub fn facilitator_for(&self, board_slug: &str) -> FacilitatorSettings {
+        match self
+            .boards
+            .get(board_slug)
+            .and_then(|overrides| overrides.facilitator.as_ref())
+        {
+            Some(board) => board.over(&self.facilitator).resolve(),
+            None => self.facilitator.resolve(),
+        }
+    }
+
     /// Definition of Ready for a board: its override, else the global `[dor]`.
     pub fn dor_for(&self, board_slug: &str) -> &DorConfig {
         self.boards
@@ -1159,6 +1279,76 @@ mod tests {
         assert_eq!(docs.items.len(), 1);
         assert_eq!(docs.enforce, crate::domain::Enforce::Warn);
         assert!(!docs.gate_active());
+    }
+
+    #[test]
+    fn facilitator_is_off_by_default_with_default_thresholds() {
+        let settings = Config::default().facilitator_for("any");
+        assert!(!settings.enabled);
+        assert_eq!(settings.standup_at, Some(jiff::civil::time(9, 0, 0, 0)));
+        assert_eq!(settings.approval_after, jiff::SignedDuration::from_mins(10));
+        assert_eq!(
+            settings.impediment_after,
+            jiff::SignedDuration::from_hours(4)
+        );
+        assert!(Config::default().facilitator.problems().is_empty());
+    }
+
+    #[test]
+    fn facilitator_board_overrides_merge_field_by_field() {
+        let config: Config = toml::from_str(
+            r#"
+            [facilitator]
+            enabled = true
+            standup_at = "08:45"
+            approval_after_mins = 5
+
+            [boards.docs.facilitator]
+            standup_at = "off"
+            impediment_after_hours = 1
+
+            [boards.quiet.facilitator]
+            enabled = false
+            "#,
+        )
+        .expect("config");
+
+        let global = config.facilitator_for("other");
+        assert!(global.enabled);
+        assert_eq!(global.standup_at, Some(jiff::civil::time(8, 45, 0, 0)));
+        assert_eq!(global.approval_after, jiff::SignedDuration::from_mins(5));
+
+        let docs = config.facilitator_for("docs");
+        assert!(docs.enabled, "an override that omits `enabled` inherits it");
+        assert_eq!(docs.standup_at, None, "\"off\" disables the daily standup");
+        assert_eq!(docs.approval_after, jiff::SignedDuration::from_mins(5));
+        assert_eq!(docs.impediment_after, jiff::SignedDuration::from_hours(1));
+
+        assert!(!config.facilitator_for("quiet").enabled);
+    }
+
+    #[test]
+    fn facilitator_reports_problems() {
+        let config: Config = toml::from_str(
+            r#"
+            [facilitator]
+            standup_at = "9am"
+            approval_after_mins = 0
+            impediment_after_hours = 0
+            "#,
+        )
+        .expect("config");
+        let problems = config.facilitator.problems();
+        assert_eq!(problems.len(), 3, "problems: {problems:?}");
+        assert!(problems[0].contains("standup_at"), "{problems:?}");
+        // A bad value falls back to the default instead of disabling the rule.
+        let settings = config.facilitator_for("any");
+        assert_eq!(settings.standup_at, Some(jiff::civil::time(9, 0, 0, 0)));
+        assert_eq!(settings.approval_after, jiff::SignedDuration::from_mins(10));
+        assert_eq!(
+            settings.impediment_after,
+            jiff::SignedDuration::from_hours(4)
+        );
     }
 
     #[test]

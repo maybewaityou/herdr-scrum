@@ -1116,6 +1116,14 @@ pub struct SyncArgs {
     #[arg(long)]
     pub capture: bool,
 
+    /// Sync every board instead of the current one; notifications name the board
+    #[arg(long)]
+    pub all_boards: bool,
+
+    /// Stop after this many polls (for tests)
+    #[arg(long, hide = true, value_name = "N", requires = "watch")]
+    pub polls: Option<u32>,
+
     #[arg(long)]
     pub json: bool,
 }

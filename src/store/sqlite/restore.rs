@@ -162,9 +162,9 @@ impl Store {
                     created_at, closed_at, requirements_path, capacity_points,
                     committed_points, goal_met, goal_note, goal_items_done,
                     goal_items_total, cancel_reason, scope_added_points,
-                    scope_removed_points)
+                    scope_removed_points, review_held_at, retro_held_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                         ?16, ?17, ?18, ?19)",
+                         ?16, ?17, ?18, ?19, ?20, ?21)",
                 params![
                     board_id,
                     sprint.name,
@@ -184,7 +184,9 @@ impl Store {
                     sprint.goal_progress.map(|progress| progress.total),
                     sprint.cancel_reason,
                     sprint.scope_added_points,
-                    sprint.scope_removed_points
+                    sprint.scope_removed_points,
+                    sprint.review_held_at,
+                    sprint.retro_held_at
                 ],
             )?;
             sprint_ids.insert(sprint.id, tx.last_insert_rowid());

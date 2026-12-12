@@ -158,5 +158,7 @@ pub(super) fn burndown_sprint() -> Sprint {
         cancel_reason: None,
         scope_added_points: None,
         scope_removed_points: None,
+        review_held_at: None,
+        retro_held_at: None,
     }
 }

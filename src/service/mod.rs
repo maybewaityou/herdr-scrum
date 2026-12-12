@@ -3,6 +3,7 @@ pub mod badges;
 pub mod cleanup;
 pub mod dod;
 pub mod edit;
+pub mod facilitator;
 pub mod finalize;
 pub mod flow;
 pub mod increment;

@@ -8,22 +8,41 @@ use crate::store::AgentSyncChange;
 ///
 /// Only Review and Blocked transitions are announced; working/done bookkeeping
 /// stays silent. Notification failures are reported but never block syncing.
-pub fn notify_change(config: &NotificationsConfig, change: &AgentSyncChange) -> Result<(), String> {
+///
+/// `board` names the board in the title; `sync --all-boards` passes it so a
+/// notification says which board it is about.
+pub fn notify_change(
+    config: &NotificationsConfig,
+    change: &AgentSyncChange,
+    board: Option<&str>,
+) -> Result<(), String> {
     if !matches!(change.to, Status::Review | Status::Blocked) {
         return Ok(());
     }
 
-    let title = "herdr-scrum";
     let body = format!(
         "{}: {} -> {}",
         change.key,
         change.from.label(),
         change.to.label()
     );
+    notify(config, &notification_title(board), &body)
+}
 
+/// `herdr-scrum`, or `herdr-scrum · <board>`.
+pub fn notification_title(board: Option<&str>) -> String {
+    match board {
+        Some(board) => format!("herdr-scrum · {board}"),
+        None => "herdr-scrum".to_string(),
+    }
+}
+
+/// Send one desktop notification through `[notifications] command` or the
+/// platform default.
+pub fn notify(config: &NotificationsConfig, title: &str, body: &str) -> Result<(), String> {
     match &config.command {
-        Some(program) => run_notifier(program, &[title, &body]),
-        None => platform_notify(title, &body),
+        Some(program) => run_notifier(program, &[title, body]),
+        None => platform_notify(title, body),
     }
 }
 
@@ -114,8 +133,8 @@ mod tests {
             command: Some(command),
         };
 
-        notify_change(&config, &change(Status::Review)).expect("review notification");
-        notify_change(&config, &change(Status::Blocked)).expect("blocked notification");
+        notify_change(&config, &change(Status::Review), None).expect("review notification");
+        notify_change(&config, &change(Status::Blocked), None).expect("blocked notification");
 
         let calls = fs::read_to_string(&log).expect("read log");
         assert_eq!(
@@ -137,7 +156,7 @@ mod tests {
             command: Some(command),
         };
 
-        notify_change(&config, &change(Status::InProgress)).expect("silent");
+        notify_change(&config, &change(Status::InProgress), None).expect("silent");
         assert!(!log.exists());
     }
 
@@ -150,7 +169,7 @@ mod tests {
             command: Some(command),
         };
 
-        let error = notify_change(&config, &change(Status::Review)).expect_err("must fail");
+        let error = notify_change(&config, &change(Status::Review), None).expect_err("must fail");
         assert!(error.contains("exited with"), "error: {error}");
         assert!(error.contains("boom"), "error: {error}");
     }

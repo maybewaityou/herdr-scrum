@@ -1,0 +1,723 @@
+//! The Facilitator's rules: when an Impediment or a Waiting for Approval is
+//! escalated, when the daily standup digest is due, and which Sprint event
+//! reminders a board needs.
+//!
+//! The rules are pure (data in, decisions out) so they can be tested without
+//! SQLite, Herdr or the clock. The Facilitator only ever acts on these
+//! decisions by notifying the human and recording its own events and marks;
+//! it never changes the board (ADR 0001).
+
+use std::collections::HashMap;
+
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
+use super::{BlockedBy, EventKind, Item, ItemEvent, Sprint, SprintState, Status};
+
+/// An Impediment is escalated again at most this often while it lasts.
+pub const IMPEDIMENT_REPEAT_EVERY: SignedDuration = SignedDuration::from_hours(24);
+
+/// Days of item activity that keep a board's "no sprint" style reminders on.
+pub const ACTIVE_BOARD_DAYS: i64 = 7;
+
+// ---------------------------------------------------------------------------
+// Escalation
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscalationKind {
+    /// A Developer Agent halted at an approval or question prompt.
+    WaitingForApproval,
+    /// A blocker someone declared with `item block`.
+    Impediment,
+}
+
+impl EscalationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EscalationKind::WaitingForApproval => "waiting for approval",
+            EscalationKind::Impediment => "impediment",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalation {
+    pub kind: EscalationKind,
+    /// When the current Blocked period began.
+    pub since: Timestamp,
+    /// How long it has lasted at `now`.
+    pub lasted: SignedDuration,
+    /// The reason given when the item was blocked.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EscalationThresholds {
+    pub approval_after: SignedDuration,
+    pub impediment_after: SignedDuration,
+}
+
+/// Whether `item` needs an Escalation now.
+///
+/// `events` is the item's event log in chronological order. A Waiting for
+/// Approval is escalated once per Blocked period (the agent resuming starts a
+/// new period); an Impediment is escalated after its threshold and then at
+/// most every [`IMPEDIMENT_REPEAT_EVERY`]. Earlier escalations are read back
+/// from the log, so the Facilitator never repeats itself across restarts.
+pub fn escalation_due(
+    item: &Item,
+    events: &[ItemEvent],
+    now: Timestamp,
+    thresholds: &EscalationThresholds,
+) -> Option<Escalation> {
+    if item.status != Status::Blocked || item.archived_at.is_some() {
+        return None;
+    }
+    let start = events.iter().rev().find(|event| {
+        event.to_status == Some(Status::Blocked) && event.from_status != Some(Status::Blocked)
+    });
+    let since = start
+        .map(|event| event.at.as_str())
+        .unwrap_or(item.updated_at.as_str())
+        .parse::<Timestamp>()
+        .ok()?;
+    let lasted = now.duration_since(since);
+
+    let (kind, threshold) = match item.blocked_by {
+        Some(BlockedBy::Agent) => (
+            EscalationKind::WaitingForApproval,
+            thresholds.approval_after,
+        ),
+        Some(BlockedBy::Human) | None => (EscalationKind::Impediment, thresholds.impediment_after),
+    };
+    if lasted < threshold {
+        return None;
+    }
+
+    let last_escalation = events
+        .iter()
+        .filter(|event| event.is(EventKind::Escalated))
+        .filter_map(|event| event.at.parse::<Timestamp>().ok())
+        .filter(|at| *at >= since)
+        .max();
+    let due = match (kind, last_escalation) {
+        (_, None) => true,
+        (EscalationKind::WaitingForApproval, Some(_)) => false,
+        (EscalationKind::Impediment, Some(at)) => now.duration_since(at) >= IMPEDIMENT_REPEAT_EVERY,
+    };
+    due.then(|| Escalation {
+        kind,
+        since,
+        lasted,
+        reason: start
+            .and_then(|event| event.note.clone())
+            .filter(|note| !note.trim().is_empty() && kind == EscalationKind::Impediment),
+    })
+}
+
+/// `12m`, `4h`, `4h 30m`, `2d 3h`.
+pub fn format_lasted(lasted: SignedDuration) -> String {
+    let mins = lasted.as_mins().max(0);
+    match (mins / (24 * 60), (mins / 60) % 24, mins % 60) {
+        (0, 0, m) => format!("{m}m"),
+        (0, h, 0) => format!("{h}h"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, 0, _) => format!("{d}d"),
+        (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Daily standup
+// ---------------------------------------------------------------------------
+
+/// Mark key holding the local date the standup digest last went out.
+pub const STANDUP_MARK: &str = "standup";
+
+/// Whether the daily standup digest is due at local time `now`.
+///
+/// It is due once `standup_at` has passed on a day it has not been sent; a
+/// poll that missed the exact minute (the machine slept) catches up later the
+/// same day. Nothing is sent without an active sprint.
+pub fn standup_due(
+    now: DateTime,
+    standup_at: Option<Time>,
+    marks: &HashMap<String, String>,
+    has_active_sprint: bool,
+) -> bool {
+    let Some(at) = standup_at else {
+        return false;
+    };
+    has_active_sprint
+        && now.time() >= at
+        && marks.get(STANDUP_MARK).map(String::as_str) != Some(&date_key(now.date()))
+}
+
+// ---------------------------------------------------------------------------
+// Sprint event cadence
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reminder {
+    /// The active sprint ends tomorrow (or today, when the day before was missed).
+    SprintEndsSoon { sprint: String, ends_today: bool },
+    /// A finished sprint still lacks its Review and/or Retrospective.
+    HoldSprintEvents {
+        sprint: String,
+        review: bool,
+        retro: bool,
+    },
+    /// No sprint is active on a board that is still in use.
+    NoActiveSprint,
+}
+
+/// A reminder that is due, with the mark that records it was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueReminder {
+    pub reminder: Reminder,
+    pub mark_key: &'static str,
+    pub mark_value: String,
+}
+
+/// What the cadence rules look at for one board.
+pub struct CadenceInput<'a> {
+    /// Local date.
+    pub today: Date,
+    pub tz: &'a TimeZone,
+    pub active: Option<&'a Sprint>,
+    /// The most recently closed or cancelled sprint.
+    pub last_finished: Option<&'a Sprint>,
+    /// The latest item activity on the board (excluding escalations).
+    pub last_activity: Option<Timestamp>,
+}
+
+const SPRINT_ENDING_MARK: &str = "sprint_ending";
+const SPRINT_EVENTS_MARK: &str = "sprint_events";
+const NO_SPRINT_MARK: &str = "no_sprint";
+
+/// The Sprint event reminders due now, given what was already sent (`marks`).
+///
+/// - The active sprint's end is announced once, the day before its last day.
+/// - From the day after a sprint closes, its missing Review and Retrospective
+///   are reminded about once a day (a cancelled sprint only needs the Retro),
+///   until they are held or the next sprint starts.
+/// - Without an active sprint the board is reminded once a day.
+///
+/// Reminders that apply only while no sprint is active are limited to boards
+/// with item activity in the last [`ACTIVE_BOARD_DAYS`] days, so an abandoned
+/// board is never nagged.
+pub fn cadence_due(input: &CadenceInput<'_>, marks: &HashMap<String, String>) -> Vec<DueReminder> {
+    let today = date_key(input.today);
+    let already = |key: &str, value: &str| marks.get(key).map(String::as_str) == Some(value);
+    let mut due = Vec::new();
+
+    if let Some(sprint) = input.active {
+        if let Some((_, ends_on)) = sprint.date_range()
+            && input.today >= ends_on.yesterday().unwrap_or(ends_on)
+            && input.today <= ends_on
+            && !already(SPRINT_ENDING_MARK, &sprint.id.to_string())
+        {
+            due.push(DueReminder {
+                reminder: Reminder::SprintEndsSoon {
+                    sprint: sprint.name.clone(),
+                    ends_today: input.today == ends_on,
+                },
+                mark_key: SPRINT_ENDING_MARK,
+                mark_value: sprint.id.to_string(),
+            });
+        }
+        return due;
+    }
+
+    let recently_active = input.last_activity.is_some_and(|at| {
+        let day = at.to_zoned_datetime(input.tz.clone()).date();
+        i64::from((input.today - day).get_days()) < ACTIVE_BOARD_DAYS
+    });
+    if !recently_active {
+        return due;
+    }
+
+    if let Some(sprint) = input.last_finished
+        && let Some(closed_on) = sprint
+            .closed_at
+            .as_deref()
+            .and_then(|at| at.parse::<Timestamp>().ok())
+            .map(|at| at.to_zoned_datetime(input.tz.clone()).date())
+        && closed_on < input.today
+    {
+        let review = sprint.state == SprintState::Closed && sprint.review_held_at.is_none();
+        let retro = sprint.retro_held_at.is_none();
+        if (review || retro) && !already(SPRINT_EVENTS_MARK, &today) {
+            due.push(DueReminder {
+                reminder: Reminder::HoldSprintEvents {
+                    sprint: sprint.name.clone(),
+                    review,
+                    retro,
+                },
+                mark_key: SPRINT_EVENTS_MARK,
+                mark_value: today.clone(),
+            });
+        }
+    }
+
+    if !already(NO_SPRINT_MARK, &today) {
+        due.push(DueReminder {
+            reminder: Reminder::NoActiveSprint,
+            mark_key: NO_SPRINT_MARK,
+            mark_value: today,
+        });
+    }
+    due
+}
+
+pub fn date_key(date: Date) -> String {
+    date.strftime("%Y-%m-%d").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ItemKind;
+
+    const HOUR: SignedDuration = SignedDuration::from_hours(1);
+    const THRESHOLDS: EscalationThresholds = EscalationThresholds {
+        approval_after: SignedDuration::from_mins(10),
+        impediment_after: SignedDuration::from_hours(4),
+    };
+
+    fn ts(value: &str) -> Timestamp {
+        value.parse().unwrap()
+    }
+
+    fn blocked_item(by: BlockedBy) -> Item {
+        Item {
+            id: 1,
+            board_id: 1,
+            key: "S-1".to_string(),
+            kind: ItemKind::Task,
+            title: "t".to_string(),
+            description: None,
+            acceptance: None,
+            status: Status::Blocked,
+            priority: 2,
+            points: None,
+            sprint_id: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: Some("agent".to_string()),
+            blocked_by: Some(by),
+            labels: vec![],
+            external_ref: None,
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+            updated_at: "2026-12-11T09:00:00Z".to_string(),
+            completed_at: None,
+            archived_at: None,
+            rank: 0,
+            parent_id: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            awaiting_agent_work: false,
+        }
+    }
+
+    fn event(at: &str, kind: EventKind, from: Option<Status>, to: Option<Status>) -> ItemEvent {
+        ItemEvent {
+            id: 0,
+            item_id: 1,
+            at: at.to_string(),
+            kind: kind.as_str().to_string(),
+            from_status: from,
+            to_status: to,
+            note: None,
+        }
+    }
+
+    fn blocked_at(at: &str, kind: EventKind, note: Option<&str>) -> ItemEvent {
+        ItemEvent {
+            note: note.map(str::to_string),
+            ..event(at, kind, Some(Status::InProgress), Some(Status::Blocked))
+        }
+    }
+
+    fn escalated_at(at: &str) -> ItemEvent {
+        event(at, EventKind::Escalated, None, None)
+    }
+
+    #[test]
+    fn waiting_for_approval_is_escalated_once_after_its_threshold() {
+        let item = blocked_item(BlockedBy::Agent);
+        let mut events = vec![blocked_at(
+            "2026-12-11T10:00:00Z",
+            EventKind::AgentSync,
+            None,
+        )];
+
+        assert_eq!(
+            escalation_due(&item, &events, ts("2026-12-11T10:09:59Z"), &THRESHOLDS),
+            None
+        );
+        let due = escalation_due(&item, &events, ts("2026-12-11T10:12:00Z"), &THRESHOLDS)
+            .expect("due after 10 minutes");
+        assert_eq!(due.kind, EscalationKind::WaitingForApproval);
+        assert_eq!(due.lasted, SignedDuration::from_mins(12));
+        assert_eq!(due.reason, None);
+
+        events.push(escalated_at("2026-12-11T10:12:00Z"));
+        assert_eq!(
+            escalation_due(&item, &events, ts("2026-12-12T10:00:00Z"), &THRESHOLDS),
+            None,
+            "never repeated within the same wait"
+        );
+    }
+
+    #[test]
+    fn a_new_wait_after_the_agent_resumed_restarts_the_clock() {
+        let item = blocked_item(BlockedBy::Agent);
+        let events = vec![
+            blocked_at("2026-12-11T10:00:00Z", EventKind::AgentSync, None),
+            escalated_at("2026-12-11T10:12:00Z"),
+            event(
+                "2026-12-11T10:20:00Z",
+                EventKind::AgentSync,
+                Some(Status::Blocked),
+                Some(Status::InProgress),
+            ),
+            blocked_at("2026-12-11T11:00:00Z", EventKind::AgentSync, None),
+        ];
+        assert_eq!(
+            escalation_due(&item, &events, ts("2026-12-11T11:05:00Z"), &THRESHOLDS),
+            None
+        );
+        let due = escalation_due(&item, &events, ts("2026-12-11T11:10:00Z"), &THRESHOLDS)
+            .expect("the new wait is escalated");
+        assert_eq!(due.since, ts("2026-12-11T11:00:00Z"));
+    }
+
+    #[test]
+    fn impediments_escalate_after_four_hours_then_at_most_daily() {
+        let item = blocked_item(BlockedBy::Human);
+        let mut events = vec![blocked_at(
+            "2026-12-11T08:00:00Z",
+            EventKind::Blocked,
+            Some("waiting for API keys"),
+        )];
+
+        assert_eq!(
+            escalation_due(&item, &events, ts("2026-12-11T11:59:00Z"), &THRESHOLDS),
+            None
+        );
+        let due = escalation_due(&item, &events, ts("2026-12-11T12:00:00Z"), &THRESHOLDS)
+            .expect("due after 4 hours");
+        assert_eq!(due.kind, EscalationKind::Impediment);
+        assert_eq!(due.reason.as_deref(), Some("waiting for API keys"));
+
+        events.push(escalated_at("2026-12-11T12:00:00Z"));
+        assert_eq!(
+            escalation_due(&item, &events, ts("2026-12-12T11:59:00Z"), &THRESHOLDS),
+            None
+        );
+        let again = escalation_due(&item, &events, ts("2026-12-12T12:00:00Z"), &THRESHOLDS)
+            .expect("repeated after 24 hours");
+        assert_eq!(again.lasted, 28 * HOUR);
+    }
+
+    #[test]
+    fn escalations_from_an_earlier_block_do_not_count() {
+        let item = blocked_item(BlockedBy::Human);
+        let events = vec![
+            blocked_at("2026-12-10T08:00:00Z", EventKind::Blocked, None),
+            escalated_at("2026-12-10T12:00:00Z"),
+            event(
+                "2026-12-10T13:00:00Z",
+                EventKind::Unblocked,
+                Some(Status::Blocked),
+                Some(Status::InProgress),
+            ),
+            blocked_at("2026-12-11T08:00:00Z", EventKind::Blocked, None),
+        ];
+        assert!(escalation_due(&item, &events, ts("2026-12-11T12:00:00Z"), &THRESHOLDS).is_some());
+    }
+
+    #[test]
+    fn only_blocked_live_items_are_escalated() {
+        let events = vec![blocked_at("2026-12-01T08:00:00Z", EventKind::Blocked, None)];
+        let now = ts("2026-12-11T12:00:00Z");
+
+        let mut in_progress = blocked_item(BlockedBy::Human);
+        in_progress.status = Status::InProgress;
+        assert_eq!(
+            escalation_due(&in_progress, &events, now, &THRESHOLDS),
+            None
+        );
+
+        let mut archived = blocked_item(BlockedBy::Human);
+        archived.archived_at = Some("2026-12-02T00:00:00Z".to_string());
+        assert_eq!(escalation_due(&archived, &events, now, &THRESHOLDS), None);
+
+        // Without a recorded block event the last update stands in.
+        let legacy = blocked_item(BlockedBy::Human);
+        let later = ts("2026-12-11T13:00:00Z");
+        let due = escalation_due(&legacy, &[], later, &THRESHOLDS).expect("legacy block");
+        assert_eq!(due.since, ts("2026-12-11T09:00:00Z"));
+    }
+
+    #[test]
+    fn formats_how_long_something_lasted() {
+        assert_eq!(format_lasted(SignedDuration::from_mins(12)), "12m");
+        assert_eq!(format_lasted(4 * HOUR), "4h");
+        assert_eq!(format_lasted(SignedDuration::from_mins(270)), "4h 30m");
+        assert_eq!(format_lasted(51 * HOUR), "2d 3h");
+        assert_eq!(format_lasted(48 * HOUR), "2d");
+    }
+
+    fn at(hour: i8, minute: i8) -> DateTime {
+        jiff::civil::date(2026, 12, 11).at(hour, minute, 0, 0)
+    }
+
+    fn marks(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn standup_is_due_once_per_day_after_its_time() {
+        let nine = Some(jiff::civil::time(9, 0, 0, 0));
+        let none = marks(&[]);
+        assert!(!standup_due(at(8, 59), nine, &none, true));
+        assert!(standup_due(at(9, 0), nine, &none, true));
+        assert!(
+            standup_due(at(17, 30), nine, &none, true),
+            "caught up later"
+        );
+        assert!(
+            standup_due(
+                at(9, 0),
+                nine,
+                &marks(&[(STANDUP_MARK, "2026-12-10")]),
+                true
+            ),
+            "yesterday's digest does not count"
+        );
+        assert!(!standup_due(
+            at(9, 5),
+            nine,
+            &marks(&[(STANDUP_MARK, "2026-12-11")]),
+            true
+        ));
+        assert!(
+            !standup_due(at(9, 0), nine, &none, false),
+            "no active sprint"
+        );
+        assert!(!standup_due(at(9, 0), None, &none, true), "digest off");
+    }
+
+    fn sprint(state: SprintState, ends_on: &str, closed_at: Option<&str>) -> Sprint {
+        Sprint {
+            id: 7,
+            board_id: 1,
+            name: "S7".to_string(),
+            goal: None,
+            starts_on: "2026-12-01".to_string(),
+            ends_on: ends_on.to_string(),
+            state,
+            velocity_points: None,
+            created_at: "2026-12-01T00:00:00Z".to_string(),
+            closed_at: closed_at.map(str::to_string),
+            requirements_path: None,
+            capacity_points: None,
+            committed_points: None,
+            goal_met: None,
+            goal_note: None,
+            goal_progress: None,
+            cancel_reason: None,
+            scope_added_points: None,
+            scope_removed_points: None,
+            review_held_at: None,
+            retro_held_at: None,
+        }
+    }
+
+    fn reminders(
+        today: &str,
+        active: Option<&Sprint>,
+        last_finished: Option<&Sprint>,
+        last_activity: Option<&str>,
+        sent: &HashMap<String, String>,
+    ) -> Vec<Reminder> {
+        let input = CadenceInput {
+            today: today.parse().unwrap(),
+            tz: &TimeZone::UTC,
+            active,
+            last_finished,
+            last_activity: last_activity.map(ts),
+        };
+        cadence_due(&input, sent)
+            .into_iter()
+            .map(|due| due.reminder)
+            .collect()
+    }
+
+    #[test]
+    fn the_sprint_end_is_announced_once_the_day_before() {
+        let active = sprint(SprintState::Active, "2026-12-14", None);
+        let none = marks(&[]);
+        assert!(reminders("2026-12-12", Some(&active), None, None, &none).is_empty());
+        assert_eq!(
+            reminders("2026-12-13", Some(&active), None, None, &none),
+            vec![Reminder::SprintEndsSoon {
+                sprint: "S7".to_string(),
+                ends_today: false
+            }]
+        );
+        assert_eq!(
+            reminders("2026-12-14", Some(&active), None, None, &none),
+            vec![Reminder::SprintEndsSoon {
+                sprint: "S7".to_string(),
+                ends_today: true
+            }],
+            "a missed day-before is caught up on the last day"
+        );
+        let sent = marks(&[(SPRINT_ENDING_MARK, "7")]);
+        assert!(reminders("2026-12-14", Some(&active), None, None, &sent).is_empty());
+        assert!(
+            reminders("2026-12-15", Some(&active), None, None, &none).is_empty(),
+            "overdue sprints are the timebox warning's job"
+        );
+    }
+
+    #[test]
+    fn missing_review_and_retro_are_reminded_daily_from_the_day_after_close() {
+        let closed = sprint(
+            SprintState::Closed,
+            "2026-12-10",
+            Some("2026-12-10T17:00:00Z"),
+        );
+        let activity = Some("2026-12-10T17:00:00Z");
+        let none = marks(&[]);
+
+        assert_eq!(
+            reminders("2026-12-10", None, Some(&closed), activity, &none),
+            vec![Reminder::NoActiveSprint],
+            "not on the closing day"
+        );
+        assert_eq!(
+            reminders("2026-12-11", None, Some(&closed), activity, &none),
+            vec![
+                Reminder::HoldSprintEvents {
+                    sprint: "S7".to_string(),
+                    review: true,
+                    retro: true
+                },
+                Reminder::NoActiveSprint
+            ]
+        );
+        let sent_today = marks(&[
+            (SPRINT_EVENTS_MARK, "2026-12-11"),
+            (NO_SPRINT_MARK, "2026-12-11"),
+        ]);
+        assert!(reminders("2026-12-11", None, Some(&closed), activity, &sent_today).is_empty());
+        assert_eq!(
+            reminders("2026-12-12", None, Some(&closed), activity, &sent_today).len(),
+            2,
+            "again the next day"
+        );
+
+        let mut reviewed = closed.clone();
+        reviewed.review_held_at = Some("2026-12-10T16:00:00Z".to_string());
+        assert_eq!(
+            reminders("2026-12-11", None, Some(&reviewed), activity, &none)[0],
+            Reminder::HoldSprintEvents {
+                sprint: "S7".to_string(),
+                review: false,
+                retro: true
+            }
+        );
+        reviewed.retro_held_at = Some("2026-12-10T16:30:00Z".to_string());
+        assert_eq!(
+            reminders("2026-12-11", None, Some(&reviewed), activity, &none),
+            vec![Reminder::NoActiveSprint]
+        );
+    }
+
+    #[test]
+    fn a_cancelled_sprint_only_needs_its_retro() {
+        let cancelled = sprint(
+            SprintState::Cancelled,
+            "2026-12-14",
+            Some("2026-12-09T10:00:00Z"),
+        );
+        assert_eq!(
+            reminders(
+                "2026-12-10",
+                None,
+                Some(&cancelled),
+                Some("2026-12-09T10:00:00Z"),
+                &marks(&[(NO_SPRINT_MARK, "2026-12-10")])
+            ),
+            vec![Reminder::HoldSprintEvents {
+                sprint: "S7".to_string(),
+                review: false,
+                retro: true
+            }]
+        );
+    }
+
+    #[test]
+    fn the_next_sprint_starting_ends_reminders_about_the_previous_one() {
+        let closed = sprint(
+            SprintState::Closed,
+            "2026-12-10",
+            Some("2026-12-10T17:00:00Z"),
+        );
+        let next = sprint(SprintState::Active, "2026-12-24", None);
+        assert!(
+            reminders(
+                "2026-12-12",
+                Some(&next),
+                Some(&closed),
+                Some("2026-12-12T09:00:00Z"),
+                &marks(&[])
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn idle_boards_are_not_reminded() {
+        let closed = sprint(
+            SprintState::Closed,
+            "2026-12-01",
+            Some("2026-12-01T17:00:00Z"),
+        );
+        let none = marks(&[]);
+        assert!(
+            reminders(
+                "2026-12-11",
+                None,
+                Some(&closed),
+                Some("2026-12-04T10:00:00Z"),
+                &none
+            )
+            .is_empty()
+        );
+        assert!(reminders("2026-12-11", None, None, None, &none).is_empty());
+        assert_eq!(
+            reminders(
+                "2026-12-11",
+                None,
+                None,
+                Some("2026-12-05T10:00:00Z"),
+                &none
+            ),
+            vec![Reminder::NoActiveSprint],
+            "six days ago is still recent"
+        );
+    }
+}

@@ -594,6 +594,8 @@ mod tests {
             cancel_reason: None,
             scope_added_points: None,
             scope_removed_points: None,
+            review_held_at: None,
+            retro_held_at: None,
         };
         assert_eq!(tag_name(&config, &sprint), "sprint/Sprint-12--login");
         sprint.name = "..".to_string();

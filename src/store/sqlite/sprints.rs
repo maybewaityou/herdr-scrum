@@ -51,6 +51,8 @@ pub(super) fn map_sprint(row: &Row<'_>) -> rusqlite::Result<Sprint> {
         scope_removed_points: row
             .get::<_, Option<i64>>("scope_removed_points")?
             .map(|points| points.max(0) as u32),
+        review_held_at: row.get("review_held_at")?,
+        retro_held_at: row.get("retro_held_at")?,
     })
 }
 
@@ -222,7 +224,7 @@ impl Store {
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
                  FROM sprint
                  WHERE board_id = ?1 AND name = ?2
                  ORDER BY id DESC LIMIT 1",
@@ -241,7 +243,7 @@ impl Store {
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'planned'
                  ORDER BY id ASC LIMIT 1",
@@ -356,7 +358,7 @@ impl Store {
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",
@@ -374,7 +376,7 @@ impl Store {
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
                  FROM sprint WHERE id = ?1",
                 [id],
                 map_sprint,
@@ -390,7 +392,7 @@ impl Store {
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'closed'
                  ORDER BY closed_at DESC, id DESC LIMIT 1",
@@ -407,7 +409,7 @@ impl Store {
                     velocity_points, created_at, closed_at,
                     requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
              FROM sprint WHERE board_id = ?1 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([board_id], map_sprint)?;

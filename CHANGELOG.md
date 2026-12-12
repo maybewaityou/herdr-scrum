@@ -8,6 +8,23 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Facilitator (M12, `[facilitator] enabled = true`, per-board
+  `[boards.<slug>.facilitator]` overrides merged field by field): a rule-based
+  step of `sync --watch` that escalates Waiting for Approval (10 min, once per
+  wait) and Impediments (4 h, then daily) as `escalated` item events, sends a
+  daily standup digest at `standup_at` (local time, caught up after sleep), and
+  reminds about the sprint's end, missing Sprint Review / Retrospective and a
+  board without an active sprint. It only notifies and records; it never
+  changes the board (ADR 0001). `doctor` validates the section.
+- `sync --all-boards` (with or without `--watch`): one process syncs every
+  board; output lines and notifications name the board and JSON changes carry
+  a `board` field.
+- `sprint review` and `retro write` record `review_held_at` /
+  `retro_held_at` on the sprint. `report impediments` and the retro
+  *Impediments* section count escalations per blocked period (`escalations`).
+- Schema v20 adds `sprint.review_held_at`, `sprint.retro_held_at` and the
+  `facilitator_mark` table (reminder bookkeeping, not backed up).
+
 - `sprint cancel --reason` ends the active sprint early: unfinished items
   return to the backlog (`sprint_cancelled` events), Done items stay, and the
   sprint (state `cancelled`) is excluded from velocity and forecasts.

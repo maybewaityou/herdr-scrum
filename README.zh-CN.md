@@ -228,6 +228,8 @@ herdr-scrum sprint review --sprint sprint-1 --print
 herdr-scrum sync --json
 # 不打开 TUI 也持续同步;进入 Review/Blocked 时通知并捕获输出
 herdr-scrum sync --watch --interval 10s --notify --capture
+# 一个进程覆盖所有看板;开启 [facilitator] 时同时运行 Facilitator
+herdr-scrum sync --watch --all-boards
 herdr-scrum badges
 
 # 导出看板
@@ -450,6 +452,46 @@ enforce = "block"
 - **预测**:`sprint start` 会打印最近已关闭冲刺的平均速率并建议作为容量(`--json` → `forecast`);冲刺规划器也会按此规模给出计划。
 - **WIP 老化**:`report aging [--hours 48] [--stale]` 按在当前状态停留的时长列出 In Progress、Blocked 与 Review 中的工作项。
 - **障碍日志**:`report impediments [--sprint NAME]` 把每次阻塞与解除配对:原因、由谁提出(人/Agent)、持续时长与解决说明。`standup` 会显示每个未解除阻塞的原因与时长,`retro write` 会增加本冲刺的 *Impediments* 小节。
+
+### Facilitator(推动者)
+
+Facilitator 在 `sync --watch` 运行期间代行 Scrum Master 的推动工作:没人盯着看板时,
+卡住的 Agent、当天的进展和该开的 Scrum 事件也不会被漏掉。它只通知人并记录自己的事件,
+从不改变工作项的状态、顺序、点数或冲刺范围,也从不给 Agent 发消息
+([ADR 0001](docs/adr/0001-facilitator-never-decides.md);术语见
+[`GLOSSARY.md`](GLOSSARY.md))。默认关闭:
+
+```toml
+[facilitator]
+enabled = true
+standup_at = "09:00"         # 本机时区;"off" 关闭站会摘要
+approval_after_mins = 10     # Waiting for Approval 多久后升级
+impediment_after_hours = 4   # Impediment 多久后升级
+
+# 每项设置都可按看板覆盖,未写的字段沿用全局值。
+[boards.my-repo.facilitator]
+standup_at = "off"
+```
+
+用 `herdr-scrum sync --watch --all-boards` 运行(一个进程覆盖所有看板,通知标题为
+`herdr-scrum · <看板>`),或用 `sync --watch` 只覆盖当前看板。通知使用
+`[notifications] command` 或系统默认方式,与 `--notify` 无关。
+
+- **Escalation(障碍升级)**:Agent 处于 Waiting for Approval(`blocked_by = agent`)
+  满 10 分钟时升级,每段等待只通知一次(Agent 恢复后重新计时);Impediment
+  (`item block --reason`)满 4 小时升级,此后每 24 小时最多一次。`--notify` 报告「发生了」,
+  Escalation 报告「已持续多久」。每次升级记为 `escalated` 工作项事件,
+  `report impediments` 与 `retro write` 会统计。
+- **每日站会**:到 `standup_at` 后发一条围绕 Sprint Goal 的摘要通知(目标项完成数、未完成目标项、
+  进行中 / 审核中 / 阻塞数)。错过时间点(如机器睡眠)则当天下一次轮询补发;每天最多一次,
+  无活跃冲刺时不发。不落盘,全文用 `herdr-scrum standup` 查看。
+- **事件节奏**:活跃冲刺最后一天的前一天提醒(错过则在最后一天提醒)。冲刺关闭后第二天起,
+  每天提醒尚未举行的 Sprint Review(`sprint review`)与 Retrospective(`retro write`);
+  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
+  无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
+
+`sprint review` 与 `retro write` 会在冲刺上记录举行时间(`review_held_at`、`retro_held_at`)。
+哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
 
 ### 产品目标(Product Goal)
 

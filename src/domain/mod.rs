@@ -2,6 +2,7 @@ pub mod agent_sync;
 pub mod board;
 pub mod dod;
 pub mod event;
+pub mod facilitator;
 pub mod finalize;
 pub mod item;
 pub mod product_goal;
@@ -21,8 +22,8 @@ pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use sprint::{
-    CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, Sprint, SprintSnapshot, SprintState,
-    is_valid_sprint_length,
+    CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintSnapshot,
+    SprintState, is_valid_sprint_length,
 };
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;

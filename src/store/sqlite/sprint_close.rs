@@ -155,7 +155,7 @@ impl Store {
                         velocity_points, created_at, closed_at,
                         requirements_path, capacity_points, committed_points, goal_met, goal_note,
                         goal_items_done, goal_items_total, cancel_reason,
-                        scope_added_points, scope_removed_points
+                        scope_added_points, scope_removed_points, review_held_at, retro_held_at
                  FROM sprint
                  WHERE board_id = ?1 AND state = 'active'
                  ORDER BY id DESC LIMIT 1",

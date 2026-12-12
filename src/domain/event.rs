@@ -70,10 +70,13 @@ pub enum EventKind {
     DodBypassed,
     DorBypassed,
     Refined,
+    /// The Facilitator brought a long Impediment or Waiting for Approval
+    /// to the human.
+    Escalated,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 37] = [
+    pub const ALL: [EventKind; 38] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -111,6 +114,7 @@ impl EventKind {
         EventKind::DodBypassed,
         EventKind::DorBypassed,
         EventKind::Refined,
+        EventKind::Escalated,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -152,6 +156,7 @@ impl EventKind {
             EventKind::DodBypassed => "dod_bypassed",
             EventKind::DorBypassed => "dor_bypassed",
             EventKind::Refined => "refined",
+            EventKind::Escalated => "escalated",
         }
     }
 

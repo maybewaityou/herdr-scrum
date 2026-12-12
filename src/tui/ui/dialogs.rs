@@ -592,6 +592,8 @@ mod tests {
             cancel_reason: None,
             scope_added_points: None,
             scope_removed_points: None,
+            review_held_at: None,
+            retro_held_at: None,
         }];
         view.sprint_history = Some(SprintHistory { selected: 1 });
         view.sprint_view = SprintView::Sprint(1);
@@ -636,6 +638,8 @@ mod tests {
                 cancel_reason: None,
                 scope_added_points: None,
                 scope_removed_points: None,
+                review_held_at: None,
+                retro_held_at: None,
             })
             .collect();
         // Entry 0 is "All items", so 60 selects the last sprint.

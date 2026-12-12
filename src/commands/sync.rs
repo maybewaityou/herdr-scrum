@@ -1,14 +1,19 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+use serde::Serialize;
 
 use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
 use crate::config::{Config, NotificationsConfig};
 use crate::domain::{Board, EventKind, Status};
-use crate::herdr::Herdr;
+use crate::herdr::{Agent, Herdr};
+use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox};
+use crate::service::notify::{notification_title, notify};
 use crate::service::{
     auto_backup, cleanup_finished_rounds, clear_item_badges, notify_change, refresh_board_badges,
     release_managed_tab, truncate_output, uncommitted_review_warning,
@@ -23,7 +28,11 @@ const TIMEBOX_REMINDER_EVERY: Duration = Duration::from_secs(3600);
 
 pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let target = if args.all_boards {
+        Target::AllBoards
+    } else {
+        Target::Board(Box::new(resolve_board(&mut store, ctx)?.board))
+    };
     let config = ctx.config;
     let interval = match args.interval.as_deref() {
         Some(value) => parse_interval(value)?,
@@ -31,33 +40,83 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     if args.watch {
-        return watch(&mut store, &board, &args, config, interval);
+        return watch(&mut store, &target, &args, config, interval);
     }
 
-    let outcome = sync_once(&mut store, &board, config)?;
-    for warning in &outcome.warnings {
-        eprintln!("warning: {warning}");
-    }
-    if let Some(timebox) = &outcome.timebox {
-        eprintln!("warning: {}", timebox.message());
-    }
-    if let Err(error) = auto_backup(&store, &board, &config.backup) {
-        eprintln!("backup: {error}");
-    }
-    if args.notify || config.notifications.enabled {
-        send_notifications(&config.notifications, &outcome.changes);
-    }
-    if args.capture {
-        capture_changed(&mut store, &board, &outcome.changes);
+    let agents = read_agents()?;
+    let mut json_changes = Vec::new();
+    for board in target.boards(&store)? {
+        let label = target.label(&board);
+        let outcome = sync_once(&mut store, &board, config, &agents)?;
+        for warning in &outcome.warnings {
+            eprintln!("warning: {}{warning}", prefix(label));
+        }
+        if let Some(timebox) = &outcome.timebox {
+            eprintln!("warning: {}{}", prefix(label), timebox.message());
+        }
+        if let Err(error) = auto_backup(&store, &board, &config.backup) {
+            eprintln!("backup: {}{error}", prefix(label));
+        }
+        if args.notify || config.notifications.enabled {
+            send_notifications(&config.notifications, &outcome.changes, label);
+        }
+        if args.capture {
+            capture_changed(&mut store, &board, &outcome.changes);
+        }
+        if args.json {
+            for line in json_lines(&outcome.changes, label) {
+                json_changes.push(serde_json::to_value(line)?);
+            }
+        } else {
+            print_changes(&outcome, true, label);
+        }
     }
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&outcome.changes)?);
-        return Ok(());
+        println!("{}", serde_json::to_string_pretty(&json_changes)?);
+    }
+    Ok(())
+}
+
+/// The boards one `sync` covers.
+enum Target {
+    Board(Box<Board>),
+    /// `--all-boards`: re-listed on every poll so new boards are picked up.
+    AllBoards,
+}
+
+impl Target {
+    fn boards(&self, store: &Store) -> anyhow::Result<Vec<Board>> {
+        match self {
+            Target::Board(board) => Ok(vec![(**board).clone()]),
+            Target::AllBoards => Ok(store.list_boards()?),
+        }
     }
 
-    print_changes(&outcome, true);
-    Ok(())
+    /// The board name shown in output and notifications; only needed when
+    /// one process covers several boards.
+    fn label<'a>(&self, board: &'a Board) -> Option<&'a str> {
+        match self {
+            Target::Board(_) => None,
+            Target::AllBoards => Some(board.slug.as_str()),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Target::Board(board) => board.slug.clone(),
+            Target::AllBoards => "all boards".to_string(),
+        }
+    }
+}
+
+fn prefix(label: Option<&str>) -> String {
+    label.map(|label| format!("[{label}] ")).unwrap_or_default()
+}
+
+/// Read Herdr's agents once per poll; every board is synced against them.
+fn read_agents() -> anyhow::Result<Vec<Agent>> {
+    Ok(Herdr::new().agents().context("read herdr agents")?.agents)
 }
 
 struct SyncOutcome {
@@ -73,12 +132,14 @@ struct SyncOutcome {
     timebox: Option<TimeboxOutcome>,
 }
 
-fn sync_once(store: &mut Store, board: &Board, config: &Config) -> anyhow::Result<SyncOutcome> {
+fn sync_once(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    agents: &[Agent],
+) -> anyhow::Result<SyncOutcome> {
     let herdr = Herdr::new();
-    let agents = herdr.agents().context("read herdr agents")?;
-
     let updates = agents
-        .agents
         .iter()
         .map(|agent| AgentStateUpdate {
             pane_id: agent.pane_id.clone(),
@@ -86,7 +147,6 @@ fn sync_once(store: &mut Store, board: &Board, config: &Config) -> anyhow::Resul
             status: agent.status(),
         })
         .collect::<Vec<_>>();
-
     let changes = store.apply_agent_states(board.id, &updates)?;
     // Entering Review in worktree mode only merges what was committed; warn
     // (without blocking) when the item's checkout still has uncommitted work.
@@ -137,11 +197,11 @@ fn sync_once(store: &mut Store, board: &Board, config: &Config) -> anyhow::Resul
 /// killing a watcher the user may have put in a launchd/systemd unit.
 ///
 /// Every poll is its own operation and re-reads the plugin config, so edits
-/// (workspace mode, timebox, notifications) apply without restarting the
-/// watcher. A config that stops parsing keeps the last good one.
+/// (workspace mode, timebox, notifications, facilitator) apply without
+/// restarting the watcher. A config that stops parsing keeps the last good one.
 fn watch(
     store: &mut Store,
-    board: &Board,
+    target: &Target,
     args: &SyncArgs,
     config: &Config,
     interval: Duration,
@@ -150,72 +210,163 @@ fn watch(
     if !args.json {
         println!(
             "watching {} every {} · Ctrl-C to stop",
-            board.slug,
+            target.describe(),
             format_interval(interval)
         );
     }
 
     // An overdue sprint is a standing reminder, not a per-poll message.
-    let mut last_timebox_reminder: Option<std::time::Instant> = None;
-    let mut first = true;
+    let mut last_timebox_reminder: HashMap<i64, Option<std::time::Instant>> = HashMap::new();
+    let mut polls = 0u32;
     loop {
-        if !std::mem::take(&mut first) {
+        if polls > 0 {
             match Config::try_load() {
                 Ok(fresh) => config = fresh,
                 Err(error) => eprintln!("config: {error}; keeping the previous config"),
             }
         }
-        match sync_once(store, board, &config) {
-            Ok(outcome) => {
-                for warning in &outcome.warnings {
-                    eprintln!("warning: {warning}");
-                }
-                match &outcome.timebox {
-                    Some(TimeboxOutcome::Closed(_)) => {
-                        eprintln!("warning: {}", outcome.timebox.as_ref().unwrap().message());
-                        last_timebox_reminder = None;
+        match read_agents().and_then(|agents| Ok((target.boards(store)?, agents))) {
+            Ok((boards, agents)) => {
+                for board in &boards {
+                    let reminder = last_timebox_reminder.entry(board.id).or_insert(None);
+                    if let Err(error) =
+                        watch_board(store, board, target, args, &config, &agents, reminder)
+                    {
+                        eprintln!("sync: {}{error:#}", prefix(target.label(board)));
                     }
-                    Some(overdue) => {
-                        let due = last_timebox_reminder
-                            .is_none_or(|at| at.elapsed() >= TIMEBOX_REMINDER_EVERY);
-                        if due {
-                            eprintln!("warning: {}", overdue.message());
-                            last_timebox_reminder = Some(std::time::Instant::now());
-                        }
-                    }
-                    None => last_timebox_reminder = None,
-                }
-                if let Err(error) = auto_backup(store, board, &config.backup) {
-                    eprintln!("backup: {error}");
-                }
-                if args.notify || config.notifications.enabled {
-                    send_notifications(&config.notifications, &outcome.changes);
-                }
-                if args.capture {
-                    capture_changed(store, board, &outcome.changes);
-                }
-                if args.json {
-                    // NDJSON: one array per change-bearing poll, quiet when idle.
-                    if !outcome.changes.is_empty() {
-                        println!("{}", serde_json::to_string(&outcome.changes)?);
-                    }
-                    for key in &outcome.aborted_reviews {
-                        eprintln!("{key}: review aborted (reviewer exited)");
-                    }
-                    for key in &outcome.aborted_finalizes {
-                        eprintln!("{key}: finalize aborted (finalizer exited)");
-                    }
-                } else if !outcome.changes.is_empty()
-                    || !outcome.aborted_reviews.is_empty()
-                    || !outcome.aborted_finalizes.is_empty()
-                {
-                    print_changes(&outcome, false);
                 }
             }
-            Err(error) => eprintln!("sync: {error}"),
+            Err(error) => eprintln!("sync: {error:#}"),
+        }
+        polls += 1;
+        if args.polls.is_some_and(|max| polls >= max) {
+            return Ok(());
         }
         std::thread::sleep(interval);
     }
+}
+
+/// One board's share of a watch poll: sync, report, then the Facilitator.
+fn watch_board(
+    store: &mut Store,
+    board: &Board,
+    target: &Target,
+    args: &SyncArgs,
+    config: &Config,
+    agents: &[Agent],
+    last_timebox_reminder: &mut Option<std::time::Instant>,
+) -> anyhow::Result<()> {
+    let label = target.label(board);
+    let outcome = sync_once(store, board, config, agents)?;
+    for warning in &outcome.warnings {
+        eprintln!("warning: {}{warning}", prefix(label));
+    }
+    match &outcome.timebox {
+        Some(closed @ TimeboxOutcome::Closed(_)) => {
+            eprintln!("warning: {}{}", prefix(label), closed.message());
+            *last_timebox_reminder = None;
+        }
+        Some(overdue) => {
+            let due = last_timebox_reminder.is_none_or(|at| at.elapsed() >= TIMEBOX_REMINDER_EVERY);
+            if due {
+                eprintln!("warning: {}{}", prefix(label), overdue.message());
+                *last_timebox_reminder = Some(std::time::Instant::now());
+            }
+        }
+        None => *last_timebox_reminder = None,
+    }
+    if let Err(error) = auto_backup(store, board, &config.backup) {
+        eprintln!("backup: {}{error}", prefix(label));
+    }
+    if args.notify || config.notifications.enabled {
+        send_notifications(&config.notifications, &outcome.changes, label);
+    }
+    if args.capture {
+        capture_changed(store, board, &outcome.changes);
+    }
+    if args.json {
+        // NDJSON: one array per change-bearing poll, quiet when idle.
+        if !outcome.changes.is_empty() {
+            println!(
+                "{}",
+                serde_json::to_string(&json_lines(&outcome.changes, label))?
+            );
+        }
+        for key in &outcome.aborted_reviews {
+            eprintln!("{}{key}: review aborted (reviewer exited)", prefix(label));
+        }
+        for key in &outcome.aborted_finalizes {
+            eprintln!(
+                "{}{key}: finalize aborted (finalizer exited)",
+                prefix(label)
+            );
+        }
+    } else if !outcome.changes.is_empty()
+        || !outcome.aborted_reviews.is_empty()
+        || !outcome.aborted_finalizes.is_empty()
+    {
+        print_changes(&outcome, false, label);
+    }
+
+    // The Facilitator only runs after a successful sync, so it never
+    // escalates from item states Herdr has already moved past.
+    let settings = config.facilitator_for(&board.slug);
+    if settings.enabled {
+        let agent_status = agent_status_by_pane(agents);
+        let notices = facilitate(
+            store,
+            board,
+            &settings,
+            Timestamp::now(),
+            &TimeZone::system(),
+            &agent_status,
+        )
+        .context("facilitator")?;
+        for notice in &notices {
+            let line = format!(
+                "[{}] {}: {}",
+                notice.board,
+                notice.kind.label(),
+                notice.body.replace('\n', " · ")
+            );
+            if args.json {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
+            }
+            if let Err(error) = notify(
+                &config.notifications,
+                &notification_title(Some(&notice.board)),
+                &notice.body,
+            ) {
+                eprintln!("notification: {error}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn agent_status_by_pane(agents: &[Agent]) -> HashMap<String, String> {
+    agents
+        .iter()
+        .filter_map(|agent| Some((agent.pane_id.clone()?, agent.agent_status.clone()?)))
+        .collect()
+}
+
+/// A sync change for JSON output; `board` is only set with `--all-boards`.
+#[derive(Serialize)]
+struct JsonChange<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    board: Option<&'a str>,
+    #[serde(flatten)]
+    change: &'a AgentSyncChange,
+}
+
+fn json_lines<'a>(changes: &'a [AgentSyncChange], board: Option<&'a str>) -> Vec<JsonChange<'a>> {
+    changes
+        .iter()
+        .map(|change| JsonChange { board, change })
+        .collect()
 }
 
 /// Lines of agent output captured per changed item by `sync --capture`.
@@ -253,23 +404,28 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
     }
 }
 
-fn send_notifications(config: &NotificationsConfig, changes: &[AgentSyncChange]) {
+fn send_notifications(
+    config: &NotificationsConfig,
+    changes: &[AgentSyncChange],
+    board: Option<&str>,
+) {
     for change in changes {
-        if let Err(error) = notify_change(config, change) {
+        if let Err(error) = notify_change(config, change, board) {
             eprintln!("notification: {error}");
         }
     }
 }
 
-fn print_changes(outcome: &SyncOutcome, verbose: bool) {
+fn print_changes(outcome: &SyncOutcome, verbose: bool, label: Option<&str>) {
+    let prefix = prefix(label);
     if outcome.changes.is_empty() {
         if verbose && outcome.aborted_reviews.is_empty() && outcome.aborted_finalizes.is_empty() {
-            println!("no agent-driven status changes");
+            println!("{prefix}no agent-driven status changes");
         }
     } else {
         for change in &outcome.changes {
             println!(
-                "{}: {} -> {} (agent {})",
+                "{prefix}{}: {} -> {} (agent {})",
                 change.key,
                 change.from.label(),
                 change.to.label(),
@@ -278,13 +434,13 @@ fn print_changes(outcome: &SyncOutcome, verbose: bool) {
         }
     }
     for key in &outcome.aborted_reviews {
-        println!("{key}: review aborted (reviewer exited)");
+        println!("{prefix}{key}: review aborted (reviewer exited)");
     }
     for key in &outcome.aborted_finalizes {
-        println!("{key}: finalize aborted (finalizer exited)");
+        println!("{prefix}{key}: finalize aborted (finalizer exited)");
     }
     if verbose {
-        println!("updated badges on {} item(s)", outcome.badged);
+        println!("{prefix}updated badges on {} item(s)", outcome.badged);
     }
 }
 
