@@ -31,7 +31,15 @@
 
 ## 安装
 
-`herdr plugin install maybewaityou/herdr-scrum` 会按 manifest 的 `[[build]]` 从源码构建;Herdr 没有跳过构建的选项。若想使用预编译二进制,请先克隆仓库,再把匹配的 release 资源下载到 `target/release/`:
+herdr-scrum 已发布到 Herdr 插件市场,可以直接安装:
+
+```bash
+herdr plugin install maybewaityou/herdr-scrum --yes
+```
+
+`--yes`(简写 `-y`)会跳过安装确认,适合脚本和 Agent 工作流;追加 `--ref vX.Y.Z` 可固定版本。Herdr 会按 manifest 的 `[[build]]` 从源码构建(没有跳过构建的选项),之后可用 `herdr plugin update` 更新从 GitHub 安装的插件。
+
+若想使用预编译二进制,请先克隆仓库,再把匹配的 release 资源下载到 `target/release/`:
 
 ```bash
 git clone https://github.com/maybewaityou/herdr-scrum
@@ -694,7 +702,7 @@ npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 本仓库是一个普通的 GitHub 仓库。添加 `herdr-plugin` topic,让 Herdr 市场索引能收录它,然后用户就可以这样安装:
 
 ```bash
-herdr plugin install maybewaityou/herdr-scrum
+herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
 给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 macOS/Linux 预编译包与 `.sha256` 校验文件;`scripts/install.sh` 会使用这些资源。

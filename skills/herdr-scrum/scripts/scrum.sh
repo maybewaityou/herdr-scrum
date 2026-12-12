@@ -83,7 +83,7 @@ scrum.sh: cannot find the herdr-scrum binary.
 
 Fix one of these:
   - build the plugin checkout:  cargo build --release
-  - install the Herdr plugin:   herdr plugin install maybewaityou/herdr-scrum
+  - install the Herdr plugin:   herdr plugin install maybewaityou/herdr-scrum --yes
   - point at a binary:          export HERDR_SCRUM_BIN=/path/to/herdr-scrum
 EOF
     exit 127

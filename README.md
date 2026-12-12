@@ -38,10 +38,20 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 
 ## Install
 
-`herdr plugin install maybewaityou/herdr-scrum` builds from source with the
-manifest's `[[build]]`; Herdr has no skip-build option. To use a prebuilt
-binary instead, clone the repository and download the matching release asset
-into its `target/release/`:
+herdr-scrum is available through the Herdr plugin marketplace. Install it with:
+
+```bash
+herdr plugin install maybewaityou/herdr-scrum --yes
+```
+
+`--yes` (short `-y`) accepts the install confirmation without prompting, which
+is handy in scripts and agent workflows; add `--ref vX.Y.Z` to pin a release.
+Herdr builds the plugin from source with the manifest's `[[build]]` (there is
+no skip-build option), and `herdr plugin update` upgrades GitHub-installed
+plugins later.
+
+To use a prebuilt binary instead, clone the repository and download the
+matching release asset into its `target/release/`:
 
 ```bash
 git clone https://github.com/maybewaityou/herdr-scrum
@@ -1136,7 +1146,7 @@ This repository is a normal GitHub repo. Add the `herdr-plugin` topic so the
 Herdr marketplace index picks it up, then users can install it with:
 
 ```bash
-herdr plugin install maybewaityou/herdr-scrum
+herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
 Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which audits
