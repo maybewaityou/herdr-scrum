@@ -219,6 +219,10 @@ fn closing_a_sprint_can_tag_the_increment() {
     let project = temp.path().join("demo-project");
     fs::create_dir_all(&project).expect("project dir");
     git_init(&project);
+    // herdr-scrum makes the tag itself, so the repository needs an identity:
+    // CI machines have none configured, and git refuses to tag without one.
+    git(&project, &["config", "user.name", "t"]);
+    git(&project, &["config", "user.email", "t@example.com"]);
     fs::write(project.join("README"), "hi").expect("file");
     git(&project, &["add", "README"]);
     git(&project, &["commit", "-q", "-m", "init"]);
