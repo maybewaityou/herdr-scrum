@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::common::{fake_herdr, scrum_json, scrum_json_with_fake};
+use crate::common::{fake_herdr, list_agent, scrum_json, scrum_json_with_fake};
 
 #[test]
 fn m2_sync_applies_agent_status() {
@@ -119,6 +119,50 @@ fn m2_sync_applies_agent_status() {
         "log: {log_text}"
     );
     assert!(log_text.contains("pane report-metadata"), "log: {log_text}");
+}
+
+/// Every board has an S-1, and all boards share one Herdr server.
+#[test]
+fn an_item_does_not_follow_the_agent_of_another_board() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let (herdr, log) = fake_herdr(temp.path());
+    let [web, api] = ["web", "api"].map(|name| {
+        let project = temp.path().join(name);
+        fs::create_dir_all(&project).expect("project dir");
+        for args in [
+            &["item", "new", "same number", "--json"][..],
+            &["item", "move", "S-1", "ready", "--json"],
+        ] {
+            scrum_json(&state, &config, &project, args);
+        }
+        let started = scrum_json_with_fake(
+            &state,
+            &config,
+            &project,
+            &herdr,
+            &log,
+            None,
+            &["item", "start", "S-1", "--json"],
+        );
+        let agent = started["agent_name"].as_str().expect("agent").to_string();
+        (project, agent)
+    });
+    assert_ne!(web.1, api.1);
+
+    // The agent of `web` is gone; the one of `api` has finished its turn.
+    list_agent(&log, &api.1, "w5:p1", "done");
+    let changes = scrum_json_with_fake(
+        &state,
+        &config,
+        &web.0,
+        &herdr,
+        &log,
+        None,
+        &["sync", "--json"],
+    );
+    assert_eq!(changes, serde_json::json!([]));
 }
 
 #[test]

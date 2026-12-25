@@ -97,7 +97,7 @@ pub fn start_item(
             workspace_id: None,
             tab_id: None,
             pane_id: None,
-            agent_name: base_agent_name(item),
+            agent_name: agent_name_base("scrum", board, item),
             workspace_label,
             tab_label,
             workspace_mode: effective_mode.as_str().to_string(),
@@ -143,7 +143,7 @@ pub fn start_item(
         item = store.unlink_item(board.id, &item.key)?;
     }
 
-    let agent_name = agent_name_for(&item, &herdr)?;
+    let agent_name = unique_agent_name(&agent_name_base("scrum", board, &item), &herdr)?;
 
     let target = create_target(
         store,
@@ -317,7 +317,7 @@ pub fn request_review(
             workspace_id: None,
             tab_id: None,
             pane_id: None,
-            agent_name: base_review_agent_name(item),
+            agent_name: agent_name_base("review", board, item),
             workspace_label,
             tab_label,
             workspace_mode: effective_mode.as_str().to_string(),
@@ -356,7 +356,7 @@ pub fn request_review(
         ));
     }
 
-    let reviewer_agent = review_agent_name_for(item, &herdr)?;
+    let reviewer_agent = unique_agent_name(&agent_name_base("review", board, item), &herdr)?;
     if item.agent_name.as_deref() == Some(reviewer_agent.as_str()) {
         return Err(anyhow!(
             "{} cannot be reviewed by its own implementing agent {}",
@@ -1106,12 +1106,26 @@ pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item, configured
     }
 }
 
-fn base_agent_name(item: &Item) -> String {
-    format!("scrum-{}", item.key.to_ascii_lowercase())
-}
+/// Herdr accepts names of up to 32 characters, and `unique_agent_name` may add
+/// `-20`.
+const MAX_AGENT_NAME_BASE: usize = 29;
 
-fn base_review_agent_name(item: &Item) -> String {
-    format!("review-{}", item.key.to_ascii_lowercase())
+/// The Herdr name of an agent working on `item`: `scrum-<board>-s-12`.
+///
+/// All boards share one Herdr server and every board has an S-1. Without the
+/// board in the name, two starts at the same moment compete for one name, and
+/// an item whose agent is gone follows the agent of another board.
+pub(crate) fn agent_name_base(role: &str, board: &Board, item: &Item) -> String {
+    let key = branch_component(&item.key);
+    let mut slug = branch_component(&board.slug);
+    let room = MAX_AGENT_NAME_BASE.saturating_sub(role.len() + key.len() + 2);
+    if slug != board.slug || slug.len() > room {
+        // The id keeps boards apart whose slugs become the same here.
+        let id = board.id.to_string();
+        let kept = slug.len().min(room.saturating_sub(id.len() + 1));
+        slug = format!("{}-{id}", slug[..kept].trim_end_matches('-'));
+    }
+    format!("{role}-{slug}-{key}")
 }
 
 fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
@@ -1122,14 +1136,6 @@ fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
         (item.pane_id.is_some() && agent.pane_id == item.pane_id)
             || (item.agent_name.is_some() && agent.name == item.agent_name)
     })
-}
-
-fn agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
-    unique_agent_name(&base_agent_name(item), herdr)
-}
-
-fn review_agent_name_for(item: &Item, herdr: &Herdr) -> anyhow::Result<String> {
-    unique_agent_name(&base_review_agent_name(item), herdr)
 }
 
 pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
@@ -1608,8 +1614,38 @@ mod tests {
     }
 
     #[test]
-    fn agent_name_is_derived_from_key() {
-        assert_eq!(base_agent_name(&item()), "scrum-s-12");
+    fn agent_names_say_the_role_the_board_and_the_item() {
+        assert_eq!(
+            agent_name_base("scrum", &board(), &item()),
+            "scrum-herdr-scrum-s-12"
+        );
+    }
+
+    #[test]
+    fn any_board_slug_gives_a_name_that_is_valid_and_its_own() {
+        let name = |id: i64, slug: &str| {
+            let board = Board {
+                id,
+                slug: slug.to_string(),
+                ..board()
+            };
+            agent_name_base("finalize", &board, &item())
+        };
+
+        // Herdr takes 32 characters, and a taken name may still get `-20`.
+        assert_eq!(name(3, "fifteen-letters"), "finalize-fifteen-letters-s-12");
+        assert_eq!(name(3, "sixteen--letters"), "finalize-sixteen--lett-3-s-12");
+        assert_eq!(
+            name(14, "sixteen--letterz"),
+            "finalize-sixteen--let-14-s-12"
+        );
+        assert_eq!(
+            name(3, "cut-right-at-a-dash"),
+            "finalize-cut-right-at-3-s-12"
+        );
+        // `restore --as-slug` takes any text.
+        assert_eq!(name(3, "Web"), "finalize-web-3-s-12");
+        assert_eq!(name(3, "看板"), "finalize-item-3-s-12");
     }
 
     #[test]

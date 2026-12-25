@@ -82,15 +82,15 @@ fn m7_prompt_reaches_the_linked_agent_and_records_an_event() {
         ],
     );
     assert_eq!(sent["key"], "S-1");
-    assert_eq!(sent["agent"], "scrum-s-1");
+    assert_eq!(sent["agent"], "scrum-demo-project-s-1");
     assert_eq!(sent["event"], "prompted");
     assert_eq!(sent["preview"], "please add tests");
     assert_eq!(sent["chars"], 16);
-    assert_eq!(sent["captured"], "recent output for scrum-s-1");
+    assert_eq!(sent["captured"], "recent output for scrum-demo-project-s-1");
 
     let log_text = fs::read_to_string(&log).expect("read herdr log");
     assert!(
-        log_text.contains("agent prompt scrum-s-1 please add tests"),
+        log_text.contains("agent prompt scrum-demo-project-s-1 please add tests"),
         "log: {log_text}"
     );
 
@@ -109,7 +109,8 @@ fn m7_prompt_reaches_the_linked_agent_and_records_an_event() {
     );
     assert!(
         events.iter().any(|event| {
-            event["kind"] == "agent_output" && event["note"] == "recent output for scrum-s-1"
+            event["kind"] == "agent_output"
+                && event["note"] == "recent output for scrum-demo-project-s-1"
         }),
         "events: {events:?}"
     );
@@ -168,7 +169,7 @@ fn m7_prompt_reads_stdin_and_rejects_two_message_sources() {
 
     let log_text = fs::read_to_string(&log).expect("read herdr log");
     assert!(
-        log_text.contains("agent prompt scrum-s-1 from stdin"),
+        log_text.contains("agent prompt scrum-demo-project-s-1 from stdin"),
         "log: {log_text}"
     );
 

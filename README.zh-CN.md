@@ -360,7 +360,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 [matt-skills]: https://github.com/mattpocock/skills
 [superpowers]: https://github.com/obra/superpowers
 
-`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。在默认的 `shared` 模式下,它会把看板绑定到一个名为 `<board name> · scrum` 的 Herdr 工作区,为工作项打开一个标签页(标签为 `[S-12] title`),在该标签页中启动 Agent,发送生成的任务简介,并把工作项关联到工作区/标签页/窗格/Agent。之后的启动会复用同一工作区并再开一个标签页,于是项目的所有 Agent 都在一起。工作区创建后,其根标签页会被重命名并用于第一个工作项,避免留下空标签页。如果共享工作区已被关闭,下次启动会重新创建它;并发的首次启动会通过 SQLite 原子化解决(竞争失败的一方会关闭自己重复创建的工作区)。
+`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。在默认的 `shared` 模式下,它会把看板绑定到一个名为 `<board name> · scrum` 的 Herdr 工作区,为工作项打开一个标签页(标签为 `[S-12] title`),在该标签页中启动 Agent,发送生成的任务简介,并把工作项关联到工作区/标签页/窗格/Agent。在 `herdr agent list` 里,这个 Agent 叫 `scrum-<board-slug>-s-12`,审核和收尾的 Agent 以 `review-`、`finalize-` 开头(Herdr 的名字最多 32 个字符,放不下时会缩短看板名)。之后的启动会复用同一工作区并再开一个标签页,于是项目的所有 Agent 都在一起。工作区创建后,其根标签页会被重命名并用于第一个工作项,避免留下空标签页。如果共享工作区已被关闭,下次启动会重新创建它;并发的首次启动会通过 SQLite 原子化解决(竞争失败的一方会关闭自己重复创建的工作区)。
 
 在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。
 

@@ -46,7 +46,7 @@ fn m2_start_item_creates_workspace_and_agent() {
     assert_eq!(outcome["tab_id"], "w9:t1");
     assert_eq!(outcome["pane_id"], "w9:p1");
     assert_eq!(outcome["workspace_mode"], "shared");
-    assert_eq!(outcome["agent_name"], "scrum-s-1");
+    assert_eq!(outcome["agent_name"], "scrum-demo-project-s-1");
     assert!(
         outcome["prompt"]
             .as_str()
@@ -64,7 +64,7 @@ fn m2_start_item_creates_workspace_and_agent() {
     assert_eq!(shown["item"]["workspace_id"], "w9");
     assert_eq!(shown["item"]["tab_id"], "w9:t1");
     assert_eq!(shown["item"]["pane_id"], "w9:p1");
-    assert_eq!(shown["item"]["agent_name"], "scrum-s-1");
+    assert_eq!(shown["item"]["agent_name"], "scrum-demo-project-s-1");
 
     let log = fs::read_to_string(&log).expect("read fake herdr log");
     assert!(log.contains("workspace create"), "log: {log}");
@@ -404,7 +404,7 @@ fn start_passes_configured_agent_args() {
     let log_text = fs::read_to_string(&log).expect("read fake herdr log");
     assert!(
         log_text.contains(
-            "agent start scrum-s-1 --kind claude --pane w9:p1 -- --dangerously-skip-permissions"
+            "agent start scrum-demo-project-s-1 --kind claude --pane w9:p1 -- --dangerously-skip-permissions"
         ),
         "log: {log_text}"
     );
@@ -611,7 +611,7 @@ fn moving_back_to_ready_allows_a_restart() {
         &["item", "start", "S-1", "--agent", "claude", "--json"],
     );
     assert_eq!(second["workspace_id"], "w9");
-    assert_eq!(second["agent_name"], "scrum-s-1");
+    assert_eq!(second["agent_name"], "scrum-demo-project-s-1");
 }
 
 #[test]
@@ -667,7 +667,7 @@ fn start_clears_a_link_whose_agent_is_gone() {
         &["item", "start", "S-1", "--agent", "claude", "--json"],
     );
     assert_eq!(outcome["workspace_id"], "w9");
-    assert_eq!(outcome["agent_name"], "scrum-s-1");
+    assert_eq!(outcome["agent_name"], "scrum-demo-project-s-1");
 
     let shown = scrum_json(
         &state,
@@ -677,7 +677,7 @@ fn start_clears_a_link_whose_agent_is_gone() {
     );
     assert_eq!(shown["item"]["status"], "in_progress");
     assert_eq!(shown["item"]["workspace_id"], "w9");
-    assert_eq!(shown["item"]["agent_name"], "scrum-s-1");
+    assert_eq!(shown["item"]["agent_name"], "scrum-demo-project-s-1");
 }
 
 #[test]

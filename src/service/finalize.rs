@@ -8,8 +8,8 @@ use crate::config::{AgentLanguage, FinalizeConfig};
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::start::{
-    StartOutcome, agent_token, close_start_target, create_finalize_tab, unique_agent_name,
-    worktree_branch,
+    StartOutcome, agent_name_base, agent_token, close_start_target, create_finalize_tab,
+    unique_agent_name, worktree_branch,
 };
 use crate::store::{NewFinalize, Store};
 
@@ -162,10 +162,7 @@ pub fn request_finalize(
 
     let label = format!("{} · finalize", item_label(item));
     let token = agent_token();
-    let agent = unique_agent_name(
-        &format!("finalize-{}", item.key.to_ascii_lowercase()),
-        &herdr,
-    )?;
+    let agent = unique_agent_name(&agent_name_base("finalize", board, item), &herdr)?;
     let prompt = build_finalize_prompt(board, item, &target, config, &token, &options.language);
 
     if options.dry_run {

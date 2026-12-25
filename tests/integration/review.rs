@@ -34,7 +34,7 @@ fn agent_review_keeps_review_until_a_human_accepts() {
             "item", "review", "start", &key, "--agent", "claude", "--json",
         ],
     );
-    assert_eq!(started["agent_name"], "review-s-1");
+    assert_eq!(started["agent_name"], "review-demo-project-s-1");
     assert!(
         started["prompt"].as_str().unwrap().is_empty(),
         "token leaked"

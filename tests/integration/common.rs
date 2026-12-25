@@ -137,7 +137,9 @@ case "$1" in
   agent)
     case "$2" in
       list)
-        if [ -n "${FAKE_AGENT_STATUS:-}" ]; then
+        if [ -f "$state/agents.json" ]; then
+          cat "$state/agents.json"
+        elif [ -n "${FAKE_AGENT_STATUS:-}" ]; then
           printf '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[{"agent":"claude","name":"reviewer","agent_status":"%s","pane_id":"w1:p1","workspace_id":"w1","tokens":{}}]}}\n' "$FAKE_AGENT_STATUS"
         else
           echo '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
@@ -180,6 +182,16 @@ pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     permissions.set_mode(0o755);
     fs::set_permissions(&script, permissions).expect("chmod");
     (script, log)
+}
+
+/// Make the fake herdr list exactly one live agent.
+pub fn list_agent(log: &Path, name: &str, pane: &str, status: &str) {
+    let list = serde_json::json!({ "result": { "agents": [{
+        "agent": "claude", "name": name, "pane_id": pane, "agent_status": status,
+    }]}});
+    let state = PathBuf::from(format!("{}.state", log.display()));
+    fs::create_dir_all(&state).expect("fake herdr state dir");
+    fs::write(state.join("agents.json"), list.to_string()).expect("write agent list");
 }
 
 /// Worktree mode checks `git rev-parse --is-inside-work-tree` before calling

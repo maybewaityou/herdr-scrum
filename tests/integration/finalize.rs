@@ -42,7 +42,7 @@ fn done_starts_the_configured_finalizer_instead_of_moving_immediately() {
     assert!(
         fs::read_to_string(&log)
             .unwrap_or_default()
-            .contains("agent start finalize-s-1"),
+            .contains("agent start finalize-demo-project-s-1"),
         "finalizer was not started"
     );
 
@@ -98,7 +98,7 @@ fn force_bypasses_the_finalize_gate() {
     assert!(
         !fs::read_to_string(&log)
             .unwrap_or_default()
-            .contains("agent start finalize-s-1"),
+            .contains("agent start finalize-demo-project-s-1"),
         "force must not start a finalizer"
     );
 }

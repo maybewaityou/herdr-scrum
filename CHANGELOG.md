@@ -231,6 +231,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Starting an agent no longer fails now and then with `agent_pane_busy`. Herdr
   refuses while the shell of the new pane is still running a command from its
   startup files. Start, review and finalize now wait up to 15 seconds for it.
+- Boards no longer mix up agents of items with the same number. Every board has
+  an S-1 and all boards share one Herdr server, but both agents were called
+  `scrum-s-1`. An item whose agent was gone followed the one of the other board,
+  for example into Review, and two starts at the same moment competed for the
+  name, so that one failed with `agent_name_taken`. The board is now part of the
+  name: `scrum-<board>-s-1`, and likewise for `review-` and `finalize-`. Agents
+  that are already running keep their names.
 - Reviewer and finalizer tabs no longer linger after their round ends. The TUI
   reload loop and `sync` close the tabs of finished review/finalize rounds
   (including failed or cancelled retries), then close the board's shared
