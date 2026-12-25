@@ -16,6 +16,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// Creating workspaces/tabs or starting an agent can legitimately take a
 /// while (the README documents up to 30 s for an agent start).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long the shell of a new pane may take to run its startup files.
+const SHELL_READY_TIMEOUT: Duration = Duration::from_secs(15);
+const SHELL_READY_POLL: Duration = Duration::from_millis(100);
 
 fn timeout_for(args: &[&str]) -> Duration {
     let action = args.get(1).copied();
@@ -23,7 +26,7 @@ fn timeout_for(args: &[&str]) -> Duration {
         (args.first().copied(), action),
         (Some("agent"), Some("start" | "prompt"))
             | (Some("workspace" | "tab"), Some("create"))
-            | (Some("worktree"), Some("create" | "open" | "remove"))
+            | (Some("worktree"), Some("create" | "open"))
     );
     if long { WRITE_TIMEOUT } else { READ_TIMEOUT }
 }
@@ -181,12 +184,27 @@ impl Herdr {
 
     /// Start an agent. Native arguments are passed after `--` so they reach
     /// the agent binary instead of being parsed by herdr.
+    ///
+    /// The pane was usually created a moment ago. While its shell is still
+    /// running a command from a startup file, Herdr refuses with
+    /// `agent_pane_busy` and types nothing, so ask again until it is ready.
     pub fn agent_start(
         &self,
         name: &str,
         kind: &str,
         pane_id: &str,
         agent_args: &[String],
+    ) -> Result<Agent, HerdrError> {
+        self.agent_start_within(name, kind, pane_id, agent_args, SHELL_READY_TIMEOUT)
+    }
+
+    fn agent_start_within(
+        &self,
+        name: &str,
+        kind: &str,
+        pane_id: &str,
+        agent_args: &[String],
+        shell_ready: Duration,
     ) -> Result<Agent, HerdrError> {
         let mut args = vec![
             "agent".to_string(),
@@ -202,8 +220,15 @@ impl Herdr {
             args.extend(agent_args.iter().cloned());
         }
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let result: AgentResult = self.run_json(&refs)?;
-        Ok(result.agent)
+        let deadline = Instant::now() + shell_ready;
+        loop {
+            match self.run_json::<AgentResult>(&refs) {
+                Err(error) if error.is_pane_busy() && Instant::now() < deadline => {
+                    std::thread::sleep(SHELL_READY_POLL);
+                }
+                result => return Ok(result?.agent),
+            }
+        }
     }
 
     pub fn agent_prompt(&self, target: &str, text: &str) -> Result<Agent, HerdrError> {
@@ -449,6 +474,12 @@ pub enum HerdrError {
     Timeout { command: String, secs: u64 },
 }
 
+impl HerdrError {
+    fn is_pane_busy(&self) -> bool {
+        matches!(self, Self::Command { message, .. } if message.starts_with("agent_pane_busy"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,6 +525,72 @@ mod tests {
             .expect("output");
         assert!(output.status.success());
         assert_eq!(output.stdout.len(), 200_000);
+    }
+
+    /// A herdr that answers `agent start` with `error` for the first `failures`
+    /// calls, and counts every call in `calls`.
+    fn herdr_failing_first(dir: &Path, failures: u32, error: &str) -> Herdr {
+        let body = format!(
+            r#"#!/bin/sh
+echo x >> '{calls}'
+if [ "$(wc -l < '{calls}')" -le {failures} ]; then
+  echo '{{"error":{{"code":"{error}","message":"no"}}}}' >&2
+  exit 1
+fi
+echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agent_status":"idle"}}}}}}'
+"#,
+            calls = dir.join("calls").display()
+        );
+        Herdr {
+            bin: script(dir, &body),
+        }
+    }
+
+    fn calls(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("calls"))
+            .expect("calls")
+            .lines()
+            .count()
+    }
+
+    #[test]
+    fn agent_start_waits_for_a_new_panes_shell() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let herdr = herdr_failing_first(temp.path(), 2, "agent_pane_busy");
+
+        let agent = herdr
+            .agent_start("a", "claude", "w1:p1", &[])
+            .expect("starts once the shell is ready");
+
+        assert_eq!(agent.pane_id.as_deref(), Some("w1:p1"));
+        assert_eq!(calls(temp.path()), 3);
+    }
+
+    #[test]
+    fn agent_start_gives_up_on_a_pane_that_stays_busy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let herdr = herdr_failing_first(temp.path(), u32::MAX, "agent_pane_busy");
+
+        let error = herdr
+            .agent_start_within("a", "claude", "w1:p1", &[], Duration::from_millis(500))
+            .expect_err("stays busy");
+
+        assert!(error.to_string().contains("agent_pane_busy"), "{error}");
+        assert!(calls(temp.path()) > 1);
+    }
+
+    /// Anything else may have reached the pane already; asking again could start
+    /// a second agent.
+    #[test]
+    fn agent_start_does_not_repeat_other_failures() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let herdr = herdr_failing_first(temp.path(), 1, "timeout");
+
+        herdr
+            .agent_start("a", "claude", "w1:p1", &[])
+            .expect_err("fails at once");
+
+        assert_eq!(calls(temp.path()), 1);
     }
 
     #[test]

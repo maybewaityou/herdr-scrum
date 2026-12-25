@@ -222,6 +222,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closes that workspace as its last step. The finalizer's brief also names the
   exact binary to call, since `herdr-scrum` is usually not on `PATH` and an older
   build found on disk would still finish in the old order.
+- Starting an agent no longer fails now and then with `agent_pane_busy`. Herdr
+  refuses while the shell of the new pane is still running a command from its
+  startup files. Start, review and finalize now wait up to 15 seconds for it.
 - Reviewer and finalizer tabs no longer linger after their round ends. The TUI
   reload loop and `sync` close the tabs of finished review/finalize rounds
   (including failed or cancelled retries), then close the board's shared
