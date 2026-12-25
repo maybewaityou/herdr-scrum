@@ -50,6 +50,17 @@ Herdr builds the plugin from source with the manifest's `[[build]]` (there is
 no skip-build option), and `herdr plugin update` upgrades GitHub-installed
 plugins later.
 
+Herdr does not put plugins on `PATH`. To call the CLI as `herdr-scrum`, link the
+installed build once (`~/.local/bin` has to be on your `PATH`):
+
+```bash
+ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
+  jq -r '.result.plugins[0].plugin_root')/target/release/herdr-scrum" ~/.local/bin/
+```
+
+Every `herdr plugin update` installs into a new directory and then moves this
+link along.
+
 To use a prebuilt binary instead, clone the repository and download the
 matching release asset into its `target/release/`:
 
@@ -866,7 +877,8 @@ workspace/tab/agent last. A failed merge leaves the item in Review with a
 uncommitted changes, which Git refuses to remove. `item move ... done --force`
 bypasses the gate, and bulk Done is rejected while the gate is enabled. The TUI
 `d` confirmation runs the same background flow; cards show `finalizing` /
-`finalize failed`.
+`finalize failed`. The finalizer's brief calls `herdr-scrum` by name if that
+leads to the running build, and by its full path otherwise.
 
 `sync --watch` keeps syncing on an interval without the TUI open, so agent
 state still lands in the database when the board is closed. `--notify` (or

@@ -435,16 +435,29 @@ fn close_implementation_surfaces(
     }
 }
 
-/// This very build, quoted for a shell.
+/// How a finalizer should call this very build: by name when a shell would find
+/// it under that name, by its quoted path otherwise.
 ///
 /// Herdr does not put plugins on PATH, and older builds stay on disk after an
 /// update. A finalizer that had to look for the CLI could pick one of those,
 /// and would then finish the way that version did.
 fn own_command() -> String {
-    std::env::current_exe()
-        .and_then(|exe| exe.canonicalize())
-        .map(|exe| format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''")))
-        .unwrap_or_else(|_| "herdr-scrum".to_string())
+    let name = "herdr-scrum";
+    let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else {
+        return name.to_string();
+    };
+    // The board often runs with the Herdr server's bare PATH. An agent's shell
+    // reads the user's startup files and usually has ~/.local/bin on top.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let local = std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/bin"));
+    let found = std::env::split_paths(&path)
+        .chain(local)
+        .map(|dir| dir.join(name))
+        .find(|file| file.is_file());
+    if found.and_then(|file| file.canonicalize().ok()).as_ref() == Some(&exe) {
+        return name.to_string();
+    }
+    format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''"))
 }
 
 fn build_finalize_prompt(
@@ -527,7 +540,7 @@ the finish command only closes the implementation workspace/tab/agent."
 - 如果合并冲突，只在解决方式显然时解决，否则停止并记录失败。\n\
 - 合并后运行相关测试或构建命令。\n\
 - 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
-成功时，用以下命令记录完成（路径照抄，本机别处的 herdr-scrum 可能是旧版本）：\n\
+成功时，照抄以下命令记录完成：\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 如果合并或测试失败，让工作项留在 Review 并记录原因：\n\
   {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
@@ -564,8 +577,7 @@ Rules:\n\
 and record the failure.\n\
 - Run the relevant tests or build commands after merging.\n\
 - Never print or share the token; use it only in the commands below.\n\n\
-On success, record completion with this exact command (any other herdr-scrum on this machine \
-may be an older build):\n\
+On success, record completion with this exact command:\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 If the merge or tests fail, leave the item in Review and record why:\n\
   {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\

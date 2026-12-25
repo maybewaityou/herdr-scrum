@@ -39,6 +39,15 @@ herdr plugin install maybewaityou/herdr-scrum --yes
 
 `--yes`(简写 `-y`)会跳过安装确认,适合脚本和 Agent 工作流;追加 `--ref vX.Y.Z` 可固定版本。Herdr 会按 manifest 的 `[[build]]` 从源码构建(没有跳过构建的选项),之后可用 `herdr plugin update` 更新从 GitHub 安装的插件。
 
+Herdr 不会把插件加进 `PATH`。想直接用 `herdr-scrum` 调用 CLI,给已安装的版本建一次软链接即可(`~/.local/bin` 要在你的 `PATH` 里):
+
+```bash
+ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
+  jq -r '.result.plugins[0].plugin_root')/target/release/herdr-scrum" ~/.local/bin/
+```
+
+每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。
+
 若想使用预编译二进制,请先克隆仓库,再把匹配的 release 资源下载到 `target/release/`:
 
 ```bash
@@ -414,7 +423,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。收尾 Agent 的任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
 
 ### 完成定义(Definition of Done)
 

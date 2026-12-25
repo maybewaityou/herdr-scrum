@@ -17,6 +17,7 @@ mod product_goal;
 mod prompt;
 mod reports;
 mod review;
+mod scripts;
 mod sprints;
 mod start;
 mod sync;

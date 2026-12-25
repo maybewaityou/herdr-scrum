@@ -1,6 +1,7 @@
 //! Finalize rounds that merge reviewed work before Done.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -384,4 +385,48 @@ fn a_finalizer_outside_the_worktree_workspace_survives_finish() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(item.status(), "done");
     assert!(!item.worktree_exists());
+}
+
+/// The board often runs with the Herdr server's bare PATH, so a link in
+/// ~/.local/bin counts as well. It only counts while it leads to this build.
+#[test]
+fn the_brief_names_the_command_without_a_path_when_a_link_leads_to_this_build() {
+    let item = WorktreeItem::in_review();
+    let home = item.project.join("home");
+    let link = home.join(".local/bin/herdr-scrum");
+    fs::create_dir_all(link.parent().unwrap()).expect("bin dir");
+    let finish_command = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+            .args(["item", "finalize", "start", "S-1", "--dry-run"])
+            .current_dir(&item.project)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("HERDR_PLUGIN_STATE_DIR", &item.state)
+            .env("HERDR_PLUGIN_CONFIG_DIR", &item.config)
+            .env("HERDR_BIN_PATH", &item.herdr)
+            .env("FAKE_HERDR_LOG", &item.log)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("preview the brief");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find(|line| line.contains(" item finalize finish S-1 "))
+            .unwrap_or_else(|| panic!("no finish command: {output:?}"))
+            .to_string()
+    };
+    let with_path = format!(
+        "'{}' --board",
+        fs::canonicalize(env!("CARGO_BIN_EXE_herdr-scrum"))
+            .expect("this build")
+            .display()
+    );
+
+    assert!(finish_command().starts_with(&with_path), "no link");
+
+    symlink(env!("CARGO_BIN_EXE_herdr-scrum"), &link).expect("link");
+    assert!(finish_command().starts_with("herdr-scrum --board"));
+
+    fs::remove_file(&link).expect("unlink");
+    fs::write(&link, "an older build").expect("older build");
+    assert!(finish_command().starts_with(&with_path), "older build");
 }

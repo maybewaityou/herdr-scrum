@@ -336,7 +336,7 @@ When the board configures `[finalize] agent`, a Review → Done move starts you
 instead of moving the item. Your brief names the source checkout, the worktree
 branch, the base ref, and the exact commands to call. Merge locally (never push,
 never force), run the relevant checks, and then record the outcome with the
-binary from your brief, because another `herdr-scrum` on the machine may be an
+command from your brief, because another `herdr-scrum` on the machine may be an
 older build:
 
 ```bash

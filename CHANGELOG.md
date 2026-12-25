@@ -8,6 +8,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An existing `~/.local/bin/herdr-scrum` link follows `herdr plugin update`.
+  Herdr installs every update into a new directory and later deletes the old
+  one, so the link would go stale and then break. A second `[[build]]` step
+  (`scripts/refresh-cli-link.sh`) moves it to the new build. It never creates a
+  link, and leaves one that leads anywhere else alone.
 - Facilitator (M12, `[facilitator] enabled = true`, per-board
   `[boards.<slug>.facilitator]` overrides merged field by field): a rule-based
   step of `sync --watch` that escalates Waiting for Approval (10 min, once per
@@ -219,9 +224,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   successful merge. `item finalize finish` removed the worktree through Herdr,
   which also closed the item's workspace and killed the finalizer in it before
   Done was recorded. It now removes the checkout with Git, records Done, and
-  closes that workspace as its last step. The finalizer's brief also names the
-  exact binary to call, since `herdr-scrum` is usually not on `PATH` and an older
-  build found on disk would still finish in the old order.
+  closes that workspace as its last step. The finalizer's brief also makes sure
+  that this build is the one that runs: it calls `herdr-scrum` by name if that
+  leads here, and by its full path otherwise. A finalizer used to search the disk
+  and could pick an older build, which would still finish in the old order.
 - Starting an agent no longer fails now and then with `agent_pane_busy`. Herdr
   refuses while the shell of the new pane is still running a command from its
   startup files. Start, review and finalize now wait up to 15 seconds for it.
