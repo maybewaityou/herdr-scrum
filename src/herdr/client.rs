@@ -498,8 +498,10 @@ mod tests {
     #[test]
     fn run_output_times_out_a_hung_command() {
         let temp = tempfile::tempdir().expect("tempdir");
+        // Not much longer than the limit below: on macOS this child can inherit
+        // the pipe of a test that runs next to it, which then waits just as long.
         let herdr = Herdr {
-            bin: script(temp.path(), "#!/bin/sh\nsleep 30\n"),
+            bin: script(temp.path(), "#!/bin/sh\nsleep 6\n"),
         };
 
         let started = std::time::Instant::now();
