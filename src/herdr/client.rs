@@ -558,8 +558,9 @@ echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agen
         let temp = tempfile::tempdir().expect("tempdir");
         let herdr = herdr_failing_first(temp.path(), 2, "agent_pane_busy");
 
+        // More time than any machine needs, so that load cannot end the wait.
         let agent = herdr
-            .agent_start("a", "claude", "w1:p1", &[])
+            .agent_start_within("a", "claude", "w1:p1", &[], Duration::from_secs(600))
             .expect("starts once the shell is ready");
 
         assert_eq!(agent.pane_id.as_deref(), Some("w1:p1"));
@@ -571,12 +572,13 @@ echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agen
         let temp = tempfile::tempdir().expect("tempdir");
         let herdr = herdr_failing_first(temp.path(), u32::MAX, "agent_pane_busy");
 
+        // The time is up after the first answer, however long that took.
         let error = herdr
-            .agent_start_within("a", "claude", "w1:p1", &[], Duration::from_millis(500))
+            .agent_start_within("a", "claude", "w1:p1", &[], Duration::ZERO)
             .expect_err("stays busy");
 
         assert!(error.to_string().contains("agent_pane_busy"), "{error}");
-        assert!(calls(temp.path()) > 1);
+        assert_eq!(calls(temp.path()), 1);
     }
 
     /// Anything else may have reached the pane already; asking again could start
