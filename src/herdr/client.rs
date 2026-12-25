@@ -171,14 +171,6 @@ impl Herdr {
         ])
     }
 
-    /// Close a worktree workspace and remove its checkout.
-    ///
-    /// Herdr owns the Git worktree here: when it succeeds, callers verify the
-    /// path is gone before falling back to `git worktree remove`.
-    pub fn worktree_remove(&self, workspace_id: &str) -> Result<(), HerdrError> {
-        self.run_ok(&["worktree", "remove", "--workspace", workspace_id])
-    }
-
     pub fn tab_close(&self, tab_id: &str) -> Result<(), HerdrError> {
         self.run_ok(&["tab", "close", tab_id])
     }

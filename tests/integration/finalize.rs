@@ -1,12 +1,15 @@
 //! Finalize rounds that merge reviewed work before Done.
 
 use std::fs;
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
+
+use serde_json::Value;
 
 use crate::common::{
     fake_herdr, finalize_token_from_log, git_run, item_in_review_with_fake, review_token_from_log,
-    scrum_json, scrum_json_with_fake,
+    scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
 };
 
 #[test]
@@ -168,114 +171,217 @@ fn auto_done_review_starts_finalize_before_done() {
     assert_eq!(finished["item"]["status"], "done");
 }
 
+/// S-1 in Review in `worktree` mode, with one commit to merge in a real checkout.
+struct WorktreeItem {
+    _temp: tempfile::TempDir,
+    state: PathBuf,
+    config: PathBuf,
+    project: PathBuf,
+    herdr: PathBuf,
+    log: PathBuf,
+    checkout: PathBuf,
+}
+
+impl WorktreeItem {
+    const BRANCH: &str = "scrum/demo-project/s-1";
+
+    fn in_review() -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state = temp.path().join("state");
+        let config = temp.path().join("config");
+        let project = temp.path().join("demo-project");
+        fs::create_dir_all(&project).expect("project dir");
+        write_config(
+            &config,
+            "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n",
+        );
+        git_run(&project, &["init", "--quiet", "-b", "main"]);
+        fs::write(project.join("README.md"), "base\n").expect("write readme");
+        git_run(&project, &["add", "README.md"]);
+        git_run(&project, &["commit", "--quiet", "-m", "base"]);
+
+        let (herdr, log) = fake_herdr(temp.path());
+        item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+
+        // The fake Herdr records the deterministic branch/path but does not
+        // create a checkout, so create a real one where it says it is.
+        let checkout = PathBuf::from(format!("{}.state", log.display())).join("wt-checkout");
+        git_run(
+            &project,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                Self::BRANCH,
+                checkout.to_str().unwrap(),
+                "main",
+            ],
+        );
+        fs::write(checkout.join("work.txt"), "change\n").expect("write change");
+        git_run(&checkout, &["add", "work.txt"]);
+        git_run(&checkout, &["commit", "--quiet", "-m", "feature"]);
+
+        Self {
+            _temp: temp,
+            state,
+            config,
+            project,
+            herdr,
+            log,
+            checkout,
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        scrum_with_fake(
+            &self.state,
+            &self.config,
+            &self.project,
+            &self.herdr,
+            &self.log,
+            None,
+            args,
+        )
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let output = self.run(args);
+        assert!(output.status.success(), "{args:?} failed: {output:?}");
+        serde_json::from_slice(&output.stdout).expect("valid json")
+    }
+
+    /// Accept the item, do the finalizer's merge, and return the workspace the
+    /// finalizer runs in.
+    fn accept_and_merge(&self) -> String {
+        self.json(&["item", "move", "S-1", "done", "--json"]);
+        git_run(
+            &self.project,
+            &["merge", "--quiet", "--no-ff", Self::BRANCH, "-m", "merge"],
+        );
+        self.finalize()["workspace_id"]
+            .as_str()
+            .expect("finalizer workspace")
+            .to_string()
+    }
+
+    /// Run the finish command exactly as the finalizer's brief gives it. Nothing
+    /// puts the binary on PATH, so the brief has to name it.
+    fn finish(&self) -> Output {
+        let calls = self.herdr_calls();
+        let command = calls
+            .lines()
+            .find(|line| line.contains(" item finalize finish S-1 "))
+            .expect("a finish command in the brief")
+            .replace("\"...\"", "merged");
+        Command::new("/bin/sh")
+            .args(["-c", &format!("exec {} --json", command.trim())])
+            .current_dir(&self.project)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HERDR_PLUGIN_STATE_DIR", &self.state)
+            .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("run the finish command")
+    }
+
+    fn status(&self) -> String {
+        let shown = self.json(&["item", "show", "S-1", "--json"]);
+        shown["item"]["status"]
+            .as_str()
+            .expect("status")
+            .to_string()
+    }
+
+    /// The latest finalize round.
+    fn finalize(&self) -> Value {
+        let shown = self.json(&["item", "finalize", "show", "S-1", "--json"]);
+        shown["finalizes"]
+            .as_array()
+            .expect("rounds")
+            .last()
+            .expect("a round")
+            .clone()
+    }
+
+    fn herdr_calls(&self) -> String {
+        fs::read_to_string(&self.log).expect("read fake herdr log")
+    }
+
+    fn worktree_exists(&self) -> bool {
+        let listed = Command::new("git")
+            .arg("-C")
+            .arg(&self.project)
+            .args(["worktree", "list", "--porcelain"])
+            .output()
+            .expect("git worktree list");
+        self.checkout.exists() || String::from_utf8_lossy(&listed.stdout).contains(Self::BRANCH)
+    }
+}
+
+/// The finalizer runs in the worktree's own workspace, and closing that kills
+/// it. Everything else has to be over by then, or the item stays in Review with
+/// its branch merged and its worktree gone.
 #[test]
-fn finalize_removes_the_git_worktree_when_herdr_leaves_it_behind() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let state = temp.path().join("state");
-    let config = temp.path().join("config");
-    let project = temp.path().join("demo-project");
-    fs::create_dir_all(&project).expect("project dir");
-    fs::create_dir_all(&config).expect("config dir");
-    fs::write(
-        config.join("config.toml"),
-        "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n",
-    )
-    .expect("write config");
-    git_run(&project, &["init", "--quiet", "-b", "main"]);
-    fs::write(project.join("README.md"), "base\n").expect("write readme");
-    git_run(&project, &["add", "README.md"]);
-    git_run(&project, &["commit", "--quiet", "-m", "base"]);
+fn a_worktree_finalizer_records_done_before_its_workspace_closes() {
+    let item = WorktreeItem::in_review();
+    let workspace = item.accept_and_merge();
+    assert_eq!(workspace, "w8", "the finalizer runs next to the work");
 
-    let (herdr, log) = fake_herdr(temp.path());
-    // The fake herdr keeps its script state next to the log: <log>.state.
-    let herdr_state = PathBuf::from(format!("{}.state", log.display()));
-    scrum_json(
-        &state,
-        &config,
-        &project,
-        &["item", "new", "worktree item", "--json"],
-    );
-    scrum_json(
-        &state,
-        &config,
-        &project,
-        &["item", "move", "S-1", "ready", "--json"],
-    );
-    scrum_json_with_fake(
-        &state,
-        &config,
-        &project,
-        &herdr,
-        &log,
-        None,
-        &["item", "start", "S-1", "--agent", "claude", "--json"],
-    );
+    let output = item.finish();
 
-    // The fake Herdr records the deterministic branch/path but does not create
-    // a checkout, so create a real one for the cleanup path.
-    let branch = "scrum/demo-project/s-1";
-    let worktree = herdr_state.join("wt-checkout");
-    git_run(
-        &project,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "-b",
-            branch,
-            worktree.to_str().unwrap(),
-            "main",
-        ],
-    );
-    fs::write(worktree.join("work.txt"), "change\n").expect("write change");
-    git_run(&worktree, &["add", "work.txt"]);
-    git_run(&worktree, &["commit", "--quiet", "-m", "feature"]);
+    assert_eq!(output.status.signal(), Some(9), "not killed: {output:?}");
+    assert_eq!(item.status(), "done");
+    let finalize = item.finalize();
+    assert_eq!(finalize["state"], "completed");
+    assert_eq!(finalize["note"], "merged");
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("a complete result");
+    assert_eq!(printed["item"]["status"], "done");
+    assert!(!item.worktree_exists());
+    assert!(item.herdr_calls().ends_with("workspace close w8\n"));
+}
 
-    scrum_json(
-        &state,
-        &config,
-        &project,
-        &["item", "move", "S-1", "review", "--json"],
-    );
-    scrum_json_with_fake(
-        &state,
-        &config,
-        &project,
-        &herdr,
-        &log,
-        None,
-        &["item", "move", "S-1", "done", "--json"],
-    );
-    let token = finalize_token_from_log(&log);
+/// Done cannot be taken back, so a worktree Git refuses to remove has to stop
+/// the item before that, with nothing closed.
+#[test]
+fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    let notes = item.checkout.join("notes.txt");
+    fs::write(&notes, "not committed\n").expect("write notes");
 
-    // The finalizer agent would do this merge; the test performs it directly.
-    git_run(
-        &project,
-        &["merge", "--quiet", "--no-ff", branch, "-m", "merge"],
-    );
+    let output = item.finish();
 
-    let finished = scrum_json_with_fake(
-        &state,
-        &config,
-        &project,
-        &herdr,
-        &log,
-        None,
-        &[
-            "item", "finalize", "finish", "S-1", "--token", &token, "--json",
-        ],
-    );
-    assert_eq!(finished["item"]["status"], "done");
-    assert!(!worktree.exists(), "git worktree was not removed");
-    let listed = Command::new("git")
-        .arg("-C")
-        .arg(&project)
-        .args(["worktree", "list", "--porcelain"])
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(item.status(), "review");
+    let finalize = item.finalize();
+    assert_eq!(finalize["state"], "failed");
+    let reason = finalize["note"].as_str().expect("a reason");
+    assert!(reason.contains("modified or untracked files"), "{reason}");
+    assert!(notes.exists(), "the uncommitted file was deleted");
+    let calls = item.herdr_calls();
+    assert!(!calls.contains("workspace close"), "{calls}");
+    assert!(!calls.contains("tab close"), "{calls}");
+}
+
+#[test]
+fn a_finalizer_outside_the_worktree_workspace_survives_finish() {
+    let item = WorktreeItem::in_review();
+    // The human closed the item's workspace before accepting it.
+    let closed = Command::new(&item.herdr)
+        .args(["workspace", "close", "w8"])
+        .env("FAKE_HERDR_LOG", &item.log)
         .output()
-        .expect("git worktree list");
-    assert!(
-        !String::from_utf8_lossy(&listed.stdout).contains(worktree.to_str().unwrap()),
-        "worktree still registered:\n{}",
-        String::from_utf8_lossy(&listed.stdout)
-    );
+        .expect("close the workspace");
+    assert!(closed.status.success(), "{closed:?}");
+    let workspace = item.accept_and_merge();
+    assert_eq!(workspace, "w9", "falls back to the shared workspace");
+
+    let output = item.finish();
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(item.status(), "done");
+    assert!(!item.worktree_exists());
 }

@@ -35,13 +35,13 @@ case "$1" in
   workspace)
     case "$2" in
       list)
-        if [ -f "$state/workspace_id" ]; then
-          ws=$(cat "$state/workspace_id")
-          label=$(cat "$state/workspace_label")
-          printf '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"%s","label":"%s","focused":false}]}}\n' "$ws" "$label"
-        else
-          echo '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[]}}'
-        fi
+        open=""
+        for kind in workspace_id:workspace_label worktree_workspace:worktree_label; do
+          [ -f "$state/${kind%:*}" ] || continue
+          entry=$(printf '{"workspace_id":"%s","label":"%s","focused":false}' "$(cat "$state/${kind%:*}")" "$(cat "$state/${kind#*:}")")
+          open="${open:+$open,}$entry"
+        done
+        printf '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[%s]}}\n' "$open"
         ;;
       create)
         label=$(flag_value --label "$@")
@@ -50,6 +50,14 @@ case "$1" in
         echo '{"id":"cli:workspace:create","result":{"workspace":{"workspace_id":"w9","label":"demo"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","tab_id":"w9:t1"}}}'
         ;;
       close)
+        if [ "$3" = "$(cat "$state/worktree_workspace" 2>/dev/null)" ]; then
+          rm -f "$state/worktree_workspace"
+        fi
+        # Herdr kills whatever runs in a closed workspace, including a finalizer
+        # that is waiting for this very command.
+        if grep -q "^agent start finalize-.* --pane $3:" "$log"; then
+          kill -9 "$PPID"
+        fi
         echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
         ;;
       report-metadata)
@@ -117,12 +125,8 @@ case "$1" in
         printf '%s' "$branch" > "$state/worktree_branch"
         printf '%s' "$path" > "$state/worktree_path"
         printf '%s' "$label" > "$state/worktree_label"
-        printf 'w9' > "$state/worktree_workspace"
-        printf '{"id":"cli:worktree:create","result":{"type":"worktree_created","workspace":{"workspace_id":"w9","label":"demo"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","tab_id":"w9:t1"},"worktree":{"path":"%s","branch":"%s","label":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}}}\n' "$path" "$branch" "$label"
-        ;;
-      remove)
-        rm -f "$state/worktree_workspace"
-        echo '{"id":"cli:worktree:remove","result":{"type":"ok"}}'
+        printf 'w8' > "$state/worktree_workspace"
+        printf '{"id":"cli:worktree:create","result":{"type":"worktree_created","workspace":{"workspace_id":"w8","label":"demo"},"tab":{"tab_id":"w8:t1","workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1","tab_id":"w8:t1"},"worktree":{"path":"%s","branch":"%s","label":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}}}\n' "$path" "$branch" "$label"
         ;;
       *)
         echo '{"error":{"code":"unexpected","message":"unexpected worktree command"}}' >&2

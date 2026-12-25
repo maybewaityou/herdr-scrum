@@ -608,8 +608,8 @@ impl ReviewConfig {
 /// worktree branch into `base_branch` (default: the source checkout's current
 /// branch) using `merge_args` (default `--no-ff`), then calls
 /// `item finalize finish`. That command verifies the merge, removes the Git
-/// worktree, closes the implementation workspace/tab/agent, and only then
-/// moves the item to Done. `item move ... done --force` bypasses this gate.
+/// worktree, moves the item to Done, and closes the implementation
+/// workspace/tab/agent last. `item move ... done --force` bypasses this gate.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct FinalizeConfig {

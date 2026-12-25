@@ -167,7 +167,7 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
     assert_eq!(outcome["branch"], "scrum/demo-project/s-1");
     let worktree_path = temp.path().join("herdr.log.state/wt-checkout");
     assert_eq!(outcome["worktree_path"], worktree_path.to_str().unwrap());
-    assert_eq!(outcome["workspace_id"], "w9");
+    assert_eq!(outcome["workspace_id"], "w8");
     assert!(
         outcome["prompt"]
             .as_str()
@@ -187,7 +187,7 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
     assert!(!log_text.contains("workspace create"), "log: {log_text}");
     // Worktree workspaces are dedicated, so item badges go to the workspace.
     assert!(
-        log_text.contains("workspace report-metadata w9"),
+        log_text.contains("workspace report-metadata w8"),
         "log: {log_text}"
     );
 
@@ -209,7 +209,7 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
         &["item", "start", "S-1", "--json"],
     );
     assert_eq!(second["workspace_mode"], "worktree");
-    assert_eq!(second["workspace_id"], "w9");
+    assert_eq!(second["workspace_id"], "w8");
 
     let log_text = fs::read_to_string(&log).expect("read fake herdr log");
     assert_eq!(
@@ -218,7 +218,7 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
         "log: {log_text}"
     );
     assert!(
-        log_text.contains("tab create --workspace w9"),
+        log_text.contains("tab create --workspace w8"),
         "log: {log_text}"
     );
 }

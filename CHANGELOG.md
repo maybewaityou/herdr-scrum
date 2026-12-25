@@ -136,15 +136,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   agent merges the item's worktree branch into `base_branch` (default: the
   source checkout's current branch) with `merge_args` (default `--no-ff`), then
   calls `item finalize finish`. The finish command verifies the merge with
-  `git merge-base --is-ancestor`, removes the worktree (preferring
-  `herdr worktree remove`, then falling back to `git worktree remove` only if
-  the checkout is still registered), closes the implementation
-  workspace/tab/agent, clears the item link, and then moves Review -> Done.
-  Failures leave the item in Review with a `finalize failed` event.
-  `item move ... done --force` bypasses the gate, bulk Done is rejected while
-  the gate is enabled, and `review.auto_done` also routes through the
-  finalizer. The TUI `d` flow runs in the background and shows
-  `finalizing` / `finalize failed` on cards.
+  `git merge-base --is-ancestor`, removes the worktree with
+  `git worktree remove`, clears the item link, moves Review -> Done, and closes
+  the implementation workspace/tab/agent last. Failures leave the item in
+  Review with a `finalize failed` event. `item move ... done --force` bypasses
+  the gate, bulk Done is rejected while the gate is enabled, and
+  `review.auto_done` also routes through the finalizer. The TUI `d` flow runs
+  in the background and shows `finalizing` / `finalize failed` on cards.
 - Independent agent review: `item review start` spawns a reviewer in its own
   pane for an item in Review, hands it a read-only brief and a one-time token,
   and records the explicit verdict from `item review finish --verdict
@@ -217,6 +215,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `report impediments --sprint` and the retro *Impediments* window use the
   sprint's local days converted to UTC the same way.
 
+- Accepting a `worktree` item no longer drops it back into Review after a
+  successful merge. `item finalize finish` removed the worktree through Herdr,
+  which also closed the item's workspace and killed the finalizer in it before
+  Done was recorded. It now removes the checkout with Git, records Done, and
+  closes that workspace as its last step. The finalizer's brief also names the
+  exact binary to call, since `herdr-scrum` is usually not on `PATH` and an older
+  build found on disk would still finish in the old order.
 - Reviewer and finalizer tabs no longer linger after their round ends. The TUI
   reload loop and `sync` close the tabs of finished review/finalize rounds
   (including failed or cancelled retries), then close the board's shared

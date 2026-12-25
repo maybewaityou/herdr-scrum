@@ -116,14 +116,22 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
-        return Ok(());
+    } else {
+        println!("{} merged and finalized; moved to Done", outcome.item.key);
+        if let Some(note) = &outcome.finalize.note {
+            println!("note: {note}");
+        }
+        for warning in &outcome.warnings {
+            eprintln!("warning: {warning}");
+        }
     }
-    println!("{} merged and finalized; moved to Done", outcome.item.key);
-    if let Some(note) = &outcome.finalize.note {
-        println!("note: {note}");
-    }
-    for warning in &outcome.warnings {
-        eprintln!("warning: {warning}");
+
+    // Nothing may follow this: when the finalizer runs in that workspace, Herdr
+    // kills it together with this command.
+    if let Some(workspace) = &outcome.worktree_workspace
+        && let Err(error) = herdr.workspace_close(workspace)
+    {
+        eprintln!("warning: close workspace {workspace}: {error}");
     }
     Ok(())
 }

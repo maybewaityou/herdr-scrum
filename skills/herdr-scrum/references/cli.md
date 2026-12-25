@@ -569,15 +569,18 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
 
 1. verifies `git merge-base --is-ancestor <branch> <base>`; a squash or
    cherry-pick fails this check;
-2. removes the worktree, first with `herdr worktree remove --workspace <id>`,
-   then with `git worktree remove <path>` only if Git still lists the checkout;
-3. closes the implementation workspace/tab (never the finalizer's own tab);
-4. clears the item link and moves Review -> Done.
+2. removes the worktree with `git worktree remove <path>`; uncommitted changes
+   in it fail this step;
+3. clears the item link and moves Review -> Done;
+4. closes the implementation workspace/tab. A removed worktree's workspace is
+   closed as a whole, together with a finalizer running in it. Any other
+   finalizer keeps its tab until the next `sync` / TUI reload.
 
-A failure leaves the item in Review with a `finalize failed` event. `item move
-<key> done --force` skips the gate; bulk Done is rejected while it is enabled.
-`review.auto_done` also routes through the finalizer instead of moving Done
-directly. `sync` / TUI reload cancels a pending finalize whose agent exited.
+A failure leaves the item in Review with a `finalize failed` event and its
+workspace open. `item move <key> done --force` skips the gate; bulk Done is
+rejected while it is enabled. `review.auto_done` also routes through the
+finalizer instead of moving Done directly. `sync` / TUI reload cancels a pending
+finalize whose agent exited.
 
 ### `sync`
 

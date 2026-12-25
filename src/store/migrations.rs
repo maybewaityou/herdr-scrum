@@ -290,8 +290,8 @@ CREATE UNIQUE INDEX one_pending_review
 
 /// v13 adds the finalize round used when an item leaves Review for Done.
 /// The merge is performed by a configured finalizer agent; the finish command
-/// verifies it, removes the worktree and implementation surfaces, then moves
-/// the item to Done. One pending round per item.
+/// verifies it, removes the worktree, moves the item to Done, then closes the
+/// implementation surfaces. One pending round per item.
 const SCHEMA_V13: &str = r#"
 CREATE TABLE item_finalize (
   id INTEGER PRIMARY KEY,

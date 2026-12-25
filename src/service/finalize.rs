@@ -49,6 +49,10 @@ pub struct FinalizeFinish {
     pub item: Item,
     /// Non-fatal cleanup problems, for example closing an already-gone tab.
     pub warnings: Vec<String>,
+    /// Workspace of the removed worktree, still open. The finalizer usually runs
+    /// in it and dies with it, so the caller closes it as its very last step.
+    #[serde(skip)]
+    pub worktree_workspace: Option<String>,
 }
 
 /// Resolve the merge/cleanup target for an item.
@@ -249,8 +253,12 @@ pub fn request_finalize(
     }))
 }
 
-/// Verify the merge, clean up the worktree and implementation surfaces, then
-/// move the item to Done.
+/// Verify the merge, remove the worktree, move the item to Done, then close the
+/// implementation surfaces.
+///
+/// Done cannot be taken back, so whatever can still fail comes before it: Git
+/// refuses to remove a worktree with uncommitted work, and the item then stays
+/// in Review with nothing closed.
 pub fn finish_finalize(
     store: &mut Store,
     board: &Board,
@@ -296,29 +304,30 @@ pub fn finish_finalize(
 
     let herdr = Herdr::new();
     let mut warnings = Vec::new();
-    let removed_workspace = match remove_worktree(&herdr, board, &finalize, &mut warnings) {
+    let worktree_workspace = match remove_worktree(&herdr, board, &finalize, &mut warnings) {
         Ok(workspace) => workspace,
         Err(error) => {
             let _ = store.fail_finalize(board.id, &item.key, token, Some(&error.to_string()));
             return Err(error);
         }
     };
+
+    let outcome = store
+        .finish_finalize(board.id, &item.key, token, note, merge_commit.as_deref())
+        .context("complete finalize")?;
     close_implementation_surfaces(
         &herdr,
         board,
         item,
         &finalize,
-        removed_workspace.as_deref(),
+        worktree_workspace.as_deref(),
         &mut warnings,
     );
-
-    let outcome = store
-        .finish_finalize(board.id, &item.key, token, note, merge_commit.as_deref())
-        .context("complete finalize")?;
     Ok(FinalizeFinish {
         finalize: outcome.finalize,
         item: outcome.item,
         warnings,
+        worktree_workspace,
     })
 }
 
@@ -337,6 +346,10 @@ fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<String> {
     (!commit.is_empty()).then_some(commit)
 }
 
+/// Remove the item's checkout and return the workspace Herdr has open for it.
+///
+/// This is only the first half of `herdr worktree remove`, which also closes the
+/// workspace and so would kill a finalizer in there before Done is recorded.
 fn remove_worktree(
     herdr: &Herdr,
     board: &Board,
@@ -374,32 +387,15 @@ fn remove_worktree(
         return Ok(None);
     }
 
-    let path = entry.path.clone();
-    let workspace = entry
+    if worktree_registered(&repo, &entry.path)? {
+        git_worktree_remove(&repo, &entry.path)?;
+    } else {
+        warnings.push(format!("worktree {} was already gone", entry.path));
+    }
+    Ok(entry
         .open_workspace_id
         .clone()
-        .filter(|workspace| !workspace.is_empty());
-    if let Some(workspace) = &workspace
-        && let Err(error) = herdr.worktree_remove(workspace)
-    {
-        // A user may already have closed the workspace; the checkout is then
-        // handled by the Git fallback below.
-        if error.to_string().to_ascii_lowercase().contains("not found") {
-            warnings.push(format!("worktree workspace {workspace} was already gone"));
-        } else {
-            return Err(error).with_context(|| format!("remove worktree workspace {workspace}"));
-        }
-    }
-
-    // Herdr may or may not remove the Git checkout itself. Verify before
-    // falling back to `git worktree remove`, so a Herdr-owned removal is not
-    // repeated.
-    if worktree_registered(&repo, &path)? {
-        git_worktree_remove(&repo, &path)?;
-    } else if workspace.is_none() {
-        warnings.push(format!("worktree {path} was already gone"));
-    }
-    Ok(workspace)
+        .filter(|workspace| !workspace.is_empty()))
 }
 
 fn close_implementation_surfaces(
@@ -407,20 +403,22 @@ fn close_implementation_surfaces(
     board: &Board,
     item: &Item,
     finalize: &ItemFinalize,
-    removed_workspace: Option<&str>,
+    worktree_workspace: Option<&str>,
     warnings: &mut Vec<String>,
 ) {
     let item_workspace = item.workspace_id.as_deref();
+    if item_workspace.is_some() && item_workspace == worktree_workspace {
+        // The caller closes it, with every tab in it.
+        return;
+    }
     let finalizer_workspace = finalize.workspace_id.as_deref();
     let board_workspace = board.workspace_id.as_deref();
 
     // A shared-mode item is one tab in the board workspace. A dedicated item
-    // workspace (per-item/worktree) is closed as a whole, unless the worktree
-    // removal already handled it or it is the finalizer's own workspace.
+    // workspace is closed as a whole, unless it is the finalizer's own.
     if let Some(workspace) = item_workspace
         && Some(workspace) != board_workspace
         && Some(workspace) != finalizer_workspace
-        && Some(workspace) != removed_workspace
         && let Err(error) = herdr.workspace_close(workspace)
     {
         warnings.push(format!("close workspace {workspace}: {error}"));
@@ -435,6 +433,18 @@ fn close_implementation_surfaces(
     {
         warnings.push(format!("close tab {tab}: {error}"));
     }
+}
+
+/// This very build, quoted for a shell.
+///
+/// Herdr does not put plugins on PATH, and older builds stay on disk after an
+/// update. A finalizer that had to look for the CLI could pick one of those,
+/// and would then finish the way that version did.
+fn own_command() -> String {
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map(|exe| format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''")))
+        .unwrap_or_else(|_| "herdr-scrum".to_string())
 }
 
 fn build_finalize_prompt(
@@ -452,6 +462,7 @@ fn build_finalize_prompt(
     };
     let acceptance = item.acceptance.as_deref().unwrap_or(none);
     let description = item.description.as_deref().unwrap_or(none);
+    let scrum = own_command();
     let merge = match (
         target.branch.as_deref(),
         target.base_ref.as_deref(),
@@ -516,11 +527,12 @@ the finish command only closes the implementation workspace/tab/agent."
 - 如果合并冲突，只在解决方式显然时解决，否则停止并记录失败。\n\
 - 合并后运行相关测试或构建命令。\n\
 - 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
-成功时，用以下命令记录完成：\n\
-  herdr-scrum --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
+成功时，用以下命令记录完成（路径照抄，本机别处的 herdr-scrum 可能是旧版本）：\n\
+  {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 如果合并或测试失败，让工作项留在 Review 并记录原因：\n\
-  herdr-scrum --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
-finish 命令会校验合并、移除 Git worktree、关闭实现工作区/标签页/Agent，之后才会把工作项移到 Done。",
+  {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
+finish 命令会校验合并、移除 Git worktree、把工作项移到 Done，最后关闭实现工作区/标签页/Agent。\
+如果你就运行在那个工作区里，你会随它一起结束：把 finish 作为最后一步，要交代的都写进 --note。",
             key = item.key,
             title = item.title,
             kind = item.kind,
@@ -552,12 +564,14 @@ Rules:\n\
 and record the failure.\n\
 - Run the relevant tests or build commands after merging.\n\
 - Never print or share the token; use it only in the commands below.\n\n\
-On success, record completion with:\n\
-  herdr-scrum --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
+On success, record completion with this exact command (any other herdr-scrum on this machine \
+may be an older build):\n\
+  {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 If the merge or tests fail, leave the item in Review and record why:\n\
-  herdr-scrum --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
-The finish command verifies the merge, removes the Git worktree, closes the implementation \
-workspace/tab/agent, and only then moves the item to Done.",
+  {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
+The finish command verifies the merge, removes the Git worktree, moves the item to Done, and \
+closes the implementation workspace/tab/agent last. If you run in that workspace, you are closed \
+with it: make finish your last step and put everything worth keeping in `--note`.",
             key = item.key,
             title = item.title,
             kind = item.kind,

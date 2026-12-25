@@ -7,7 +7,9 @@
 //! The cleanup deliberately runs from the orchestrator (the TUI reload loop and
 //! `sync`), never from the round's own command: closing a tab kills the pane's
 //! foreground process, and `item review finish` / `item finalize finish` often
-//! run *inside* the very tab that must be closed.
+//! run *inside* the very tab that must be closed. The one exception is the
+//! workspace of a removed worktree: `item finalize finish` closes it itself, as
+//! its last step.
 
 use anyhow::Context;
 use jiff::Timestamp;

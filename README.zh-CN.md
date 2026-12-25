@@ -18,7 +18,7 @@
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先合并 worktree 分支,随后由
-  CLI 移除 worktree、关闭实现 agent 的 workspace/tab/pane,最后才进入 Done。
+  CLI 移除 worktree、把工作项移入 Done,最后关闭实现 agent 的 workspace/tab/pane。
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
   Herdr 侧边栏中可见
 - 带 `--json` 的 CLI,Agent 也可以通过它创建和移动工作项
@@ -414,7 +414,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree(优先 `herdr worktree remove`,若 Herdr 未删除检出再回退到 `git worktree remove`),关闭实现 agent 的 workspace/tab/pane,清除工作项关联,最后才 `Review → Done`。合并或清理失败会留在 Review 并记录 `finalize failed` 事件。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。
 
 ### 完成定义(Definition of Done)
 
@@ -661,7 +661,8 @@ TUI 的工作项操作与 CLI 对应:
 `reviewing…` 或 `finalizing…`,无需等待 Herdr 创建 tab 或启动 Agent;同一工作项
 在运行期间再次触发会被拒绝。收尾 Agent 优先在事项自己的专用工作区
 (per-item / worktree 模式)中新建 tab;若该工作区是共享的或已经关闭,则回落到
-看板的共享工作区。 |
+看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾
+Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 
 已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。
 

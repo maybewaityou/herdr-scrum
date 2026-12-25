@@ -334,8 +334,10 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 
 When the board configures `[finalize] agent`, a Review → Done move starts you
 instead of moving the item. Your brief names the source checkout, the worktree
-branch, and the base ref. Merge locally (never push, never force), run the
-relevant checks, and then record the outcome:
+branch, the base ref, and the exact commands to call. Merge locally (never push,
+never force), run the relevant checks, and then record the outcome with the
+binary from your brief, because another `herdr-scrum` on the machine may be an
+older build:
 
 ```bash
 herdr-scrum --board <board> item finalize finish S-12 \
@@ -345,10 +347,12 @@ herdr-scrum --board <board> item finalize fail S-12 \
 ```
 
 The finish command verifies that the branch is an ancestor of the base
-(`git merge-base --is-ancestor`), removes the worktree, closes the
-implementation workspace/tab/agent, and only then moves the item to Done. A
-squash or cherry-pick will fail verification; use a real merge. On failure the
-item stays in Review.
+(`git merge-base --is-ancestor`), removes the worktree, moves the item to Done,
+and closes the implementation workspace/tab/agent last. If you run in that
+workspace, you are closed with it: make `finish` your last step and put
+everything worth keeping in `--note`. A squash or cherry-pick will fail
+verification; use a real merge. Uncommitted changes in the worktree block its
+removal. On failure the item stays in Review.
 
 Humans can inspect or bypass the gate:
 

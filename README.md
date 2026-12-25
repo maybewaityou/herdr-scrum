@@ -24,8 +24,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
 - Optional finalize gate on Review → Done: a configured agent merges the
-  worktree branch, then the CLI removes the worktree and closes the
-  implementation workspace/tab/agent before the item reaches Done.
+  worktree branch, then the CLI removes the worktree, moves the item to Done,
+  and closes the implementation workspace/tab/agent.
 - Pane metadata badges per tab, plus a workspace-level summary, so task state
   is visible in the Herdr sidebar
 - CLI with `--json`, so agents can create and move work items too
@@ -859,13 +859,14 @@ When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. The agent merges the item's worktree
 branch into `base_branch` (default: the source checkout's current branch) with
 `merge_args` (default `--no-ff`), then calls `item finalize finish`. That
-command verifies the branch is merged, removes the Git worktree (preferring
-`herdr worktree remove`, then falling back to `git worktree remove`), closes
-the implementation workspace/tab/agent, clears the item link, and only then
-moves Review → Done. A failed merge or cleanup leaves the item in Review with a
-`finalize failed` event. `item move ... done --force` bypasses the gate, and
-bulk Done is rejected while the gate is enabled. The TUI `d` confirmation runs
-the same background flow; cards show `finalizing` / `finalize failed`.
+command verifies the branch is merged, removes the Git worktree, clears the
+item link, moves Review → Done, and closes the implementation
+workspace/tab/agent last. A failed merge leaves the item in Review with a
+`finalize failed` event and its workspace open. So does a worktree with
+uncommitted changes, which Git refuses to remove. `item move ... done --force`
+bypasses the gate, and bulk Done is rejected while the gate is enabled. The TUI
+`d` confirmation runs the same background flow; cards show `finalizing` /
+`finalize failed`.
 
 `sync --watch` keeps syncing on an interval without the TUI open, so agent
 state still lands in the database when the board is closed. `--notify` (or
@@ -1064,6 +1065,8 @@ confirm, the card immediately shows `starting…`, `reviewing…` or
 action for the same item is rejected while it runs. A finalizer prefers a tab
 in the item's own dedicated workspace (per-item/worktree mode) and falls back
 to the board's shared workspace when that workspace is shared or already closed.
+A `worktree` item's workspace closes as soon as the item is Done, and a
+finalizer in it closes too; what it reported stays in the item's event history.
 
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide
