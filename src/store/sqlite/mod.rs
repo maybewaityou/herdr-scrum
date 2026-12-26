@@ -3,6 +3,7 @@
 //! The [`Store`] type is defined here; its operations are grouped by domain
 //! in the child modules, each adding an `impl Store` block.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -42,6 +43,9 @@ pub use self::reviews::NewReview;
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
 
+/// How long to wait for another process that holds the database.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
@@ -67,6 +71,19 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        // Processes that migrate at the same time would each run every step.
+        // SQLite's own lock cannot cover all steps: some of them commit, and
+        // rebuilding a table switches foreign keys off, which only works
+        // outside a transaction. `migrate` reads the version again, so whoever
+        // had to wait finds nothing left to do.
+        let _lock = if migrations::is_current(&conn)? {
+            None
+        } else {
+            let lock = File::create(path.with_extension("migrate.lock"))?;
+            lock.lock()?;
+            Some(lock)
+        };
         Self::from_conn(conn, Some(path.to_path_buf()))
     }
 
@@ -81,7 +98,7 @@ impl Store {
     }
 
     fn from_conn(conn: Connection, path: Option<PathBuf>) -> Result<Self, StoreError> {
-        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // WAL is a best effort: in-memory databases do not support it.
         let _ = conn.execute_batch("PRAGMA journal_mode = WAL;");
@@ -417,6 +434,29 @@ mod tests {
             .expect("parked");
         assert_eq!(parked.sprint_id, Some(sprint.id));
         assert_eq!(parked.status, Status::Ready);
+    }
+
+    #[test]
+    fn a_new_database_can_be_opened_by_several_at_once() {
+        for _ in 0..5 {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let path = temp.path().join("scrum.db");
+            let ready = std::sync::Barrier::new(8);
+
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        ready.wait();
+                        let store = Store::open(&path).expect("open");
+                        let version: i64 = store
+                            .conn
+                            .query_row("PRAGMA user_version", [], |row| row.get(0))
+                            .expect("version");
+                        assert_eq!(version, migrations::SCHEMA_VERSION);
+                    });
+                }
+            });
+        }
     }
 
     #[test]

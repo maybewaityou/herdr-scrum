@@ -2,8 +2,17 @@ use rusqlite::Connection;
 
 pub const SCHEMA_VERSION: i64 = 20;
 
+fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+/// Whether `migrate` has nothing to do. A newer build may have gone further.
+pub fn is_current(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    Ok(schema_version(conn)? >= SCHEMA_VERSION)
+}
+
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let version = schema_version(conn)?;
 
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;

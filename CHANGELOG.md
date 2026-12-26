@@ -230,6 +230,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Pressing the board shortcut again returns to the open board instead of
   stacking another copy on top, each of which had to be closed separately. Each
   board has at most one overlay pane, also when it is open in another tab.
+- Several processes can open a new or outdated database at the same time. Each
+  ran the migrations itself, and all but one failed with `duplicate column
+  name`. They now wait for the first to finish.
 - The TUI shows the result of a background start again. The start's own database
   write caused a second reload, which replaced the message with the item count
   before it was drawn.

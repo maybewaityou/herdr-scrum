@@ -90,8 +90,6 @@ fn every_board_has_its_own_pane() {
 #[test]
 fn quick_presses_open_one_board() {
     let desk = Desk::new();
-    // Create the database first: processes that create it together collide.
-    desk.press("beta");
 
     std::thread::scope(|scope| {
         for _ in 0..5 {
@@ -99,5 +97,5 @@ fn quick_presses_open_one_board() {
         }
     });
 
-    assert_eq!(desk.calls("plugin pane open"), 2, "one for each board");
+    assert_eq!(desk.calls("plugin pane open"), 1);
 }
