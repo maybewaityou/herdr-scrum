@@ -4,12 +4,13 @@
 
 A lightweight personal Scrum board for agent work, built as a [Herdr](https://herdr.dev) plugin.
 
-> Status: **0.2.0 / M7+**. SQLite store, item/sprint CLI,
-> shared-workspace tab start, status sync, standup/burndown/velocity/cycle
-> reports, badges, `$EDITOR` editing, dependencies, hierarchy, archiving,
-> bulk moves, due dates, cross-board transfer, import/export, themes,
-> keybindings, localisation, follow-up prompts, background sync and automatic
-> backups are working.
+> Status: **0.3.0 / M12**. SQLite store, item/sprint CLI,
+> shared-workspace, per-item and worktree starts, status sync, agent review and
+> the finalize gate, Definition of Done and Ready, Sprint Review and Retro,
+> the Facilitator, standup/burndown/velocity/cycle reports, badges, `$EDITOR`
+> editing, dependencies, hierarchy, archiving, bulk moves, due dates,
+> cross-board transfer, import/export, themes, keybindings, localisation,
+> follow-up prompts, background sync and automatic backups are working.
 
 ## What it does
 
@@ -660,9 +661,10 @@ in the background for one item at a time.
 The Facilitator carries out Scrum Master facilitation while `sync --watch`
 runs, so a stuck agent, the day's progress and a due Scrum event are not missed
 when nobody is watching the board. It only notifies the human and records its
-own events; it never changes an item's status, order, points or Sprint scope,
-and never messages an agent ([ADR 0001](docs/adr/0001-facilitator-never-decides.md);
-terms in [`GLOSSARY.md`](GLOSSARY.md)). It is off by default:
+own events, and does not message agents so far. It never changes an item's
+status, order, points or Sprint scope
+([ADR 0001](docs/adr/0001-facilitator-never-decides.md); terms in
+[`GLOSSARY.md`](GLOSSARY.md)). It is off by default:
 
 ```toml
 [facilitator]
@@ -814,13 +816,13 @@ Cancelled items are not shown as overdue.
 `[ui] columns` sets the column subset and order; unknown or duplicate names
 are ignored and an empty list restores the standard six. `[keys]` overrides
 single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
-`prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`, `focus`,
-`plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`, `clear_filter`,
-`reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
-`sprint_history`, `standup`, `planner`, `toggle_cancelled`, `toggle_archived`,
-`burndown`, `cfd`, `swimlane`. A character
-already used by another action is ignored; arrows, Enter, Esc, Ctrl-* and the
-detail scroll keys stay fixed.
+`review`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`,
+`focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
+`clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
+`sprint_close`, `sprint_history`, `sprint_review`, `standup`, `planner`,
+`toggle_cancelled`, `toggle_archived`, `burndown`, `cfd`, `swimlane`. A
+character already used by another action is ignored; arrows, Enter, Esc, Ctrl-*
+and the detail scroll keys stay fixed.
 
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.

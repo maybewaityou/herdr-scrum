@@ -6,6 +6,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 
 - Start several items at once: mark Ready items with `Space` in the TUI and
@@ -37,7 +39,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   *Impediments* section count escalations per blocked period (`escalations`).
 - Schema v20 adds `sprint.review_held_at`, `sprint.retro_held_at` and the
   `facilitator_mark` table (reminder bookkeeping, not backed up).
-
 - `sprint cancel --reason` ends the active sprint early: unfinished items
   return to the backlog (`sprint_cancelled` events), Done items stay, and the
   sprint (state `cancelled`) is excluded from velocity and forecasts.
@@ -53,7 +54,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `report aging` lists in-flight work by time in status; `report impediments`
   turns block/unblock events into an impediment log, which also feeds the
   standup blockers (reason and age) and a retro *Impediments* section.
-
 - Product Goal: `boards goal set|show|achieve|abandon` keeps one active goal
   per board plus history (included in backups). The TUI header shows it, the
   sprint planner is asked to serve it, and `sprint review` reports it.
@@ -67,7 +67,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   items as children (`--apply`, `--from FILE`, `--json`).
 - `item estimate KEY [--runs N]` collects independent estimates and shows the
   range, median and divergence; a human picks the points.
-
 - Sprint Review: `sprint review [--sprint NAME]` writes the Increment to
   `docs/review/<sprint>.md` (`--out`, `--print`, `--force`, `--json`). Only
   Done items that meet the Definition of Done enter the Increment; items whose
@@ -83,7 +82,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   retro:<sprint>`), `retro actions` lists them, `retro write` carries open
   actions from earlier retros forward, and the sprint planner recommends
   pulling at least one open improvement into the next sprint.
-
 - Definition of Done (`[dod]`, overridable per board with
   `[boards.<slug>.dod]`): entries are briefed to agents through the new
   `{definition_of_done}` placeholder (appended to custom briefs that omit it),
@@ -101,7 +99,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   yes|partial|no [--goal-note]` (and the TUI `X` dialog, `g` to cycle) records
   the outcome and freezes goal-item progress, `report velocity` gains a Goal
   column and hit rate, and `retro write` includes the outcome.
-
 - Burndown charts plot snapshots against the sprint's real dates, so a day
   without a snapshot leaves a visible gap instead of being squeezed out, and
   draw an ideal line from the sprint's capacity (or first remaining points) to
@@ -224,6 +221,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Schema v17 rebuilds the `item` table to accept the `improvement` kind (using
   SQLite's documented table-rebuild procedure) and adds
   `item_finalize.merge_commit`.
+- Sprints are capped at 31 days (was 90), following the Scrum Guide's "one
+  month or less". New and edited lengths, `plan` files, the planner and
+  `default_sprint_days` all use the same limit. A planned sprint scheduled
+  longer than that must be shortened with `sprint edit --days` before it can
+  start; renaming or re-goaling an existing long sprint still works.
 
 ### Fixed
 
@@ -240,7 +242,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   date, so evening work (after UTC midnight) no longer lands on the next day.
   `report impediments --sprint` and the retro *Impediments* window use the
   sprint's local days converted to UTC the same way.
-
 - Accepting a `worktree` item no longer drops it back into Review after a
   successful merge. `item finalize finish` removed the worktree through Herdr,
   which also closed the item's workspace and killed the finalizer in it before
@@ -302,14 +303,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Store write transactions take the write lock up front (`BEGIN IMMEDIATE`),
   so concurrent writers (TUI, CLI, agents reporting verdicts) wait for the
   busy timeout instead of failing with `SQLITE_BUSY_SNAPSHOT`.
-
-### Changed
-
-- Sprints are capped at 31 days (was 90), following the Scrum Guide's "one
-  month or less". New and edited lengths, `plan` files, the planner and
-  `default_sprint_days` all use the same limit. A planned sprint scheduled
-  longer than that must be shortened with `sprint edit --days` before it can
-  start; renaming or re-goaling an existing long sprint still works.
 
 ## [0.2.0] - 2026-12-11
 

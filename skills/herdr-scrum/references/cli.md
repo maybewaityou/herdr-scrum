@@ -160,7 +160,7 @@ Any item can be the parent of another; no new `kind` is introduced.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
   the same status + priority group.
 
-### `item dependencies`
+### Dependencies: `item depend`
 
 `item depend S-2 --on S-1` records a static planning relationship: S-2 waits
 for S-1. It is separate from the runtime `Blocked` status.

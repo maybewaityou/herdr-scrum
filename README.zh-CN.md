@@ -4,7 +4,7 @@
 
 > 本文件是 [README.md](README.md) 的简体中文翻译。两者如有出入,以英文版为准。
 
-> 状态:**0.2.0 / M7+**。SQLite 存储、工作项/冲刺 CLI、共享工作区标签页启动、状态同步、站会/燃尽/速率/周期报告、徽章、`$EDITOR` 编辑、依赖、父子层级、归档、批量移动、截止日、跨看板转移、导入导出、主题、键位、本地化、后续消息、后台同步与自动备份均已可用。
+> 状态:**0.3.0 / M12**。SQLite 存储、工作项/冲刺 CLI、共享工作区 / 独立工作区 / worktree 启动、状态同步、Agent 审核与收尾门禁、完成定义与就绪定义、Sprint Review 与回顾、Facilitator、站会/燃尽/速率/周期报告、徽章、`$EDITOR` 编辑、依赖、父子层级、归档、批量移动、截止日、跨看板转移、导入导出、主题、键位、本地化、后续消息、后台同步与自动备份均已可用。
 
 ## 功能
 
@@ -413,7 +413,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -480,7 +480,7 @@ enforce = "block"
 
 Facilitator 在 `sync --watch` 运行期间代行 Scrum Master 的推动工作:没人盯着看板时,
 卡住的 Agent、当天的进展和该开的 Scrum 事件也不会被漏掉。它只通知人并记录自己的事件,
-从不改变工作项的状态、顺序、点数或冲刺范围,也从不给 Agent 发消息
+目前不给 Agent 发消息,并且从不改变工作项的状态、顺序、点数或冲刺范围
 ([ADR 0001](docs/adr/0001-facilitator-never-decides.md);术语见
 [`GLOSSARY.md`](GLOSSARY.md))。默认关闭:
 

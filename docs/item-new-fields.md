@@ -24,7 +24,7 @@ herdr-scrum item new <TITLE> [flags]
 | 输入 | 对应存储 | 含义 | 默认 / 约束 |
 |---|---|---|---|
 | `<TITLE>`（位置参数） | `title` | 工作项标题，单行摘要 | 必填；`trim()` 后不能为空（`NewItem::validate`，`src/domain/item.rs:152`） |
-| `--kind story\|task\|bug\|spike` | `kind` | 工作项类型 | 默认 `task` |
+| `--kind story\|task\|bug\|spike\|improvement` | `kind` | 工作项类型 | 默认 `task` |
 | `--priority 1..5` | `priority` | 优先级，**数字越小越高** | 默认 `3`；范围 1..=5，clap 与 domain 双重校验 |
 | `--points N` | `points` | 故事点估算 | 可空；上限 100（0 合法） |
 | `--desc` / `--description` | `description` | 长描述：要做什么 | 可空，空串会被清洗成 `NULL` |
@@ -67,7 +67,7 @@ herdr-scrum item new <TITLE> [flags]
 >
 > - **状态与冲刺分离**：`create_item` 的 INSERT 里状态是硬编码的 `'backlog'`（`src/store/sqlite/items.rs:168`），冲刺只影响 `sprint_id`。这让「创建」成为一个纯粹、可预测的操作，状态推进全部走状态机。
 > - **校验分两层**：CLI 用 clap 做范围校验，domain 的 `NewItem::validate` 再做一次空标题/优先级/点数校验，存储层还能兜底。对 agent 调用来说，错误会尽早、明确地暴露。
-> - **`kind` 目前是纯分类维度**：代码里 `ItemKind` 只参与显示、过滤和 TUI 表单，不分支任何业务流程。选择 story/task/bug/spike 不会改变状态机行为。
+> - **`kind` 基本是分类维度**：代码里 `ItemKind` 主要参与显示、过滤和 TUI 表单，选择 story/task/bug/spike 不会改变状态机行为。`improvement` 是例外：它表示回顾行动项，`retro actions` 会列出它，冲刺规划器会建议把未完成的纳入下个冲刺。
 
 ---
 
