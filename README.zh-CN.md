@@ -429,7 +429,30 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。收尾 Agent 的任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `[worktree] base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。收尾 Agent 的任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+
+### 看板级设置
+
+所有看板共用一个配置文件,但各仓库的分支和习惯不同。`[boards.<slug>]` 只修改一个看板的设置(`herdr-scrum boards` 会列出 slug):
+
+```toml
+[boards.my-repo]
+workspace_mode = "worktree"
+
+[boards.my-repo.worktree]
+base_branch = "develop"
+
+[boards.my-repo.review]
+agent = "codex"
+
+[boards.my-repo.finalize]
+agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
+```
+
+- `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。
+- 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`base_branch = ""` 表示源检出的当前分支。
+- `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
+- 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
 
 ### 完成定义(Definition of Done)
 
@@ -455,7 +478,7 @@ enforce = "block"
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验记录为 `dod_checked` 事件。
 - `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。
-- `doctor` 会报告空条目、重复条目、`block` 却没有任何校验命令,以及指向不存在看板的覆盖配置。
+- `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。
 
 启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
 
@@ -586,18 +609,20 @@ keep = 7                   # 1..=100
 
 [notifications]
 enabled = true
+# 可选:以 `<command> <title> <body>` 调用。
+# 默认 macOS 使用 osascript,Linux 使用 notify-send。
+command = "my-notifier"
 
 [review]
 agent = "codex"     # 默认审核 Agent;未设置时回退到 default_agent_kind,再回退到 claude
 auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
+[worktree]
+# base_branch = "main"    # 合并到这个分支;默认:源检出的当前分支
+
 [finalize]
 # agent = "claude"        # 不设置:Done 立即生效;设置:先合并/清理再 Done
-# base_branch = "main"    # 默认:源检出的当前分支
 # merge_args = ["--no-ff"] # 默认;传给 `git merge`
-# 可选:以 `<command> <title> <body>` 调用。
-# 默认 macOS 使用 osascript,Linux 使用 notify-send。
-command = "my-notifier"
 ```
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
@@ -624,7 +649,7 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 # tag_prefix = "sprint/"
 ```
 
-后,关闭冲刺会在 base 分支(`[finalize] base_branch`,否则为当前分支)上打 `sprint/<name>` tag,作为增量锚点。
+后,关闭冲刺会在 base 分支(`[worktree] base_branch`,否则为当前分支)上打 `sprint/<name>` tag,作为增量锚点。
 
 `sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。
 

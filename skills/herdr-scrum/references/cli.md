@@ -551,11 +551,17 @@ With `[finalize] agent` configured, a `Review -> Done` move starts a finalizer
 agent instead of moving the item:
 
 ```toml
+[worktree]
+base_branch = "main"      # default: the source checkout's current branch
+
 [finalize]
 agent = "claude"          # unset: Done is immediate
-base_branch = "main"      # default: the source checkout's current branch
 merge_args = ["--no-ff"]  # default
 ```
+
+`[finalize] base_branch` is the former name and still works; `[worktree]` wins if
+both are set. A board can have its own values, see
+[Configuration](#configuration-relevant-to-agents).
 
 The agent merges the item's worktree branch (`scrum/<board>/<key>`) into the
 base and then runs:
@@ -629,7 +635,19 @@ command = "my-notifier"   # optional; defaults to osascript/notify-send
 [start]
 # prompt_template = "Working on {key}: {title}\n\n{description}"
 # prompt_template_file = "/absolute/path/to/brief.md"
+
+[boards.demo]                 # overrides for one board, by slug
+workspace_mode = "worktree"
+
+[boards.demo.worktree]
+base_branch = "develop"
 ```
+
+A board can override `workspace_mode` and the sections `worktree`, `review`,
+`finalize`, `facilitator`, `dod` and `dor`. The first four sections are merged
+field by field over the global ones; `dod` and `dor` replace them. An empty
+string means the default, so `agent = ""` in `[boards.<slug>.finalize]` turns the
+finalize gate off for that board. `doctor` warns about slugs without a board.
 
 `sprint_planner` configures the TUI requirements chat; agents do not need it.
 

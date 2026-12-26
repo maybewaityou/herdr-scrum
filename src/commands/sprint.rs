@@ -34,7 +34,7 @@ fn cancel(args: SprintCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &store,
         &board,
         &summary.carryover,
-        ctx.config.workspace_mode(),
+        ctx.config.workspace_mode_for(&board.slug),
     );
 
     if args.json {
@@ -480,7 +480,7 @@ fn close(args: SprintCloseArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &store,
         &board,
         &summary.carryover,
-        ctx.config.workspace_mode(),
+        ctx.config.workspace_mode_for(&board.slug),
     );
 
     if args.json {

@@ -111,7 +111,7 @@ impl App {
                                     &Herdr::new(),
                                     &self.store,
                                     &item,
-                                    self.config.workspace_mode(),
+                                    self.workspace_mode(),
                                 );
                             }
                             self.pending_status =
@@ -233,7 +233,7 @@ impl App {
         }
 
         let config = self.config.clone();
-        let agent_kind = config.review_agent_kind();
+        let agent_kind = config.review_for(&self.board.slug).agent;
         self.view.start_form = Some(StartForm {
             item_keys: vec![key],
             agent_kind,
@@ -296,7 +296,7 @@ impl App {
             }
         };
         let agent_args = config.agent_args_for(&agent_kind);
-        let workspace_mode = config.workspace_mode();
+        let workspace_mode = self.workspace_mode();
         let start_options = StartOptions {
             agent_kind: agent_kind.clone(),
             agent_args: agent_args.clone(),
@@ -537,6 +537,7 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    use crate::config::Config;
     use crate::domain::Status;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
@@ -572,6 +573,48 @@ mod tests {
         let form = app.view.start_form.as_ref().expect("start form");
         assert_eq!(form.item_keys, ["S-1", "S-2"]);
         assert_eq!(form.mode, StartMode::Start);
+    }
+
+    #[test]
+    fn start_and_review_use_the_boards_own_settings() {
+        let mut app = app_with_ready_items();
+        app.config = toml::from_str::<Config>(
+            r#"
+            [review]
+            agent = "claude"
+
+            [boards.demo]
+            workspace_mode = "worktree"
+
+            [boards.demo.review]
+            agent = "codex"
+            "#,
+        )
+        .expect("config");
+        // Worktree mode warns about a directory without Git, and a preview
+        // does not call Herdr, so the warning shows which mode was used.
+        let repo = tempfile::tempdir().expect("tempdir");
+        app.board.repo_root = Some(repo.path().display().to_string());
+        load_all_items(&mut app);
+        mark(&mut app, &["S-1"]);
+        app.open_start_form();
+        app.view.start_form.as_mut().expect("start form").dry_run = true;
+        app.run_start();
+        assert!(app.view.prompt_preview.is_some(), "{}", app.view.status);
+        let status = &app.view.status;
+        assert!(status.contains("worktree mode needs a Git"), "{status}");
+
+        app.view.prompt_preview = None;
+        for status in [Status::InProgress, Status::Review] {
+            app.store
+                .move_item(app.board.id, "S-1", status)
+                .expect("move");
+        }
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.open_review_form();
+        let form = app.view.start_form.as_ref().expect("review form");
+        assert_eq!(form.agent_kind, "codex");
     }
 
     #[test]

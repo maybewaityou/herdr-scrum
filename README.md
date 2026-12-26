@@ -567,15 +567,48 @@ verdict to move the item to Done:
 agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
 auto_done = false   # true: Review -> Done on an approved agent verdict
 
+[worktree]
+# base_branch = "main"  # merge into this branch; default: the source checkout's current one
+
 [finalize]
 # agent = "claude"   # unset: Done is immediate; set: merge/cleanup before Done
-# base_branch = "main"  # default: the source checkout's current branch
 # merge_args = ["--no-ff"]  # default; passed to `git merge`
 ```
 
 When `[finalize] agent` is set, the Done gate runs after the human accepts the
 item (or after an `auto_done` approval). The finalizer never bypasses the human
 decision; it only performs the merge and cleanup required by that decision.
+
+### Board overrides
+
+One config file serves every board, but repositories differ in their branches
+and habits. `[boards.<slug>]` changes settings for a single board
+(`herdr-scrum boards` lists the slugs):
+
+```toml
+[boards.my-repo]
+workspace_mode = "worktree"
+
+[boards.my-repo.worktree]
+base_branch = "develop"
+
+[boards.my-repo.review]
+agent = "codex"
+
+[boards.my-repo.finalize]
+agent = ""           # this board accepts into Done without a finalizer
+```
+
+- `worktree`, `review`, `finalize` and `facilitator` are merged field by field:
+  whatever the board does not set comes from the global section. `dod` and `dor`
+  replace the global section as a whole.
+- An empty string goes back to the default instead of the global value:
+  `agent = ""` under `finalize` turns the gate off, and `base_branch = ""` means
+  the source checkout's current branch.
+- `base_branch` used to be in `[finalize]` and still works there, globally and
+  per board. If both sections set it, `[worktree]` wins; a board's setting always
+  wins over a global one.
+- `doctor` warns about an override whose slug matches no board.
 
 ### Definition of Done
 
@@ -616,8 +649,7 @@ enforce = "block"
   stored as a `dod_checked` event.
 - `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
   show each entry as `[x]` met, `[!]` failing or `[ ]` unverified.
-- `doctor` reports empty or duplicate entries, `block` without any check, and
-  board overrides for unknown slugs.
+- `doctor` reports empty or duplicate entries and `block` without any check.
 
 The TUI refuses batch Done while DoD checks are enabled, so checks always run
 in the background for one item at a time.
@@ -887,9 +919,9 @@ review.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. The agent merges the item's worktree
-branch into `base_branch` (default: the source checkout's current branch) with
-`merge_args` (default `--no-ff`), then calls `item finalize finish`. That
-command verifies the branch is merged, removes the Git worktree, clears the
+branch into `[worktree] base_branch` (default: the source checkout's current
+branch) with `merge_args` (default `--no-ff`), then calls `item finalize
+finish`. That command verifies the branch is merged, removes the Git worktree, clears the
 item link, moves Review → Done, and closes the implementation
 workspace/tab/agent last. A failed merge leaves the item in Review with a
 `finalize failed` event and its workspace open. So does a worktree with
@@ -1009,7 +1041,7 @@ tag = true             # tag the base branch when a sprint closes
 # tag_prefix = "sprint/"
 ```
 
-closing a sprint tags the base branch (`[finalize] base_branch`, else the
+closing a sprint tags the base branch (`[worktree] base_branch`, else the
 current branch) as `sprint/<name>`, anchoring the Increment.
 
 `sprint start`, `sprint schedule` and `sprint edit` accept `--capacity N`

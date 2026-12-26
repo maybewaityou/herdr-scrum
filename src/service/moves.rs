@@ -62,15 +62,15 @@ pub fn move_one(
     if accepts_done(&before, target) {
         dod_gate(store, board, config, &before, options.force, &mut outcome)?;
 
+        let finalize = config.finalize_for(&board.slug);
         if !options.force
-            && let Some(agent_kind) = config.finalize.agent()
+            && let Some(agent_kind) = finalize.agent.clone()
         {
-            let agent_kind = agent_kind.to_string();
             let started = request_finalize(
                 store,
                 board,
                 &before,
-                &config.finalize,
+                &finalize,
                 &FinalizeOptions {
                     agent_args: config.agent_args_for(&agent_kind),
                     agent_kind,
@@ -90,7 +90,7 @@ pub fn move_one(
     let after = store.move_item(board.id, key, target)?;
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode();
+        let mode = config.workspace_mode_for(&board.slug);
         apply_link_side_effects(&herdr, store, Some(&before), &after, mode);
         refresh_workspace_summary(&herdr, store, board, mode);
     }
@@ -121,7 +121,8 @@ pub fn move_many(
     if unique.is_empty() {
         return Err(anyhow!("no items to move"));
     }
-    if target == Status::Done && !options.force && config.finalize.agent().is_some() {
+    if target == Status::Done && !options.force && config.finalize_for(&board.slug).agent.is_some()
+    {
         return Err(anyhow!(
             "bulk Done is disabled while [finalize] is enabled; move Review items one at a time, \
              or pass --force to skip the merge/cleanup gate"
@@ -150,7 +151,7 @@ pub fn move_many(
     let moved = store.move_items(board.id, &unique, target)?;
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode();
+        let mode = config.workspace_mode_for(&board.slug);
         for item in &moved {
             let previous = before.iter().find(|candidate| candidate.key == item.key);
             apply_link_side_effects(&herdr, store, previous, item, mode);
@@ -306,7 +307,7 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir(board, item, config.workspace_mode()) {
+        match super::dod::check_dir(board, item, config.workspace_mode_for(&board.slug)) {
             Some(dir) => {
                 let results = super::dod::run_checks(&dod.items, &dir, dod.timeout());
                 store.record_dod_check(board.id, &item.key, &results)?;
@@ -397,7 +398,7 @@ fn push_flow_warnings(
             target.label()
         ));
     }
-    let mode = config.workspace_mode();
+    let mode = config.workspace_mode_for(&board.slug);
     for item in before {
         if let Some(warning) = uncommitted_review_warning(board, item, target, mode) {
             outcome.warnings.push(warning);

@@ -150,7 +150,7 @@ fn sync_once(
     let changes = store.apply_agent_states(board.id, &updates)?;
     // Entering Review in worktree mode only merges what was committed; warn
     // (without blocking) when the item's checkout still has uncommitted work.
-    let mode = config.workspace_mode();
+    let mode = config.workspace_mode_for(&board.slug);
     let mut warnings = changes
         .iter()
         .filter(|change| change.to == Status::Review)
@@ -178,11 +178,11 @@ fn sync_once(
     };
     if let Some(TimeboxOutcome::Closed(summary)) = &timebox {
         for item in &summary.carryover {
-            clear_item_badges(&herdr, store, item, config.workspace_mode());
-            release_managed_tab(&herdr, store, item, config.workspace_mode());
+            clear_item_badges(&herdr, store, item, mode);
+            release_managed_tab(&herdr, store, item, mode);
         }
     }
-    let badged = refresh_board_badges(store, board, config.workspace_mode())?;
+    let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {
         changes,
         badged,

@@ -9,6 +9,6 @@ use crate::store::Store;
 /// server from starting.
 pub fn run(config: &Config) -> anyhow::Result<()> {
     let store = Store::open_default()?;
-    let _ = refresh_all_badges(&store, config.workspace_mode());
+    let _ = refresh_all_badges(&store, config);
     Ok(())
 }

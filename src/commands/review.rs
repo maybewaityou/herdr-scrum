@@ -32,7 +32,9 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
     let config = ctx.config;
-    let agent_kind = args.agent.unwrap_or_else(|| config.review_agent_kind());
+    let agent_kind = args
+        .agent
+        .unwrap_or_else(|| config.review_for(&board.slug).agent);
     let agent_args = if args.agent_args.is_empty() {
         config.agent_args_for(&agent_kind)
     } else {
@@ -47,7 +49,7 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             agent_kind,
             agent_args,
             dry_run: args.dry_run,
-            workspace_mode: config.workspace_mode(),
+            workspace_mode: config.workspace_mode_for(&board.slug),
             language: config.agent_language(),
             dod: config.dod_for(&board.slug).items.clone(),
         },
@@ -134,8 +136,10 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // Auto-done goes through the shared move service so the DoD gate and the
     // finalizer apply exactly as they do for a human accept. The store only
     // performs the move itself when neither gate exists.
-    let gated = config.finalize.agent().is_some() || dod.enforce != Enforce::Off && !dod.is_empty();
-    let auto_done_now = config.review.auto_done && !gated;
+    let gated = config.finalize_for(&board.slug).agent.is_some()
+        || dod.enforce != Enforce::Off && !dod.is_empty();
+    let auto_done = config.review_for(&board.slug).auto_done;
+    let auto_done_now = auto_done && !gated;
     let before = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -152,22 +156,17 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .context("record review verdict")?;
 
     let herdr = Herdr::new();
+    let mode = ctx.config.workspace_mode_for(&board.slug);
     if outcome.item.status == Status::Done {
         // auto-done accepted the item inside `finish_review`; the link it just
         // cleared still names the implementation tab that must be closed.
-        apply_link_side_effects(
-            &herdr,
-            &store,
-            Some(&before),
-            &outcome.item,
-            ctx.config.workspace_mode(),
-        );
-        refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
+        apply_link_side_effects(&herdr, &store, Some(&before), &outcome.item, mode);
+        refresh_workspace_summary(&herdr, &store, &board, mode);
     }
 
     let mut finalize_started = None;
     let mut gate_error = None;
-    if verdict == ReviewVerdict::Approved && config.review.auto_done && gated {
+    if verdict == ReviewVerdict::Approved && auto_done && gated {
         match move_one(
             &mut store,
             &board,
@@ -188,7 +187,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             Err(error) => gate_error = Some(format!("{error:#}")),
         }
     }
-    refresh_item_badges(&herdr, &store, &outcome.item, ctx.config.workspace_mode());
+    refresh_item_badges(&herdr, &store, &outcome.item, mode);
 
     for warning in &warnings {
         eprintln!("warning: {warning}");

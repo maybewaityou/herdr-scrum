@@ -251,6 +251,44 @@ fn closing_a_sprint_can_tag_the_increment() {
 }
 
 #[test]
+fn the_increment_tag_lands_on_the_boards_base_branch() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    git(&project, &["config", "user.name", "t"]);
+    git(&project, &["config", "user.email", "t@example.com"]);
+    git(
+        &project,
+        &["commit", "-q", "--allow-empty", "-m", "released"],
+    );
+    git(&project, &["branch", "develop"]);
+    git(
+        &project,
+        &["commit", "-q", "--allow-empty", "-m", "not released"],
+    );
+    write_config(
+        &config,
+        "[sprint_review]\ntag = true\n[boards.demo-project.worktree]\nbase_branch = \"develop\"\n",
+    );
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+
+    assert_eq!(
+        git(&project, &["rev-parse", "sprint/s1^{commit}"]),
+        git(&project, &["rev-parse", "develop"])
+    );
+}
+
+#[test]
 fn retro_actions_become_improvements_and_carry_into_the_next_retro() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

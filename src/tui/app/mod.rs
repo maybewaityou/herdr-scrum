@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 
-use crate::config::Config;
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::moves;
@@ -292,6 +292,11 @@ impl App {
         }
     }
 
+    /// The workspace mode configured for this board.
+    pub(super) fn workspace_mode(&self) -> WorkspaceMode {
+        self.config.workspace_mode_for(&self.board.slug)
+    }
+
     /// Load the selected item's events into the per-item cache when they are
     /// not there yet. Called before each draw, so moving the selection costs
     /// one indexed query and staying on an item costs nothing.
@@ -348,7 +353,7 @@ impl App {
                                     &herdr,
                                     &self.store,
                                     &item,
-                                    self.config.workspace_mode(),
+                                    self.workspace_mode(),
                                 );
                             }
                         }
@@ -377,13 +382,8 @@ impl App {
             Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
                 if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
                     for item in &summary.carryover {
-                        clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
-                        release_managed_tab(
-                            &herdr,
-                            &self.store,
-                            item,
-                            self.config.workspace_mode(),
-                        );
+                        clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
+                        release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
                     }
                 }
                 self.pending_status = Some(outcome.message());
@@ -465,12 +465,7 @@ impl App {
         }
         // Best effort: the board stays usable if a snapshot cannot be written.
         let _ = self.store.snapshot_sprint(self.board.id);
-        refresh_workspace_summary(
-            &herdr,
-            &self.store,
-            &self.board,
-            self.config.workspace_mode(),
-        );
+        refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
         // Events are cached per item and loaded on demand for the selection
         // (see `ensure_selected_events`); the full board history, including
@@ -585,7 +580,7 @@ mod tests {
         .expect("write config");
         assert_eq!(app.reload_config(), None);
         assert_eq!(
-            app.config.workspace_mode(),
+            app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
         assert_eq!(app.keymap.action_for('z'), Some(KeyAction::Reload));
@@ -594,7 +589,7 @@ mod tests {
         let problem = app.reload_config().expect("parse error is reported");
         assert!(problem.contains("keeping the previous config"), "{problem}");
         assert_eq!(
-            app.config.workspace_mode(),
+            app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
     }

@@ -225,6 +225,28 @@ fn m2_start_worktree_mode_creates_then_reuses_checkout() {
 }
 
 #[test]
+fn a_board_can_start_in_its_own_workspace_mode() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    write_config(
+        &config,
+        "workspace_mode = \"per-item\"\n[boards.app]\nworkspace_mode = \"worktree\"\n",
+    );
+
+    for (name, mode) in [("app", "worktree"), ("docs", "per-item")] {
+        let project = temp.path().join(name);
+        fs::create_dir_all(&project).expect("project dir");
+        git_init(&project);
+        let run = |args: &[&str]| scrum_json(&state, &config, &project, args);
+        run(&["item", "new", "start me", "--json"]);
+        run(&["item", "move", "S-1", "ready", "--json"]);
+        let outcome = run(&["item", "start", "S-1", "--dry-run", "--json"]);
+        assert_eq!(outcome["workspace_mode"], mode, "board {name}");
+    }
+}
+
+#[test]
 fn a_broken_config_warns_instead_of_silently_changing_the_mode() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

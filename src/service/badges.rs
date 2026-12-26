@@ -1,4 +1,4 @@
-use crate::config::WorkspaceMode;
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::{ItemFilter, SprintFilter, Store};
@@ -11,9 +11,9 @@ pub const BADGE_KEYS: [&str; 5] = [
     "scrum_sprint",
 ];
 
-/// `configured` is the `workspace_mode` from the plugin config; items whose
-/// target says otherwise (see [`item_workspace_mode`]) still get the right
-/// badges.
+/// `configured` is the board's `workspace_mode` from the plugin config; items
+/// whose target says otherwise (see [`item_workspace_mode`]) still get the
+/// right badges.
 pub fn refresh_board_badges(
     store: &Store,
     board: &Board,
@@ -82,11 +82,11 @@ pub fn refresh_workspace_summary(herdr: &Herdr, store: &Store, board: &Board, mo
     refresh_shared_summary(herdr, &board, &items);
 }
 
-pub fn refresh_all_badges(store: &Store, configured: WorkspaceMode) -> anyhow::Result<usize> {
+pub fn refresh_all_badges(store: &Store, config: &Config) -> anyhow::Result<usize> {
     let boards = store.list_boards()?;
     let mut count = 0;
     for board in &boards {
-        count += refresh_board_badges(store, board, configured)?;
+        count += refresh_board_badges(store, board, config.workspace_mode_for(&board.slug))?;
     }
     Ok(count)
 }

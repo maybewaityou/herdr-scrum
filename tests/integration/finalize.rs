@@ -322,6 +322,60 @@ impl WorktreeItem {
     }
 }
 
+#[test]
+fn a_board_merges_into_its_own_base_branch() {
+    let item = WorktreeItem::in_review();
+    write_config(
+        &item.config,
+        "workspace_mode = \"worktree\"\n\
+         [worktree]\nbase_branch = \"main\"\n\
+         [finalize]\nagent = \"claude\"\nmerge_args = [\"--no-ff\", \"--log\"]\n\
+         [boards.demo-project.worktree]\nbase_branch = \"develop\"\n",
+    );
+
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+
+    assert_eq!(item.finalize()["base_ref"], "develop");
+    let calls = item.herdr_calls();
+    let merge = format!("merge --no-ff --log {}", WorktreeItem::BRANCH);
+    assert!(calls.contains("checkout develop\n"), "{calls}");
+    assert!(calls.contains(&merge), "{calls}");
+}
+
+#[test]
+fn the_worktree_base_branch_wins_over_its_finalize_alias() {
+    let item = WorktreeItem::in_review();
+    write_config(
+        &item.config,
+        "workspace_mode = \"worktree\"\n\
+         [worktree]\nbase_branch = \"develop\"\n\
+         [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n",
+    );
+
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+
+    assert_eq!(item.finalize()["base_ref"], "develop");
+}
+
+#[test]
+fn a_board_can_turn_the_finalize_gate_off() {
+    let item = WorktreeItem::in_review();
+    write_config(
+        &item.config,
+        "workspace_mode = \"worktree\"\n\
+         [finalize]\nagent = \"claude\"\n\
+         [boards.demo-project.finalize]\nagent = \"\"\n",
+    );
+
+    let refused = item.run(&["item", "finalize", "start", "S-1"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("finalize is disabled"), "{stderr}");
+
+    let moved = item.json(&["item", "move", "S-1", "done", "--json"]);
+    assert_eq!(moved["status"], "done");
+    assert!(!item.herdr_calls().contains("agent start finalize-"));
+}
+
 /// The finalizer runs in the worktree's own workspace, and closing that kills
 /// it. Everything else has to be over by then, or the item stays in Review with
 /// its branch merged and its worktree gone.
