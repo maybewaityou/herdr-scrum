@@ -92,13 +92,7 @@ fn run_loop(
         // modal frozen behind a blocking `herdr agent start`.
         app.poll_start_results();
         app.poll_planner_results();
-        if app.db_changed() {
-            app.reload();
-        }
-        if app.reload_requested {
-            app.reload_requested = false;
-            app.reload();
-        }
+        app.reload_if_changed();
 
         // Best effort: the details panel shows no events rather than failing.
         let _ = app.ensure_selected_events();

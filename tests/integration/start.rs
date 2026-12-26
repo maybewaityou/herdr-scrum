@@ -1,12 +1,13 @@
 //! `item start`: workspaces, tabs, worktrees, agent args and prompt templates.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake,
+    fake_herdr, git_init, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
 };
 
 #[test]
@@ -809,4 +810,140 @@ fn m7_start_rejects_two_prompt_template_sources() {
     assert!(!output.status.success(), "two sources must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("not both"), "stderr: {stderr}");
+}
+
+/// A worktree-mode board whose first `count` items are Ready.
+fn ready_worktree_board(root: &Path, count: usize) -> (PathBuf, PathBuf, PathBuf) {
+    let state = root.join("state");
+    let config = root.join("config");
+    let project = root.join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    write_config(&config, "workspace_mode = \"worktree\"\n");
+    for number in 1..=count {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "new", &format!("task {number}"), "--json"],
+        );
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", &format!("S-{number}"), "ready", "--json"],
+        );
+    }
+    (state, config, project)
+}
+
+fn item_status(state: &Path, config: &Path, project: &Path, key: &str) -> String {
+    let shown = scrum_json(state, config, project, &["item", "show", key, "--json"]);
+    shown["item"]["status"]
+        .as_str()
+        .expect("status")
+        .to_string()
+}
+
+#[test]
+fn one_start_gives_each_item_its_own_worktree_and_agent() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 3);
+    let (herdr, log) = fake_herdr(temp.path());
+
+    let started = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-3", "S-1", "S-3", "--json"],
+    );
+
+    let keys: Vec<&str> = started
+        .as_array()
+        .expect("a list for several keys")
+        .iter()
+        .map(|outcome| outcome["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, ["S-3", "S-1"], "in the order given, without repeats");
+
+    let log_text = fs::read_to_string(&log).expect("read fake herdr log");
+    for key in ["s-1", "s-3"] {
+        let branch = format!("--branch scrum/demo-project/{key} ");
+        let agent = format!("agent start scrum-demo-project-{key} ");
+        assert_eq!(log_text.matches(&branch).count(), 1, "log: {log_text}");
+        assert_eq!(log_text.matches(&agent).count(), 1, "log: {log_text}");
+    }
+    assert_eq!(item_status(&state, &config, &project, "S-1"), "in_progress");
+    assert_eq!(item_status(&state, &config, &project, "S-2"), "ready");
+    assert_eq!(item_status(&state, &config, &project, "S-3"), "in_progress");
+}
+
+#[test]
+fn a_batch_starts_nothing_while_one_item_may_not_start() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 2);
+    let (herdr, log) = fake_herdr(temp.path());
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "not ready", "--json"],
+    );
+    let depend = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1"],
+    );
+    assert!(depend.status.success(), "{depend:?}");
+    let start = |args: &[&str]| {
+        let args = [&["item", "start"], args].concat();
+        scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args)
+    };
+
+    let refused = start(&["S-1", "S-2", "S-3", "S-9"]);
+
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("S-2 is blocked by S-1"), "{stderr}");
+    assert!(stderr.contains("S-3 is Backlog"), "{stderr}");
+    assert!(stderr.contains("item not found: S-9"), "{stderr}");
+    assert!(!log.exists(), "herdr was called");
+    assert_eq!(item_status(&state, &config, &project, "S-1"), "ready");
+
+    let forced = start(&["S-2", "--force"]);
+    assert!(forced.status.success(), "{forced:?}");
+    assert_eq!(item_status(&state, &config, &project, "S-2"), "in_progress");
+}
+
+#[test]
+fn a_start_that_fails_leaves_the_rest_of_the_batch_running() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 2);
+    let (herdr, log) = fake_herdr(temp.path());
+
+    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(["item", "start", "S-1", "S-2", "--json"])
+        .current_dir(&project)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+        .env("HERDR_BIN_PATH", &herdr)
+        .env("FAKE_HERDR_LOG", &log)
+        .env("FAKE_BROKEN_BRANCH", "scrum/demo-project/s-1")
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .output()
+        .expect("run herdr-scrum");
+
+    assert!(!output.status.success(), "a script must notice the failure");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("S-1: create worktree"), "{stderr}");
+    assert!(stderr.contains("1 of 2 items did not start"), "{stderr}");
+    let started: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    assert_eq!(started[0]["key"], "S-2");
+    assert_eq!(started.as_array().map(Vec::len), Some(1));
+    assert_eq!(item_status(&state, &config, &project, "S-1"), "ready");
+    assert_eq!(item_status(&state, &config, &project, "S-2"), "in_progress");
 }

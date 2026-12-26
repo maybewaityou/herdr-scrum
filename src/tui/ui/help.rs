@@ -110,7 +110,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("Space", "mark / unmark for batch actions"),
             ("A", "archive / restore marked items"),
             ("[ / ]", "move within the priority group"),
-            ("s", "start Ready item as tab + agent"),
+            ("s", "start Ready item (or marked items), one agent each"),
             ("v", "request an independent agent review"),
             ("p", "prompt the item's linked agent"),
             (

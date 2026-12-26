@@ -160,7 +160,8 @@ pub enum StartMode {
 
 #[derive(Debug, Clone)]
 pub struct StartForm {
-    pub item_key: String,
+    /// One item, or every marked one when starting a batch.
+    pub item_keys: Vec<String>,
     pub agent_kind: String,
     pub dry_run: bool,
     pub field: StartField,

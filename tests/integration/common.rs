@@ -157,6 +157,10 @@ case "$1" in
       create|open)
         branch=$(flag_value --branch "$@")
         if [ -z "$branch" ]; then branch=$(cat "$state/worktree_branch" 2>/dev/null || echo ""); fi
+        if [ "$branch" = "${FAKE_BROKEN_BRANCH:-none}" ]; then
+          echo '{"error":{"code":"worktree_failed","message":"no space left"}}' >&2
+          exit 1
+        fi
         path=$(flag_value --path "$@")
         if [ -z "$path" ]; then path="$state/wt-checkout"; fi
         label=$(flag_value --label "$@")

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
 
@@ -14,8 +16,9 @@ use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
-    MoveOptions, StartOptions, clear_item_badges, edit_item_interactive, move_many, move_one,
-    prompt_item, refresh_item_badges, refresh_workspace_summary, release_managed_tab, start_item,
+    MoveOptions, StartOptions, StartOutcome, clear_item_badges, edit_item_interactive, move_many,
+    move_one, prompt_item, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
+    start_items, startable_items,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -607,9 +610,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let item = store
-        .get_item(board.id, &args.key)?
-        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let items = startable_items(&store, &board, &args.keys, args.force)?;
     let config = ctx.config;
     let prompt_template = config
         .start_prompt_template()
@@ -624,27 +625,66 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         args.agent_args.clone()
     };
+    let options = StartOptions {
+        agent_kind,
+        agent_args,
+        dry_run: args.dry_run,
+        workspace_mode,
+        prompt_template,
+        language: config.agent_language(),
+        dod: config.dod_for(&board.slug).items.clone(),
+        force: args.force,
+    };
 
-    let outcome = start_item(
-        &mut store,
-        &board,
-        &item,
-        &StartOptions {
-            agent_kind,
-            agent_args,
-            dry_run: args.dry_run,
-            workspace_mode,
-            prompt_template,
-            language: config.agent_language(),
-            dod: config.dod_for(&board.slug).items.clone(),
-        },
-    )?;
-
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&outcome)?);
-        return Ok(());
+    let mut results = HashMap::new();
+    start_items(&board, &items, &options, |key, result| {
+        results.insert(key.to_string(), result);
+    });
+    let mut started = Vec::new();
+    let mut failed = Vec::new();
+    for item in &items {
+        match results.remove(&item.key) {
+            Some(Ok(outcome)) => started.push(outcome),
+            Some(Err(error)) => failed.push((&item.key, error)),
+            None => {}
+        }
     }
 
+    // One key keeps the error and the JSON of a single start.
+    let single = args.keys.len() == 1;
+    if single && let Some((_, error)) = failed.pop() {
+        return Err(error);
+    }
+    if args.json {
+        let json = if single {
+            serde_json::to_string_pretty(&started[0])?
+        } else {
+            serde_json::to_string_pretty(&started)?
+        };
+        println!("{json}");
+    } else {
+        for (index, outcome) in started.iter().enumerate() {
+            if index > 0 {
+                println!();
+            }
+            print_start(outcome);
+        }
+    }
+    for (key, error) in &failed {
+        eprintln!("{key}: {error:#}");
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "{} of {} items did not start",
+            failed.len(),
+            items.len()
+        ))
+    }
+}
+
+fn print_start(outcome: &StartOutcome) {
     if outcome.dry_run {
         println!("dry run for {} (no changes)", outcome.key);
         println!("agent: {}", outcome.agent_name);
@@ -661,7 +701,7 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("workspace label: {}", outcome.workspace_label);
         println!("tab label:       {}", outcome.tab_label);
         println!("prompt:\n{}", outcome.prompt);
-        return Ok(());
+        return;
     }
 
     println!("started {} as {}", outcome.key, outcome.agent_name);
@@ -687,8 +727,6 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(error) = &outcome.prompt_error {
         println!("warning: prompt was not delivered: {error}");
     }
-
-    Ok(())
 }
 
 fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {

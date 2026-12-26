@@ -352,9 +352,22 @@ impl App {
     }
 
     fn key_prompt_preview(&mut self, code: KeyCode) {
-        if matches!(code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
-            self.view.prompt_preview = None;
-            self.view.info("dry run preview closed".to_string());
+        let Some(preview) = &mut self.view.prompt_preview else {
+            return;
+        };
+        match code {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
+                self.view.prompt_preview = None;
+                self.view.info("dry run preview closed".to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
+                preview.scroll = preview.scroll.saturating_sub(3);
+            }
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+                preview.scroll = preview.scroll.saturating_add(3);
+            }
+            KeyCode::Home => preview.scroll = 0,
+            _ => {}
         }
     }
 

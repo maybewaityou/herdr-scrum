@@ -90,7 +90,9 @@ pub fn tr(text: &'static str) -> &'static str {
         "mark / unmark for batch actions" => "标记/取消标记以批量操作",
         "archive / restore marked items" => "归档/恢复已标记项",
         "move within the priority group" => "在同一优先级组内移动",
-        "start Ready item as tab + agent" => "把 Ready 项作为标签页 + Agent 启动",
+        "start Ready item (or marked items), one agent each" => {
+            "启动 Ready 项(或已标记项),每项一个 Agent"
+        }
         "prompt the item's linked agent" => "向已关联 Agent 发送消息",
         "mark Done (human confirm)" => "标记完成(需人工确认)",
         "mark Done (human confirm; runs finalize when configured)" => {
@@ -262,6 +264,8 @@ pub fn tr(text: &'static str) -> &'static str {
         "Planner: " => "规划器: ",
         "Unlink {}?" => "解除 {} 的关联?",
         "Move {} marked item(s)" => "移动 {} 个标记项",
+        "Start {} marked item(s)" => "启动 {} 个标记项",
+        "Dry run prompt · ↑/↓ scroll · Esc close" => "试运行简报 · ↑/↓ 滚动 · Esc 关闭",
         "This clears workspace, pane and agent." => "这会清除工作区、窗格与 Agent 关联。",
         "last 24h" => "最近 24 小时",
         "Close {}?" => "关闭 {}?",

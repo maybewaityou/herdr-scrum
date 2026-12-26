@@ -8,7 +8,7 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table,
 };
 
-use super::i18n::tr;
+use super::i18n::{fill, tr};
 use super::{active_style, active_text, centered_rect_fixed};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -195,12 +195,20 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
 pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let width = area.width.saturating_sub(40).min(70);
     let popup = centered_rect_fixed(width, 8, area);
+    let keys = form.item_keys.join(", ");
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(match form.mode {
-            StartMode::Start => format!(" Start {} ", form.item_key),
-            StartMode::Review => format!(" Review {} ", form.item_key),
+            StartMode::Start if form.item_keys.len() > 1 => format!(
+                " {}: {keys} ",
+                fill(
+                    "Start {} marked item(s)",
+                    &[form.item_keys.len().to_string()]
+                )
+            ),
+            StartMode::Start => format!(" Start {keys} "),
+            StartMode::Review => format!(" Review {keys} "),
         });
     let inner = block.inner(popup);
     frame.render_widget(Clear, popup);
@@ -516,7 +524,7 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         view.start_form = Some(StartForm {
-            item_key: "S-1".to_string(),
+            item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
             dry_run: true,
             field: StartField::DryRun,
@@ -646,7 +654,7 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         view.start_form = Some(StartForm {
-            item_key: "S-1".to_string(),
+            item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
             dry_run: false,
             field: StartField::Agent,

@@ -47,10 +47,11 @@ pub use self::forms::{
 pub use self::forms::DropdownTarget;
 pub use self::view::{
     BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
-    SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
-    visible_event_note,
+    PromptPreview, SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup,
+    SwimlaneView, visible_event_note,
 };
 
+use self::agents::StartReport;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
 use self::keymap::Keymap;
@@ -69,6 +70,15 @@ impl SpawnKind {
             SpawnKind::Start => "starting",
             SpawnKind::Review => "reviewing",
             SpawnKind::Finalize => "finalizing",
+        }
+    }
+
+    /// Names the operation in its result message.
+    fn verb(self) -> &'static str {
+        match self {
+            SpawnKind::Start => "start",
+            SpawnKind::Review => "review",
+            SpawnKind::Finalize => "finalize",
         }
     }
 }
@@ -124,6 +134,10 @@ pub struct App {
     planner_rx: Receiver<PlannerResult>,
     /// Status to show after the next reload (e.g. "started S-1 as claude").
     pending_status: Option<String>,
+    /// Whether `pending_status` reports a failure.
+    pending_failed: bool,
+    /// Starts that finished while others are still under way.
+    start_report: StartReport,
     /// Review/finalize state captured when the detail overlay was opened.
     /// A reload that changes it refreshes the overlay once, so an async
     /// `finalized` / `finalize failed` verdict appears without pressing `r`.
@@ -182,6 +196,8 @@ impl App {
             planner_tx,
             planner_rx,
             pending_status: None,
+            pending_failed: false,
+            start_report: StartReport::default(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,
@@ -194,8 +210,19 @@ impl App {
         self.last_refresh.elapsed() >= interval
     }
 
+    /// Reload once if the database changed or an action asked for it.
+    ///
+    /// A finished start does both. Reloading for each would replace its
+    /// message with the item count before it was ever drawn.
+    pub fn reload_if_changed(&mut self) {
+        let changed = self.db_changed();
+        if std::mem::take(&mut self.reload_requested) || changed {
+            self.reload();
+        }
+    }
+
     /// True when another process changed the SQLite database or its WAL.
-    pub fn db_changed(&mut self) -> bool {
+    fn db_changed(&mut self) -> bool {
         let stamp = self.db_stamp();
         let Some(stamp) = stamp else {
             return false;
@@ -501,7 +528,8 @@ impl App {
                 status.push_str(&format!(" · WIP over: {}", over.join(", ")));
             }
         }
-        if has_problems {
+        let failed = std::mem::take(&mut self.pending_failed);
+        if has_problems || failed {
             self.view.error(status);
         } else {
             self.view.info(status);
@@ -614,6 +642,43 @@ mod tests {
     }
 
     #[test]
+    fn the_result_of_a_start_survives_the_reload_it_causes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        app.db_mtime = app.db_stamp();
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
+
+        // The worker writes through its own connection, then reports.
+        Store::open(&path)
+            .expect("second store")
+            .create_item(app.board.id, &sample_new_item("started"), None)
+            .expect("item");
+        app.start_tx
+            .send(StartResult {
+                key: "S-1".to_string(),
+                kind: SpawnKind::Start,
+                outcome: Ok(Some(outcome("S-1"))),
+                warnings: Vec::new(),
+            })
+            .unwrap();
+        app.poll_start_results();
+        app.reload_if_changed();
+        app.reload_if_changed();
+
+        assert!(
+            app.view.status.starts_with("started S-1 as scrum-s-1"),
+            "{}",
+            app.view.status
+        );
+    }
+
+    #[test]
     fn db_changes_from_another_connection_are_detected() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("scrum.db");
@@ -642,6 +707,8 @@ mod tests {
             planner_tx,
             planner_rx,
             pending_status: None,
+            pending_failed: false,
+            start_report: StartReport::default(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,

@@ -8,6 +8,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Start several items at once: mark Ready items with `Space` in the TUI and
+  press `s`, or run `item start S-1 S-2 S-3`. The agents start in parallel, in
+  `worktree` mode each in its own worktree. If any item may not start, none
+  does and the error names every such item; once the starts are under way, one
+  failure does not stop the others. With several keys `--json` prints a list.
 - `board --overlay` shows the board in a Herdr overlay pane, or focuses the pane
   that already shows it. The plugin's "open board" action now runs it and
   `scripts/open-board.sh` is gone.
@@ -183,6 +188,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `item start` and the TUI `s` key refuse an item whose dependencies are
+  unfinished, like a move to In Progress does; `item start --force` overrides
+  this. They also refuse archived items.
+- The dry-run prompt preview in the TUI scrolls.
 - The plugin config is loaded once per operation and passed down instead of
   being re-parsed on every lookup. The TUI re-reads it on each reload (and
   `sync --watch` on each poll), so `workspace_mode`, WIP limits, gates and key
@@ -218,23 +227,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The cumulative flow diagram buckets events by local day instead of the UTC
-  date, so evening work (after UTC midnight) no longer lands on the next day.
-  `report impediments --sprint` and the retro *Impediments* window use the
-  sprint's local days converted to UTC the same way.
-- Pressing the board shortcut again returns to the open board instead of
-  stacking another copy on top, each of which had to be closed separately. Each
-  board has at most one overlay pane, also when it is open in another tab.
-- The cumulative flow diagram buckets events by local day instead of the UTC
-  date, so evening work (after UTC midnight) no longer lands on the next day.
-  `report impediments --sprint` and the retro *Impediments* window use the
-  sprint's local days converted to UTC the same way.
 - Pressing the board shortcut again returns to the open board instead of
   stacking another copy on top, each of which had to be closed separately. Each
   board has at most one overlay pane, also when it is open in another tab.
 - The TUI shows the result of a background start again. The start's own database
   write caused a second reload, which replaced the message with the item count
   before it was drawn.
+- The cumulative flow diagram buckets events by local day instead of the UTC
+  date, so evening work (after UTC midnight) no longer lands on the next day.
+  `report impediments --sprint` and the retro *Impediments* window use the
+  sprint's local days converted to UTC the same way.
 
 - Accepting a `worktree` item no longer drops it back into Review after a
   successful merge. `item finalize finish` removed the worktree through Herdr,

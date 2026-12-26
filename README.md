@@ -200,6 +200,8 @@ herdr-scrum item edit S-4 --clear-parent
 # Start a Ready item as a tab + agent (dry-run first)
 herdr-scrum item start S-1 --agent claude --dry-run
 herdr-scrum item start S-1 --agent claude
+# Start several items at once, one agent each
+herdr-scrum item start S-1 S-2 S-3
 # Native agent args go after `--`; repeat --agent-arg for more than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
@@ -498,6 +500,14 @@ the footer shows `starting S-1 …` until the link lands. Pressing Start again
 for an item that is already starting is ignored, and the SQLite link step
 rejects a second start as a final guard.
 
+To start several items at once, mark them with `Space` and press `s`, or pass
+several keys to `item start`. The agents start in parallel and get the same agent
+kind; use `worktree` mode so that they do not edit the same checkout. Every item
+must be Ready with its dependencies finished: otherwise nothing starts and the
+error names each item in the way. After that the starts are independent. A
+failed one stays in Ready while the others run, the TUI lists it in the status
+line, and the CLI exits non-zero.
+
 Herdr supports kind-specific native agent arguments. Configure them per kind in
 the plugin config (`$HERDR_PLUGIN_CONFIG_DIR/config.toml`, normally
 `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`) to apply them
@@ -777,8 +787,8 @@ board is skipped by repository auto-resolution (use `--board <slug>` or
 `boards unarchive` to reach it).
 
 `item depend` records a static blocker relationship between two items. Moving
-an item to In Progress is refused while any blocker is not Done or Cancelled;
-`--force` overrides the guard. `item list --ready` shows Ready items whose
+an item to In Progress or starting it is refused while any blocker is not Done or
+Cancelled; `--force` overrides the guard in the CLI. `item list --ready` shows Ready items whose
 blockers are all finished. Self-dependencies, duplicate edges and cycles are
 rejected. This is separate from the runtime `Blocked` status: a dependency is
 a planning relationship, not an agent or human block. `item show` reports
@@ -830,7 +840,8 @@ reloads within about 250 ms when another process (for example the CLI) writes.
 In the TUI, `Space` marks or unmarks the selected card (`✓`); the footer status
 shows how many are marked. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
-(use `b` for a single item with a reason). `A` archives all marked items and
+(use `b` for a single item with a reason). `s` starts an agent on every marked
+item, while `m` to In Progress only changes the status. `A` archives all marked items and
 releases their managed tabs/badges; on an archived card it restores instead.
 Archiving a card that already entered the flow (Ready, In Progress, Blocked or
 Review) asks for confirmation, because it removes the item from sprint
@@ -1062,6 +1073,7 @@ TUI item actions mirror the CLI:
 | `item rank` | `[` / `]` (within the same priority group) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
+| `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |

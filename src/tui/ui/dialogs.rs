@@ -13,7 +13,8 @@ use super::theme::accent;
 use super::{active_style, centered_rect, centered_rect_fixed};
 use crate::domain::{DodEntryStatus, DodStatus, GoalOutcome, Sprint};
 use crate::tui::app::{
-    BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, SprintHistory, SprintView,
+    BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview, SprintHistory,
+    SprintView,
 };
 
 pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
@@ -376,17 +377,26 @@ pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     frame.render_widget(text, popup);
 }
 
-pub(super) fn draw_prompt_preview(frame: &mut Frame, prompt: &str, area: Rect) {
+pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, area: Rect) {
     let popup = centered_rect(80, 82, area);
     frame.render_widget(Clear, popup);
 
-    let text = Paragraph::new(prompt).wrap(Wrap { trim: false }).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(" Dry run prompt · Esc to close "),
-    );
-    frame.render_widget(text, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(
+            " {} ",
+            tr("Dry run prompt · ↑/↓ scroll · Esc close")
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let text = Paragraph::new(preview.text.as_str()).wrap(Wrap { trim: false });
+    let max_scroll = text
+        .line_count(inner.width.max(1))
+        .saturating_sub(usize::from(inner.height))
+        .min(usize::from(u16::MAX)) as u16;
+    frame.render_widget(text.scroll((preview.scroll.min(max_scroll), 0)), inner);
 }
 
 #[cfg(test)]
@@ -396,7 +406,8 @@ mod tests {
 
     use crate::domain::{Sprint, SprintState, Status};
     use crate::tui::app::{
-        BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, SprintHistory, SprintView,
+        BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
+        SprintHistory, SprintView,
     };
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -465,7 +476,10 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
-        view.prompt_preview = Some("You are working on Scrum item S-1".to_string());
+        view.prompt_preview = Some(PromptPreview {
+            text: "You are working on Scrum item S-1".to_string(),
+            scroll: u16::MAX,
+        });
 
         terminal
             .draw(|frame| draw(frame, &view))

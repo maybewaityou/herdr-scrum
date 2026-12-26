@@ -47,7 +47,7 @@ Consequences for agents:
 | `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
-| `item start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: start a Herdr tab and agent |
+| `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict and per-entry Definition of Done results |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
@@ -165,8 +165,8 @@ Any item can be the parent of another; no new `kind` is introduced.
 `item depend S-2 --on S-1` records a static planning relationship: S-2 waits
 for S-1. It is separate from the runtime `Blocked` status.
 
-- `item move <key> in-progress` fails while any blocker is not Done or
-  Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item move <key> in-progress` and `item start <key>` fail while any blocker is
+  not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
 - `item list --ready` returns Ready items whose blockers are all finished.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.

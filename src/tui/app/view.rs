@@ -81,6 +81,13 @@ pub(super) fn new_planner_session() -> String {
     crate::service::planner::new_session_id()
 }
 
+/// The briefs a dry run would send, one after another.
+#[derive(Debug, Clone)]
+pub struct PromptPreview {
+    pub text: String,
+    pub scroll: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct PlannerPreview {
     pub plan: SprintPlan,
@@ -253,7 +260,7 @@ pub struct BoardView {
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
-    pub prompt_preview: Option<String>,
+    pub prompt_preview: Option<PromptPreview>,
     /// Read-only details of the selected item, opened with Enter.
     pub item_detail: Option<ItemDetailView>,
     pub new_item: Option<NewItemForm>,

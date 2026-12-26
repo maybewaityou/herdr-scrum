@@ -86,8 +86,8 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
             }
         }
         Modal::PromptPreview => {
-            if let Some(prompt) = &view.prompt_preview {
-                draw_prompt_preview(frame, prompt, area);
+            if let Some(preview) = &view.prompt_preview {
+                draw_prompt_preview(frame, preview, area);
             }
         }
         Modal::PendingUnlink => {

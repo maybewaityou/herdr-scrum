@@ -3,15 +3,70 @@
 use std::sync::mpsc::TryRecvError;
 
 use super::forms::{Dropdown, DropdownTarget, PromptForm, StartField, StartForm, StartMode};
+use super::view::PromptPreview;
 use super::{App, SpawnKind, StartResult};
-use crate::domain::Status;
+use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
     MoveOptions, ReviewOptions, StartOptions, StartOutcome, move_one, prompt_item,
-    refresh_item_badges, request_review, start_item,
+    refresh_item_badges, request_review, start_item, start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui;
+
+/// What a group of simultaneous starts came to.
+///
+/// They finish one after another, and the status line holds one message, so
+/// showing each result would hide a failure behind the next success.
+#[derive(Debug, Default)]
+pub(super) struct StartReport {
+    /// Item key and agent name.
+    started: Vec<(String, String)>,
+    notes: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl StartReport {
+    fn add(&mut self, key: String, outcome: Result<Option<StartOutcome>, String>) {
+        match outcome {
+            Ok(Some(outcome)) => {
+                if let Some(error) = outcome.prompt_error {
+                    self.notes.push(format!("{key} prompt warning: {error}"));
+                }
+                if let Some(warning) = outcome.warning
+                    && !self.notes.contains(&warning)
+                {
+                    self.notes.push(warning);
+                }
+                self.started.push((key, outcome.agent_name));
+            }
+            Ok(None) => {}
+            Err(error) => self.errors.push(format!("start {key}: {error}")),
+        }
+    }
+
+    /// Failures come first: the status line may cut off the end.
+    fn message(&self) -> String {
+        let mut parts = self.errors.clone();
+        match self.started.as_slice() {
+            [] => {}
+            [(key, agent)] => parts.push(format!("started {key} as {agent}")),
+            several => {
+                let mut keys: Vec<&str> = several.iter().map(|(key, _)| key.as_str()).collect();
+                keys.sort_unstable();
+                parts.push(format!("started {}", keys.join(", ")));
+            }
+        }
+        parts.extend(self.notes.iter().cloned());
+        parts.join(" · ")
+    }
+}
+
+/// `startable_items` puts each item it refuses on its own line; the status bar
+/// has only one.
+fn start_refusal(error: &anyhow::Error) -> String {
+    error.to_string().replace('\n', " · ")
+}
 
 impl App {
     /// Drain results from background starts and fold them into the board.
@@ -21,6 +76,10 @@ impl App {
                 Ok(result) => {
                     self.starting.remove(&result.key);
                     self.view.pending.remove(&result.key);
+                    if result.kind == SpawnKind::Start {
+                        self.finish_start(result.key, result.outcome);
+                        continue;
+                    }
                     let warning_suffix = if result.warnings.is_empty() {
                         String::new()
                     } else {
@@ -28,19 +87,12 @@ impl App {
                     };
                     match result.outcome {
                         Ok(Some(outcome)) => {
-                            let mut status = match result.kind {
-                                SpawnKind::Start => {
-                                    format!("started {} as {}", outcome.key, outcome.agent_name)
-                                }
-                                SpawnKind::Review => format!(
-                                    "review started for {} as {}",
-                                    outcome.key, outcome.agent_name
-                                ),
-                                SpawnKind::Finalize => format!(
-                                    "finalize started for {} as {}",
-                                    outcome.key, outcome.agent_name
-                                ),
-                            };
+                            let mut status = format!(
+                                "{} started for {} as {}",
+                                result.kind.verb(),
+                                outcome.key,
+                                outcome.agent_name
+                            );
                             if let Some(error) = outcome.prompt_error {
                                 status.push_str(&format!(" (prompt warning: {error})"));
                             }
@@ -68,12 +120,7 @@ impl App {
                             self.reload_requested = true;
                         }
                         Err(error) => {
-                            let prefix = match result.kind {
-                                SpawnKind::Start => "start",
-                                SpawnKind::Review => "review",
-                                SpawnKind::Finalize => "finalize",
-                            };
-                            self.view.error(format!("{prefix}: {error}"));
+                            self.view.error(format!("{}: {error}", result.kind.verb()));
                         }
                     }
                 }
@@ -83,24 +130,45 @@ impl App {
         }
     }
 
+    /// Add one finished start to the report, and show the report once no
+    /// other start is under way.
+    fn finish_start(&mut self, key: String, outcome: Result<Option<StartOutcome>, String>) {
+        // Every success redraws the board, so its card moves right away.
+        self.reload_requested |= outcome.is_ok();
+        self.start_report.add(key, outcome);
+        if self.starting.values().any(|kind| *kind == SpawnKind::Start) {
+            return;
+        }
+
+        let report = std::mem::take(&mut self.start_report);
+        let failed = !report.errors.is_empty();
+        if let [(key, _)] = report.started.as_slice() {
+            self.pending_select = Some(key.clone());
+        }
+        if self.reload_requested {
+            self.pending_status = Some(report.message());
+            self.pending_failed = failed;
+        } else {
+            self.view.error(report.message());
+        }
+    }
+
+    /// Ask how to start the marked items, or the selected one without marks.
     pub(super) fn open_start_form(&mut self) {
         if self.guard_read_only() {
             return;
         }
-        let Some((key, status)) = self
-            .view
-            .selected_item()
-            .map(|item| (item.key.clone(), item.status))
-        else {
-            self.view.error(ui::tr("no item selected").to_string());
-            return;
-        };
-
-        if status != Status::Ready {
-            self.view.error(format!(
-                "{key} is {}; move it to Ready first",
-                ui::status_label(status)
-            ));
+        let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
+        keys.sort();
+        if keys.is_empty() {
+            let Some(item) = self.view.selected_item() else {
+                self.view.error(ui::tr("no item selected").to_string());
+                return;
+            };
+            keys.push(item.key.clone());
+        }
+        if let Err(error) = startable_items(&self.store, &self.board, &keys, false) {
+            self.view.error(start_refusal(&error));
             return;
         }
 
@@ -109,7 +177,7 @@ impl App {
             .default_agent_kind
             .unwrap_or_else(|| "claude".to_string());
         self.view.start_form = Some(StartForm {
-            item_key: key,
+            item_keys: keys,
             agent_kind,
             dry_run: false,
             field: StartField::Agent,
@@ -167,7 +235,7 @@ impl App {
         let config = self.config.clone();
         let agent_kind = config.review_agent_kind();
         self.view.start_form = Some(StartForm {
-            item_key: key,
+            item_keys: vec![key],
             agent_kind,
             dry_run: false,
             field: StartField::Agent,
@@ -200,14 +268,19 @@ impl App {
             self.view.error(format!("{verb}: agent kind is required"));
             return;
         }
-        let Some(item) = self
-            .store
-            .get_item(self.board.id, &form.item_key)
-            .ok()
-            .flatten()
-        else {
-            self.view.error(format!("{verb}: item not found"));
-            return;
+        // Something may have changed the items while the form was open.
+        let loaded = if reviewing {
+            self.review_target(&form.item_keys)
+        } else {
+            startable_items(&self.store, &self.board, &form.item_keys, false)
+        };
+        let items = match loaded {
+            Ok(items) => items,
+            Err(error) => {
+                self.view
+                    .error(format!("{verb}: {}", start_refusal(&error)));
+                return;
+            }
         };
 
         let config = self.config.clone();
@@ -232,6 +305,7 @@ impl App {
             prompt_template,
             language: config.agent_language(),
             dod: config.dod_for(&self.board.slug).items.clone(),
+            force: false,
         };
         let review_options = ReviewOptions {
             agent_kind,
@@ -244,28 +318,40 @@ impl App {
 
         if form.dry_run {
             self.view.start_form = None;
-            let result = if reviewing {
-                request_review(&mut self.store, &self.board, &item, &review_options)
-            } else {
-                start_item(&mut self.store, &self.board, &item, &start_options)
-            };
-            match result {
-                Ok(outcome) => {
-                    self.view.prompt_preview = Some(outcome.prompt);
-                    match outcome.warning {
-                        Some(warning) => {
-                            self.view
-                                .info(format!("dry run: prompt preview · {warning}"));
-                        }
-                        None => self.view.info("dry run: prompt preview".to_string()),
+            let mut prompts = Vec::with_capacity(items.len());
+            let mut warning = None;
+            for item in &items {
+                let result = if reviewing {
+                    request_review(&mut self.store, &self.board, item, &review_options)
+                } else {
+                    start_item(&mut self.store, &self.board, item, &start_options)
+                };
+                match result {
+                    Ok(outcome) => {
+                        prompts.push(outcome.prompt);
+                        warning = warning.or(outcome.warning);
+                    }
+                    Err(error) => {
+                        self.view.error(format!("{verb}: {error}"));
+                        return;
                     }
                 }
-                Err(error) => self.view.error(format!("{verb}: {error}")),
             }
+            self.view.prompt_preview = Some(PromptPreview {
+                text: prompts.join("\n\n---\n\n"),
+                scroll: 0,
+            });
+            self.view.info(match warning {
+                Some(warning) => format!("dry run: prompt preview · {warning}"),
+                None => "dry run: prompt preview".to_string(),
+            });
             return;
         }
 
-        if self.starting.contains_key(&item.key) {
+        if let Some(item) = items
+            .iter()
+            .find(|item| self.starting.contains_key(&item.key))
+        {
             self.view.error(format!("{} is already starting", item.key));
             return;
         }
@@ -280,43 +366,60 @@ impl App {
             SpawnKind::Start
         };
         self.view.start_form = None;
-        self.starting.insert(item.key.clone(), kind);
-        self.view.pending.insert(item.key.clone(), kind);
+        for item in &items {
+            self.starting.insert(item.key.clone(), kind);
+            self.view.pending.insert(item.key.clone(), kind);
+            self.view.marked.remove(&item.key);
+        }
+        let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+        let keys = keys.join(", ");
         self.view.info(if reviewing {
             format!(
-                "starting review for {} as {} (waiting for agent)…",
-                item.key, review_options.agent_kind
+                "starting review for {keys} as {} (waiting for agent)…",
+                review_options.agent_kind
             )
         } else {
             format!(
-                "starting {} as {} (waiting for agent)…",
-                item.key, start_options.agent_kind
+                "starting {keys} as {} (waiting for agent)…",
+                start_options.agent_kind
             )
         });
 
         let tx = self.start_tx.clone();
-        let key = item.key.clone();
         let board = self.board.clone();
         std::thread::spawn(move || {
-            let result = (|| -> anyhow::Result<StartOutcome> {
-                let mut store = Store::open_default()?;
-                if reviewing {
-                    request_review(&mut store, &board, &item, &review_options)
-                } else {
-                    start_item(&mut store, &board, &item, &start_options)
-                }
-            })();
-            let _ = tx.send(StartResult {
-                key,
-                kind: if reviewing {
-                    SpawnKind::Review
-                } else {
-                    SpawnKind::Start
-                },
-                outcome: result.map(Some).map_err(|error| format!("{error:#}")),
-                warnings: Vec::new(),
-            });
+            let report = |key: &str, result: anyhow::Result<StartOutcome>| {
+                let _ = tx.send(StartResult {
+                    key: key.to_string(),
+                    kind,
+                    outcome: result.map(Some).map_err(|error| format!("{error:#}")),
+                    warnings: Vec::new(),
+                });
+            };
+            if !reviewing {
+                start_items(&board, &items, &start_options, report);
+                return;
+            }
+            for item in &items {
+                let result =
+                    Store::open_default()
+                        .map_err(anyhow::Error::from)
+                        .and_then(|mut store| {
+                            request_review(&mut store, &board, item, &review_options)
+                        });
+                report(&item.key, result);
+            }
         });
+    }
+
+    fn review_target(&self, keys: &[String]) -> anyhow::Result<Vec<Item>> {
+        keys.iter()
+            .map(|key| {
+                self.store
+                    .get_item(self.board.id, key)?
+                    .ok_or_else(|| anyhow::anyhow!("item not found"))
+            })
+            .collect()
     }
 
     /// Accept a Review item as Done.
@@ -434,9 +537,92 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    use crate::domain::Status;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
-    use crate::tui::app::{SpawnKind, StartResult};
+    use crate::tui::app::{App, SpawnKind, StartResult};
+
+    /// A board with S-1 and S-2 in Ready and S-3 in the backlog.
+    fn app_with_ready_items() -> App {
+        let mut app = test_app();
+        for title in ["first", "second", "third"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        for key in ["S-1", "S-2"] {
+            app.store
+                .move_item(app.board.id, key, Status::Ready)
+                .expect("ready");
+        }
+        app
+    }
+
+    fn mark(app: &mut App, keys: &[&str]) {
+        app.view.marked = keys.iter().map(|key| key.to_string()).collect();
+    }
+
+    #[test]
+    fn start_asks_once_for_every_marked_item() {
+        let mut app = app_with_ready_items();
+        mark(&mut app, &["S-2", "S-1"]);
+
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
+
+        let form = app.view.start_form.as_ref().expect("start form");
+        assert_eq!(form.item_keys, ["S-1", "S-2"]);
+        assert_eq!(form.mode, StartMode::Start);
+    }
+
+    #[test]
+    fn start_refuses_a_batch_and_names_each_item_in_the_way() {
+        let mut app = app_with_ready_items();
+        app.store
+            .add_dependency(app.board.id, "S-2", "S-1")
+            .expect("dependency");
+        mark(&mut app, &["S-1", "S-2", "S-3"]);
+
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
+
+        assert!(app.view.start_form.is_none());
+        assert!(app.view.status_is_error);
+        let status = &app.view.status;
+        assert!(status.contains("S-2 is blocked by S-1"), "{status}");
+        assert!(status.contains("S-3 is Backlog"), "{status}");
+        assert!(!status.contains('\n'), "{status}");
+        assert_eq!(app.view.marked.len(), 3, "the marks stay for another try");
+    }
+
+    #[test]
+    fn a_failed_start_is_not_hidden_by_the_ones_that_work() {
+        let mut app = test_app();
+        for key in ["S-1", "S-2", "S-3"] {
+            app.starting.insert(key.to_string(), SpawnKind::Start);
+        }
+        let finish = |app: &mut App, key: &str, outcome| {
+            app.start_tx
+                .send(StartResult {
+                    key: key.to_string(),
+                    kind: SpawnKind::Start,
+                    outcome,
+                    warnings: Vec::new(),
+                })
+                .unwrap();
+            app.poll_start_results();
+        };
+
+        finish(&mut app, "S-2", Err("herdr timed out".to_string()));
+        finish(&mut app, "S-3", Ok(Some(outcome("S-3"))));
+        assert!(app.pending_status.is_none(), "S-1 is still starting");
+        assert!(app.reload_requested, "S-3 moves without waiting for S-1");
+
+        finish(&mut app, "S-1", Ok(Some(outcome("S-1"))));
+        assert_eq!(
+            app.pending_status.as_deref(),
+            Some("start S-2: herdr timed out · started S-1, S-3")
+        );
+        assert!(app.pending_failed);
+    }
 
     #[test]
     fn prompt_requires_a_linked_agent() {
@@ -551,7 +737,7 @@ mod tests {
         app.poll_start_results();
 
         assert!(app.starting.is_empty());
-        assert_eq!(app.view.status, "start: herdr timed out");
+        assert_eq!(app.view.status, "start S-1: herdr timed out");
         assert!(!app.reload_requested);
     }
 
@@ -559,7 +745,7 @@ mod tests {
     fn start_form_picks_the_agent_from_a_dropdown() {
         let mut app = test_app();
         app.view.start_form = Some(StartForm {
-            item_key: "S-1".to_string(),
+            item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
             dry_run: false,
             field: StartField::Agent,

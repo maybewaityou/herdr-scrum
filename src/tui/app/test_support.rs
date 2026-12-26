@@ -45,6 +45,8 @@ pub(super) fn test_app() -> App {
         planner_tx,
         planner_rx,
         pending_status: None,
+        pending_failed: false,
+        start_report: Default::default(),
         detail_stamp: None,
         last_refresh: Instant::now(),
         db_mtime: None,

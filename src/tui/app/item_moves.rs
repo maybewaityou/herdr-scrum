@@ -97,9 +97,13 @@ impl App {
             ));
         } else {
             self.view.marked.insert(key.clone());
-            let action = if archived { "A restore" } else { "A archive" };
+            let actions = if archived {
+                "A restore"
+            } else {
+                "m move · s start · A archive"
+            };
             self.view.info(format!(
-                "marked {key} · {} marked · m move · {action} · Esc clear",
+                "marked {key} · {} marked · {actions} · Esc clear",
                 self.view.marked.len()
             ));
         }

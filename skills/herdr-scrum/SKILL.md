@@ -77,7 +77,8 @@ to see each board's `slug` and `repo_root`.
    coding agent for the item; you are already that agent. Claim work with
    `item move ... in-progress`. The same applies to `item review start` and
    `item finalize start`: they spawn another agent, so run them only when the
-   user explicitly asks.
+   user explicitly asks. If the user asks you to start several items, pass all
+   keys to one `item start S-1 S-2`; the agents start in parallel.
 3. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`

@@ -40,6 +40,6 @@ pub use standup::{
 };
 pub use start::{
     ReviewOptions, StartOptions, StartOutcome, release_managed_tab, request_review, start_item,
-    unknown_prompt_placeholders,
+    start_items, startable_items, unknown_prompt_placeholders,
 };
 pub use worktree::uncommitted_review_warning;

@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
+use std::sync::mpsc;
 
 use anyhow::{Context, anyhow};
 use serde::Serialize;
@@ -12,6 +13,7 @@ use crate::herdr::client::HerdrError;
 use crate::store::{NewReview, Store};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
+use super::moves::guard_blockers;
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -27,6 +29,8 @@ pub struct StartOptions {
     pub language: AgentLanguage,
     /// Definition of Done entries briefed to the agent.
     pub dod: Vec<DodItem>,
+    /// Start even while the item's dependencies are unfinished.
+    pub force: bool,
 }
 
 impl Default for StartOptions {
@@ -39,6 +43,7 @@ impl Default for StartOptions {
             prompt_template: None,
             language: AgentLanguage::English,
             dod: Vec::new(),
+            force: false,
         }
     }
 }
@@ -66,12 +71,12 @@ pub struct StartOutcome {
     pub warning: Option<String>,
 }
 
-pub fn start_item(
-    store: &mut Store,
-    board: &Board,
-    item: &Item,
-    options: &StartOptions,
-) -> anyhow::Result<StartOutcome> {
+/// An agent may start on an item that is Ready and, unless `force`, waits for
+/// no other item.
+fn guard_start(store: &Store, board: &Board, item: &Item, force: bool) -> anyhow::Result<()> {
+    if item.archived_at.is_some() {
+        return Err(anyhow!("{} is archived; restore it first", item.key));
+    }
     if item.status != Status::Ready {
         return Err(anyhow!(
             "{} is {}; move it to Ready before starting",
@@ -79,6 +84,79 @@ pub fn start_item(
             item.status.label()
         ));
     }
+    guard_blockers(store, board, item, Status::InProgress, force)
+}
+
+/// Load the items for `keys`, provided that every one of them may start.
+///
+/// Checking them all before the first agent starts keeps one wrong key from
+/// leaving half a batch running. The error names every item that may not
+/// start, one per line.
+pub fn startable_items(
+    store: &Store,
+    board: &Board,
+    keys: &[String],
+    force: bool,
+) -> anyhow::Result<Vec<Item>> {
+    let mut items: Vec<Item> = Vec::with_capacity(keys.len());
+    let mut problems = Vec::new();
+    for (index, key) in keys.iter().enumerate() {
+        if keys[..index].contains(key) {
+            continue;
+        }
+        let Some(item) = store.get_item(board.id, key)? else {
+            problems.push(format!("item not found: {key}"));
+            continue;
+        };
+        match guard_start(store, board, &item, force) {
+            Ok(()) => items.push(item),
+            Err(problem) => problems.push(problem.to_string()),
+        }
+    }
+    if problems.is_empty() {
+        Ok(items)
+    } else {
+        Err(anyhow!(problems.join("\n")))
+    }
+}
+
+/// Start an agent on each item, all at the same time.
+///
+/// Starting waits for the agent to boot, so every item gets its own thread
+/// and database connection. `report` runs on the calling thread, once per
+/// item, in the order in which the starts finish; one failure does not stop
+/// the others.
+pub fn start_items(
+    board: &Board,
+    items: &[Item],
+    options: &StartOptions,
+    mut report: impl FnMut(&str, anyhow::Result<StartOutcome>),
+) {
+    let (sender, results) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for item in items {
+            let sender = sender.clone();
+            scope.spawn(move || {
+                let result = Store::open_default()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|mut store| start_item(&mut store, board, item, options));
+                let _ = sender.send((item.key.as_str(), result));
+            });
+        }
+        drop(sender);
+        for (key, result) in results {
+            report(key, result);
+        }
+    });
+}
+
+pub fn start_item(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    options: &StartOptions,
+) -> anyhow::Result<StartOutcome> {
+    guard_start(store, board, item, options.force)?;
 
     let Launch {
         repo_root,

@@ -239,7 +239,7 @@ fn accepts_done(item: &Item, target: Status) -> bool {
     target == Status::Done && item.status == Status::Review
 }
 
-fn guard_blockers(
+pub(crate) fn guard_blockers(
     store: &Store,
     board: &Board,
     item: &Item,

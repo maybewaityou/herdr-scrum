@@ -355,8 +355,9 @@ pub struct BoardArgs {
 
 #[derive(Debug, Args)]
 pub struct ItemStartArgs {
-    /// Item key, for example S-12
-    pub key: String,
+    /// Item keys, for example S-12 S-13; each item gets its own agent
+    #[arg(required = true, value_name = "KEY")]
+    pub keys: Vec<String>,
 
     /// Herdr agent kind (default: config, then claude)
     #[arg(long)]
@@ -370,6 +371,10 @@ pub struct ItemStartArgs {
     /// Print the workspace/agent plan and prompt without changing anything
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Start even when blockers are still open
+    #[arg(long)]
+    pub force: bool,
 
     #[arg(long)]
     pub json: bool,
