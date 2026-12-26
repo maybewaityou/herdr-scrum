@@ -13,6 +13,7 @@ mod finalize;
 mod import_export;
 mod increment;
 mod items;
+mod live_board;
 mod planning;
 mod product_goal;
 mod prompt;

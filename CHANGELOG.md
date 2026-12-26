@@ -6,6 +6,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A debug build (`cargo run`) no longer opens the default database, where the
+  live board is: opening it migrates the schema, which an older installed
+  release may not support. Without `HERDR_PLUGIN_STATE_DIR` it stops with an
+  error that shows how to use a temporary directory. Release builds behave as
+  before.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

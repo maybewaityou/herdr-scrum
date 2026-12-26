@@ -1075,6 +1075,12 @@ pub fn plugin_state_dir() -> PathBuf {
     })
 }
 
+/// Whether the environment names the state directory, as Herdr does for
+/// plugins. Otherwise it is the default one, which holds the live board.
+pub fn state_dir_is_set() -> bool {
+    env_path("HERDR_PLUGIN_STATE_DIR").is_some()
+}
+
 pub fn db_path() -> PathBuf {
     plugin_state_dir().join("scrum.db")
 }

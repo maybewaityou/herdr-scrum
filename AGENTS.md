@@ -4,14 +4,14 @@ herdr-scrum is a personal Scrum board for agent work: a Rust CLI and TUI, shippe
 
 ## Protect the live board
 
-The default database is the user's real board. Run any development build that writes against a throwaway one:
+The default database is the user's real board. A debug build (`cargo run`) refuses to open it, so give it a throwaway one:
 
 ```bash
 T=$(mktemp -d) && mkdir "$T/state" "$T/config"
 HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run -- item new "probe"
 ```
 
-This also applies to `scripts/seed-demo.sh`, whose `--reset` wipes the database. A development build that opens the real database migrates its schema, and the installed release may be older.
+Release builds have no such guard. Set both variables yourself for `cargo run --release`, `target/release/herdr-scrum` and `scripts/seed-demo.sh`, whose `--reset` wipes the database. A development build that opens the real database migrates its schema, and the installed release may be older.
 
 `HERDR_BIN_PATH` replaces the `herdr` binary. Integration tests point it at the fake in `tests/integration/common.rs`; do the same for any command that starts agents.
 

@@ -76,6 +76,13 @@ herdr plugin action list --plugin maybewaityou.scrum
 ./target/release/herdr-scrum board
 ```
 
+调试构建(`cargo run`)会拒绝打开你的真实看板,因为打开时会迁移数据库 schema。请给它一个临时数据库:
+
+```bash
+T=$(mktemp -d) && mkdir "$T/state" "$T/config"
+HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run -- board
+```
+
 ## 键位绑定
 
 Herdr 0.9.5 把键位绑定放在用户配置中,而不是插件清单里。把下面内容加入 `~/.config/herdr/config.toml`:
