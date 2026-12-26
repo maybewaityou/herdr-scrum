@@ -165,6 +165,74 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 **第二批(M12 之后)**:回顾草稿、Refinement 督促(对不满足 DoR 的项跑 `item refine`)、
 WIP 老化督促;需要 LLM 时复用 `[sprint_planner]` 的无头后端,仍受 ADR 0001 约束。
 
+### M13:Agent 闭环(一)——可靠的启动与合并
+
+**目标**:在任何看板上都能放心地启动和合并工作项。
+
+2026-12-26 分析真实配置时发现两个会污染 Base Branch 的问题,M13 先修它们:worktree 从主检出的当前
+HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Finalizer 先合并、后测试,测试失败时
+合并已经留在 Base Branch 上。
+
+- [ ] **真实看板保护**:调试构建没有设置 `HERDR_PLUGIN_STATE_DIR` 时拒绝打开数据库。
+- [ ] **看板级设置**:`[boards.<slug>]` 可以覆盖 `worktree`、`review`、`finalize`(按字段合并)和
+  `workspace_mode`。`base_branch` 移到新的 `[worktree]` 一节,`[finalize] base_branch` 保留为别名。
+- [ ] **固定的 Base Branch**:启动时按「看板配置、全局配置、当前分支」的顺序确定,并记录在工作项上;
+  worktree 从它切出,Finalizer 合并回它,之后修改配置不影响已经启动的工作项。
+- [ ] **测试通过后才推进**:在工作项自己的 worktree 里合并并测试,通过后才推进 Base Branch。主检出只在
+  正好停在 Base Branch 上时快进一次;会覆盖未提交的改动时放弃推进,工作项留在 Review。
+- [ ] **Completion Report**:Agent 用命令报告完工并附上总结,受阻时用 `item block --reason`。没有报告就
+  停下的工作项仍进入 Review,但会标明没有报告:停下可能只是在提问。
+- [ ] **worktree 准备**:启动 Agent 之前,按 `.worktreeinclude` 复制被 Git 忽略的文件,再运行
+  `[worktree] setup`。失败就不启动,工作项留在 Ready。
+
+**验收**:主检出停在领先 `main` 的功能分支上时,启动并合并一个工作项,`main` 只增加它的提交;让合并后的
+测试失败,`main` 不变;在有 `node_modules` 和 `.env` 的仓库里启动,Agent 不需要自己安装依赖。
+
+### M14:Agent 闭环(二)——Automatic Review 与通知
+
+**目标**:退回的工作项自动返工,只在轮到人时通知。自动化的边界见
+[ADR 0002](adr/0002-automation-between-start-and-acceptance.md):启动和接受始终由人决定。
+
+- [ ] **Rework**:一个操作完成状态变更、发送原因和记录历史,由 Automatic Review 或人触发。原 Agent 还在时
+  发给它,不在时在同一个 worktree 里启动新 Agent。
+- [ ] **逐条验收**:验收标准里每个列表项算一条,Reviewer 逐条给结论;有一条不满足就不能通过。
+- [ ] **查看 diff**:TUI 在 Herdr 面板里运行可配置的外部命令,不自带 diff 查看器。
+- [ ] **Automatic Review**(默认关闭):明确移到 Review 后先跑 DoD 检查,再请 Reviewer;退回就自动 Rework,
+  最多 2 轮,人手动退回后重新计数。Rework 后没有新提交,或 Reviewer 没给结论就退出时,停下并通知人。
+- [ ] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
+- [ ] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
+  不用常驻进程,因为插件更新不会重启旧进程。
+- [ ] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
+  Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。
+
+**验收**:一个工作项被 Reviewer 退回后自动返工并再次审核,人只收到「等待接受」一条通知;连续退回 2 轮后停在
+Review 并通知人;看板关着时,Agent 停在审批提示上 10 分钟仍会收到 Escalation。
+
+#### M13 与 M14 的接口
+
+配置发布后再改名会影响已有用户,因此先定下名称:
+
+```toml
+[worktree]
+base_branch = "main"            # 从 [finalize] 移来,旧写法仍然有效
+setup = "pnpm install"          # 每次启动 Agent 前运行
+
+[review]
+auto = true                     # 默认 false
+max_rework = 2                  # 默认 2
+
+[ui]
+diff_command = "git diff {base}...{branch}"   # 默认值
+
+[boards.my-repo.worktree]       # 只覆盖这个看板
+base_branch = "develop"
+```
+
+- 完工报告:`item move S-12 review --summary "..."` 或 `--summary-file -`
+- 返工:`item rework S-12 --from-file -`,TUI 按 `w`
+- 查看 diff:TUI 按 `D`
+- 后台任务:`watch install`、`watch uninstall`、`watch status`
+
 ## 5. 技术债(重构计划)
 
 2026-12-11 的代码审查已修复:closed sprint 中「孤儿」工作项(含 v15 修复迁移)、sprint close

@@ -27,6 +27,32 @@ _Avoid_: SM agent, Scrum bot, Coach
 A coding agent that does the work of an item in the Sprint Backlog, as one of the Scrum Developers.
 _Avoid_: Worker, coding bot
 
+**Reviewer**:
+An agent, never the item's own **Developer Agent**, that judges an item in Review against its acceptance criteria and the Definition of Done.
+_Avoid_: Review agent, checker
+
+**Finalizer**:
+The agent that merges an accepted item's work into its **Base Branch**.
+_Avoid_: Merge agent
+
+### Delivery
+
+**Base Branch**:
+The branch an item's work starts from and is merged back into, fixed when the item is started.
+_Avoid_: Merge target, target branch
+
+**Completion Report**:
+A **Developer Agent**'s statement that its work on an item is finished, with a summary of what it did.
+_Avoid_: Final summary, handoff
+
+**Automatic Review**:
+The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times, leaving acceptance to the human.
+_Avoid_: Autopilot, auto-accept
+
+**Rework**:
+The return of an item from Review to In Progress, with the reasons it was not accepted, for a **Developer Agent** to address.
+_Avoid_: Changes requested, retry, reopen
+
 ### Facilitation
 
 **Impediment**:
@@ -34,7 +60,7 @@ A blocker someone declared on an item, with a reason, that stops its progress un
 _Avoid_: Blocked by human
 
 **Waiting for Approval**:
-The state of a **Developer Agent** halted at an approval or question prompt, unable to continue until a human answers it.
+The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it.
 _Avoid_: Blocked by agent, agent blocked
 
 **Escalation**:
