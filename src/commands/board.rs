@@ -10,13 +10,18 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-use crate::commands::context::{Ctx, resolve_board};
-use crate::service::{edit_item_interactive, edit_text_interactive};
+use crate::cli::BoardArgs;
+use crate::commands::context::{Ctx, current_cwd, resolve_board};
+use crate::herdr::Herdr;
+use crate::service::{BoardPane, edit_item_interactive, edit_text_interactive, show_board_pane};
 use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::ui;
 
-pub fn run(ctx: Ctx<'_>) -> anyhow::Result<()> {
+pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    if args.overlay {
+        return show_overlay(ctx);
+    }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         anyhow::bail!("the board requires an interactive terminal");
     }
@@ -63,6 +68,16 @@ pub fn run(ctx: Ctx<'_>) -> anyhow::Result<()> {
     terminal.show_cursor().context("failed to show cursor")?;
 
     result
+}
+
+fn show_overlay(ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    match show_board_pane(&Herdr::new(), &board, &current_cwd())? {
+        BoardPane::Opened(pane) => println!("opened {} in {pane}", board.name),
+        BoardPane::Focused(pane) => println!("{} is already open in {pane}", board.name),
+    }
+    Ok(())
 }
 
 fn run_loop(

@@ -393,7 +393,7 @@ in one SQLite transaction.
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
 | `doctor` | Print Herdr/plugin diagnostics (read-only) |
-| `board` | **Interactive TUI**; agents must not run it |
+| `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane |
 | `startup` | Herdr startup hook; agents must not run it |
 
 ### `requirements` JSON shapes

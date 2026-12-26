@@ -136,6 +136,38 @@ pub struct PaneRef {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
+pub struct PaneList {
+    pub r#type: String,
+    pub panes: Vec<Pane>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Pane {
+    pub pane_id: String,
+    pub tab_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub label: Option<String>,
+    pub focused: bool,
+    pub tokens: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginPaneOpened {
+    pub plugin_pane: PluginPane,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginPane {
+    pub plugin_id: String,
+    pub entrypoint: String,
+    pub pane: Pane,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
 pub struct WorkspaceCreated {
     pub workspace: Workspace,
     pub tab: Option<TabInfo>,

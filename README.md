@@ -119,6 +119,9 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
+Each board opens in one overlay pane. While it is open, the shortcut returns to
+that pane, even from another tab or workspace, instead of opening a second one.
+
 ## Commands
 
 The global `--board <slug|id>` selects a board; without it the board is
@@ -1188,7 +1191,7 @@ MIT. See [LICENSE](LICENSE).
 ## Layout
 
 - `herdr-plugin.toml` — Herdr plugin manifest
-- `scripts/` — plugin pane entrypoints (`open-board.sh`, `open-standup.sh`, `show-standup.sh`)
+- `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`)
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository

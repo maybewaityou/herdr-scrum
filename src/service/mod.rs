@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod badges;
+pub mod board_pane;
 pub mod cleanup;
 pub mod dod;
 pub mod edit;
@@ -22,6 +23,7 @@ pub use badges::{
     clear_item_badges, refresh_all_badges, refresh_board_badges, refresh_item_badges,
     refresh_workspace_summary,
 };
+pub use board_pane::{BoardPane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};

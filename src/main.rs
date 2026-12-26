@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     match cli.command {
-        cli::Command::Board => commands::board::run(ctx),
+        cli::Command::Board(args) => commands::board::run(args, ctx),
         cli::Command::Item(args) => commands::item::run(args, ctx),
         cli::Command::Sprint(args) => commands::sprint::run(args, ctx),
         cli::Command::Plan(args) => commands::plan::run(args, ctx),

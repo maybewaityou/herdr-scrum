@@ -21,7 +21,7 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Open the TUI board
-    Board,
+    Board(BoardArgs),
     /// Create, inspect and move work items
     Item(ItemArgs),
     /// Start, inspect and close sprints
@@ -343,6 +343,14 @@ pub struct ItemMoveArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardArgs {
+    /// Show the board in a Herdr overlay pane; focus the pane if the board is
+    /// already open in one
+    #[arg(long)]
+    pub overlay: bool,
 }
 
 #[derive(Debug, Args)]

@@ -71,7 +71,9 @@ fn board_cwd(board: &Board) -> PathBuf {
         .unwrap_or_else(current_cwd)
 }
 
-fn current_cwd() -> PathBuf {
+/// Where the user is: the focused pane's directory in a plugin action, else
+/// the process's own.
+pub fn current_cwd() -> PathBuf {
     PluginContext::from_env()
         .and_then(|context| context.focused_pane_cwd.or(context.workspace_cwd))
         .map(PathBuf::from)

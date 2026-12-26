@@ -18,7 +18,7 @@ command = ["./target/release/herdr-scrum", "startup"]
 id = "board"
 title = "Scrum: open board"
 contexts = ["global", "workspace", "pane"]
-command = ["bash", "scripts/open-board.sh"]
+command = ["./target/release/herdr-scrum", "board", "--overlay"]
 
 [[actions]]
 id = "standup"

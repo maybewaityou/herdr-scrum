@@ -100,6 +100,8 @@ description = "Scrum standup"
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
+每个看板只会打开一个 overlay 窗格。看板已打开时,再按快捷键会回到那个窗格(即使你在别的标签页或工作区),不会再开一个。
+
 ## 命令
 
 全局参数 `--board <slug|id>` 用于选择看板;省略时,看板由当前工作区所属仓库解析,并在首次使用时自动创建。
@@ -730,7 +732,7 @@ MIT,详见 [LICENSE](LICENSE)。
 ## 目录结构
 
 - `herdr-plugin.toml` — Herdr 插件清单
-- `scripts/` — 插件窗格入口(`open-board.sh`、`open-standup.sh`、`show-standup.sh`)
+- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`)
 - `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
 - `src/domain/` — 看板/工作项/冲刺类型以及状态机
 - `src/store/` — SQLite schema、迁移与仓储层

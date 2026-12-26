@@ -4,6 +4,7 @@
 //! fixtures, including a fake `herdr` executable that records its calls.
 
 mod backup;
+mod board_pane;
 mod common;
 mod doctor;
 mod dod;

@@ -93,11 +93,49 @@ case "$1" in
     ;;
   pane)
     case "$2" in
+      list)
+        open=""
+        for pane in "$state"/panes/*; do
+          [ -f "$pane" ] || continue
+          entry=$(printf '{"pane_id":"%s","label":"Scrum","tokens":{%s}}' "${pane##*/}" "$(cat "$pane")")
+          open="${open:+$open,}$entry"
+        done
+        printf '{"id":"cli:pane:list","result":{"type":"pane_list","panes":[%s]}}\n' "$open"
+        ;;
+      zoom)
+        echo '{"id":"cli:pane:zoom","result":{"type":"pane_zoom"}}'
+        ;;
       report-metadata)
+        if [ -f "$state/panes/$3" ]; then
+          token=$(flag_value --token "$@")
+          printf '"%s":"%s"' "${token%%=*}" "${token#*=}" > "$state/panes/$3"
+        fi
         echo '{"id":"cli:pane:report-metadata","result":{"type":"ok"}}'
         ;;
       *)
         echo '{"error":{"code":"unexpected","message":"unexpected pane command"}}' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  plugin)
+    case "$2 $3" in
+      "pane open")
+        mkdir -p "$state/panes"
+        count=$(ls "$state/panes" | wc -l)
+        pane="w1:p$((count + 2))"
+        : > "$state/panes/$pane"
+        printf '{"id":"cli:plugin","result":{"type":"plugin_pane_opened","plugin_pane":{"entrypoint":"board","pane":{"pane_id":"%s"}}}}\n' "$pane"
+        ;;
+      "pane focus")
+        if [ ! -f "$state/panes/$4" ]; then
+          echo '{"error":{"code":"plugin_pane_not_found","message":"plugin pane not found"}}' >&2
+          exit 1
+        fi
+        echo '{"id":"cli:plugin","result":{"type":"plugin_pane_focused"}}'
+        ;;
+      *)
+        echo '{"error":{"code":"unexpected","message":"unexpected plugin command"}}' >&2
         exit 1
         ;;
     esac

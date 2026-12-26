@@ -6,8 +6,8 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use super::dto::{
-    Agent, AgentList, AgentResult, TabCreated, WorkspaceCreated, WorkspaceList, WorktreeCreated,
-    WorktreeList,
+    Agent, AgentList, AgentResult, PaneList, PluginPaneOpened, TabCreated, WorkspaceCreated,
+    WorkspaceList, WorktreeCreated, WorktreeList,
 };
 use crate::config;
 
@@ -27,6 +27,7 @@ fn timeout_for(args: &[&str]) -> Duration {
         (Some("agent"), Some("start" | "prompt"))
             | (Some("workspace" | "tab"), Some("create"))
             | (Some("worktree"), Some("create" | "open"))
+            | (Some("plugin"), Some("pane"))
     );
     if long { WRITE_TIMEOUT } else { READ_TIMEOUT }
 }
@@ -249,6 +250,54 @@ impl Herdr {
 
     pub fn agent_focus(&self, target: &str) -> Result<(), HerdrError> {
         self.run_ok(&["agent", "focus", target])
+    }
+
+    pub fn panes(&self) -> Result<PaneList, HerdrError> {
+        self.run_json(&["pane", "list"])
+    }
+
+    /// Open one of this plugin's panes, where its manifest entry places it.
+    pub fn plugin_pane_open(
+        &self,
+        entrypoint: &str,
+        cwd: &Path,
+    ) -> Result<PluginPaneOpened, HerdrError> {
+        let cwd = cwd.to_string_lossy();
+        self.run_json(&[
+            "plugin",
+            "pane",
+            "open",
+            "--plugin",
+            config::PLUGIN_ID,
+            "--entrypoint",
+            entrypoint,
+            "--cwd",
+            &cwd,
+        ])
+    }
+
+    /// Focus a plugin pane, switching to its workspace and tab.
+    pub fn plugin_pane_focus(&self, pane_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["plugin", "pane", "focus", pane_id])
+    }
+
+    /// Let a pane fill its tab.
+    pub fn pane_zoom(&self, pane_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["pane", "zoom", pane_id, "--on"])
+    }
+
+    /// Set a token that stays for as long as the pane does.
+    pub fn pane_set_token(&self, pane_id: &str, name: &str, value: &str) -> Result<(), HerdrError> {
+        let token = format!("{name}={value}");
+        self.run_ok(&[
+            "pane",
+            "report-metadata",
+            pane_id,
+            "--source",
+            config::PLUGIN_ID,
+            "--token",
+            &token,
+        ])
     }
 
     pub fn workspace_report_metadata(
