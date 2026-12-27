@@ -223,6 +223,7 @@ impl Store {
             SprintFilter::All => "all",
             SprintFilter::Backlog => "backlog",
             SprintFilter::Current => "current",
+            SprintFilter::CurrentWork => "current_work",
         };
         let status = filter.status.map(Status::as_str);
 
@@ -233,7 +234,15 @@ impl Store {
                AND (?2 IS NULL OR status = ?2)
                AND (?3 = 'all'
                     OR (?3 = 'backlog' AND sprint_id IS NULL)
-                    OR (?3 = 'current' AND sprint_id = ?4))
+                    OR (?3 = 'current' AND sprint_id = ?4)
+                    OR (?3 = 'current_work'
+                        AND (status NOT IN ('done', 'cancelled')
+                             OR sprint_id = ?4
+                             OR (?4 IS NULL
+                                 AND NOT EXISTS (
+                                     SELECT 1 FROM sprint
+                                     WHERE sprint.id = item.sprint_id
+                                       AND sprint.state IN ('closed', 'cancelled'))))))
                AND (?5 = 1 OR archived_at IS NULL)
              ORDER BY priority ASC, rank ASC, id ASC"
         );
@@ -822,6 +831,76 @@ mod tests {
             .expect("unarchive");
         assert!(unarchived.archived_at.is_none());
         assert_eq!(store.list_items(board.id, filter(false)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn current_work_leaves_out_what_is_finished_unless_it_is_in_the_active_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+        let add = |store: &mut Store, title: &str, sprint: Option<i64>| {
+            store
+                .create_item(board.id, &new_item(title, None), sprint)
+                .expect("item")
+                .key
+        };
+        let titles = |store: &Store, include_archived| {
+            let filter = ItemFilter {
+                status: None,
+                sprint: SprintFilter::CurrentWork,
+                include_archived,
+            };
+            let items = store.list_items(board.id, filter).expect("items");
+            items.into_iter().map(|item| item.title).collect::<Vec<_>>()
+        };
+
+        // A board that has never had a sprint shows everything.
+        let done = add(&mut store, "done without sprint", None);
+        walk_to_done(&mut store, board.id, &done);
+        let cancelled = add(&mut store, "cancelled without sprint", None);
+        store
+            .move_item(board.id, &cancelled, Status::Cancelled)
+            .unwrap();
+        add(&mut store, "open", None);
+        let without_sprint = ["done without sprint", "cancelled without sprint", "open"];
+        assert_eq!(titles(&store, false), without_sprint);
+
+        let first = store.start_sprint(board.id, "s1", 7, None).unwrap().id;
+        let done = add(&mut store, "done in s1", Some(first));
+        walk_to_done(&mut store, board.id, &done);
+        let cancelled = add(&mut store, "cancelled in s1", Some(first));
+        store
+            .move_item(board.id, &cancelled, Status::Cancelled)
+            .unwrap();
+        for title in ["carried over", "archived in s1"] {
+            let key = add(&mut store, title, Some(first));
+            store.move_item(board.id, &key, Status::Ready).unwrap();
+        }
+        store.archive_item(board.id, "S-7").unwrap();
+        assert_eq!(
+            titles(&store, false),
+            ["open", "done in s1", "cancelled in s1", "carried over"]
+        );
+
+        // Between sprints, only those of the closed one go.
+        store.close_sprint(board.id).unwrap();
+        let mut between = without_sprint.to_vec();
+        between.push("carried over");
+        assert_eq!(titles(&store, false), between);
+        between.push("archived in s1");
+        assert_eq!(titles(&store, true), between, "it is unfinished");
+
+        let second = store.start_sprint(board.id, "s2", 7, None).unwrap().id;
+        let done = add(&mut store, "done in s2", Some(second));
+        walk_to_done(&mut store, board.id, &done);
+        assert_eq!(
+            titles(&store, false),
+            ["open", "carried over", "done in s2"]
+        );
+
+        // A cancelled sprint is over as well.
+        store.cancel_sprint(board.id, "obsolete").unwrap();
+        between.pop();
+        assert_eq!(titles(&store, false), between);
     }
 
     #[test]

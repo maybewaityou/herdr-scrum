@@ -194,17 +194,6 @@ pub struct App {
     db_mtime: Option<std::time::SystemTime>,
 }
 
-/// Board slice shown on launch: the active sprint when one exists, so the
-/// TUI opens on current work, otherwise every item (`All`).
-fn initial_sprint_view(store: &Store, board_id: i64) -> SprintView {
-    store
-        .current_sprint(board_id)
-        .ok()
-        .flatten()
-        .map(|sprint| SprintView::Sprint(sprint.id))
-        .unwrap_or_default()
-}
-
 fn clean_option(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -223,7 +212,6 @@ impl App {
         let mut app = Self {
             view: BoardView {
                 board_name: board.name.clone(),
-                sprint_view: initial_sprint_view(&store, board.id),
                 keymap: Keymap::from_config(&config.keys),
                 ..BoardView::default()
             },
@@ -299,17 +287,19 @@ impl App {
         stamp
     }
 
-    /// Load items for the current `SprintView` (all items or one sprint).
+    /// Load the items of the current `SprintView`.
     fn load_items(&mut self) -> Result<(), StoreError> {
+        let list = |sprint| {
+            let filter = ItemFilter {
+                status: None,
+                sprint,
+                include_archived: self.view.show_archived,
+            };
+            self.store.list_items(self.board.id, filter)
+        };
         let items = match self.view.sprint_view {
-            SprintView::All => self.store.list_items(
-                self.board.id,
-                ItemFilter {
-                    status: None,
-                    sprint: SprintFilter::All,
-                    include_archived: self.view.show_archived,
-                },
-            )?,
+            SprintView::CurrentWork => list(SprintFilter::CurrentWork)?,
+            SprintView::All => list(SprintFilter::All)?,
             SprintView::Sprint(id) => {
                 self.store
                     .list_items_for_sprint(self.board.id, id, self.view.show_archived)?
@@ -674,20 +664,112 @@ mod tests {
         assert_eq!(detail.events.len(), events + 1, "the overlay is refreshed");
     }
 
+    /// Finish the item through every status.
+    fn finish(store: &mut Store, board_id: i64, key: &str) {
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board_id, key, status).expect("move");
+        }
+    }
+
     #[test]
-    fn launch_view_follows_the_active_sprint() {
-        let mut store = Store::open_in_memory().expect("in-memory store");
-        let board = store
+    fn current_work_follows_sprints_that_others_close_and_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
-        // No active sprint yet: show everything.
-        assert_eq!(initial_sprint_view(&store, board.id), SprintView::All);
+        let board_id = app.board.id;
+        let keys = |app: &mut App| {
+            app.reload();
+            let items = app.view.items.iter().map(|item| item.key.clone());
+            items.collect::<Vec<_>>()
+        };
 
-        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
-        assert_eq!(
-            initial_sprint_view(&store, board.id),
-            SprintView::Sprint(sprint.id)
-        );
+        // The CLI, for example, which has its own connection.
+        let mut other = Store::open(&path).expect("second store");
+        let first = other.start_sprint(board_id, "s1", 7, None).unwrap();
+        for (title, sprint) in [
+            ("done", Some(first.id)),
+            ("open", Some(first.id)),
+            ("backlog", None),
+        ] {
+            other
+                .create_item(board_id, &sample_new_item(title), sprint)
+                .expect("item");
+        }
+        finish(&mut other, board_id, "S-1");
+        assert_eq!(keys(&mut app), ["S-1", "S-2", "S-3"]);
+
+        other.close_sprint(board_id).unwrap();
+        assert_eq!(keys(&mut app), ["S-2", "S-3"]);
+        assert!(app.view.viewed_sprint().is_none());
+
+        let second = other.start_sprint(board_id, "s2", 7, None).unwrap();
+        other
+            .set_item_sprint(board_id, "S-2", Some(second.id))
+            .unwrap();
+        finish(&mut other, board_id, "S-2");
+        assert_eq!(keys(&mut app), ["S-2", "S-3"]);
+        assert_eq!(app.view.viewed_sprint().unwrap().id, second.id);
+
+        // The time box ends: this reload closes the sprint itself.
+        app.config.sprint.auto_close = true;
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE sprint SET ends_on = '2020-01-01'", [])
+            .unwrap();
+        assert_eq!(keys(&mut app), ["S-3"]);
+        assert_eq!(app.view.sprint_view, SprintView::CurrentWork);
+
+        // What the human chose stays.
+        app.view.sprint_view = SprintView::Sprint(first.id);
+        other.start_sprint(board_id, "s3", 7, None).unwrap();
+        assert_eq!(keys(&mut app), ["S-1"]);
+        app.view.sprint_view = SprintView::All;
+        other.close_sprint(board_id).unwrap();
+        assert_eq!(keys(&mut app), ["S-1", "S-2", "S-3"]);
+        assert_eq!(app.view.sprint_view, SprintView::All);
+    }
+
+    #[test]
+    fn the_backlog_column_also_has_items_of_the_active_sprint() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        for (title, sprint) in [("planned", Some(sprint.id)), ("later", None)] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), sprint)
+                .expect("item");
+        }
+        let marks = |app: &App| {
+            let backlog = app.view.items_in_column(0);
+            let marks = backlog
+                .iter()
+                .map(|item| (item.key.clone(), app.view.marks_sprint(item)));
+            marks.collect::<Vec<_>>()
+        };
+
+        app.reload();
+        let mixed = [("S-1".to_string(), true), ("S-2".to_string(), false)];
+        assert_eq!(marks(&app), mixed);
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+        app.reload();
+        assert_eq!(marks(&app), [("S-1".to_string(), false)], "all are in it");
+
+        // In the other columns, being in the sprint is nothing special.
+        app.view.sprint_view = SprintView::CurrentWork;
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .unwrap();
+        app.reload();
+        assert!(!app.view.marks_sprint(app.view.items_in_column(1)[0]));
     }
 
     #[test]

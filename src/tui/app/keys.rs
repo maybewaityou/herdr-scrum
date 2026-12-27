@@ -393,18 +393,8 @@ impl App {
                 self.view.sprint_history = None;
                 self.view.info(ui::tr("sprint history closed").to_string());
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                let len = self.view.sprints.len() + 1;
-                if let Some(history) = &mut self.view.sprint_history {
-                    history.selected = (history.selected + len - 1) % len;
-                }
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                let len = self.view.sprints.len() + 1;
-                if let Some(history) = &mut self.view.sprint_history {
-                    history.selected = (history.selected + 1) % len;
-                }
-            }
+            KeyCode::Up | KeyCode::Char('k') => self.select_sprint_view(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.select_sprint_view(1),
             KeyCode::Enter => self.apply_sprint_history_selection(),
             _ => {}
         }

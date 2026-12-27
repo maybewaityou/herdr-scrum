@@ -99,6 +99,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The board opens with the new view *Current work*: every unfinished item, and the
+  Done and Cancelled ones of the active sprint. Before, it opened with the active
+  sprint alone, which hid the Product Backlog, or without one with all items. The
+  view follows when a sprint closes or starts, also from the CLI, another board or
+  `auto_close`. Between sprints it leaves out only what finished sprints completed
+  or cancelled, so a board without sprints shows the same as before.
+- `V` lists *Current work* and *All items* above the sprints. What you choose there
+  stays until you choose again or start a sprint on that board.
+- The TUI header names the view before the Product Goal: *Current work*, *All items*
+  or the sprint with its state. *All items* used to look like the active sprint.
+- A card in the Backlog column says `this sprint` if the item is already in the
+  active sprint.
+- `E` edits the active sprint unless you are viewing another one, so it no longer
+  needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
   started, instead of always the active or last closed one. `T` does the same.
 - `T` on the board is now taken by the new `retro` action. If you had bound

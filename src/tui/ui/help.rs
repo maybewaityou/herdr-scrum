@@ -198,9 +198,9 @@ const HELP_SECTIONS: &[HelpSection] = &[
         title: "Sprints & reports",
         keys: &[
             ("S", "start or plan a sprint"),
-            ("E", "edit the viewed active/planned sprint"),
+            ("E", "edit the active sprint, or the viewed one"),
             ("X", "close sprint"),
-            ("V", "sprint history / all items"),
+            ("V", "view current work, all items or one sprint"),
             ("t", "daily standup"),
             ("B", "burndown for the active/closed sprint"),
             ("F", "cumulative flow for the active/closed sprint"),

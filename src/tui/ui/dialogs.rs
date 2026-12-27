@@ -11,11 +11,9 @@ use ratatui::widgets::{
 use super::i18n::{Locale, fill, locale, status_label, tr};
 use super::theme::accent;
 use super::{active_style, centered_rect, centered_rect_fixed};
-use crate::domain::{
-    CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome, ScrumEvent, Sprint,
-};
+use crate::domain::{CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome, ScrumEvent};
 use crate::tui::app::{
-    BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
+    BatchMovePicker, BoardView, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
     SprintEventPrompt, SprintHistory, SprintView,
 };
 
@@ -294,67 +292,60 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
 
 pub(super) fn draw_sprint_history(
     frame: &mut Frame,
+    view: &BoardView,
     history: &SprintHistory,
-    sprints: &[Sprint],
-    current: SprintView,
     area: Rect,
 ) {
-    let count = sprints.len() as u16 + 1; // "All items" + sprints
+    let views = view.sprint_views();
+    let count = views.len();
     let max_height = area.height.saturating_sub(2).max(5);
-    let height = (count + 3).min(max_height);
+    let height = u16::try_from(count + 3).unwrap_or(u16::MAX).min(max_height);
     let popup = centered_rect_fixed(90, height, area);
     frame.render_widget(Clear, popup);
 
-    let mut items = Vec::new();
-
-    let all_selected = history.selected == 0;
-    let all_current = current == SprintView::All;
-    items.push(ListItem::new(Line::from(Span::styled(
-        format!(
-            "{}{}{}",
-            if all_selected { "▸ " } else { "  " },
-            tr("All items"),
-            if all_current { "  •" } else { "" }
-        ),
-        if all_selected {
-            active_style()
-        } else {
-            Style::default()
+    let label = |entry: SprintView| match entry {
+        SprintView::CurrentWork => tr("Current work").to_string(),
+        SprintView::All => tr("All items").to_string(),
+        SprintView::Sprint(id) => match view.sprints.iter().find(|sprint| sprint.id == id) {
+            Some(sprint) => format!(
+                "{:<20}  {:<7}  {} → {}  {} {}",
+                sprint.name,
+                tr(sprint.state.as_str()),
+                sprint.starts_on,
+                sprint.ends_on,
+                tr("velocity"),
+                sprint
+                    .velocity_points
+                    .map(|points| format!("{points} pts"))
+                    .unwrap_or_else(|| "-".to_string()),
+            ),
+            None => format!("#{id}"),
         },
-    ))));
-
-    for (index, sprint) in sprints.iter().enumerate() {
-        let selected = history.selected == index + 1;
-        let is_current = current == SprintView::Sprint(sprint.id);
-        let velocity = sprint
-            .velocity_points
-            .map(|points| format!("{points} pts"))
-            .unwrap_or_else(|| "-".to_string());
+    };
+    let items = views.iter().map(|entry| {
+        let selected = *entry == history.selected;
         let marker = if selected { "▸ " } else { "  " };
-        let current_marker = if is_current { "  •" } else { "" };
-        let text = format!(
-            "{marker}{:<20}  {:<7}  {} → {}  {} {}{}",
-            sprint.name,
-            tr(sprint.state.as_str()),
-            sprint.starts_on,
-            sprint.ends_on,
-            tr("velocity"),
-            velocity,
-            current_marker
-        );
-        items.push(ListItem::new(Line::from(Span::styled(
-            text,
+        let current = if *entry == view.sprint_view {
+            "  •"
+        } else {
+            ""
+        };
+        ListItem::new(Line::from(Span::styled(
+            format!("{marker}{}{current}", label(*entry)),
             if selected {
                 active_style()
             } else {
                 Style::default()
             },
-        ))));
-    }
+        )))
+    });
 
     // `List` adjusts the state's offset so the selected row stays visible,
     // which keeps long histories navigable without manual scrolling.
-    let selected = history.selected.min(items.len().saturating_sub(1));
+    let selected = views
+        .iter()
+        .position(|entry| *entry == history.selected)
+        .unwrap_or(0);
     let mut state = ListState::default().with_selected(Some(selected));
     let list = List::new(items).block(
         Block::default()
@@ -719,7 +710,9 @@ mod tests {
             review_held_at: None,
             retro_held_at: None,
         }];
-        view.sprint_history = Some(SprintHistory { selected: 1 });
+        view.sprint_history = Some(SprintHistory {
+            selected: SprintView::Sprint(1),
+        });
         view.sprint_view = SprintView::Sprint(1);
 
         terminal
@@ -734,6 +727,9 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(contents.contains("Sprint history"));
+        for entry in ["  Current work", "  All items", "▸ sprint-1"] {
+            assert!(contents.contains(entry), "{entry}: {contents}");
+        }
     }
 
     #[test]
@@ -766,8 +762,9 @@ mod tests {
                 retro_held_at: None,
             })
             .collect();
-        // Entry 0 is "All items", so 60 selects the last sprint.
-        view.sprint_history = Some(SprintHistory { selected: 60 });
+        view.sprint_history = Some(SprintHistory {
+            selected: SprintView::Sprint(60),
+        });
         view.sprint_view = SprintView::Sprint(60);
 
         terminal

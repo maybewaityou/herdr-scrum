@@ -27,7 +27,7 @@ mod theme;
 #[cfg(test)]
 mod test_support;
 
-pub use self::board::hit_test;
+pub use self::board::{hit_test, sprint_view_label};
 pub use self::i18n::{fill, set_locale, status_label, tr, translate};
 pub use self::theme::set_theme;
 
@@ -155,7 +155,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         }
         Modal::SprintHistory => {
             if let Some(history) = &view.sprint_history {
-                draw_sprint_history(frame, history, &view.sprints, view.sprint_view, area);
+                draw_sprint_history(frame, view, history, area);
             }
         }
         Modal::NewItem => {

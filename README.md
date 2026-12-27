@@ -397,18 +397,29 @@ file instead of a chat:
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
   `days`.
 
+The board opens with the **Current work**: every unfinished item, and the done
+and cancelled items of the active sprint. It follows when a sprint closes or
+starts, also from the CLI or another board. Between sprints it leaves out only
+what finished sprints completed or cancelled, so a board that never uses sprints
+shows every item. The header names the view.
+
+The Backlog column has the items that are not in a sprint yet. An item in the
+active sprint stays there until it is Ready; its card says `this sprint`.
+
 The board can run the whole sprint loop without the CLI:
 
 - `S` opens the sprint form: days, goal and a **start now / plan only** mode.
   When a sprint is already active the form defaults to plan only; Enter on
   `[ Start sprint ]` or `[ Schedule sprint ]` submits
-- `E` edits the viewed active or planned sprint (name, days, goal)
+- `E` edits the active sprint, or the planned one you are viewing (name, days,
+  goal)
 - `X` asks for confirmation, then closes the sprint (shows done points, how
   many unfinished items return to the backlog, and how many stay archived)
 - `P` toggles the selected item between the active sprint and the backlog
-- `V` opens sprint history (newest first); ↑/↓ selects, Enter switches the
-  board to that sprint (or **All items**), Esc closes. Closed sprints are
-  read-only; active and planned sprints can be edited with `E`
+- `V` chooses what the board shows: **Current work**, **All items** or one
+  sprint (newest first). ↑/↓ selects, Enter switches, Esc closes. The board stays
+  with your choice until you choose again or start a sprint on it. Closed sprints
+  are read-only
 - `G` opens the sprint planner (see below)
 
 ### Sprint planner
@@ -1300,7 +1311,7 @@ since moved away, the rebuild undercounts.
 statuses, with each cell listing the item keys in that status. Lanes are grouped
 by item kind by default; `g` cycles kind, label and agent. Grouping by label
 lists an item in each of its label lanes. The overlay reads the items currently
-shown on the board (respecting the sprint view and filter), skips archived and
+shown on the board (respecting the view and filter), skips archived and
 cancelled items, and closes with Esc or `q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
@@ -1454,6 +1465,8 @@ finalizer in it closes too; what it reported stays in the item's event history.
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide
 the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
+While a sprint is active, the Current work has only what was cancelled in that
+sprint; `V` → **All items** shows the rest.
 
 Archived items work the same way: press `H` to append a dimmed Archived column
 (newest archive first). Archived cards are frozen — workflow actions ask you to
