@@ -432,9 +432,16 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
    ```
 
    worktree 里已有的内容保持不变。符号链接仍复制为链接,检出内部的其他 Git 仓库会跳过。工作项分支没有忽略的文件不会复制,以免 Agent 把它提交进去;启动时会用警告列出这些文件。
-2. 在 worktree 里用 `sh` 运行 `[worktree] setup` 命令(例如 `pnpm install`)。
+2. 在 worktree 里用 `sh` 运行 `[worktree] setup` 命令(例如 `pnpm install`)。[你的 shell 能找到的程序](#path-of-setup-and-checks),它也能找到。
 
 任意一步失败,或者超过 `setup_timeout_secs`(默认 600 秒),就不会启动 Agent,工作项留在 Ready。错误信息以命令最后的输出结尾,并作为 `preparation_failed` 事件保存在工作项历史里。每次启动都会重新执行这两步,所以排除原因后直接再启动即可;也因此,这个命令要能在已经准备过的 worktree 里重复运行。因超时、Ctrl-C 或退出 TUI 而中断时,setup 和它启动的所有进程会一起停止。审核和收尾的 Agent 直接使用 worktree 的现状,不再准备。
+
+<a id="path-of-setup-and-checks"></a>
+**setup 和[完成定义](#完成定义definition-of-done)的校验用哪个 `PATH`。** 在终端里,以及在自动审核的标签页里,用的就是那里的 `PATH`,包括 `nvm use` 或虚拟环境做的改动。在 Herdr 里打开的看板由 Herdr 服务端启动,服务端的 `PATH` 里往往没有 nvm、bun 或 Homebrew。所以在这样的看板和插件的钩子里,它们用你的 shell 的 `PATH`:
+
+- 第一次要运行 setup 或校验时,herdr-scrum 以登录且交互的方式启动一次 `$SHELL`,只取它的 `PATH`,不带入其他环境变量。zsh、bash 和 fish 都可以。改了 shell 的启动文件后,按 `q` 退出看板再重新打开。
+- 这个 shell 没有终端:启动文件输出的内容不会显示,里面的提问也得不到回答。取到 `PATH` 后,或者满 10 秒时,它和它启动的所有进程都会被停止。
+- 取不到,或者没有设置 `$SHELL` 时,用 Herdr 服务端的 `PATH`。如果命令这时失败,输出的最后一行会说明这一点。
 
 worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内置任务简报会要求 Agent 在完成前把改动提交到该工作项的分支;移动进入 Review 时,如果检出仍有未提交改动会打印警告(但不阻止移动),审核提示词也会要求审核者额外检查 `git status` / `git diff HEAD`。`shared` 与 `per-item` 模式下审核者直接查看工作树、finalize 也没有分支可合并,所以简报不要求提交;若你仍要提交,请只暂存属于该工作项的文件,因为检出中可能还有别的工作项的在途改动。
 
@@ -665,6 +672,7 @@ enforce = "block"
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
+- 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](#path-of-setup-and-checks)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
 - `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。

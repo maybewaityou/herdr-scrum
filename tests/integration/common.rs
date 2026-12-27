@@ -1,10 +1,12 @@
 //! Shared fixtures: temp boards, the fake `herdr` binary and CLI runners.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::Value;
 
 #[path = "../../src/test_script.rs"]
@@ -702,4 +704,26 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
         format!("#!/bin/sh\ncat '{}'\n", reply_file.display()),
     );
     script
+}
+
+/// A terminal: the end of the user, who presses keys and reads the screen, and the
+/// end of the program in it.
+pub fn open_terminal() -> (File, File) {
+    let user = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open a pty");
+    grantpt(&user).expect("grant the pty");
+    unlockpt(&user).expect("unlock the pty");
+    let name = ptsname(&user, Vec::new()).expect("its name");
+    let program = File::options()
+        .read(true)
+        .write(true)
+        .open(name.to_str().expect("utf-8"))
+        .expect("open the terminal");
+    let size = Winsize {
+        ws_row: 40,
+        ws_col: 120,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    tcsetwinsize(&program, size).expect("set its size");
+    (File::from(user), program)
 }

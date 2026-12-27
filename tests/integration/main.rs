@@ -9,6 +9,7 @@ mod auto_review;
 mod auto_rework;
 mod backup;
 mod board_pane;
+mod command_path;
 mod common;
 mod completion;
 mod doctor;

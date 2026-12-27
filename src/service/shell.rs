@@ -4,10 +4,12 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use super::command_path::{CommandPath, PLUGIN_VARIABLE, command_path};
 
 /// How much of the output is kept.
 const OUTPUT_TAIL_CHARS: usize = 2000;
@@ -47,15 +49,59 @@ pub(super) fn run(
     timeout: Duration,
     live: &mut dyn Write,
 ) -> io::Result<ShellRun> {
+    run_with(command_path(), command, cwd, timeout, live)
+}
+
+fn run_with(
+    path: &CommandPath,
+    command: &str,
+    cwd: &Path,
+    timeout: Duration,
+    live: &mut dyn Write,
+) -> io::Result<ShellRun> {
+    let mut sh = supervised(command);
+    sh.current_dir(cwd)
+        .process_group(0)
+        // The command gets the right `PATH` here. If it runs herdr-scrum, that has
+        // no reason to ask the user's shell again.
+        .env_remove(PLUGIN_VARIABLE);
+    if let CommandPath::OfShell(path) = path {
+        sh.env("PATH", path);
+    }
+    let mut run = run_supervised(sh, timeout, live)?;
+    let succeeded = run.status.is_some_and(|status| status.success());
+    if let CommandPath::Unknown(why) = path
+        && !succeeded
+    {
+        if !run.output.is_empty() {
+            run.output.push('\n');
+        }
+        run.output.push_str(&format!(
+            "(this ran with the PATH of Herdr instead of that of your shell: {why})"
+        ));
+    }
+    Ok(run)
+}
+
+/// `sh` with `command`, for [`run_supervised`]. The caller has to give it a process
+/// group of its own, because that is what the supervisor kills.
+pub(super) fn supervised(command: &str) -> Command {
+    let mut sh = Command::new("sh");
+    sh.args(["-c", SUPERVISOR, "sh", command]);
+    sh
+}
+
+/// Run a command from [`supervised`] to its end, or until `timeout`.
+pub(super) fn run_supervised(
+    mut command: Command,
+    timeout: Duration,
+    live: &mut dyn Write,
+) -> io::Result<ShellRun> {
     let (log, mut output) = output_file()?;
-    let mut child = Command::new("sh")
-        .args(["-c", SUPERVISOR, "sh", command])
-        .current_dir(cwd)
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log)
-        // `kill 0` in the supervisor reaches this group, not herdr-scrum's own.
-        .process_group(0)
         .spawn()?;
 
     let started = Instant::now();
@@ -88,16 +134,22 @@ pub(super) fn run(
 /// With a pipe, reading would only end once every process that inherited it has
 /// exited, and a setup may leave a server running.
 fn output_file() -> io::Result<(File, File)> {
+    let (path, write) = temp_file()?;
+    let read = File::open(&path);
+    std::fs::remove_file(&path)?;
+    Ok((write, read?))
+}
+
+/// A new file, opened for writing. Whoever asks for it has to remove it.
+pub(super) fn temp_file() -> io::Result<(PathBuf, File)> {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
         "herdr-scrum-output-{}-{}",
         std::process::id(),
         COUNT.fetch_add(1, Ordering::Relaxed)
     ));
-    let write = File::options().append(true).create_new(true).open(&path)?;
-    let read = File::open(&path);
-    std::fs::remove_file(&path)?;
-    Ok((write, read?))
+    let file = File::options().append(true).create_new(true).open(&path)?;
+    Ok((path, file))
 }
 
 fn read_tail(file: &mut File) -> io::Result<String> {
@@ -123,6 +175,8 @@ fn tail(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::test_script::write_script;
 
     const LONG: Duration = Duration::from_secs(30);
 
@@ -178,5 +232,42 @@ mod tests {
         assert!(run.output.starts_with('…'), "{}", run.output);
         assert!(run.output.ends_with("0123456789\nthe cause"));
         assert_eq!(run.output.chars().count(), OUTPUT_TAIL_CHARS + 1);
+    }
+
+    #[test]
+    fn a_command_is_looked_up_in_the_path_of_the_shell() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_script(dir.path().join("only-there"), "#!/bin/sh\necho found\n");
+        let own = std::env::var("PATH").expect("PATH");
+        let path = CommandPath::OfShell(format!("{}:{own}", dir.path().display()).into());
+
+        let command = "only-there && echo \"$PATH\"";
+        let run = run_with(&path, command, dir.path(), LONG, &mut io::sink()).expect("run");
+
+        let expected = format!("found\n{}:{own}", dir.path().display());
+        assert!(expected.ends_with(run.output.trim_start_matches('…')));
+        assert!(run.status.is_some_and(|status| status.success()));
+    }
+
+    #[test]
+    fn a_failure_says_that_the_path_is_not_that_of_the_shell() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = CommandPath::Unknown("zsh was busy".to_string());
+        let run = |command: &str, timeout: Duration| {
+            run_with(&path, command, dir.path(), timeout, &mut io::sink()).expect("run")
+        };
+        let note = "(this ran with the PATH of Herdr instead of that of your shell: zsh was busy)";
+
+        assert_eq!(run("echo fine", LONG).output, "fine");
+        assert_eq!(run("exit 1", LONG).output, note);
+        assert_eq!(run("echo no; exit 1", LONG).output, format!("no\n{note}"));
+        assert_eq!(run("sleep 60", Duration::from_millis(100)).output, note);
+        let missing = run("no-such-command", LONG);
+        assert_eq!(missing.status.and_then(|status| status.code()), Some(127));
+        assert!(
+            missing.output.contains("not found\n(this ran"),
+            "{}",
+            missing.output
+        );
     }
 }
