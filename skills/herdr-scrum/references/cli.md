@@ -60,7 +60,7 @@ Consequences for agents:
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
 | `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: merge the tested work, clean up, move to Done |
-| `item finalize fail <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: record a failure and stay in Review |
+| `item finalize fail <key> --token T [--note TEXT] [--needs-rework] [--json]` | **Finalizer-only**: record a failure and stay in Review; with `--needs-rework` the item goes back to its agent if it was [accepted automatically](#automatic-acceptance) |
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
 | `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
 | `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
@@ -692,12 +692,21 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   without a commit, an open dependency, a failed DoD check with `enforce = "block"` or a
   finalizer that cannot start leave the item in Review: `auto_review.stop_cause` is
   `not_accepted`, `note` says why, and the human is notified once. A failed merge is
-  reported as after any acceptance. Nothing is tried again.
+  reported as after any acceptance, unless the item has to change (see below). Nothing
+  else is tried again.
 - `item move <key> done` does not check dependencies: the human decides whether to accept
   an item before those it depends on.
+- With `auto` on, `item finalize fail --needs-rework --note "..."` has the item returned
+  for Rework, because it cannot be merged without a change to its code. The note is the
+  reason, and the agent is told to merge the Base Branch into the item's branch first.
+  `auto_review.step` is `returning` until then. It counts towards `max_rework`: when none
+  is left, `stop_cause` is `rework_limit`, and `note` begins with `the merge failed:`.
+  The history has `finalize_failed`, then `auto_rework_requested`, whose note says that
+  the merge failed.
 - The human comes first: `item move`, `item rework`, `item review start` and `item review
-  cancel` end it. Once the finalizer has started, `item review cancel` fails, and `item
-  finalize cancel` stops the merge. With `auto` on, a new report starts another review.
+  cancel` end it, also while an item waits to be returned after a failed merge. Once the
+  finalizer has started, `item review cancel` fails, and `item finalize cancel` stops the
+  merge. With `auto` on, a new report starts another review.
 - What was approved before `auto_done` was turned on stays with the human.
 - `item show` prints `accepted: automatically (...)`; with `--json`,
   `automatic_acceptance` is that event or `null`. The history has it as `auto_accepted`,
@@ -783,7 +792,13 @@ branch, runs the tests and then calls one of these:
 ```bash
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>
 herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
+herdr-scrum --board <slug> item finalize fail <key> --needs-rework --note "..." --token <token>
 ```
+
+`--needs-rework` says that no merge is possible without a change to the item's code. It
+needs a note, and only has an effect if the item was accepted automatically and `[review]
+auto` is on: [the item goes back to its agent](#automatic-acceptance). Otherwise the
+command warns on stderr and records a plain failure for the human.
 
 `finish`:
 
@@ -855,8 +870,9 @@ and should not poll `sync` in a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
 them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the
-merge failed; and when it was reported, if Automatic Review is off. Whichever command or
-sync finds out first sends it, once. `sync --notify` does the same without that setting.
+merge failed and the item is not returned for it; and when it was reported, if Automatic
+Review is off. Whichever command or sync finds out first sends it, once. `sync --notify`
+does the same without that setting.
 A failed notification is only a warning on stderr; the next sync sends it if your command
 could not, so do not repeat the command.
 

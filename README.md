@@ -862,6 +862,10 @@ reason from a file, `-` from stdin.
 - If it is Waiting for Approval, nothing happens: answer it first, then return
   the item again. A second agent would work on the same files.
 
+[Automatic Review](#automatic-review) returns items in the same way, as an
+`auto_rework_requested` event. If the reason is a [failed merge](#unmerged), the event
+and the message to the agent say so.
+
 The item also stays in Review while a review or finalize is pending (unless
 [Automatic Review](#automatic-review) stopped without a verdict or the
 [finalizer](#finalizer-stopped) without a result), and when the reason
@@ -944,9 +948,9 @@ It stops and leaves the item in Review when it needs you. The card then says `âš
 you`, `item show` and the top of the details say why, and with
 `notifications.enabled` you are [told once](#notifications):
 
-- The item was not accepted, and has already been returned `max_rework` times in a row
-  (default 2; 0 never returns one). When you return it yourself with `item rework`, the
-  count starts again.
+- The item was not accepted, or [could not be merged](#unmerged) without a change to it,
+  and has already been returned `max_rework` times in a row (default 2; 0 never returns
+  one). When you return it yourself with `item rework`, the count starts again.
 - The agent reported again without a new commit since the Rework. The same work is not
   judged twice. Outside of `worktree` mode agents are not told to commit, so there
   uncommitted changes count as new work.
@@ -1009,13 +1013,22 @@ boards it is on.
   that. While the repository has no commit at all, every item waits for you.
 - An item that depends on unfinished ones (`item depend`) waits for you as well. `d`
   does not check that; it is up to you whether to accept the item before them.
-- If the item cannot be accepted, its merge fails or the finalizer [stops without a
-  result](#finalizer-stopped), it stays in Review and you are [told once](#notifications)
-  why. Nothing is tried again; go on with `d`, `w` or another review.
+- <a id="unmerged"></a>If the item cannot be merged without a change to its code, it goes
+  back to its agent for [Rework](#rework), with the finalizer's note as the reason. That
+  is so when the tests fail on it together with the Base Branch, or when it is not obvious
+  how to resolve a conflict. The agent first merges the Base Branch into the item's branch
+  and then solves the problem. After its report the item is checked, reviewed, accepted
+  and merged as before. This needs `auto = true` and counts towards `max_rework`, together
+  with the rejections.
+- If the item cannot be accepted, its merge fails for another reason, such as a missing
+  permission, or the finalizer [stops without a result](#finalizer-stopped), it stays in
+  Review and you are [told once](#notifications) why. Nothing is tried again; go on with
+  `d`, `w` or another review.
 - You come first. Until it is accepted you can accept or return the item yourself, or
   keep it in Review with `item review cancel`. Once the finalizer has started, that
-  command refuses, and `item finalize cancel` stops the merge. With `auto` on, a new
-  report starts another review.
+  command refuses, and `item finalize cancel` stops the merge. After a failed merge you
+  can do the same until the item is back with its agent. With `auto` on, a new report
+  starts another review.
 - What was approved before you turned `auto_done` on still waits for you.
 - With `auto` off it applies to the reviews that you start with `v` or `item review
   start`.
@@ -1132,7 +1145,7 @@ and neither is what you do yourself. Two settings decide what you are told:
 | An agent stopped without a report, or ran `item block` | `[notifications] enabled` |
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
-| The merge of an accepted item failed, or [Automatic Acceptance](#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
+| The merge of an accepted item failed, unless the item [goes back to its agent](#unmerged) for it, or [Automatic Acceptance](#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](#finalizer-stopped) | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
@@ -1419,7 +1432,8 @@ The Base Branch only moves in that command, after the tests:
 
 - If they fail, or the worktree has uncommitted changes or untracked files, it stays
   where it is. The item stays in Review with a `finalize failed` event that says why,
-  and its workspace stays open.
+  and its workspace stays open. An item that was accepted automatically [goes back to its
+  agent](#unmerged) if its code has to change.
 - If it got new commits since the agent merged it, for example from another
   accepted item, `finish` changes nothing and has the agent merge and test again.
 - A checkout that is on the Base Branch, usually the main one, is

@@ -89,6 +89,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   accepting or merging fails, the item stays in Review and you are notified once why.
   What you do with the item before that comes first, and what was approved before you
   turned `auto_done` on still waits for you.
+- An item that was accepted automatically and cannot be merged without a change to its
+  code goes back to its agent for Rework by itself, with the finalizer's note as the
+  reason. That is so when the tests fail on it together with the Base Branch, or when it
+  is not obvious how to resolve a conflict; the finalizer says so with `item finalize
+  fail --needs-rework`. The agent first merges the Base Branch into the item's branch, and
+  after its report the item is checked, reviewed and merged again. This counts towards
+  `[review] max_rework`: when no Rework is left, the item stays in Review and you are
+  notified once. Other failures stay with you, as does the merge of an item that you
+  accepted, and `item review cancel` keeps an item in Review that is about to be returned.
 - An item that depends on unfinished ones is not accepted automatically either; the
   notification names them. `d` does not check dependencies, as before.
 - The history (`auto_accepted`), `item show` (`automatic_acceptance` in `--json`) and the
@@ -150,8 +159,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   when it last ran, and `watch uninstall` removes it.
 - With `[notifications] enabled = true` you are also notified when an item was approved
   and waits for you to accept it, when a review that you started ends with a rejection
-  or without a verdict, when a merge fails, and when `auto_done` could not accept an
-  approved item (a new `auto_done_failed` event in the history). When an agent reports
+  or without a verdict, when a merge fails and the item is not returned for Rework
+  automatically, and when `auto_done` could not accept an approved item (a new `auto_done_failed` event in the history). When an agent reports
   completion, without Automatic Review, or runs `item block`, that command notifies you.
 - The Facilitator also escalates a Reviewer or Finalizer that has been Waiting for
   Approval for too long. Their items stay in Review meanwhile, so nothing showed it.

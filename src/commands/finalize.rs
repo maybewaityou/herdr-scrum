@@ -7,9 +7,11 @@ use crate::cli::{
     FinalizeStartArgs,
 };
 use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::sync::print_notices;
 use crate::config::Config;
-use crate::domain::{Board, ItemFinalize};
+use crate::domain::{AutoReviewStep, Board, ItemFinalize};
 use crate::herdr::Herdr;
+use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Undelivered, announce, close_workspace, finish_finalize, refresh_item_badges,
     refresh_workspace_summary, request_finalize,
@@ -59,6 +61,7 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             dry_run: args.dry_run,
             language: config.agent_language(),
             auto_review: None,
+            returns_unmerged: false,
         },
     )?
     .ok_or_else(|| {
@@ -167,16 +170,45 @@ fn announce_failure(store: &Store, board: &Board, config: &Config) {
 fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let finalize = store.fail_finalize(board.id, &args.key, &args.token, args.note.as_deref())?;
+    let item = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let failed = fail_merge(
+        &mut store,
+        &Herdr::new(),
+        &board,
+        ctx.config,
+        &item,
+        &args.token,
+        args.note.as_deref(),
+        args.needs_rework,
+    )?;
+    for warning in &failed.progress.warnings {
+        eprintln!("warning: {warning}");
+    }
     announce_failure(&store, &board, ctx.config);
+
+    let step = failed.next.as_ref().map(|review| review.step);
+    if args.needs_rework && step.is_none() {
+        eprintln!(
+            "warning: --needs-rework ignored: a human accepted {}, or Automatic Review is off",
+            item.key
+        );
+    }
+    let finalize = &failed.finalize;
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&finalize)?);
-        return Ok(());
+        println!("{}", serde_json::to_string_pretty(finalize)?);
+    } else {
+        let next = match step {
+            Some(AutoReviewStep::Returning) => "Automatic Review returns the item for Rework",
+            _ => "the item stays in Review",
+        };
+        println!("{} finalize failed; {next}", item.key);
+        if let Some(note) = &finalize.note {
+            println!("note: {note}");
+        }
     }
-    println!("{} finalize failed; the item stays in Review", args.key);
-    if let Some(note) = &finalize.note {
-        println!("note: {note}");
-    }
+    print_notices(&failed.progress.notices, None, args.json);
     Ok(())
 }
 

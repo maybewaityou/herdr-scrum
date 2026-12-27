@@ -911,6 +911,7 @@ mod tests {
         advance("S-2", &[Status::Ready, Status::InProgress]);
         let rework = NewRework {
             commit: None,
+            unmerged_base: None,
             by: ReworkBy::Human,
             reason: "No test for\n\n## What went well\n- the timeout",
         };

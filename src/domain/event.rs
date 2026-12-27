@@ -101,7 +101,9 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 48] = [
+    /// Without its length: two branches that both add a kind would merge without a
+    /// conflict and leave a wrong one behind.
+    pub const ALL: &[EventKind] = &[
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -207,7 +209,8 @@ impl EventKind {
 
     pub fn parse(value: &str) -> Option<Self> {
         EventKind::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|kind| kind.as_str() == value)
     }
 }
@@ -225,7 +228,7 @@ mod tests {
     #[test]
     fn kinds_round_trip() {
         for kind in EventKind::ALL {
-            assert_eq!(EventKind::parse(kind.as_str()), Some(kind));
+            assert_eq!(EventKind::parse(kind.as_str()), Some(*kind));
         }
         assert_eq!(EventKind::parse("nope"), None);
     }

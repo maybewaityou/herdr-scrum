@@ -14,7 +14,7 @@ use crate::domain::{
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
 use crate::service::{ReviewOptions, Undelivered, announce, refresh_item_badges, request_review};
-use crate::store::{EntryVerdicts, Store};
+use crate::store::{EntryVerdicts, Store, TakeOver};
 
 pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
@@ -267,18 +267,12 @@ fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(item) = store.get_item(board.id, &args.key)?
         && let Some(approved) = store.current_review(item.id)?
         && approved.state == ReviewState::Approved
-        && auto_review::cancel_acceptance(&mut store, &item)?
     {
-        if args.json {
-            println!("{}", serde_json::to_string_pretty(&approved)?);
-        } else {
-            println!(
-                "{} is not accepted automatically any more; it stays in Review \
-                 (accept with `item move {} done`)",
-                item.key, item.key
-            );
+        let kept = auto_review::cancel_after_approval(&mut store, &item)?;
+        if kept != TakeOver::Nothing {
+            print_kept(&item.key, &kept, &approved, args.json)?;
+            return Ok(());
         }
-        return Ok(());
     }
     let caller_pane = own_pane_id();
     let review = store.cancel_review(
@@ -310,6 +304,25 @@ fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
     print_notices(&progress.notices, None, args.json);
+    Ok(())
+}
+
+/// Say that an approved item is left to the human after all, and how they go on.
+fn print_kept(key: &str, kept: &TakeOver, approved: &ItemReview, json: bool) -> anyhow::Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(approved)?);
+        return Ok(());
+    }
+    match kept {
+        TakeOver::Rework => println!(
+            "{key} is not returned for Rework automatically any more; it stays in Review \
+             (return it with `item rework {key}`)"
+        ),
+        _ => println!(
+            "{key} is not accepted automatically any more; it stays in Review \
+             (accept with `item move {key} done`)"
+        ),
+    }
     Ok(())
 }
 

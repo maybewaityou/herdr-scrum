@@ -120,6 +120,7 @@ impl App {
                 let options = StartOptions::from_config(&config, &board, None)?;
                 let rework = NewRework {
                     commit: None,
+                    unmerged_base: None,
                     by: ReworkBy::Human,
                     reason: &form.text,
                 };

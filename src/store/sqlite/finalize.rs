@@ -3,17 +3,21 @@
 use std::collections::HashMap;
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
 use super::agents::{AgentStateUpdate, clear_link, round_on_this_server, this_server};
-use super::auto_review::{accepted_by, end_for_human};
+use super::auto_review::{Unmerged, accepted_by, end_for_human, return_next};
 use super::error::StoreError;
+use super::events::events_of;
 use super::items::query_item;
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{AgentStatus, EventKind, FinalizeState, Item, ItemFinalize, Status};
+use crate::domain::{
+    AgentStatus, AutoReview, EventKind, FinalizeState, Item, ItemFinalize, Status,
+    automatic_acceptance,
+};
 
 const FINALIZE_COLUMNS: &str = "id, item_id, agent, pane_id, workspace_id, tab_id, token, \
                                 base_ref, head_ref, worktree_path, source_checkout, requested_at, \
@@ -93,6 +97,35 @@ fn settles_in(finalize: &ItemFinalize) -> Option<SignedDuration> {
     };
     let settled = since.parse::<Timestamp>().ok()? + SignedDuration::from_secs(wait);
     Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
+}
+
+/// End the pending round of an item, whose Finalizer has the `token`, as failed.
+/// Returns its id.
+fn record_failure(
+    tx: &Transaction<'_>,
+    item: &Item,
+    token: &str,
+    note: Option<&str>,
+) -> Result<i64, StoreError> {
+    let finalize = pending_finalize(tx, item.id)?
+        .ok_or_else(|| StoreError::FinalizeNotFound(item.key.clone()))?;
+    if finalize.token != token {
+        return Err(StoreError::FinalizeTokenMismatch(item.key.clone()));
+    }
+
+    let now = now_rfc3339();
+    let note = clean_text(note);
+    tx.execute(
+        "UPDATE item_finalize SET state = 'failed', note = ?1, finished_at = ?2
+         WHERE id = ?3 AND state = 'pending'",
+        params![note, now, finalize.id],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+         VALUES (?1, ?2, 'finalize_failed', 'review', 'review', ?3)",
+        params![item.id, now, note],
+    )?;
+    Ok(finalize.id)
 }
 
 fn latest_finalize(conn: &Connection, item_id: i64) -> Result<Option<ItemFinalize>, StoreError> {
@@ -285,14 +318,41 @@ impl Store {
         token: &str,
         note: Option<&str>,
     ) -> Result<ItemFinalize, StoreError> {
-        self.end_finalize(
-            board_id,
-            key,
-            token,
-            FinalizeState::Failed,
-            note,
-            "finalize_failed",
-        )
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let id = record_failure(&tx, &item, token, note)?;
+        tx.commit()?;
+        self.finalize_by_id(id)?
+            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))
+    }
+
+    /// The same for a merge that needs a change to the item. If it was accepted
+    /// without a human, Automatic Review goes on with it: it returns the item for
+    /// Rework, or stops where it has done so `max_rework` times in a row. Otherwise
+    /// there is none, and the human who accepted the item decides.
+    pub fn fail_finalize_for_rework(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        token: &str,
+        unmerged: Unmerged<'_>,
+    ) -> Result<(ItemFinalize, Option<AutoReview>), StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        // The failure ends the acceptance.
+        let events = events_of(&tx, item.id)?;
+        let automatic = automatic_acceptance(&events).is_some();
+        let id = record_failure(&tx, &item, token, Some(unmerged.note))?;
+        let next = automatic
+            .then(|| return_next(&tx, item.id, &events, &unmerged))
+            .transpose()?;
+        tx.commit()?;
+        let finalize = self
+            .finalize_by_id(id)?
+            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))?;
+        Ok((finalize, next))
     }
 
     /// Cancel a pending finalize round; the item stays in Review.
@@ -322,42 +382,6 @@ impl Store {
                 now,
                 note.unwrap_or_else(|| "finalize cancelled".to_string())
             ],
-        )?;
-        tx.commit()?;
-
-        self.finalize_by_id(finalize.id)?
-            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))
-    }
-
-    fn end_finalize(
-        &mut self,
-        board_id: i64,
-        key: &str,
-        token: &str,
-        state: FinalizeState,
-        note: Option<&str>,
-        event_kind: &str,
-    ) -> Result<ItemFinalize, StoreError> {
-        let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let finalize = pending_finalize(&tx, item.id)?
-            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))?;
-        if finalize.token != token {
-            return Err(StoreError::FinalizeTokenMismatch(key.to_string()));
-        }
-
-        let now = now_rfc3339();
-        let note = clean_text(note);
-        tx.execute(
-            "UPDATE item_finalize SET state = ?1, note = ?2, finished_at = ?3
-             WHERE id = ?4 AND state = 'pending'",
-            params![state.as_str(), note, now, finalize.id],
-        )?;
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
-            params![item.id, now, event_kind, note],
         )?;
         tx.commit()?;
 

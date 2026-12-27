@@ -97,6 +97,7 @@ pub fn move_one(
                     dry_run: false,
                     language: config.agent_language(),
                     auto_review: options.accepting,
+                    returns_unmerged: auto_review::is_on(config, board),
                 },
             )?;
             if let Some(mut started) = started {

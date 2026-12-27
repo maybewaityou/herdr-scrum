@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use rusqlite::{Row, params};
+use rusqlite::{Connection, Row, params};
 
 use super::error::StoreError;
 use super::{Store, now_rfc3339};
@@ -26,6 +26,20 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         to_status,
         note: row.get("note")?,
     })
+}
+
+/// Every event of an item, oldest first.
+pub(super) fn events_of(conn: &Connection, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, item_id, at, kind, from_status, to_status, note
+         FROM item_event WHERE item_id = ?1 ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map([item_id], map_event)?;
+    let mut events = Vec::new();
+    for row in rows {
+        events.push(row?);
+    }
+    Ok(events)
 }
 
 impl Store {
@@ -61,16 +75,7 @@ impl Store {
     }
 
     pub fn events_for_item(&self, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, item_id, at, kind, from_status, to_status, note
-             FROM item_event WHERE item_id = ?1 ORDER BY id ASC",
-        )?;
-        let rows = stmt.query_map([item_id], map_event)?;
-        let mut events = Vec::new();
-        for row in rows {
-            events.push(row?);
-        }
-        Ok(events)
+        events_of(&self.conn, item_id)
     }
 
     pub fn events_for_board(

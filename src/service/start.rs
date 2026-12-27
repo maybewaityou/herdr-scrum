@@ -254,7 +254,12 @@ fn guard_launch(
     force: bool,
 ) -> anyhow::Result<()> {
     match rework {
-        Some(_) => guard_rework(store, board, item, force),
+        Some(rework) => {
+            if rework.by == ReworkBy::AutomaticReview {
+                store.guard_returning(item)?;
+            }
+            guard_rework(store, board, item, force)
+        }
         None => guard_start(store, board, item, force),
     }
 }
@@ -311,7 +316,7 @@ fn launch(
                 effective_mode,
                 &options.language,
                 &options.dod,
-                &reworks(store, item, rework)?,
+                &rework_section(store, item, rework, &options.language)?,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -390,7 +395,7 @@ fn launch(
         };
     }
 
-    let reworks = match reworks(store, &item, rework) {
+    let reworks = match rework_section(store, &item, rework, &options.language) {
         Ok(reworks) => reworks,
         Err(error) => {
             close_start_target(&herdr, &target);
@@ -531,20 +536,22 @@ fn reload_startable(
     Ok(item)
 }
 
-/// Every Rework the brief has to mention: the recorded ones and the one that
-/// this launch is for.
-fn reworks(
+/// What the brief says about every Rework: the recorded ones and the one that this
+/// launch is for.
+fn rework_section(
     store: &Store,
     item: &Item,
     current: Option<NewRework<'_>>,
-) -> anyhow::Result<Vec<Rework>> {
+    language: &AgentLanguage,
+) -> anyhow::Result<String> {
     let mut reworks = store.reworks(item.id)?;
     reworks.extend(current.map(|rework| Rework {
         at: Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
         by: rework.by,
         reason: rework.reason.to_string(),
     }));
-    Ok(reworks)
+    let unmerged_base = current.and_then(|rework| rework.unmerged_base);
+    Ok(rework_brief_section(&reworks, unmerged_base, language))
 }
 
 pub(crate) struct StartTarget {
@@ -1889,7 +1896,7 @@ fn build_prompt(
     mode: WorkspaceMode,
     language: &AgentLanguage,
 ) -> String {
-    build_prompt_with_dod(item, "demo", repo_root, template, mode, language, &[], &[])
+    build_prompt_with_dod(item, "demo", repo_root, template, mode, language, &[], "")
 }
 
 /// The `{definition_of_done}` section: a heading plus checklist, or empty
@@ -1917,7 +1924,7 @@ fn build_prompt_with_dod(
     mode: WorkspaceMode,
     language: &AgentLanguage,
     dod: &[DodItem],
-    reworks: &[Rework],
+    rework_section: &str,
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -1933,7 +1940,6 @@ fn build_prompt_with_dod(
         WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
     };
     let report = report_instructions(&own_command(), board_slug, &item.key, language);
-    let rework_section = rework_brief_section(reworks, language);
     let values = [
         ("key", item.key.clone()),
         ("title", item.title.clone()),
@@ -1950,7 +1956,7 @@ fn build_prompt_with_dod(
             item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
         ("commit_instructions", commit_instructions.to_string()),
-        ("rework_reasons", rework_section.clone()),
+        ("rework_reasons", rework_section.to_string()),
         ("definition_of_done", dod_brief_section(dod, language)),
         ("report_instructions", report.clone()),
     ];
@@ -1959,7 +1965,7 @@ fn build_prompt_with_dod(
     // omits the placeholder still carries them.
     if !prompt.contains(rework_section.trim_end()) {
         prompt.push_str("\n\n");
-        prompt.push_str(&rework_section);
+        prompt.push_str(rework_section);
     }
     // Like the commit step, the DoD is part of the contract: a custom brief
     // that omits the placeholder still carries it.
@@ -2604,7 +2610,7 @@ mod tests {
                 WorkspaceMode::Shared,
                 language,
                 &[],
-                reworks,
+                &rework_brief_section(reworks, None, language),
             )
         };
         for (language, count, human, automatic) in [
