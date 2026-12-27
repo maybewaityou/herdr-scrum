@@ -7,6 +7,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
+use super::help::key_label;
 use super::i18n::{fill, tr};
 use super::theme::{accent, on_accent, selection_bg};
 use super::{fit_line, pending_label, step_label};
@@ -14,7 +15,7 @@ use crate::domain::{
     CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint,
     SprintState, Status,
 };
-use crate::tui::app::{BoardView, PendingOperation, SpawnKind, SprintView};
+use crate::tui::app::{BoardView, KeyAction, PendingOperation, SpawnKind, SprintView};
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
 /// gap after it. Both selected and unselected rows reserve it, so changing
@@ -116,11 +117,28 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         title.spans.insert(5, Span::raw("  ·  "));
     }
 
-    let block = Block::default()
+    let mut block = Block::default()
         .borders(Borders::ALL)
         .title(fit_line(title, width));
+    if view.new_version {
+        // In the border, where it takes no room from results and errors.
+        block = block.title_bottom(fit_line(new_version_line(view), width));
+    }
     let status = Paragraph::new(fit_line(status_line(view), width)).block(block);
     frame.render_widget(status, area);
+}
+
+/// The board does not restart itself: something in it may not be finished.
+fn new_version_line(view: &BoardView) -> Line<'static> {
+    let text = fill(
+        "New version · press {} and reopen the board",
+        &[key_label(view, KeyAction::Quit)],
+    );
+    let style = Style::default().fg(Color::Yellow);
+    Line::from(Span::styled(
+        format!(" {text} "),
+        style.add_modifier(Modifier::BOLD),
+    ))
 }
 
 /// What the last action came to, then what is true at the moment. The end is
@@ -576,7 +594,7 @@ mod tests {
 
     use crate::domain::{AutoReviewStep, ReviewState, SprintState, Status, StopCause};
     use crate::service::PreparationStep;
-    use crate::tui::app::{BoardView, SpawnKind, SprintView};
+    use crate::tui::app::{BoardView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -667,6 +685,43 @@ mod tests {
                 assert!(end.ends_with('…'), "{status}");
                 assert!(Span::raw(end).width() >= 78, "{status}");
             }
+        }
+    }
+
+    #[test]
+    fn a_new_version_is_announced_next_to_the_whole_message() {
+        for ((locale, mut view), (whole, cut)) in crowded_views().into_iter().zip([
+            (
+                "New version · press q and reopen the board",
+                "New version · press q and reop…",
+            ),
+            (
+                "有新版本 · 按 q 退出后重新打开看板",
+                "有新版本 · 按 q 退出后重新打",
+            ),
+        ]) {
+            TEST_LOCALE.set(Some(locale));
+            let rows = |view: &BoardView, width| {
+                let cells = screen_cells(width, 24, |frame| draw(frame, view));
+                [cells[1].concat(), cells[2].concat()]
+            };
+            view.error("merge failed: conflict in src/main.rs");
+            view.notice = "agents: herdr timed out".to_string();
+            for (width, hint) in [(120, whole), (60, whole), (34, cut)] {
+                view.new_version = false;
+                let [message, border] = rows(&view, width);
+                assert!(!border.contains(['q', '·']), "{border}");
+
+                view.new_version = true;
+                let [same, border] = rows(&view, width);
+                assert_eq!(same, message, "the message keeps all of its room");
+                assert!(border.starts_with(&format!("└ {hint}")), "{border}");
+                assert!(border.ends_with('┘'), "{border}");
+            }
+
+            // The key is the one from the config.
+            view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
+            assert!(rows(&view, 60)[1].contains(" Q "));
         }
     }
 

@@ -6,6 +6,7 @@
 
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
@@ -206,6 +207,26 @@ pub struct PaneMove {
     pub pane: Pane,
     /// The tab that the pane has left, unless it was the only pane there.
     pub source_layout: Option<PaneLayout>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginList {
+    pub plugins: Vec<Plugin>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct Plugin {
+    pub source: PluginSource,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginSource {
+    /// Where Herdr installed the plugin. Each installation and each update gets
+    /// a new directory. `None` for a linked checkout.
+    pub managed_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

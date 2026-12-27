@@ -155,6 +155,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
         "overdue {}d · X to close" => "已超期 {} 天 · 按 X 关闭",
+        "New version · press {} and reopen the board" => "有新版本 · 按 {} 退出后重新打开看板",
         "scope" => "范围",
         "not ready" => "未就绪",
         "Sprint Review" => "冲刺评审",

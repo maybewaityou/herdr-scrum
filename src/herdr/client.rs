@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use super::dto::{
     Agent, AgentList, AgentResult, Pane, PaneInfo, PaneLayout, PaneLayoutInfo, PaneList, PaneMove,
-    PaneMoveInfo, PluginPaneOpened, TabCreated, WorkspaceCreated, WorkspaceList, WorktreeCreated,
-    WorktreeList,
+    PaneMoveInfo, Plugin, PluginList, PluginPaneOpened, TabCreated, WorkspaceCreated,
+    WorkspaceList, WorktreeCreated, WorktreeList,
 };
 use crate::config;
 
@@ -332,6 +332,14 @@ impl Herdr {
             });
         }
         Ok(moved)
+    }
+
+    /// This plugin as it is installed now, `None` if it is not. While an update
+    /// is being built, that is still the version before it.
+    pub fn own_plugin(&self) -> Result<Option<Plugin>, HerdrError> {
+        let list: PluginList =
+            self.run_json(&["plugin", "list", "--plugin", config::PLUGIN_ID, "--json"])?;
+        Ok(list.plugins.into_iter().next())
     }
 
     /// Open one of this plugin's panes, where its manifest entry places it, with
@@ -825,6 +833,7 @@ echo '{{"result":{{"plugin_pane":{{"entrypoint":"diff","pane":{{"pane_id":"w1:p2
         assert_eq!(timeout_for(&["tab", "create"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["agent", "list"]), READ_TIMEOUT);
         assert_eq!(timeout_for(&["workspace", "list"]), READ_TIMEOUT);
+        assert_eq!(timeout_for(&["plugin", "list"]), READ_TIMEOUT);
         assert_eq!(timeout_for(&["--version"]), READ_TIMEOUT);
     }
 }

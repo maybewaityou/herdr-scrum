@@ -18,9 +18,9 @@ use crate::service::auto_review;
 use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
-    PreparationStep, ReworkOutcome, StartOutcome, Undelivered, agent_status_by_pane, announce,
-    cleanup_finished_rounds, clear_item_badges, refresh_changed_badges, refresh_workspace_summary,
-    release_managed_tab, sync_agents,
+    PreparationStep, ReworkOutcome, RunningBuild, StartOutcome, Undelivered, agent_status_by_pane,
+    announce, cleanup_finished_rounds, clear_item_badges, refresh_changed_badges,
+    refresh_workspace_summary, release_managed_tab, sync_agents,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui;
@@ -193,6 +193,8 @@ pub struct App {
     /// `Store::data_version` from before the last reload read anything, `None`
     /// if it could not be read.
     data_version: Option<i64>,
+    /// `None` if it could not be found; an update is then not noticed.
+    running_build: Option<RunningBuild>,
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -238,6 +240,7 @@ impl App {
             detail_stamp: None,
             last_refresh: Instant::now(),
             data_version: None,
+            running_build: RunningBuild::find(),
         };
         app.reload();
         app
@@ -363,6 +366,14 @@ impl App {
         match sync_agents(&mut self.store, &herdr, std::slice::from_ref(&self.board)) {
             Ok(sync) => {
                 self.view.agent_status = agent_status_by_pane(&sync.agents);
+                // Only now that Herdr has answered: if it hangs, one more call would
+                // hold up the board that much longer. If this one fails, what was
+                // known before still holds.
+                if let Some(build) = &self.running_build
+                    && let Ok(replaced) = build.is_replaced(&herdr)
+                {
+                    self.view.new_version = replaced;
+                }
                 for changes in sync.boards {
                     match changes {
                         Ok(changes) => refresh_changed_badges(
@@ -1039,5 +1050,54 @@ mod tests {
         app.reload_if_changed();
         assert_eq!(titles(&app), ["own", "external"]);
         assert!(!app.db_changed(), "one more reload is enough");
+    }
+
+    #[test]
+    fn a_reload_notices_that_the_plugin_was_updated() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = r#"cd "$(dirname "$0")"
+            echo "$*" >> calls
+            case "$*" in
+                "agent list") [ -e down ] && exit 1; echo '{"result":{"agents":[]}}';;
+                "plugin list"*) cat plugins.json;;
+            esac"#;
+        let (mut app, _) = app_on_disk(dir.path(), script);
+        let plugin = dir.path().join("plugins/maybewaityou.scrum-19b3");
+        let installed = |installation: &str| {
+            let checkout = plugin.join(installation).join("checkout");
+            let build = RunningBuild::in_checkout(&checkout);
+            let list = serde_json::json!({ "result": { "plugins": [{
+                "plugin_root": checkout,
+                "source": { "kind": "github", "managed_path": checkout },
+            }]}});
+            std::fs::write(dir.path().join("plugins.json"), list.to_string()).expect("list");
+            build
+        };
+        app.running_build = Some(installed("7-0"));
+        app.reload();
+        assert!(!app.view.new_version);
+
+        installed("8-0");
+        app.report("started S-3 as claude".to_string(), false);
+        app.reload();
+        assert!(app.view.new_version);
+        assert_eq!(app.view.status, "started S-3 as claude");
+        assert_eq!(app.view.notice, "");
+        assert!(!app.should_quit);
+
+        // Herdr cannot say it now, which changes nothing about the update.
+        std::fs::write(dir.path().join("plugins.json"), "").expect("list");
+        app.reload();
+        assert!(app.view.new_version);
+        assert_eq!(app.view.notice, "");
+
+        // It is not kept waiting twice when Herdr does not answer.
+        std::fs::write(dir.path().join("down"), "").expect("down");
+        std::fs::remove_file(dir.path().join("calls")).expect("calls");
+        app.reload();
+        assert!(app.view.new_version);
+        assert!(app.view.notice.contains("agents: "), "{}", app.view.notice);
+        let calls = std::fs::read_to_string(dir.path().join("calls")).expect("calls");
+        assert!(!calls.contains("plugin"), "{calls}");
     }
 }

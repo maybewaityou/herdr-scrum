@@ -166,6 +166,11 @@ it again if it was zoomed. If Herdr cannot move the pane, the shortcut takes you
 the board instead. When an item's tab or workspace is closed, for example after
 its merge, a board in there moves to a tab of its own first.
 
+A plugin update does not restart a board that is open; it goes on with the old
+version. From its next refresh on, the frame below the status line says that there
+is a new version: press `q` and open the board again when nothing in it is
+unfinished. The shortcut alone only moves the old one.
+
 ## Commands
 
 The global `--board <slug|id>` selects a board; without it the board is

@@ -385,6 +385,9 @@ pub struct BoardView {
     /// their WIP limit.
     pub notice: String,
     pub notice_is_error: bool,
+    /// The plugin was updated while this board was open, which still runs the
+    /// version before.
+    pub new_version: bool,
     pub keymap: Keymap,
     pub herdr_version: String,
     /// Vertical offset of the Details panel, in rendered lines. Drawing keeps it
