@@ -53,6 +53,9 @@ pub use self::forms::{
 #[cfg(test)]
 pub use self::forms::DropdownTarget;
 pub use self::keymap::{KeyAction, Keymap};
+// Only the UI tests name the columns directly.
+#[cfg(test)]
+pub use self::view::BoardColumn;
 pub use self::view::{
     BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
     PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView, SprintView,
