@@ -117,8 +117,8 @@ impl HandBack {
     /// Apply what was read to `items`, which are in progress again, and return
     /// warnings about them.
     ///
-    /// Every other item is left alone, even if its agent has stopped: the sync
-    /// that moves it also has to announce it.
+    /// Every other item is left alone, even if its agent has stopped: a sync
+    /// reports what it moves.
     pub(super) fn finish(self, store: &mut Store, items: &mut [Item]) -> Vec<String> {
         let waiting: Vec<&str> = items
             .iter()
@@ -178,6 +178,7 @@ fn apply(
     board: &Board,
     updates: &[AgentStateUpdate],
 ) -> anyhow::Result<AgentChanges> {
+    store.record_waiting_agents(board.id, updates)?;
     Ok(AgentChanges {
         items: store.apply_agent_states(board.id, updates)?,
         // A reviewer that exits without a verdict must not lock the item out of

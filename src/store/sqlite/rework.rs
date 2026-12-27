@@ -230,7 +230,7 @@ mod tests {
                 .rework_item(board.id, &item.key, rework, None)
                 .expect("rework");
             store
-                .report_completion(board.id, &item.key, "fixed")
+                .report_completion(board.id, &item.key, "fixed", None)
                 .expect("report");
         }
 
@@ -260,7 +260,9 @@ mod tests {
         start_test_review(&mut store, board.id, &item.key);
         let error = refusal(&mut store);
         assert!(error.contains("being reviewed by review-s-1"), "{error}");
-        store.cancel_review(board.id, &item.key, None).unwrap();
+        store
+            .cancel_review(board.id, &item.key, None, None)
+            .unwrap();
 
         start_test_finalize(&mut store, board.id, &item.key);
         let error = refusal(&mut store);

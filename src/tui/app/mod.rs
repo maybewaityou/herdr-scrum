@@ -18,9 +18,9 @@ use crate::service::auto_review;
 use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
-    PreparationStep, ReworkOutcome, StartOutcome, agent_status_by_pane, cleanup_finished_rounds,
-    clear_item_badges, refresh_changed_badges, refresh_workspace_summary, release_managed_tab,
-    sync_agents,
+    PreparationStep, ReworkOutcome, StartOutcome, Undelivered, agent_status_by_pane, announce,
+    cleanup_finished_rounds, clear_item_badges, refresh_changed_badges, refresh_workspace_summary,
+    release_managed_tab, sync_agents,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui;
@@ -396,6 +396,12 @@ impl App {
                 problems.push(format!("agents: {error:#}"));
             }
         }
+        problems.extend(announce(
+            &self.store,
+            &self.board,
+            &self.config,
+            Undelivered::Drop,
+        ));
 
         match crate::service::flow::enforce_timebox(
             &mut self.store,
@@ -559,6 +565,7 @@ impl App {
 mod tests {
     use super::*;
 
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -640,7 +647,7 @@ mod tests {
         let events = app.view.item_detail.as_ref().unwrap().events.len();
 
         app.store
-            .report_completion(app.board.id, &item.key, "added a retry")
+            .report_completion(app.board.id, &item.key, "added a retry", None)
             .unwrap();
         app.reload();
 
@@ -650,6 +657,68 @@ mod tests {
         ));
         let detail = app.view.item_detail.as_ref().unwrap();
         assert_eq!(detail.events.len(), events + 1, "the overlay is refreshed");
+    }
+
+    /// A TUI is often the first to see what an agent did, and the event hook then
+    /// finds nothing new.
+    #[test]
+    fn a_reload_announces_what_it_finds_unless_another_process_did() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let sent = dir.path().join("sent");
+        let notifier = dir.path().join("notify.sh");
+        let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
+        std::fs::write(&notifier, script).expect("write notifier");
+        std::fs::set_permissions(&notifier, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let open = || {
+            let mut app = test_app();
+            app.store = Store::open(&path).expect("store");
+            app.board = app
+                .store
+                .get_or_create_board("demo", "Demo", None)
+                .expect("board");
+            app.config.notifications.enabled = true;
+            app.config.notifications.command = Some(notifier.to_string_lossy().into_owned());
+            app
+        };
+        let (mut first, mut second) = (open(), open());
+        let board_id = first.board.id;
+        let item = first
+            .store
+            .create_item(board_id, &sample_new_item("work"), None)
+            .expect("item");
+        first
+            .store
+            .move_item(board_id, &item.key, Status::Ready)
+            .unwrap();
+        first
+            .store
+            .start_item_link(board_id, &item.key, "w1", "w1:p1", None, "dev")
+            .unwrap();
+        herdr_listing(dir.path(), "w1:p1", "blocked");
+
+        first.reload();
+        let news = "S-1 needs you: its agent is Waiting for Approval\n";
+        assert_eq!(std::fs::read_to_string(&sent).expect("sent"), news);
+        second.reload();
+        first.reload();
+        assert_eq!(std::fs::read_to_string(&sent).expect("sent"), news);
+
+        // Every write makes the others reload. If looking for news were one, they
+        // would never come to rest.
+        let version = second.store.data_version().unwrap();
+        first.reload();
+        assert_eq!(second.store.data_version().unwrap(), version);
+
+        // What the human does in the TUI is no news to them.
+        herdr_listing(dir.path(), "w1:p1", "working");
+        first.reload();
+        first
+            .store
+            .block_item(board_id, &item.key, Some("which key?"), None)
+            .unwrap();
+        second.reload();
+        assert_eq!(std::fs::read_to_string(&sent).expect("sent"), news);
     }
 
     /// Finish the item through every status.

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 
+use super::file_lock::FileLock;
 use super::finalize::git;
 use super::shell;
 use crate::config::SetupSettings;
@@ -49,7 +50,7 @@ impl fmt::Display for PreparationStep {
 pub(super) struct Prepared {
     pub warning: Option<String>,
     /// Keeps other starts out of the worktree until it is dropped.
-    _claim: Option<File>,
+    _claim: Option<FileLock>,
 }
 
 /// Prepare `worktree`, or fail at the first step that does not work.
@@ -90,13 +91,13 @@ pub(super) fn prepare(
 }
 
 /// Lock the worktree, or fail if another process is starting the same item.
-fn claim(worktree: &Path) -> anyhow::Result<File> {
+fn claim(worktree: &Path) -> anyhow::Result<FileLock> {
     let directory = git_path(worktree, "--absolute-git-dir")?;
     let locked = File::open(&directory)
         .map_err(TryLockError::Error)
-        .and_then(|file| file.try_lock().map(|()| file));
+        .and_then(FileLock::try_exclusive);
     match locked {
-        Ok(file) => Ok(file),
+        Ok(lock) => Ok(lock),
         Err(TryLockError::WouldBlock) => Err(anyhow!(
             "another start is preparing {} at the moment",
             worktree.display()

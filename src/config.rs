@@ -149,7 +149,7 @@ pub struct Config {
     pub agent_args: HashMap<String, Vec<String>>,
     /// Headless assistant used by the TUI sprint planner.
     pub sprint_planner: SprintPlannerConfig,
-    /// Best-effort desktop notifications for agent-driven status changes.
+    /// Best-effort desktop notifications when an item needs the human.
     pub notifications: NotificationsConfig,
     /// Task brief template used by `item start`.
     pub start: StartConfig,
@@ -314,9 +314,10 @@ pub struct BoardOverrides {
 }
 
 /// The Facilitator (see `GLOSSARY.md` and ADR 0001): a rule-based step of
-/// `sync --watch` that escalates long Impediments and Waiting for Approval,
-/// sends a daily standup digest and reminds about Sprint events. It only
-/// notifies and records its own events; it never changes the board.
+/// every sync that escalates long Impediments and Waiting for Approval, sends a
+/// daily standup digest and reminds about Sprint events. It only notifies,
+/// whether or not `[notifications] enabled` is set, and records its own events;
+/// it never changes the board.
 ///
 /// Every field is optional so `[boards.<slug>.facilitator]` can override
 /// single settings; [`Config::facilitator_for`] resolves the defaults.
@@ -740,10 +741,10 @@ fn non_blank(value: Option<&String>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Desktop notifications when an agent's item reaches Review or Blocked, sent by
-/// `sync` or by the agent's own `item move --summary` and `item block`.
+/// Desktop notifications when an item needs the human, sent by whoever finds out
+/// first. The Facilitator has a switch of its own.
 ///
-/// Disabled by default; `sync --notify` turns on only those that `sync` sends.
+/// Disabled by default; `sync --notify` turns them on for that `sync`.
 /// When `command` is set it is invoked as `<command> <title> <body>`; otherwise
 /// the platform default is used (`osascript` on macOS, `notify-send` on Linux).
 #[derive(Debug, Clone, Deserialize, Default)]

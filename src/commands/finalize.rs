@@ -7,10 +7,11 @@ use crate::cli::{
     FinalizeStartArgs,
 };
 use crate::commands::context::{Ctx, resolve_board};
-use crate::domain::ItemFinalize;
+use crate::config::Config;
+use crate::domain::{Board, ItemFinalize};
 use crate::herdr::Herdr;
 use crate::service::{
-    FinalizeOptions, close_workspace, finish_finalize, refresh_item_badges,
+    FinalizeOptions, Undelivered, announce, close_workspace, finish_finalize, refresh_item_badges,
     refresh_workspace_summary, request_finalize,
 };
 use crate::store::Store;
@@ -115,15 +116,18 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(repo) = &board.repo_root {
         let _ = std::env::set_current_dir(repo);
     }
-    let outcome = finish_finalize(
+    let finished = finish_finalize(
         &mut store,
         &board,
         &item,
         &args.token,
         args.note.as_deref(),
         &ctx.config.finalize_for(&board.slug).merge_args,
-    )
-    .context("finish finalize")?;
+    );
+    let outcome = finished
+        // The merge may have been refused for good.
+        .inspect_err(|_| announce_failure(&store, &board, ctx.config))
+        .context("finish finalize")?;
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
@@ -152,10 +156,18 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The sandbox of a Finalizer may not let it notify anybody.
+fn announce_failure(store: &Store, board: &Board, config: &Config) {
+    for warning in announce(store, board, config, Undelivered::LeaveToSync) {
+        eprintln!("warning: {warning}");
+    }
+}
+
 fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let finalize = store.fail_finalize(board.id, &args.key, &args.token, args.note.as_deref())?;
+    announce_failure(&store, &board, ctx.config);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&finalize)?);
         return Ok(());

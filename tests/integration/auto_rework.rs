@@ -458,7 +458,13 @@ fn a_human_goes_on_without_the_verdict_of_a_reviewer_that_stopped() {
     succeeded(board.verdict("rejected", "no tests").output().unwrap());
     board.ok(&["sync"]);
     assert_eq!(status(&board), "review");
-    assert_eq!(board.notifications().lines().count(), 1, "that it stopped");
+    let notifications = board.notifications();
+    let sent: Vec<&str> = notifications.lines().collect();
+    let gave_up = format!("herdr-scrum · demo|S-1 needs you: {REVIEWER} ended without a verdict");
+    let rejected = format!(
+        "herdr-scrum · demo|S-1 needs you: rejected · reviewer {SECOND_REVIEWER}: no tests"
+    );
+    assert_eq!(sent, [gave_up, rejected]);
 }
 
 /// The Definition of Done may take minutes, and nothing is merged or moved yet.
@@ -870,7 +876,10 @@ fn a_reviewer_the_human_started_changes_nothing_by_itself() {
     );
     board.ok(&["sync"]);
     assert_eq!(status(&board), "review");
-    assert_eq!(board.notifications(), "");
+    assert_eq!(
+        board.notifications(),
+        format!("herdr-scrum · demo|S-1 needs you: rejected · reviewer {REVIEWER}: no tests\n")
+    );
 }
 
 #[test]

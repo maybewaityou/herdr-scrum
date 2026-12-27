@@ -69,6 +69,10 @@ _Avoid_: CI run, build, test run
 The return of an item from Review to In Progress, with the reasons it was not accepted, for a **Developer Agent** to address.
 _Avoid_: Changes requested, retry, reopen
 
+**Your Turn**:
+When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, or **Automatic Review** or the merge could not finish. The human is notified of each such event once.
+_Avoid_: Attention needed, alert, action required
+
 ### Facilitation
 
 **Impediment**:

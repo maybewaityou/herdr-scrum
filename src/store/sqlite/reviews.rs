@@ -12,6 +12,7 @@ use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
 use super::transitions::apply_transition;
+use super::turns::mark_known;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     EntryVerdict, EventKind, Item, ItemReview, ReviewState, ReviewVerdict, Status,
@@ -357,12 +358,15 @@ impl Store {
         Ok(ReviewOutcome { review, item })
     }
 
-    /// Cancel a pending review without a verdict.
+    /// Cancel a pending review without a verdict. `caller_pane` is the Herdr pane
+    /// the request comes from: the human has to be notified if it was the Reviewer
+    /// who gives up.
     pub fn cancel_review(
         &mut self,
         board_id: i64,
         key: &str,
         note: Option<&str>,
+        caller_pane: Option<&str>,
     ) -> Result<ItemReview, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -385,6 +389,9 @@ impl Store {
                 clean_text(note).unwrap_or_else(|| "review cancelled".to_string())
             ],
         )?;
+        if caller_pane.is_none() || caller_pane != review.reviewer_pane.as_deref() {
+            mark_known(&tx, tx.last_insert_rowid())?;
+        }
         tx.commit()?;
 
         self.review_by_id(review.id)?
@@ -407,6 +414,8 @@ impl Store {
                  FROM item_review WHERE id = ?3",
                 params![now, note, id],
             )?;
+            // Whoever wanted it gets the error.
+            mark_known(&tx, tx.last_insert_rowid())?;
         }
         tx.commit()?;
         Ok(())
@@ -794,7 +803,7 @@ mod tests {
         );
 
         store
-            .cancel_review(board.id, &item.key, Some("retry"))
+            .cancel_review(board.id, &item.key, Some("retry"), None)
             .expect("cancel");
         start_test_review(&mut store, board.id, &item.key);
     }

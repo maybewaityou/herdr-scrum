@@ -19,6 +19,7 @@ mod import_export;
 mod increment;
 mod items;
 mod live_board;
+mod notifications;
 mod planning;
 mod product_goal;
 mod prompt;

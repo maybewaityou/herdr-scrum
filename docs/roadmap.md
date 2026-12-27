@@ -143,6 +143,7 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 - [x] **Impediment**(`item block --reason`)持续 ≥ 4 小时 → 通知人;此后每 24 小时最多重复一次。
 - [x] Escalation 记为工作项事件,`report impediments` 与 `retro write` 可统计。
 - [x] 与现有 `--notify` 共存:即时通知报告「发生了」,Escalation 报告「已持续多久」,不重复同样内容。
+  (M14 起,开启 Facilitator 的看板上 Waiting for Approval 只由 Escalation 通知。)
 
 #### 每日站会
 
@@ -205,9 +206,10 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
 - [x] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
   关闭正在工作的 Agent 的窗格不触发这个事件,由下一次同步处理。
 - [x] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
-  不用常驻进程,因为插件更新不会重启旧进程。冲刺超期提醒只写入它的日志,是否改成通知由「只在轮到人时通知」决定。
-- [ ] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
-  Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。
+  不用常驻进程,因为插件更新不会重启旧进程。
+- [x] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
+  Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。同一件事只通知一次,由先抢占到这条
+  工作项事件的进程发出。冲刺超期由 Facilitator 每天通知一次,直到冲刺被关闭或取消(2026-12-26 商定)。
 - [x] **升级前备份**(来自 M13 的 Retro):升级数据库结构之前先备份,备份失败就不升级。
 - [x] **整理 Review 与 Retro**:关闭冲刺后看板询问是否整理;Retro 可以由规划后端起草,人修改并挑选行动项
   (见 [ADR 0001](adr/0001-facilitator-never-decides.md))。

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config;
 use crate::domain::Board;
+use crate::service::file_lock::FileLock;
 use crate::store::Store;
 
 /// A timer that is silent for this long does not work.
@@ -427,14 +428,12 @@ fn call(program: &str, args: &[&str]) -> anyhow::Result<()> {
 
 /// Shows that a `sync --watch` runs: the system releases the lock with the
 /// process, however that ends. `None` for the board means all boards.
-pub fn hold_watcher(store: &Store, board: Option<&Board>) -> io::Result<Option<File>> {
+pub fn hold_watcher(store: &Store, board: Option<&Board>) -> io::Result<Option<FileLock>> {
     let Some(path) = watcher_path(store, board) else {
         return Ok(None);
     };
-    let file = File::create(path)?;
     // Several can run at the same time.
-    file.lock_shared()?;
-    Ok(Some(file))
+    FileLock::shared(File::create(path)?).map(Some)
 }
 
 /// Whether a `sync --watch` that covers `board` runs.
@@ -442,7 +441,7 @@ pub fn has_watcher(store: &Store, board: &Board) -> bool {
     [None, Some(board)].into_iter().any(|board| {
         watcher_path(store, board)
             .and_then(|path| File::open(path).ok())
-            .is_some_and(|file| file.try_lock().is_err())
+            .is_some_and(|file| FileLock::try_exclusive(file).is_err())
     })
 }
 
@@ -456,6 +455,8 @@ fn watcher_path(store: &Store, board: Option<&Board>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     fn timer(dir: &Path) -> BackgroundTimer {
@@ -503,22 +504,48 @@ mod tests {
         assert!(timer.dir.join("output.old.log").exists());
     }
 
-    #[test]
-    fn a_watcher_is_noticed_for_the_boards_it_covers() {
+    /// A database with two boards.
+    fn two_boards() -> (tempfile::TempDir, Store, [Board; 2]) {
         let temp = tempfile::tempdir().expect("tempdir");
         let mut store = Store::open(&temp.path().join("scrum.db")).expect("store");
         let one = store.get_or_create_board("one", "One", None).expect("one");
         let two = store.get_or_create_board("two", "Two", None).expect("two");
-        let covered = |store: &Store| [has_watcher(store, &one), has_watcher(store, &two)];
-        assert_eq!(covered(&store), [false, false]);
+        (temp, store, [one, two])
+    }
 
-        let watcher = hold_watcher(&store, Some(&one)).expect("hold");
-        let another = hold_watcher(&store, Some(&one)).expect("hold twice");
-        assert_eq!(covered(&store), [true, false]);
+    /// Watchers come and go, and each is noticed for as long as it is there.
+    fn watch_in_turn(store: &Store, boards: &[Board; 2]) {
+        let covered = || boards.each_ref().map(|board| has_watcher(store, board));
+        assert_eq!(covered(), [false, false]);
+
+        let watcher = hold_watcher(store, Some(&boards[0])).expect("hold");
+        let another = hold_watcher(store, Some(&boards[0])).expect("hold twice");
+        assert_eq!(covered(), [true, false]);
         drop((watcher, another));
-        assert_eq!(covered(&store), [false, false]);
+        assert_eq!(covered(), [false, false]);
 
-        let _watcher = hold_watcher(&store, None).expect("hold");
-        assert_eq!(covered(&store), [true, true]);
+        let _watcher = hold_watcher(store, None).expect("hold");
+        assert_eq!(covered(), [true, true]);
+    }
+
+    #[test]
+    fn a_watcher_is_noticed_for_the_boards_it_covers() {
+        let (_temp, store, boards) = two_boards();
+        watch_in_turn(&store, &boards);
+    }
+
+    #[test]
+    fn a_process_that_is_being_started_does_not_pass_for_a_watcher() {
+        let (_temp, store, boards) = two_boards();
+        thread::scope(|scope| {
+            let starting = scope.spawn(|| {
+                for _ in 0..100 {
+                    Command::new("true").status().expect("run true");
+                }
+            });
+            while !starting.is_finished() {
+                watch_in_turn(&store, &boards);
+            }
+        });
     }
 }

@@ -21,7 +21,7 @@ use anyhow::anyhow;
 use jiff::{SignedDuration, Timestamp};
 
 use super::dod::{check_dir, clean_commit, head};
-use super::notify::{notification_title, notify};
+use super::notify::{Undelivered, announce};
 use super::rework::{failed_checks, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::Config;
@@ -66,6 +66,13 @@ pub enum Notice {
 }
 
 impl Notice {
+    fn stopped(key: &str, review: &AutoReview) -> Self {
+        Notice::Stopped {
+            key: key.to_string(),
+            why: review.stopped_because(),
+        }
+    }
+
     pub fn is_problem(&self) -> bool {
         matches!(
             self,
@@ -147,26 +154,44 @@ pub fn current(
 /// explicitly, or reported once more.
 ///
 /// This only writes to the database, so that it cannot get lost: the process may
-/// belong to an agent that stops at any moment.
+/// belong to an agent that stops at any moment. The notice says that it stops
+/// right here.
 pub(super) fn request(
     store: &mut Store,
     board: &Board,
     config: &Config,
     item: &Item,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<Notice>> {
     if !is_on(config, board) {
-        return Ok(());
+        return Ok(None);
     }
-    let checkout = Checkout::of(board, config, item)?;
-    if let Some(current) = store.current_auto_review(item.id)?
-        && !checkout.may_differ_from(current.commit.as_deref())
-    {
-        return Ok(());
+    let current = store.current_auto_review(item.id)?;
+    let checkout = match Checkout::of(board, config, item) {
+        Ok(checkout) => checkout,
+        // The human has to know that nobody will judge it.
+        Err(error) => {
+            let (cause, why) = (StopCause::Failed, format!("{error:#}"));
+            if current
+                .is_some_and(|it| it.stop_cause == Some(cause) && it.note == Some(why.clone()))
+            {
+                return Ok(None);
+            }
+            let note = Some(why.as_str());
+            let first = FirstStep::Stopped { cause, note };
+            let review = store.start_auto_review(item.id, None, first)?;
+            return Ok(Some(Notice::stopped(&item.key, &review)));
+        }
+    };
+    if current.is_some_and(|it| !checkout.may_differ_from(it.commit.as_deref())) {
+        return Ok(None);
     }
     let returned_at = store.last_rework_commit(item.id)?;
     let clean = clean_commit(&checkout.dir);
     let first = if returned_at.is_some() && !checkout.may_differ_from(returned_at.as_deref()) {
-        FirstStep::Stopped(StopCause::NoNewCommit)
+        FirstStep::Stopped {
+            cause: StopCause::NoNewCommit,
+            note: None,
+        }
     } else if config.dod_for(&board.slug).gate_active() {
         FirstStep::Checking {
             commit: clean.as_deref(),
@@ -174,8 +199,9 @@ pub(super) fn request(
     } else {
         FirstStep::Asking
     };
-    store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
-    Ok(())
+    let review = store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
+    let stopped = review.step == AutoReviewStep::Stopped;
+    Ok(stopped.then(|| Notice::stopped(&item.key, &review)))
 }
 
 /// The state of an item's checkout.
@@ -231,8 +257,7 @@ pub(super) fn start_requested(
     checks::start_requested(store, herdr, board, config, keys, &mut progress)?;
     let mut conductor = Conductor::new(store, board, config);
     for key in keys {
-        // It is usually an agent that moves its item.
-        conductor.go_on(herdr, key, &[], Announce::OrLeave, &mut progress);
+        conductor.go_on(herdr, key, &[], &mut progress);
     }
     Ok(progress)
 }
@@ -251,13 +276,12 @@ pub fn advance(
     let reviews = store.open_auto_reviews(board.id)?;
     let mut conductor = Conductor::new(store, board, config);
     for (key, _) in &reviews {
-        conductor.go_on(herdr, key, agents, Announce::Once, &mut progress);
+        conductor.go_on(herdr, key, agents, &mut progress);
     }
     Ok(progress)
 }
 
 /// Go on with an item whose Reviewer has just recorded a verdict.
-/// The process usually is that Reviewer's, and may run in a sandbox.
 pub fn after_review(
     store: &mut Store,
     herdr: &Herdr,
@@ -270,7 +294,7 @@ pub fn after_review(
     if matches!(review.state, ReviewState::Approved | ReviewState::Rejected) {
         store.resume_auto_review(review.id)?;
     }
-    Conductor::new(store, board, config).go_on(herdr, key, &[], Announce::OrLeave, &mut progress);
+    Conductor::new(store, board, config).go_on(herdr, key, &[], &mut progress);
     Ok(progress)
 }
 
@@ -321,7 +345,7 @@ pub fn after_checks_by_hand(
     key: &str,
 ) -> Progress {
     let mut progress = Progress::default();
-    Conductor::new(store, board, config).go_on(herdr, key, &[], Announce::Once, &mut progress);
+    Conductor::new(store, board, config).go_on(herdr, key, &[], &mut progress);
     progress
 }
 
@@ -369,16 +393,6 @@ pub(super) fn is_at_work(store: &Store, review: &AutoReview) -> bool {
     Alive::is_held(store, &lock_name(review.id))
 }
 
-/// Who tells the human that Automatic Review stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Announce {
-    /// This process, whether or not it works.
-    Once,
-    /// This process, or the next sync if it cannot: a sandbox may not let an
-    /// agent start the notifier.
-    OrLeave,
-}
-
 /// Who asks what comes next.
 #[derive(Debug, Clone, Copy)]
 enum Caller<'a> {
@@ -419,10 +433,9 @@ impl<'a> Conductor<'a> {
         herdr: &Herdr,
         key: &str,
         agents: &[AgentStateUpdate],
-        announce: Announce,
         progress: &mut Progress,
     ) {
-        let notice = self.try_go_on(herdr, key, agents, announce, &mut progress.warnings);
+        let notice = self.try_go_on(herdr, key, agents);
         progress.add(key, notice);
     }
 
@@ -431,28 +444,25 @@ impl<'a> Conductor<'a> {
         herdr: &Herdr,
         key: &str,
         agents: &[AgentStateUpdate],
-        announce: Announce,
-        warnings: &mut Vec<String>,
     ) -> anyhow::Result<Option<Notice>> {
         if !is_on(self.config, self.board) {
             return Ok(None);
         }
+        let mut moved = false;
         loop {
             let Some((item, review)) = self.current(key)? else {
                 return Ok(None);
             };
             if self.leave_step(&item, &review, Caller::Passing(agents))? {
+                moved = true;
                 continue;
             }
             return match review.step {
                 AutoReviewStep::Asking | AutoReviewStep::Returning if review.is_waiting() => {
                     self.launch(herdr, &item, &review)
                 }
-                AutoReviewStep::Stopped => {
-                    let (notice, warning) = self.announce(key, &review, announce)?;
-                    warnings.extend(warning);
-                    Ok(notice)
-                }
+                // Whoever has stopped it says so.
+                AutoReviewStep::Stopped if moved => Ok(Some(Notice::stopped(key, &review))),
                 _ => Ok(None),
             };
         }
@@ -684,55 +694,27 @@ impl<'a> Conductor<'a> {
         Ok(target.tab_id.unwrap_or(target.pane_id))
     }
 
-    /// Tell the human once why it stopped. The second value says why that did
-    /// not work.
-    fn announce(
-        &mut self,
-        key: &str,
-        review: &AutoReview,
-        how: Announce,
-    ) -> anyhow::Result<(Option<Notice>, Option<String>)> {
-        if !self.store.claim_announcement(review.id)? {
-            return Ok((None, None));
-        }
-        let notice = Notice::Stopped {
-            key: key.to_string(),
-            why: review.stopped_because(),
-        };
-        let notifications = &self.config.notifications;
-        let mut warning = None;
-        if notifications.enabled {
-            let title = notification_title(Some(&self.board.slug));
-            if let Err(error) = notify(notifications, &title, &notice.to_string()) {
-                if how == Announce::OrLeave {
-                    self.store.release_announcement(review.id)?;
-                }
-                warning = Some(format!("notification: {error}"));
-            }
-        }
-        Ok((Some(notice), warning))
-    }
-
     /// Do one step after the other until there is something to wait for.
     fn run_steps(&mut self, key: &str, id: i64, out: &mut dyn Write) -> anyhow::Result<()> {
+        let mut moved = false;
         loop {
             let current = self.current(key)?.filter(|(_, review)| review.id == id);
             let Some((item, review)) = current else {
                 return Ok(());
             };
             if self.leave_step(&item, &review, Caller::Worker)? {
+                moved = true;
                 continue;
             }
             let goes_on = match review.step {
                 AutoReviewStep::Asking => self.ask(&item, &review, out)?,
                 AutoReviewStep::Returning => self.give_back(&item, &review, out)?,
-                AutoReviewStep::Stopped => {
-                    let (notice, warning) = self.announce(key, &review, Announce::Once)?;
+                AutoReviewStep::Stopped if moved => {
                     // The transcript is a service to whoever watches.
-                    let notice = notice.map(|notice| notice.to_string());
-                    let warning = warning.map(|warning| format!("warning: {warning}"));
-                    for line in [notice, warning].into_iter().flatten() {
-                        let _ = writeln!(out, "{line}");
+                    let _ = writeln!(out, "{}", Notice::stopped(key, &review));
+                    let (store, board, config) = (&*self.store, self.board, self.config);
+                    for warning in announce(store, board, config, Undelivered::Drop) {
+                        let _ = writeln!(out, "warning: {warning}");
                     }
                     false
                 }
@@ -741,6 +723,7 @@ impl<'a> Conductor<'a> {
             if !goes_on {
                 return Ok(());
             }
+            moved = true;
         }
     }
 

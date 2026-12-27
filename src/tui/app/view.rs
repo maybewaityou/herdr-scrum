@@ -723,6 +723,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "review_rejected"
             | "review_cancelled"
             | "review_aborted"
+            | "auto_done_failed"
             | "finalize_failed"
             | "rework_requested"
             | "auto_rework_requested"

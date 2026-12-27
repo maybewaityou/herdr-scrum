@@ -175,7 +175,7 @@ fn auto_done_review_starts_finalize_before_done() {
 
 /// S-1 in Review in `worktree` mode, with one commit to merge in a real checkout.
 struct WorktreeItem {
-    _temp: tempfile::TempDir,
+    temp: tempfile::TempDir,
     state: PathBuf,
     config: PathBuf,
     project: PathBuf,
@@ -215,7 +215,7 @@ impl WorktreeItem {
         git_run(&checkout, &["commit", "--quiet", "-m", "feature"]);
 
         Self {
-            _temp: temp,
+            temp,
             state,
             config,
             project,
@@ -872,6 +872,18 @@ fn commit_on_other_branch(project: &Path) {
 #[test]
 fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     let item = WorktreeItem::in_review();
+    let [notifier, sent] = ["notify.sh", "sent"].map(|name| item.temp.path().join(name));
+    let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
+    fs::write(&notifier, script).expect("write notifier");
+    make_executable(&notifier);
+    let notifications = format!(
+        "[notifications]\nenabled = true\ncommand = \"{}\"\n",
+        notifier.display()
+    );
+    write_config(
+        &item.config,
+        &format!("{}{notifications}", WorktreeItem::CONFIG),
+    );
     let main = item.tip("main");
     item.accept_and_merge();
     let notes = item.checkout.join("notes.txt");
@@ -885,6 +897,12 @@ fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     assert_eq!(finalize["state"], "failed");
     let reason = finalize["note"].as_str().expect("a reason");
     assert!(reason.contains("modified or untracked files"), "{reason}");
+    let sent = fs::read_to_string(&sent).expect("a notification");
+    assert_eq!(sent.lines().count(), 1, "{sent}");
+    assert!(
+        sent.starts_with("S-1 needs you: the merge failed · "),
+        "{sent}"
+    );
     assert!(notes.exists(), "the uncommitted file was deleted");
     assert_eq!(item.tip("main"), main);
     let calls = item.herdr_calls();

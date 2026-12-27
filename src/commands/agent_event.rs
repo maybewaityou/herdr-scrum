@@ -1,11 +1,12 @@
 use anyhow::Context;
 
-use super::sync::{print_changes, print_notices, review_warnings, send_notifications};
+use super::sync::{print_changes, print_notices, review_warnings};
 use crate::config::Config;
 use crate::herdr::{Herdr, PluginEvent};
 use crate::service::auto_review;
 use crate::service::{
-    boards_of_agent, refresh_changed_badges, refresh_workspace_summary, sync_agents,
+    Undelivered, announce, boards_of_agent, refresh_changed_badges, refresh_workspace_summary,
+    sync_agents,
 };
 use crate::store::Store;
 
@@ -51,11 +52,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
             // sandbox that keeps it from Herdr.
             let progress = auto_review::advance(&mut store, &herdr, board, config, &sync.updates)?;
             print_notices(&progress.notices, label, false);
-            for warning in &progress.warnings {
+            let undelivered = announce(&store, board, config, Undelivered::Drop);
+            for warning in progress.warnings.iter().chain(&undelivered) {
                 eprintln!("warning: [{}] {warning}", board.slug);
-            }
-            if config.notifications.enabled {
-                send_notifications(&config.notifications, &changes.items, label);
             }
             settles_in = settles_in
                 .max(store.agent_settles_in(board.id, &pane_id, &sync.updates)?)

@@ -9,6 +9,7 @@ use super::boards::map_board;
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::{apply_transition, await_linked_agent};
+use super::turns::mark_known;
 use super::{Store, now_rfc3339};
 use crate::config::{own_herdr_socket, socket_path};
 use crate::domain::{
@@ -86,6 +87,11 @@ fn find_agent_update<'a>(
     None
 }
 
+/// Whether a request that comes from `caller_pane` is one of the item's own agent.
+pub(super) fn is_own_agent(item: &Item, caller_pane: Option<&str>) -> bool {
+    caller_pane.is_some() && caller_pane == item.pane_id.as_deref()
+}
+
 pub(super) fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE item
@@ -107,8 +113,13 @@ pub struct AgentStateUpdate {
 impl AgentStateUpdate {
     /// Whether this is the Reviewer of that round.
     pub fn is_reviewer_of(&self, review: &ItemReview) -> bool {
-        (review.reviewer_pane.is_some() && self.pane_id == review.reviewer_pane)
-            || self.agent_name.as_deref() == Some(review.reviewer_agent.as_str())
+        self.is(review.reviewer_pane.as_deref(), &review.reviewer_agent)
+    }
+
+    /// Whether this is the agent that a round knows by its pane or its name.
+    pub(super) fn is(&self, pane_id: Option<&str>, name: &str) -> bool {
+        (pane_id.is_some() && self.pane_id.as_deref() == pane_id)
+            || self.agent_name.as_deref() == Some(name)
     }
 }
 
@@ -260,11 +271,14 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// Declare a block. `caller_pane` is the Herdr pane the request comes from:
+    /// the human has to be notified if it was the item's own agent.
     pub fn block_item(
         &mut self,
         board_id: i64,
         key: &str,
         reason: Option<&str>,
+        caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
         let mut item = query_item(&tx, board_id, key)?
@@ -284,7 +298,7 @@ impl Store {
             item.status = Status::InProgress;
         }
         ensure_transition(item.status, Status::Blocked)?;
-        apply_transition(
+        let event_id = apply_transition(
             &tx,
             &item,
             Status::Blocked,
@@ -292,6 +306,9 @@ impl Store {
             EventKind::Blocked,
             reason,
         )?;
+        if !is_own_agent(&item, caller_pane) {
+            mark_known(&tx, event_id)?;
+        }
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -325,8 +342,7 @@ impl Store {
             EventKind::Unblocked,
             note,
         )?;
-        let by_own_agent = caller_pane.is_some() && caller_pane == item.pane_id.as_deref();
-        if !by_own_agent {
+        if !is_own_agent(&item, caller_pane) {
             await_linked_agent(&tx, &item)?;
         }
         tx.commit()?;
@@ -587,7 +603,7 @@ mod tests {
             .unwrap();
 
         let blocked = store
-            .block_item(board.id, &key, Some("which key?"))
+            .block_item(board.id, &key, Some("which key?"), None)
             .expect("block");
         assert_eq!(blocked.status, Status::Blocked);
         assert_eq!(blocked.blocked_by, Some(BlockedBy::Human));
@@ -597,7 +613,7 @@ mod tests {
         assert_eq!(last.note.as_deref(), Some("which key?"));
 
         // A declared block is not declared twice.
-        assert!(store.block_item(board.id, &key, None).is_err());
+        assert!(store.block_item(board.id, &key, None, None).is_err());
     }
 
     #[test]
@@ -682,7 +698,7 @@ mod tests {
             .unwrap();
         // Ends the agent's block as a part of declaring its own.
         store
-            .block_item(board.id, &key, Some("which key?"))
+            .block_item(board.id, &key, Some("which key?"), None)
             .unwrap();
         store
             .unblock_item(board.id, &key, None, Some("w9:p1"))
@@ -902,7 +918,7 @@ mod tests {
             .expect("in progress");
 
         let item = store
-            .block_item(board.id, &item.key, Some("waiting on API key"))
+            .block_item(board.id, &item.key, Some("waiting on API key"), None)
             .expect("block");
         assert_eq!(item.status, Status::Blocked);
         assert_eq!(item.blocked_by, Some(BlockedBy::Human));
@@ -920,7 +936,7 @@ mod tests {
             .move_item(board.id, &ready.key, Status::Ready)
             .expect("ready");
         assert!(matches!(
-            store.block_item(board.id, &ready.key, None),
+            store.block_item(board.id, &ready.key, None, None),
             Err(StoreError::Transition(_))
         ));
         assert!(matches!(
