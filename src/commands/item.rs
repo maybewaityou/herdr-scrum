@@ -12,8 +12,8 @@ use crate::cli::{
 use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::domain::{
-    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status,
-    automatic_acceptance, hanging, short_commit,
+    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemKind, NewItem, ReviewState,
+    ReworkBy, Status, automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::auto_review::{self, CheckRun, check_item};
@@ -420,8 +420,8 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let auto_review = auto_review::current(&store, ctx.config, &board)?.remove(&item.id);
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
-    let verdicts = review.map(|review| review.criteria).unwrap_or_default();
-    let acceptance = Acceptance::read(item.acceptance.as_deref(), &verdicts);
+    let verdicts = review.as_ref().map(|review| review.criteria.as_slice());
+    let acceptance = Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default());
     let dor = if config.dor_for(&board.slug).is_active() {
         let problems = readiness_problems(&store, &board, config, &item)?;
         Some(serde_json::json!({ "ready": problems.is_empty(), "problems": problems }))
@@ -433,6 +433,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let payload = serde_json::json!({
             "item": item,
             "completion_report": completion,
+            "review": review,
             "criteria": acceptance.criteria().collect::<Vec<_>>(),
             "dod": dod,
             "check_round": check_round,
@@ -595,13 +596,23 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
         None => {}
     }
+    if let Some(review) = &review
+        && review.state != ReviewState::Cancelled
+    {
+        let state = review.state.label();
+        println!("  review:      {state} · {}", review.reviewer_agent);
+        if let Some(note) = &review.note {
+            println!("{}", indent(note));
+        }
+    }
 
     println!("  events:");
     if events.is_empty() {
         println!("    (none)");
     } else {
         for mut event in events {
-            if Some(event.id) == current_report {
+            let verdict = review.as_ref().is_some_and(|it| it.is_recorded_in(&event));
+            if Some(event.id) == current_report || verdict {
                 // Printed in full above.
                 event.note = None;
             }

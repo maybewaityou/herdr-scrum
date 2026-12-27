@@ -260,6 +260,50 @@ fn a_rejection_goes_back_to_the_agent_until_the_limit() {
 }
 
 #[test]
+fn the_next_reviewer_gets_every_reason_and_its_suggestions_are_shown() {
+    let board = under_review(AUTO);
+    let brief = |reviewer: &str| board.prompts(reviewer).pop().expect("a brief");
+    let returned = "Rework: this item was returned from Review";
+    assert!(!brief(REVIEWER).contains(returned));
+
+    let work_again = |file: &str| {
+        board.commit(file);
+        board.report();
+        succeeded(board.run_tab());
+        assert_eq!(board.step(), "reviewing");
+    };
+    succeeded(board.verdict("rejected", "no tests").output().unwrap());
+    succeeded(board.run_tab());
+    work_again("tests");
+    let second = brief(REVIEWER);
+    assert!(second.contains(&format!("{returned} once,")), "{second}");
+    assert!(second.contains(", by Automatic Review:\nno tests\n"));
+
+    // The human does not agree that this is enough.
+    succeeded(board.verdict("approved", "fine").output().unwrap());
+    board.ok(&["item", "rework", "S-1", "no docs\nfor retries"]);
+    work_again("docs");
+    let third = brief(REVIEWER);
+    assert!(third.contains(&format!("{returned} 2 times,")), "{third}");
+    let auto = third.find(", by Automatic Review:\nno tests\n");
+    let human = third.find(", by a human:\nno docs\nfor retries\n");
+    assert!(auto.is_some() && auto < human, "{third}");
+
+    let note = "All resolved.\nSuggestions:\n- a shorter name for `retry`";
+    succeeded(board.verdict("approved", note).output().unwrap());
+    let shown = board.ok(&["item", "show", "S-1"]);
+    let section = format!(
+        "\n  review:      agent approved · {REVIEWER}\n    All resolved.\n    Suggestions:\n    \
+         - a shorter name for `retry`\n"
+    );
+    assert!(shown.contains(&section), "{shown}");
+    assert_eq!(shown.matches("a shorter name").count(), 1, "{shown}");
+    let review = &board.show()["review"];
+    assert_eq!(review["note"], note);
+    assert!(review["token"].is_null(), "token leaked");
+}
+
+#[test]
 fn an_agent_that_is_gone_is_replaced_for_the_rework() {
     let board = under_review(AUTO);
     list_agents(&board.log, &[(REVIEWER, "w9:p9", "working")]);

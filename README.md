@@ -904,9 +904,9 @@ starts this:
 2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
    check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
    results; with `block` the item goes straight back.
-3. If the Reviewer approves, the item waits in Review for you. If it rejects, the item
-   goes back for [Rework](#rework) with the Reviewer's note, and starts over with the
-   next report.
+3. If the Reviewer approves, the item waits in Review for you, with smaller problems as
+   suggestions in the note. If it rejects, the item goes back for [Rework](#rework) with
+   the Reviewer's note, and starts over with the next report.
 
 It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
 you`, `item show` and the top of the details say why, and with
@@ -1319,6 +1319,24 @@ auto_done`](#automatic-acceptance) accepts it. A rejection leaves the note on th
 and also keeps it in Review;
 return it with [`item rework`](#rework). [Automatic Review](#automatic-review) starts
 Reviewers by itself and returns what they reject.
+
+The brief says what is worth sending the item back for. The reviewer rejects it if
+
+- an acceptance criterion or a Definition of Done entry is not met in situations that
+  really occur,
+- a defect causes wrong results, a crash, lost data or a security problem,
+- the change broke existing behaviour,
+- the evidence for this is missing, or
+- in `worktree` mode, the implementation depends on uncommitted changes.
+
+Everything else, such as a rare combination of circumstances, wording or style, does not
+stop an approval. The reviewer puts it into the note of the approval as a suggestion, and
+you decide whether it becomes an item of its own. `item show` and the TUI details show the
+whole note. A limitation that the agent admits in its [Completion
+Report](#completion-report) is judged by the same bar. After a [Rework](#rework) the brief
+lists why the item was returned since it was last accepted, by you or by Automatic Review.
+The reviewer checks these reasons first, and rejects the item if one of yours is not
+resolved.
 
 The reviewer judges the acceptance criteria one by one. Each Markdown list item in
 them (`- ...`, `1. ...`, nested ones too) is one criterion; without a list, the whole
