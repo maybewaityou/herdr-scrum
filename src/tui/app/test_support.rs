@@ -223,5 +223,6 @@ pub(super) fn outcome(key: &str) -> StartOutcome {
         dry_run: false,
         prompt_error: None,
         warning: None,
+        left_open: Default::default(),
     }
 }

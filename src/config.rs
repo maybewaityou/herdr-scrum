@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
@@ -1271,6 +1271,19 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
+/// What the user calls the Herdr session that listens on `socket`.
+pub fn session_name(socket: &str) -> String {
+    let dir = Path::new(socket)
+        .parent()
+        .filter(|_| socket.ends_with("/herdr.sock"));
+    let name = |dir: Option<&Path>| Some(dir?.file_name()?.to_string_lossy().into_owned());
+    match (name(dir.and_then(Path::parent)), name(dir)) {
+        (Some(parent), Some(session)) if parent == "sessions" => session,
+        (_, Some(dir)) if dir == "herdr" => "default".to_string(),
+        _ => socket.to_string(),
+    }
+}
+
 pub fn xdg_config_home() -> PathBuf {
     env_path("XDG_CONFIG_HOME")
         .filter(|dir| dir.is_absolute())
@@ -1360,6 +1373,20 @@ pub fn context_json() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_has_the_name_that_herdr_lists() {
+        for (socket, name) in [
+            ("/home/me/.config/herdr/herdr.sock", "default"),
+            ("/home/me/.config/herdr/sessions/work/herdr.sock", "work"),
+            // Whoever set `HERDR_SOCKET_PATH` to these knows them by the path.
+            ("/tmp/work.sock", "/tmp/work.sock"),
+            ("/tmp/work/herdr.sock", "/tmp/work/herdr.sock"),
+            ("herdr.sock", "herdr.sock"),
+        ] {
+            assert_eq!(session_name(socket), name);
+        }
+    }
 
     #[test]
     fn sprint_planner_defaults_to_pi_headless() {

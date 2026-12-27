@@ -22,7 +22,8 @@ use super::dod::Checks;
 use super::finalize::{FinalizeOptions, request_finalize};
 use super::notify::{Undelivered, announce};
 use super::refusal::Refusal;
-use super::start::{StartOutcome, release_managed_tab};
+use super::release::{LeftOpen, release_managed_tab};
+use super::start::StartOutcome;
 use super::sync::HandBack;
 use super::worktree::uncommitted_review_warning;
 
@@ -52,6 +53,8 @@ pub struct MoveOutcome {
     pub dod_checks: Vec<(String, Vec<DodCheckResult>)>,
     /// What Automatic Review did about items that entered Review.
     pub review_notices: Vec<Notice>,
+    /// What the items had in another Herdr session.
+    pub left_open: LeftOpen,
 }
 
 /// Move one item, running every guard and side effect.
@@ -104,6 +107,8 @@ pub fn move_one(
             if let Some(mut started) = started {
                 // Never hand the finalizer's token back to a front end.
                 started.prompt.clear();
+                // The human hears it now, and not only the Finalizer after the merge.
+                outcome.left_open.append(started.left_open.clone());
                 outcome.finalize_started = Some(started);
                 return Ok(outcome);
             }
@@ -256,7 +261,8 @@ pub(super) fn settle_move(
     if !options.skip_herdr {
         let herdr = Herdr::new();
         let mode = config.workspace_mode_for(&board.slug);
-        apply_link_side_effects(&herdr, store, Some(&before), &after, mode);
+        let left_open = &mut outcome.left_open;
+        apply_link_side_effects(&herdr, store, Some(&before), &after, mode, left_open);
         refresh_workspace_summary(&herdr, store, board, mode);
     }
     push_flow_warnings(store, board, config, &[before], after.status, outcome);
@@ -325,7 +331,8 @@ pub fn move_many(
         let mode = config.workspace_mode_for(&board.slug);
         for item in &moved {
             let previous = before.iter().find(|candidate| candidate.key == item.key);
-            apply_link_side_effects(&herdr, store, previous, item, mode);
+            let left_open = &mut outcome.left_open;
+            apply_link_side_effects(&herdr, store, previous, item, mode, left_open);
         }
         refresh_workspace_summary(&herdr, store, board, mode);
     }
@@ -555,19 +562,27 @@ fn describe_failure(result: &DodCheckResult) -> Message {
     }
 }
 
+/// Whether a move has dropped the link of an item.
+fn is_unlinked(before: &Item, after: &Item) -> bool {
+    before.workspace_id != after.workspace_id
+        || before.tab_id != after.tab_id
+        || before.pane_id != after.pane_id
+}
+
 /// Refresh badges for a moved item and close a shared tab the move released.
-pub fn apply_link_side_effects(
+fn apply_link_side_effects(
     herdr: &Herdr,
     store: &Store,
     before: Option<&Item>,
     after: &Item,
     configured: WorkspaceMode,
+    left_open: &mut LeftOpen,
 ) {
     match before {
         Some(before) => {
             refresh_after_link_change(herdr, store, before, after, configured);
-            if before.tab_id != after.tab_id {
-                release_managed_tab(herdr, store, before, configured);
+            if is_unlinked(before, after) {
+                release_managed_tab(herdr, store, before, configured, left_open);
             }
         }
         None => refresh_item_badges(herdr, store, after, configured),

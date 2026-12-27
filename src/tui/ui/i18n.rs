@@ -822,6 +822,11 @@ translations! {
         "{}: its agent, tab and workspace are closed" => {
             "{} 的 Agent 已退出，标签页和工作区也已关闭"
         }
+        "{} is worked on in the Herdr session {}" => "{} 的 Agent 在 Herdr 会话 {} 里",
+        "the tab of {} stays open in the Herdr session {}"
+        | "the tabs of {} stay open in the Herdr session {}" => {
+            "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
+        }
         "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
@@ -1084,6 +1089,9 @@ translations! {
         }
         "the DoD checks of {} are running; accept it once they are done" => {
             "{} 的完成定义校验正在运行；请等它们结束后再接受"
+        }
+        "the agent of {} is in the Herdr session {}; go on there" => {
+            "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"
         }
         "bulk Done is disabled while [finalize] is enabled; \
          accept the items one at a time ({})" => {

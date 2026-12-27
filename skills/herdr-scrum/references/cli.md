@@ -170,6 +170,7 @@ reads stdin; passing both a message and `--from-file` is an error.
 
 - The item must have an `agent_name`; otherwise the command fails and writes
   nothing. Run `item start` or `item link --agent` first.
+- It also fails if the agent is in another Herdr session, and names that session.
 - `agent_blocked` and `agent_prompt_stalled` are returned as errors and are
   **not** retried. Inspect the pane before sending again.
 - `--capture` (optional line count, default 40) also records the agent's
@@ -191,7 +192,8 @@ if needed.
 - `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
   and `target` (the agent name, the Herdr id or the worktree path).
 - With nowhere to go it exits with status 1 and says why: the item has not been
-  started, its worktree is gone after the merge, or everything is closed.
+  started, its worktree is gone after the merge, everything is closed, or it is worked on
+  in another Herdr session.
 - It changes nothing on the board.
 
 ### Cross-board transfer
@@ -859,6 +861,14 @@ A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are. A Reviewer or Finalizer belongs to the
 session it was started from, which can be another one than that of the item. Outside
 Herdr that is the default session, or the one that `HERDR_SESSION` names.
+
+The same goes for everything else that acts on Herdr: ids of another session are those of
+somebody else here. Moves, `item finalize finish`, `item unlink`, `item archive`,
+`item transfer`, `sprint close` and `sprint cancel` succeed, but leave the tab of such an
+item open and write no badges. A warning on stderr says where it is, also with `--json`:
+`the tab of S-1 stays open in the Herdr session work`. With a Finalizer, the move to Done
+gives it right away and `item finalize finish --json` has it in `warnings`. `item start`
+and `item rework` begin with a new agent in this session and give the same warning.
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per

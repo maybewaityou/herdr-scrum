@@ -38,7 +38,7 @@ mod test_support;
 pub use self::board::{hit_test, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
-pub use self::i18n::{fill, is_translated, set_locale, status_label, tr};
+pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
 pub use self::refusal::explain;
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};

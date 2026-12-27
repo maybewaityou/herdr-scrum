@@ -462,6 +462,23 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item. Now each records the session that it was started in, and only a sync there says
   that it has exited or closes its tab. The database moves to schema v28. What was
   started before the upgrade is treated as before.
+- What you do with an item no longer closes or marks what belongs to somebody else in this
+  Herdr session. Every session numbers its workspaces, tabs and panes from 1, so the tab
+  of an item that was started in another session has the number of some other tab here.
+  Done, Cancelled, a merge, `item unlink`, archiving, a transfer and the end of a sprint
+  closed that one, and badges were written to its pane. Now the tab of the item stays
+  open, and a line such as `the tab of S-1 stays open in the Herdr session work` says
+  where; on the command line it is a warning on stderr. Within one session, and for items
+  that were started before sessions were recorded, nothing changes.
+- From another session, `item prompt` and `p` refuse to send a message, which could reach
+  somebody else's agent, and `item focus` and `f` say in which session the item is. Start
+  and Rework begin with a new agent, as before, and no longer ask or close what has the
+  same numbers here. A Finalizer or a tab for checks is not opened in somebody else's
+  workspace. `item link` drops what the item had in the other session.
+- In `shared` mode a board has one workspace in each Herdr session. It used to take a
+  workspace of another session with the same number for its own, renamed it, opened tabs
+  in it and wrote its summary there. The database moves to schema v30, which records the
+  workspace for each session.
 - Outside Herdr, `HERDR_SESSION` selects the session for `watch install` and `doctor` as
   it does for the `herdr` command. They always took the default session.
 - The TUI no longer misses what another process writes while it reloads. Such a

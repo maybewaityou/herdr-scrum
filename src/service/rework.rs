@@ -72,6 +72,10 @@ pub fn rework_recipient(
     if item.pane_id.is_none() && item.agent_name.is_none() {
         return Ok(Recipient::New);
     }
+    // Here, its pane is somebody else's. The human takes the item to this session.
+    if !store.is_in_this_session(item.id)? {
+        return Ok(Recipient::New);
+    }
 
     let running = Herdr::new().agents().with_context(|| {
         format!(
