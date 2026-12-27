@@ -12,11 +12,11 @@ use crate::auto_review::{Board, PANE, succeeded};
 use crate::common::{git, list_agent, list_agents};
 use crate::notifications::{everybody_syncs, finalize, finalizer, sent};
 
-const BOTH: &str = "[review]\nauto = true\nauto_done = true\n";
-const ACCEPT: &str = "[review]\nauto_done = true\n";
-const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
-const REVIEWER: &str = "review-demo-s-1";
-const FINALIZER: &str = "finalize-demo-s-1";
+pub const BOTH: &str = "[review]\nauto = true\nauto_done = true\n";
+pub const ACCEPT: &str = "[review]\nauto_done = true\n";
+pub const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+pub const REVIEWER: &str = "review-demo-s-1";
+pub const FINALIZER: &str = "finalize-demo-s-1";
 const NOT_ACCEPTED: &str = "S-1 needs you: approved, but it could not be accepted · ";
 
 /// `check` has to pass before an item is Done.
@@ -25,7 +25,7 @@ fn blocking(check: &str) -> String {
     format!("[dod]\nenforce = \"block\"\nitems = [{entry}]\n")
 }
 
-fn status(board: &Board) -> String {
+pub fn status(board: &Board) -> String {
     let shown = board.show();
     let status = shown["item"]["status"].as_str();
     status.expect("status").to_string()
@@ -33,7 +33,7 @@ fn status(board: &Board) -> String {
 
 /// A board on which S-1 has a Reviewer at work: one that the human asked for,
 /// unless `config` has them come by themselves.
-fn under_review(config: &str) -> Board {
+pub fn under_review(config: &str) -> Board {
     let board = Board::new(config);
     list_agent(&board.log, "dev", PANE, "done");
     board.commit("work");
@@ -41,7 +41,7 @@ fn under_review(config: &str) -> Board {
     board
 }
 
-fn review(board: &Board, config: &str) {
+pub fn review(board: &Board, config: &str) {
     board.report();
     if config.contains("auto = true") {
         succeeded(board.run_tab());
@@ -52,7 +52,7 @@ fn review(board: &Board, config: &str) {
 }
 
 /// Approve S-1 as the Reviewer does, whose sandbox may keep it from Herdr.
-fn approve(board: &Board, config: &str, sandbox: bool) -> String {
+pub fn approve(board: &Board, config: &str, sandbox: bool) -> String {
     let mut verdict = board.verdict("approved", "fine");
     if config.contains("[dod]") {
         verdict.args(["--dod-json", r#"[{"text": "tests pass", "met": true}]"#]);
@@ -75,7 +75,7 @@ fn waiting() -> (String, String) {
     ("review".to_string(), "accepting".to_string())
 }
 
-fn count(board: &Board, agent: &str) -> usize {
+pub fn count(board: &Board, agent: &str) -> usize {
     let log = fs::read_to_string(&board.log).expect("log");
     let start = format!("agent start {agent} ");
     log.lines().filter(|line| line.starts_with(&start)).count()

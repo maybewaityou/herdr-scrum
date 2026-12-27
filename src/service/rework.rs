@@ -135,7 +135,11 @@ pub fn rework_item(
     };
 
     let recipient = rework_recipient(store, board, &before, options.force)?;
-    store.take_over_item(before.id)?;
+    match rework.by {
+        ReworkBy::Human => store.take_over_item(before.id)?,
+        // They may have begun to deal with it in the meantime.
+        ReworkBy::AutomaticReview => store.guard_returning(&before)?,
+    }
     match recipient {
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)
@@ -182,7 +186,7 @@ fn tell_linked_agent(
 ) -> anyhow::Result<ReworkOutcome> {
     let key = before.key.clone();
     let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
-    let message = message(&before, &board.slug, rework.reason, mode, &options.language);
+    let message = message(&before, &board.slug, rework, mode, &options.language);
     let herdr = Herdr::new();
     if let Err(error) = herdr.agent_prompt(&agent, &message) {
         // It may have asked something since the check.
@@ -255,7 +259,11 @@ pub fn suggested_reason(
     let not_merged = store
         .current_finalize(item.id)?
         .filter(|finalize| finalize.state == FinalizeState::Failed)
-        .map(|finalize| (finalize_failure(&finalize, language), finalize.finished_at));
+        .map(|finalize| {
+            let note = finalize.note.as_deref();
+            let reason = finalize_failure(&finalize, note, language);
+            (reason, finalize.finished_at)
+        });
     let round = store
         .current_check(item.id)?
         .filter(|round| round.state == CheckState::Failed);
@@ -346,17 +354,52 @@ pub(super) fn failed_check(result: &DodCheckResult, language: &AgentLanguage) ->
     entry
 }
 
-fn finalize_failure(finalize: &ItemFinalize, language: &AgentLanguage) -> String {
+/// Why an item is returned whose merge failed, for which its Finalizer has given the
+/// `note`.
+pub(super) fn finalize_failure(
+    finalize: &ItemFinalize,
+    note: Option<&str>,
+    language: &AgentLanguage,
+) -> String {
     let heading = match (language.is_chinese(), finalize.base_ref.as_deref()) {
         (true, Some(base)) => format!("合并到 `{base}` 失败"),
         (true, None) => "终结（Finalize）失败".to_string(),
         (false, Some(base)) => format!("The merge into `{base}` failed"),
         (false, None) => "Finalizing the item failed".to_string(),
     };
-    match finalize.note.as_deref().map(str::trim) {
+    match note.map(str::trim) {
         Some(note) if !note.is_empty() && language.is_chinese() => format!("{heading}：\n{note}"),
         Some(note) if !note.is_empty() => format!("{heading}:\n{note}"),
         _ => heading,
+    }
+}
+
+/// What the agent has to do first with an item that could not be merged into `base`.
+///
+/// It holds whether or not the Finalizer has undone its merge, and with new commits
+/// on the Base Branch since.
+fn merge_first(base: &str, language: &AgentLanguage) -> String {
+    if language.is_chinese() {
+        format!(
+            "\
+- 先在工作项的检出目录里运行 `git merge {base}`，把基础分支合入工作项的分支。\
+不管分支上有没有合并失败时留下的合并提交都要运行：`{base}` 可能又有了新提交。\
+如果 Git 说还有没完成的合并，先完成它，或者用 `git merge --abort` 撤销后重来。\n\
+- 有冲突时，保留双方改动的意图。不要变基，也不要改写已有的提交：它们审核过。\n\
+- 然后在合并后的代码上解决上面的问题并运行测试，把合并和修改都提交。\n"
+        )
+    } else {
+        format!(
+            "\
+- First run `git merge {base}` in the item's checkout, to bring the Base Branch into the \
+item's branch. Do that whether or not the merge that failed is still on the branch: `{base}` may \
+have new commits. If Git says that a merge is unfinished, conclude it, or undo it with \
+`git merge --abort` and merge again.\n\
+- Resolve conflicts so that both sides keep doing what they were meant to. Do not rebase or \
+rewrite the commits that are there: they were reviewed.\n\
+- Then solve the problem above in the merged code, run the tests on it, and commit both the \
+merge and your changes.\n"
+        )
     }
 }
 
@@ -365,11 +408,36 @@ fn finalize_failure(finalize: &ItemFinalize, language: &AgentLanguage) -> String
 fn message(
     item: &Item,
     board_slug: &str,
-    reason: &str,
+    rework: NewRework<'_>,
     mode: WorkspaceMode,
     language: &AgentLanguage,
 ) -> String {
     let Item { key, title, .. } = item;
+    let reason = rework.reason;
+    let zh = language.is_chinese();
+    let (outcome, first, acceptance) = match rework.unmerged_base {
+        Some(base) if zh => (
+            format!("审核通过并已接受，但合并到 `{base}` 失败"),
+            merge_first(base, language),
+            "报告完工后，它会照常重新检查、审核，然后自动接受和合并。",
+        ),
+        Some(base) => (
+            format!("was approved and accepted, but its merge into `{base}` failed. It"),
+            merge_first(base, language),
+            "once you have reported it, it is checked and reviewed again, and then accepted and \
+             merged automatically.",
+        ),
+        None if zh => (
+            "没有被接受".to_string(),
+            String::new(),
+            "由人工审核并接受。",
+        ),
+        None => (
+            "was not accepted and".to_string(),
+            String::new(),
+            "a human will review and accept it.",
+        ),
+    };
     let scrum = own_command();
     let commit = match mode {
         WorkspaceMode::Worktree => worktree_commit_instruction(language),
@@ -378,24 +446,26 @@ fn message(
     let report = report_instructions(&scrum, board_slug, key, language);
     let mut message = if language.is_chinese() {
         format!(
-            "Scrum 工作项 {key}（{title}）没有被接受，已退回返工（Rework）。\n\n\
+            "Scrum 工作项 {key}（{title}）{outcome}，已退回返工（Rework）。\n\n\
 退回原因：\n{reason}\n\n\
 要求：\n\
+{first}\
 - 在已有工作的基础上继续，逐条解决上面的问题。\n\
 - 需要重看工作项、验收标准和历史时，运行 `{scrum} --board {board_slug} item show {key}`。\n\
 - 运行相关测试。\n\
-{commit}- 不要自行把工作项标记为完成；由人工审核并接受。\n\
+{commit}- 不要自行把工作项标记为完成；{acceptance}\n\
 {report}"
         )
     } else {
         format!(
-            "Scrum item {key} ({title}) was not accepted and is returned to you for Rework.\n\n\
+            "Scrum item {key} ({title}) {outcome} is returned to you for Rework.\n\n\
 Reason:\n{reason}\n\n\
 Instructions:\n\
+{first}\
 - Continue from the work that is already there, and address every point above.\n\
 - To see the item, its acceptance criteria and its history again, run `{scrum} --board {board_slug} item show {key}`.\n\
 - Run the relevant tests.\n\
-{commit}- Do not mark the item done yourself; a human will review and accept it.\n\
+{commit}- Do not mark the item done yourself; {acceptance}\n\
 {report}"
         )
     };
@@ -407,8 +477,13 @@ Instructions:\n\
 }
 
 /// The `{rework_reasons}` section of a task brief; empty for an item that never
-/// came back from Review.
-pub(super) fn brief_section(reworks: &[Rework], language: &AgentLanguage) -> String {
+/// came back from Review. The last Rework is why the agent starts, with the
+/// `unmerged_base` of [`NewRework`].
+pub(super) fn brief_section(
+    reworks: &[Rework],
+    unmerged_base: Option<&str>,
+    language: &AgentLanguage,
+) -> String {
     if reworks.is_empty() {
         return String::new();
     }
@@ -435,6 +510,22 @@ pub(super) fn brief_section(reworks: &[Rework], language: &AgentLanguage) -> Str
         )
     };
     push_reasons(&mut section, reworks, zh);
+    if let Some(base) = unmerged_base {
+        section.push_str(&if zh {
+            format!(
+                "最后一次退回之前，这个工作项已经通过审核并被接受，但合并到 `{base}` 失败。\
+                 报告完工后，它会照常重新检查、审核，然后自动接受和合并。因此：\n"
+            )
+        } else {
+            format!(
+                "Before it was returned the last time, the item was approved and accepted, but its \
+                 merge into `{base}` failed. Once you have reported it, it is checked and reviewed \
+                 again, and then accepted and merged automatically. Therefore:\n"
+            )
+        });
+        section.push_str(&merge_first(base, language));
+        section.push('\n');
+    }
     section
 }
 
@@ -730,6 +821,7 @@ mod tests {
         let (board, key) = (demo.board.id, demo.item.key.clone());
         let rework = NewRework {
             commit: None,
+            unmerged_base: None,
             by: ReworkBy::Human,
             reason: "no tests",
         };
@@ -759,7 +851,13 @@ mod tests {
                 "提交到该工作项的分支上",
             ),
         ] {
-            let text = |mode| message(&item, "demo", "no tests\nno docs", mode, &language);
+            let rework = NewRework {
+                by: ReworkBy::Human,
+                reason: "no tests\nno docs",
+                commit: None,
+                unmerged_base: None,
+            };
+            let text = |mode| message(&item, "demo", rework, mode, &language);
 
             let worktree = text(WorkspaceMode::Worktree);
             assert!(worktree.contains("S-1"), "{worktree}");
@@ -781,6 +879,60 @@ mod tests {
                 "{worktree}"
             );
             assert!(!text(WorkspaceMode::Shared).contains(commit));
+        }
+    }
+
+    /// Whether the agent is still there or a new one has to start.
+    #[test]
+    fn an_item_that_could_not_be_merged_begins_with_the_base_branch() {
+        let item = Demo::in_review().item;
+        let reason = "The merge into `main` failed:\n2 tests fail";
+        let rework = NewRework {
+            by: ReworkBy::AutomaticReview,
+            reason,
+            commit: None,
+            unmerged_base: Some("main"),
+        };
+        let recorded = Rework {
+            at: "2026-12-27T10:00:00Z".to_string(),
+            by: rework.by,
+            reason: reason.to_string(),
+        };
+        for (language, parts) in [
+            (
+                AgentLanguage::English,
+                [
+                    "approved and accepted, but its merge into `main` failed",
+                    "whether or not the merge that failed is still on the branch",
+                    "run the tests",
+                    "accepted and merged automatically",
+                ],
+            ),
+            (
+                AgentLanguage::Chinese,
+                [
+                    "合并到 `main` 失败",
+                    "不管分支上有没有合并失败时留下的合并提交",
+                    "运行测试",
+                    "自动接受和合并",
+                ],
+            ),
+        ] {
+            let mode = WorkspaceMode::Worktree;
+            let told = message(&item, "demo", rework, mode, &language);
+            let brief = brief_section(slice::from_ref(&recorded), Some("main"), &language);
+            for text in [&told, &brief] {
+                let merge = text.find("`git merge main`").expect("the first step");
+                assert!(text.find(reason).expect("the reason") < merge, "{text}");
+                for part in parts {
+                    assert!(text.contains(part), "{part} in {text}");
+                }
+            }
+            assert!(!told.contains("a human will review"), "{told}");
+            assert!(!told.contains("由人工审核"), "{told}");
+
+            let other = brief_section(slice::from_ref(&recorded), None, &language);
+            assert!(!other.contains("git merge"), "{other}");
         }
     }
 }

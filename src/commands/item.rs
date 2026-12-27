@@ -945,6 +945,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         by: ReworkBy::Human,
         reason: &reason,
         commit: None,
+        unmerged_base: None,
     };
     let key = &args.key;
     let outcome = rework_item(

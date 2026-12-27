@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 use super::Store;
+use super::agents::this_server;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
 use crate::domain::{Board, Item, ItemFinalize, ItemKind, ItemReview, NewItem, Status};
@@ -72,18 +73,57 @@ pub(super) fn item_in_review(store: &mut Store, board_id: i64, title: &str) -> I
     store.get_item(board_id, &item.key).unwrap().unwrap()
 }
 
-/// Pretend that the agent of an item was started in another Herdr session.
+/// Another Herdr session than the one the tests ask.
+pub(super) const ELSEWHERE: Option<&str> = Some("/sessions/other/herdr.sock");
+
+/// Pretend that the agent of an item and all its rounds so far were started in
+/// another Herdr session.
 pub(super) fn run_in_another_session(store: &Store, item_id: i64) {
+    link_in_session(store, item_id, ELSEWHERE);
+    rounds_in_session(store, item_id, ELSEWHERE);
+}
+
+/// Pretend that the agent of an item was started in the Herdr session `socket`, or
+/// by a version that did not record the session.
+pub(super) fn link_in_session(store: &Store, item_id: i64, socket: Option<&str>) {
     let linked = store
         .conn
         .execute(
             "UPDATE item_event
-             SET payload_json = json_object('herdr_socket', '/sessions/other/herdr.sock')
+             SET payload_json = CASE WHEN ?2 IS NOT NULL
+                                     THEN json_object('herdr_socket', ?2) END
              WHERE item_id = ?1 AND kind IN ('started', 'linked')",
-            [item_id],
+            params![item_id, socket],
         )
         .expect("move the link");
     assert!(linked > 0, "nobody is linked");
+}
+
+/// Where an item and a round of it can be, and whether that round is one of this
+/// session: `None` is what a version left behind that did not record it.
+pub(super) fn whereabouts() -> [(Option<String>, Option<String>, bool); 6] {
+    let here = || Some(this_server());
+    let elsewhere = || ELSEWHERE.map(String::from);
+    [
+        (here(), elsewhere(), false),
+        (elsewhere(), here(), true),
+        (None, elsewhere(), false),
+        // As before the upgrade.
+        (here(), None, true),
+        (elsewhere(), None, false),
+        (None, None, true),
+    ]
+}
+
+/// The same for the rounds of an item.
+pub(super) fn rounds_in_session(store: &Store, item_id: i64, socket: Option<&str>) {
+    let mut rounds = 0;
+    for table in ["item_review", "item_finalize", "item_check", "auto_review"] {
+        let update = format!("UPDATE {table} SET herdr_socket = ?2 WHERE item_id = ?1");
+        let moved = store.conn.execute(&update, params![item_id, socket]);
+        rounds += moved.expect("move the rounds");
+    }
+    assert!(rounds > 0, "there is no round");
 }
 
 pub(super) fn start_test_review(store: &mut Store, board_id: i64, key: &str) -> ItemReview {

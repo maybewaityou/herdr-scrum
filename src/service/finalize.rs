@@ -29,6 +29,9 @@ pub struct FinalizeOptions {
     pub language: AgentLanguage,
     /// The Automatic Review that accepts the item; `None` for a human.
     pub auto_review: Option<i64>,
+    /// Whether Automatic Review is on, and returns an item that was accepted without a
+    /// human if it cannot be merged without a change to it.
+    pub returns_unmerged: bool,
 }
 
 /// The worktree/source information collected before starting a finalizer.
@@ -179,6 +182,7 @@ pub fn request_finalize(
         &target,
         &token,
         approved.as_ref(),
+        options.returns_unmerged,
         &options.language,
     );
 
@@ -814,6 +818,7 @@ fn build_finalize_prompt(
     target: &FinalizeTarget,
     token: &str,
     approved: Option<&AutoReview>,
+    returns_unmerged: bool,
     language: &AgentLanguage,
 ) -> String {
     let none = if language.is_chinese() {
@@ -895,6 +900,48 @@ Reviewer has seen. If the tests only pass with a change to the code, record the 
         ),
     };
 
+    let key = &item.key;
+    let fail = format!("{scrum} --board {} item finalize fail {key}", board.slug);
+    // The plain command comes last: it is the one for everything else.
+    let on_failure = match (
+        language.is_chinese(),
+        approved.is_some() && returns_unmerged,
+    ) {
+        (true, false) => format!(
+            "如果合并或测试失败，让工作项留在 Review 并记录原因：\n  \
+{fail} --note \"...\" --token {token}"
+        ),
+        (false, false) => format!(
+            "If the merge or tests fail, leave the item in Review and record why:\n  \
+{fail} --note \"...\" --token {token}"
+        ),
+        (true, true) => format!(
+            "如果必须修改这个工作项的代码才能合并，加上 `--needs-rework` 记录失败：\
+它和基础分支合在一起后测试不通过，或者冲突的解决方式不明确。\
+工作项会自动退回给它的 Agent 返工，然后重新审核和合并。\
+`--note` 就是那个 Agent 看到的原因：写清哪些测试失败或哪里冲突、你认为的原因，以及合并提交还在分支上还是已经撤销。\
+之后它会在同一个检出目录里工作，所以先结束或撤销没有完成的合并，并把这个命令作为最后一步：\n  \
+{fail} --needs-rework --note \"...\" --token {token}\n\n\
+其他失败（例如环境或权限问题，或者只有基础分支时测试也不通过）改这个工作项解决不了，由人处理。\
+让工作项留在 Review 并记录原因：\n  \
+{fail} --note \"...\" --token {token}"
+        ),
+        (false, true) => format!(
+            "If the item cannot be merged without a change to its code, record the failure with \
+`--needs-rework`: the tests fail on it together with the Base Branch, or it is not obvious how to \
+resolve a conflict. The item then goes back to its agent for Rework by itself, and is reviewed and \
+merged again. That agent gets your `--note` as the reason: say which tests fail or what conflicts, \
+what you think the cause is, and whether the merge is still on the branch or undone. It goes on in \
+the same checkout, so conclude or undo an unfinished merge first, and make this command your last \
+step:\n  \
+{fail} --needs-rework --note \"...\" --token {token}\n\n\
+Any other failure is for a human, because no change to this item would help: a problem with the \
+environment or permissions, for example, or tests that also fail on the Base Branch alone. Leave \
+the item in Review and record why:\n  \
+{fail} --note \"...\" --token {token}"
+        ),
+    };
+
     let mut prompt = if language.is_chinese() {
         format!(
             "完成 Scrum 工作项 {key}：{title}\n\n\
@@ -916,11 +963,9 @@ Reviewer has seen. If the tests only pass with a change to the code, record the 
 - 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
 成功时，照抄以下命令记录完成：\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
-如果合并或测试失败，让工作项留在 Review 并记录原因：\n\
-  {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
+{on_failure}\n\n\
 finish 命令会合并到基础分支、移除 Git worktree、把工作项移到 Done、删除已合并的工作项分支，最后关闭实现工作区/标签页/Agent。\
 如果你就运行在那个工作区里，你会随它一起结束：把 finish 作为最后一步，要交代的都写进 --note。",
-            key = item.key,
             title = item.title,
             kind = item.kind,
             priority = item.priority,
@@ -955,13 +1000,11 @@ undo it with `git merge --abort` and record the failure.\n\
 - Never print or share the token; use it only in the commands below.\n\n\
 On success, record completion with this exact command:\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
-If the merge or tests fail, leave the item in Review and record why:\n\
-  {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
+{on_failure}\n\n\
 The finish command merges into the Base Branch, removes the Git worktree, moves the item to Done, \
 deletes the item's merged branch, and closes the implementation workspace/tab/agent last. If you run \
 in that workspace, you are closed with it: make finish your last step and put everything worth \
 keeping in `--note`.",
-            key = item.key,
             title = item.title,
             kind = item.kind,
             priority = item.priority,

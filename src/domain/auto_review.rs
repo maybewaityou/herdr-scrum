@@ -20,8 +20,9 @@ pub enum AutoReviewStep {
     Asking,
     /// The Reviewer is at work: see the review round.
     Reviewing,
-    /// The item has to go back for Rework. That ends its visit to Review, and
-    /// this Automatic Review with it.
+    /// The item has to go back for Rework: it was not approved, or it was accepted
+    /// and could not be merged without a change to it. That ends its visit to Review,
+    /// and this Automatic Review with it.
     Returning,
     /// The Reviewer approved, and the item has to be accepted as if a human did.
     /// That may take the checks and a Finalizer.
@@ -79,7 +80,8 @@ impl AutoReviewStep {
 pub enum StopCause {
     /// The work is what it was when it was last returned.
     NoNewCommit,
-    /// It was not accepted, and `review.max_rework` allows no other Rework.
+    /// It was not accepted or not merged, and `review.max_rework` allows no other
+    /// Rework.
     ReworkLimit,
     /// The Reviewer is gone, or has stopped, and did not judge the item.
     NoVerdict,
@@ -170,7 +172,9 @@ impl AutoReview {
     pub const DOD_UNMET: &str = "it does not meet the Definition of Done: {}";
     pub const REPORTED_AGAIN: &str = "it was reported again after its review";
     pub const OPEN_DEPENDENCIES: &str = "it depends on unfinished items: {}";
-    const NOTES: [&str; 18] = [
+    pub const NOT_MERGED: &str = "the merge failed: {}";
+    /// Without its length, like [`EventKind::ALL`].
+    const NOTES: &[&str] = &[
         Assignment::Review.waiting(),
         Assignment::Rework.waiting(),
         Assignment::Finalize.waiting(),
@@ -185,6 +189,7 @@ impl AutoReview {
         Self::DOD_UNMET,
         Self::REPORTED_AGAIN,
         Self::OPEN_DEPENDENCIES,
+        Self::NOT_MERGED,
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
         Self::REJECTED,
@@ -235,8 +240,8 @@ impl AutoReview {
     pub fn note_template(&self) -> Option<(&'static str, Vec<String>)> {
         let note = self.note.as_deref()?;
         Self::NOTES
-            .into_iter()
-            .find_map(|template| Some((template, values_in(template, note)?)))
+            .iter()
+            .find_map(|template| Some((*template, values_in(template, note)?)))
     }
 
     /// The agent that has kept it from going on, by waiting for the human instead
@@ -317,6 +322,10 @@ mod tests {
             (
                 "it depends on unfinished items: S-2, S-3",
                 Some(vec!["S-2, S-3"]),
+            ),
+            (
+                "the merge failed: 2 tests: a, b",
+                Some(vec!["2 tests: a, b"]),
             ),
             (
                 "its checkout is not at the reviewed commit 1a2b3c4 any more",

@@ -6,7 +6,7 @@ use std::str::FromStr;
 use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::agents::clear_link;
+use super::agents::{clear_link, link_payload};
 use super::error::StoreError;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
@@ -195,9 +195,15 @@ impl Store {
         let id = tx.last_insert_rowid();
 
         tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
-            params![id, now, new.title.trim()],
+            "INSERT INTO item_event
+               (item_id, at, kind, from_status, to_status, note, payload_json)
+             VALUES (?1, ?2, 'created', NULL, 'backlog', ?3, ?4)",
+            params![
+                id,
+                now,
+                new.title.trim(),
+                new.is_linked().then(link_payload)
+            ],
         )?;
         if let Some(sprint_id) = sprint_id {
             let name: String = tx.query_row(

@@ -522,7 +522,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 基础分支只在这个命令里推进,而且是在测试之后:
 
-- 测试失败,或 worktree 里还有未提交的改动或未跟踪的文件时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。
+- 测试失败,或 worktree 里还有未提交的改动或未跟踪的文件时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。自动接受的工作项必须改代码时,会[退回给它的 Agent](#unmerged)。
 - Agent 合入基础分支之后,基础分支又有了新提交(例如另一个工作项刚被接受)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
 - 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
 
@@ -643,6 +643,8 @@ fi
 - Agent 已退出时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。
 - Agent 停在审批或提问上(Waiting for Approval)时什么都不做:请先处理它,再重新退回。另起一个 Agent 会同时改动相同的文件。
 
+[自动审核](#自动审核automatic-review)也这样退回工作项,历史中记为 `auto_rework_requested` 事件。因为[合并失败](#unmerged)而退回时,事件和发给 Agent 的消息都会写明。
+
 还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#finalizer-stopped)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,`--force` 可跳过该检查。
 
 在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
@@ -687,7 +689,7 @@ enforce = "block"
 
 需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时[通知你一次](#通知)。这些情况会停下:
 
-- 没有通过,而且已经连续自动退回了 `max_rework` 次(默认 2;0 表示从不自动退回)。你自己用 `item rework` 退回之后重新计数。
+- 没有通过,或者[不改代码就无法合并](#unmerged),而且已经连续自动退回了 `max_rework` 次(默认 2;0 表示从不自动退回)。你自己用 `item rework` 退回之后重新计数。
 - 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
 - 审核者没有给出结论就退出或停下。不会另请一个,也不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
 - 校验被中断、审核者启动不了,或工作项退不回去,例如它的 Agent 正在等待审批(Waiting for Approval)。
@@ -724,8 +726,9 @@ auto_done = false
 
 - 只接受审核过的内容。审核之后有新提交,或检出里有未提交的改动时,工作项留下来等你;收尾 Agent 也只能添加与基础分支的合并提交。`shared` 和 `per-item` 模式下工作项共用一个检出,其他工作项未提交的改动也算在内;`worktree` 模式没有这个问题。新文件也算改动,不管 `status.showUntrackedFiles` 怎么设置。仓库还没有任何提交时,工作项总是留下来等你。
 - 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
-- 不能接受、合并失败,或收尾 Agent [没有结果就停下](#finalizer-stopped)时,工作项留在 Review,并[通知你一次](#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
-- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。收尾 Agent 启动之后,这个命令会报错,要用 `item finalize cancel` 阻止合并。`auto` 开启时,再次报告完工会重新审核。
+- <a id="unmerged"></a>不改工作项的代码就无法合并时,它会自动退回给原来的 Agent [返工](#返工rework),原因就是收尾 Agent 的备注。这包括两种情况:和基础分支合在一起后测试不通过,或者冲突的解决方式不明确。Agent 先把基础分支合入工作项的分支,再解决问题;报告完工后照常校验、审核、自动接受和合并。这需要 `auto = true`,并且和审核驳回共用 `max_rework` 的次数。
+- 不能接受、因为其他原因(例如没有权限)合并失败,或收尾 Agent [没有结果就停下](#finalizer-stopped)时,工作项留在 Review,并[通知你一次](#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
+- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。收尾 Agent 启动之后,这个命令会报错,要用 `item finalize cancel` 阻止合并。合并失败后,在工作项退回给 Agent 之前,你同样可以这样做。`auto` 开启时,再次报告完工会重新审核。
 - 开启 `auto_done` 之前就已通过的工作项,仍由你接受。
 - `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
 - 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。
@@ -803,7 +806,7 @@ standup_at = "off"
 | Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
-| 接受后合并失败,或[自动接受](#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
+| 接受后合并失败([自动退回给 Agent](#unmerged) 时不通知),或[自动接受](#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](#finalizer-stopped) | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
@@ -826,7 +829,7 @@ herdr-scrum watch install
 - 只需安装一次。插件更新后,它会改用新版本。
 - `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。
 - Herdr 没有运行时,它什么都不做。这期间到点的站会摘要会在当天晚些时候补发。
-- 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装则是默认会话。Facilitator 会检查所有会话的工作项。
+- 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装、又没有设置 `HERDR_SESSION` 时是默认会话。Facilitator 会检查所有会话的工作项。
 - 它按安装时那个 shell 的 `PATH` 查找 `herdr`、`git` 和你的通知命令。如果其中之一换了位置,重新运行 `watch install`。
 - 在 Linux 上,用户定时器只在你登录期间运行;用 `loginctl enable-linger` 可以让它一直运行。
 
@@ -874,7 +877,9 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 不由 Agent 触发的事需要定期同步:Facilitator 和自动备份。[后台定时任务](#后台定时任务)每分钟做一次。`sync --watch` 在运行期间按你选的间隔做(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
 
-同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。看板会显示所有工作项的状态。
+同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。
+
+在 Herdr 之外启动或关联的工作项,属于 `herdr` 命令在那里使用的会话:默认会话,或 `HERDR_SESSION` 指定的会话。
 
 设置 `notifications.enabled = true` 后,工作项轮到你处理时会发送桌面通知,见[通知](#通知)。
 

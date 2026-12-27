@@ -404,7 +404,9 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 When a human or Automatic Review returns your item, you get a message with the reason,
 or a new agent gets a brief with every reason so far. Continue from the existing work,
 address each point, and report completion again with
-`item move S-12 review --summary "..."`. All reasons stay in the history:
+`item move S-12 review --summary "..."`. If the message says that the merge into the
+Base Branch failed, first merge that branch into the item's branch as it tells you, then
+solve the problem in the merged code and test it. All reasons stay in the history:
 
 ```bash
 herdr-scrum item show S-12 --json \
@@ -439,8 +441,17 @@ another `herdr-scrum` on the machine may be an older build:
 herdr-scrum --board <board> item finalize finish S-12 \
   --note "tests pass together with main" --token <token>
 herdr-scrum --board <board> item finalize fail S-12 \
-  --note "merge conflict in auth.rs" --token <token>
+  --note "no permission to write to the worktree" --token <token>
 ```
+
+If your brief also has a command with `--needs-rework`, use that one when the item cannot
+be merged without a change to its code: the tests fail on it together with the Base
+Branch, or it is not obvious how to resolve a conflict. The board then returns the item
+to its agent, which gets your `--note` as the reason. Say which tests fail or what
+conflicts, what you think the cause is, and whether the merge is still on the branch.
+Conclude or undo an unfinished merge first, and make the command your last step. Leave
+the flag out for everything that no change to this item would solve, such as a problem
+with the environment or tests that also fail on the Base Branch alone.
 
 Never run `finish` unless the checks passed: it merges the item's branch into the
 Base Branch, removes the worktree, moves the item to Done, deletes the merged

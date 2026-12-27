@@ -49,7 +49,7 @@ fn without_verdict(config: &str) -> Board {
 }
 
 /// What `command` prints in the Herdr session that listens on `socket`.
-fn in_session(mut command: Command, socket: &str) -> String {
+pub fn in_session(mut command: Command, socket: &str) -> String {
     command.env("HERDR_SOCKET_PATH", socket);
     succeeded(command.output().expect("run herdr-scrum"))
 }

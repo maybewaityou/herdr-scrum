@@ -4,7 +4,9 @@
 //!
 //! An item that was moved to Review explicitly is checked against the
 //! Definition of Done and then judged by a Reviewer. What is not accepted goes
-//! back for Rework, `review.max_rework` times in a row at most.
+//! back for Rework, `review.max_rework` times in a row at most. So does an item that
+//! was accepted without a human and then could not be merged without a change to it
+//! ([`fail_merge`]).
 //!
 //! No process sees that through. Whoever moves the item, records a verdict or
 //! syncs finds in the database how far it has come ([`AutoReview`]), and takes
@@ -26,17 +28,17 @@ use super::boot::is_waiting;
 use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
-use super::rework::{failed_checks, rejection, rework_item};
+use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
-    AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview, ReviewState,
-    ReworkBy, Status, StopCause, automatic_reworks, short_commit,
+    AutoReview, AutoReviewStep, Board, CheckState, Enforce, FinalizeState, Item, ItemFinalize,
+    ItemReview, ReviewState, ReworkBy, Status, StopCause, automatic_reworks, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
     AgentStateUpdate, FirstStep, NewRework, NextStep, REVIEW_SETTLE_GRACE_SECS, Store, StoreError,
-    TakeOver,
+    TakeOver, Unmerged,
 };
 
 mod checks;
@@ -430,17 +432,85 @@ pub fn after_cancelled_review(
     Ok(Progress::default())
 }
 
-/// Leave it to the human after all to accept an item that a Reviewer has approved.
-/// `false` when nobody was about to accept it, and an error when it is too late.
-pub fn cancel_acceptance(store: &mut Store, item: &Item) -> anyhow::Result<bool> {
+/// What became of an item whose merge failed.
+#[derive(Debug)]
+pub struct FailedMerge {
+    pub finalize: ItemFinalize,
+    /// The Automatic Review that goes on with the item, or has stopped because no
+    /// Rework is left. Without one, a human decides what comes next.
+    pub next: Option<AutoReview>,
+    pub progress: Progress,
+}
+
+/// Record that the Finalizer with the `token` could not merge an item.
+///
+/// With `needs_rework` that takes a change to the item, and its agent gets the `note`
+/// as the reason, provided that Automatic Review is on and has accepted it.
+#[allow(clippy::too_many_arguments)]
+pub fn fail_merge(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    token: &str,
+    note: Option<&str>,
+    needs_rework: bool,
+) -> anyhow::Result<FailedMerge> {
+    let said = note.map(str::trim).filter(|note| !note.is_empty());
+    if needs_rework && said.is_none() {
+        return Err(anyhow!(
+            "a Rework needs a reason; say in the note what has to change"
+        ));
+    }
+    let merging = store
+        .current_finalize(item.id)?
+        .filter(|round| needs_rework && is_on(config, board) && round.is_pending());
+    let (Some(note), Some(merging)) = (said, merging) else {
+        return Ok(FailedMerge {
+            finalize: store.fail_finalize(board.id, &item.key, token, note)?,
+            next: None,
+            progress: Progress::default(),
+        });
+    };
+    let commit = Checkout::of(board, config, item)
+        .ok()
+        .and_then(|checkout| checkout.commit);
+    let unmerged = Unmerged {
+        note,
+        reason: &finalize_failure(&merging, Some(note), &config.agent_language()),
+        commit: commit.as_deref(),
+        max_rework: config.review_for(&board.slug).max_rework,
+    };
+    let (finalize, next) = store.fail_finalize_for_rework(board.id, &item.key, token, unmerged)?;
+    let mut progress = Progress::default();
+    match &next {
+        Some(review) if review.step == AutoReviewStep::Stopped => {
+            progress.notices.push(Notice::stopped(&item.key, review));
+        }
+        Some(_) => {
+            Conductor::new(store, board, config).go_on(herdr, &item.key, &[], &mut progress);
+        }
+        None => {}
+    }
+    Ok(FailedMerge {
+        finalize,
+        next,
+        progress,
+    })
+}
+
+/// Leave an item to the human after all that a Reviewer has approved, and that was
+/// about to be accepted, or returned because it could not be merged. Says which of
+/// them it was, and is an error when it is too late.
+pub fn cancel_after_approval(store: &mut Store, item: &Item) -> anyhow::Result<TakeOver> {
     match store.take_over_review(item.id)? {
-        TakeOver::Nothing => Ok(false),
-        TakeOver::Acceptance => Ok(true),
         TakeOver::Merging { finalizer } => Err(anyhow!(
             "{key} is already accepted and being merged by {finalizer}; run \
              `item finalize cancel {key}` to stop that and keep it in Review",
             key = item.key
         )),
+        taken_over => Ok(taken_over),
     }
 }
 
@@ -818,7 +888,9 @@ impl<'a> Conductor<'a> {
         let dir = checkout_dir(self.board, self.config, item)?;
         let label = format!("{} · {what}", item_label(item));
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
-        if let Some(old) = &review.tab_id {
+        if let Some(old) = &review.tab_id
+            && self.store.auto_review_tab_is_here(review.id)?
+        {
             // Its step is long done; only one tab is kept on record.
             let _ = super::board_pane::close_tab(herdr, old);
         }
@@ -909,12 +981,14 @@ impl<'a> Conductor<'a> {
     ) -> anyhow::Result<bool> {
         let key = &item.key;
         let _ = writeln!(out, "\nreturning {key} for Rework…");
+        let unmerged_base = self.unmerged_base(item, review)?;
         let options = StartOptions::from_config(self.config, self.board, None);
         let returned = options.and_then(|options| {
             let rework = NewRework {
                 by: ReworkBy::AutomaticReview,
                 reason: review.reason.as_deref().unwrap_or_default(),
                 commit: review.commit.as_deref(),
+                unmerged_base: unmerged_base.as_deref(),
             };
             let (store, board, config) = (&mut *self.store, self.board, self.config);
             rework_item(store, board, config, key, rework, &options, &mut |step| {
@@ -937,6 +1011,22 @@ impl<'a> Conductor<'a> {
                 self.stop(review, StopCause::Failed, Some(note))
             }
         }
+    }
+
+    /// The Base Branch that the item could not be merged into, if that is why
+    /// `review` returns it: nothing else that is returned was approved. Without a
+    /// branch of its own, the item has none.
+    fn unmerged_base(&self, item: &Item, review: &AutoReview) -> anyhow::Result<Option<String>> {
+        let round = match review.review_id {
+            Some(id) => self.store.review_by_id(id)?,
+            None => None,
+        };
+        if round.is_none_or(|round| round.state != ReviewState::Approved) {
+            return Ok(None);
+        }
+        let failed = self.store.current_finalize(item.id)?;
+        let failed = failed.filter(|round| round.state == FinalizeState::Failed);
+        Ok(failed.and_then(|round| round.base_ref))
     }
 
     /// Accept an item the way a human does with `d`.

@@ -47,7 +47,10 @@ impl Store {
                                                  WHERE r.item_id = i.id)),
                     EXISTS (SELECT 1 FROM auto_review a
                             WHERE a.item_id = i.id AND a.superseded_at IS NULL
-                              AND a.step = 'accepting')
+                              AND a.step = 'accepting'),
+                    EXISTS (SELECT 1 FROM auto_review a
+                            WHERE a.item_id = i.id AND a.superseded_at IS NULL
+                              AND a.step = 'returning')
              FROM item i
              JOIN item_event e ON e.id = (
                SELECT MAX(last.id) FROM item_event last
@@ -76,6 +79,7 @@ impl Store {
                     note: row.get(4)?,
                     automatic: row.get(5)?,
                     accepting: row.get(6)?,
+                    returning: row.get(7)?,
                 })
             },
         )?;
