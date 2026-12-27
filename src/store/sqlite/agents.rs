@@ -11,7 +11,7 @@ use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::{apply_transition, await_linked_agent};
 use super::turns::mark_known;
 use super::{Store, now_rfc3339};
-use crate::config::{own_herdr_socket, socket_path};
+use crate::config::socket_path;
 use crate::domain::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, ItemFinalize,
     ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
@@ -32,10 +32,11 @@ fn linked_items(conn: &Connection, board_id: i64) -> Result<Vec<Item>, StoreErro
 /// SQL: the Herdr server that the link of the item `i` is about, if it says so.
 const LINK_SERVER: &str = "(SELECT json_extract(e.payload_json, '$.herdr_socket')
                             FROM item_event e
-                            WHERE e.item_id = i.id AND e.kind IN ('started', 'linked')
+                            WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
                             ORDER BY e.id DESC LIMIT 1)";
 
-/// The Herdr server that a sync asks, also when it runs outside Herdr.
+/// The Herdr server that this process asks and starts agents on, also when it runs
+/// outside Herdr.
 pub(super) fn this_server() -> String {
     socket_path().to_string_lossy().into_owned()
 }
@@ -52,10 +53,18 @@ pub(super) fn on_this_server() -> String {
     format!("?2 = COALESCE({LINK_SERVER}, ?2)")
 }
 
-/// Which Herdr server a link is about, for `boards_of_agent`.
-pub(super) fn link_payload() -> Option<String> {
-    let socket = own_herdr_socket()?;
-    Some(serde_json::json!({ "herdr_socket": socket }).to_string())
+/// [`on_this_server`] for the agent or the tab of a round of the item `i`. `socket`
+/// is SQL for the Herdr server that the round has on record.
+///
+/// Without one, the round is taken to be where the item is: it is from an older
+/// version, or nothing was started for it yet, which is then up to that server.
+pub(super) fn round_on_this_server(socket: &str) -> String {
+    format!("?2 = COALESCE({socket}, {LINK_SERVER}, ?2)")
+}
+
+/// The payload of an event that links an item, for `LINK_SERVER`.
+pub(super) fn link_payload() -> String {
+    serde_json::json!({ "herdr_socket": this_server() }).to_string()
 }
 
 fn status_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Status> {
@@ -463,42 +472,41 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// The boards that an agent of the Herdr server at `herdr_socket` works
-    /// for, as the Developer Agent of an item, in a pending review or finalize
-    /// round, or as the Reviewer whose verdict Automatic Review has to act on.
+    /// The boards that an agent of this Herdr session works for, as the Developer
+    /// Agent of an item, in a pending review or finalize round, or as the Reviewer
+    /// whose verdict Automatic Review has to act on.
     ///
-    /// An agent of another server can have the same pane id. A link made
-    /// outside Herdr or by an older version does not say which server it is
-    /// about, and then belongs to any.
+    /// An agent of another session can have the same pane id. A link made by an
+    /// older version may not say which session it is about, and then belongs to any.
     pub fn boards_of_agent(
         &self,
-        herdr_socket: Option<&str>,
         pane_id: &str,
         agent_name: Option<&str>,
     ) -> Result<Vec<Board>, StoreError> {
+        let here = on_this_server();
+        let round_here = round_on_this_server("r.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
              FROM board WHERE id IN (
                SELECT i.board_id FROM item i
-               WHERE i.id IN (
-                 SELECT id FROM item
-                 WHERE archived_at IS NULL AND (pane_id = ?1 OR agent_name = ?2)
-                 UNION
-                 SELECT item_id FROM item_review
-                 WHERE state = 'pending' AND (reviewer_pane = ?1 OR reviewer_agent = ?2)
-                 UNION
-                 SELECT item_id FROM item_finalize
-                 WHERE state = 'pending' AND (pane_id = ?1 OR agent = ?2)
-                 UNION
-                 SELECT a.item_id FROM auto_review a JOIN item_review r ON r.id = a.review_id
-                 WHERE a.superseded_at IS NULL AND a.step <> 'approved'
-                   AND (r.reviewer_pane = ?1 OR r.reviewer_agent = ?2)
-               )
-               AND ?3 IS COALESCE({LINK_SERVER}, ?3)
+               WHERE i.archived_at IS NULL AND (i.pane_id = ?1 OR i.agent_name = ?3)
+                 AND {here}
+               UNION
+               SELECT i.board_id FROM item_review r JOIN item i ON i.id = r.item_id
+               WHERE (r.reviewer_pane = ?1 OR r.reviewer_agent = ?3)
+                 AND (r.state = 'pending'
+                      OR EXISTS (SELECT 1 FROM auto_review a
+                                 WHERE a.review_id = r.id AND a.superseded_at IS NULL
+                                   AND a.step <> 'approved'))
+                 AND {round_here}
+               UNION
+               SELECT i.board_id FROM item_finalize r JOIN item i ON i.id = r.item_id
+               WHERE r.state = 'pending' AND (r.pane_id = ?1 OR r.agent = ?3)
+                 AND {round_here}
              )
              ORDER BY id"
         ))?;
-        let rows = stmt.query_map(params![pane_id, agent_name, herdr_socket], map_board)?;
+        let rows = stmt.query_map(params![pane_id, this_server(), agent_name], map_board)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -629,10 +637,7 @@ mod tests {
         // The Developer Agent `scrum-s-1` in w9:p1.
         let key = item_in_review(&mut store, board.id, "linked").key;
         let slugs = |store: &Store, pane: &str, name: Option<&str>| {
-            let socket = own_herdr_socket();
-            let boards = store
-                .boards_of_agent(socket.as_deref(), pane, name)
-                .unwrap();
+            let boards = store.boards_of_agent(pane, name).unwrap();
             boards.into_iter().map(|b| b.slug).collect::<Vec<_>>()
         };
         assert_eq!(slugs(&store, "w9:p1", None), ["demo"]);
@@ -682,6 +687,64 @@ mod tests {
             .link_item(other.id, &elsewhere.key, None, Some("w9:p1"), None, None)
             .unwrap();
         assert_eq!(slugs(&store, "w9:p1", None), ["demo", "other"]);
+    }
+
+    /// An agent of another session can have the same pane id and name.
+    #[test]
+    fn an_agent_works_for_the_boards_with_a_round_in_its_session() {
+        for (link, round, is_here) in whereabouts() {
+            let mut store = store();
+            let board = board(&mut store);
+            let reviewed = item_in_review(&mut store, board.id, "one");
+            start_test_review(&mut store, board.id, &reviewed.key);
+            let merged = item_in_review(&mut store, board.id, "two");
+            start_test_finalize(&mut store, board.id, &merged.key);
+            for item in [&reviewed, &merged] {
+                link_in_session(&store, item.id, link.as_deref());
+                rounds_in_session(&store, item.id, round.as_deref());
+            }
+            for (pane, name) in [
+                ("w10:p1", None),
+                ("w1:p1", Some("review-s-1")),
+                ("w20:p1", None),
+                ("w1:p1", Some("finalize-s-1")),
+            ] {
+                let boards = store.boards_of_agent(pane, name).unwrap();
+                assert_eq!(!boards.is_empty(), is_here, "{pane} {link:?} {round:?}");
+            }
+            let boards = store.boards_of_agent("w9:p1", None).unwrap();
+            assert_eq!(!boards.is_empty(), link.as_deref() != ELSEWHERE);
+        }
+    }
+
+    #[test]
+    fn every_way_to_link_an_item_records_the_session() {
+        let mut store = store();
+        let board = board(&mut store);
+        let recorded = |store: &Store, item: &Item| -> Option<String> {
+            store
+                .conn
+                .query_row(
+                    &format!("SELECT {LINK_SERVER} FROM item i WHERE i.id = ?1"),
+                    [item.id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let plain = new_item("plain", None);
+        let unlinked = store.create_item(board.id, &plain, None).unwrap();
+        assert_eq!(recorded(&store, &unlinked), None);
+
+        let mut linked = new_item("linked", None);
+        linked.pane_id = Some("w9:p1".to_string());
+        let created = store.create_item(board.id, &linked, None).unwrap();
+        let started = item_in_review(&mut store, board.id, "started");
+        store
+            .link_item(board.id, &unlinked.key, None, Some("w9:p1"), None, None)
+            .unwrap();
+        for item in [&created, &started, &unlinked] {
+            assert_eq!(recorded(&store, item), Some(this_server()), "{}", item.key);
+        }
     }
 
     #[test]

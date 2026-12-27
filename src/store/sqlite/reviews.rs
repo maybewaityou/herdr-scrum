@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
-use super::agents::{AgentStateUpdate, on_this_server, this_server};
+use super::agents::{AgentStateUpdate, round_on_this_server, this_server};
 use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
@@ -240,8 +240,9 @@ impl Store {
         tx.execute(
             "INSERT INTO item_review
                (item_id, reviewer_agent, reviewer_pane, reviewer_workspace,
-                reviewer_tab, token, base_ref, head_ref, head_commit, requested_at, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending')",
+                reviewer_tab, token, base_ref, head_ref, head_commit, requested_at, state,
+                herdr_socket)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11)",
             params![
                 item.id,
                 request.reviewer_agent,
@@ -252,7 +253,8 @@ impl Store {
                 request.base_ref,
                 request.head_ref,
                 request.commit,
-                now
+                now,
+                this_server()
             ],
         )?;
         let review_id = tx.last_insert_rowid();
@@ -481,7 +483,7 @@ impl Store {
     /// closes the tab and then nulls it, so a released round never comes back
     /// here on the next reload.
     pub fn reviews_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemReview>, StoreError> {
-        let here = on_this_server();
+        let here = round_on_this_server("r.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
              JOIN item i ON i.id = r.item_id
@@ -520,7 +522,7 @@ impl Store {
         live: &[AgentStateUpdate],
     ) -> Result<Vec<String>, StoreError> {
         let pending: Vec<(i64, String, ItemReview)> = {
-            let here = on_this_server();
+            let here = round_on_this_server("r.herdr_socket");
             let mut stmt = self.conn.prepare(&format!(
                 "SELECT i.key, {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
                  JOIN item i ON i.id = r.item_id
@@ -902,6 +904,36 @@ mod tests {
 
         let events = store.events_for_item(item.id).expect("events");
         assert!(events.iter().any(|event| event.kind == "review_aborted"));
+    }
+
+    /// A human can start a Reviewer from another session than that of the item.
+    #[test]
+    fn a_reviewer_is_only_missed_and_its_tab_closed_in_its_own_session() {
+        for (link, round, is_here) in whereabouts() {
+            let mut store = store();
+            let board = board(&mut store);
+            let item = item_in_review(&mut store, board.id, "work");
+            start_test_review(&mut store, board.id, &item.key);
+            store
+                .conn
+                .execute(
+                    "UPDATE item_review SET requested_at = '2026-01-01T00:00:00Z'",
+                    [],
+                )
+                .expect("backdate review");
+            link_in_session(&store, item.id, link.as_deref());
+            rounds_in_session(&store, item.id, round.as_deref());
+
+            let aborted = store.abort_stale_reviews(board.id, &[]).expect("abort");
+            assert_eq!(!aborted.is_empty(), is_here, "{link:?} {round:?}");
+            if !is_here {
+                store
+                    .cancel_review(board.id, &item.key, None, None)
+                    .expect("cancel");
+            }
+            let open = store.reviews_with_open_tabs(board.id).expect("open tabs");
+            assert_eq!(!open.is_empty(), is_here, "{link:?} {round:?}");
+        }
     }
 
     #[test]

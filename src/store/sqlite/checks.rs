@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use super::agents::{on_this_server, this_server};
+use super::agents::{round_on_this_server, this_server};
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
@@ -126,7 +126,8 @@ impl Store {
     /// Give a claimed round back, because no tab could be opened.
     pub fn release_check(&self, id: i64) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE item_check SET opened_at = NULL, workspace_id = NULL, tab_id = NULL
+            "UPDATE item_check
+             SET opened_at = NULL, workspace_id = NULL, tab_id = NULL, herdr_socket = NULL
              WHERE id = ?1 AND state = 'pending'",
             [id],
         )?;
@@ -140,8 +141,9 @@ impl Store {
         tab_id: Option<&str>,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE item_check SET workspace_id = ?1, tab_id = ?2 WHERE id = ?3",
-            params![workspace_id, tab_id, id],
+            "UPDATE item_check SET workspace_id = ?1, tab_id = ?2, herdr_socket = ?3
+             WHERE id = ?4",
+            params![workspace_id, tab_id, this_server(), id],
         )?;
         Ok(())
     }
@@ -283,14 +285,14 @@ impl Store {
         Ok(rounds.into_iter().map(|(_, round)| round).collect())
     }
 
-    /// With a `server`, only those of the items that it can know about.
+    /// With a `server`, only those that it can know about.
     fn checks_where(
         &self,
         board_id: i64,
         server: Option<String>,
         condition: &str,
     ) -> Result<Vec<(String, CheckRound)>, StoreError> {
-        let here = on_this_server();
+        let here = round_on_this_server("c.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {CHECK_COLUMNS} FROM item_check c
              JOIN item i ON i.id = c.item_id
@@ -449,6 +451,35 @@ mod tests {
         assert!(store.checks_with_unused_tabs(board.id).unwrap().is_empty());
         let shown = &store.current_checks(board.id).unwrap()[&item.id];
         assert_eq!(shown.state, CheckState::Passed);
+    }
+
+    /// A Rework can take the item to another session while the tab is still open.
+    #[test]
+    fn a_tab_is_only_closed_in_the_session_that_has_it() {
+        for (link, round, is_here) in whereabouts() {
+            let (mut store, board, item) = in_review();
+            let check = store.request_check(board.id, &item.key, None).unwrap();
+            store.set_check_tab(check.id, "w9", Some("w9:t2")).unwrap();
+            link_in_session(&store, item.id, link.as_deref());
+            rounds_in_session(&store, item.id, round.as_deref());
+            store
+                .move_item(board.id, &item.key, Status::InProgress)
+                .unwrap();
+            let unused = store.checks_with_unused_tabs(board.id).unwrap();
+            assert_eq!(!unused.is_empty(), is_here, "{link:?} {round:?}");
+        }
+    }
+
+    #[test]
+    fn a_check_without_a_tab_is_up_to_the_session_of_the_item() {
+        let (mut store, board, item) = in_review();
+        let round = store.request_check(board.id, &item.key, None).unwrap();
+        assert!(store.claim_check(round.id).unwrap());
+        store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
+        // Its command could not be run there.
+        store.release_check(round.id).unwrap();
+        link_in_session(&store, item.id, ELSEWHERE);
+        assert!(store.open_checks(board.id).unwrap().is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::fs::File;
 
 use anyhow::Context;
 
-use crate::config::{self, WorkspaceMode};
+use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::refresh_item_badges;
@@ -203,8 +203,7 @@ fn apply(
 
 /// The boards that the agent in `pane_id` works for; none for most agents.
 pub fn boards_of_agent(store: &Store, herdr: &Herdr, pane_id: &str) -> anyhow::Result<Vec<Board>> {
-    let socket = config::own_herdr_socket();
-    let boards = store.boards_of_agent(socket.as_deref(), pane_id, None)?;
+    let boards = store.boards_of_agent(pane_id, None)?;
     if !boards.is_empty() {
         return Ok(boards);
     }
@@ -216,7 +215,7 @@ pub fn boards_of_agent(store: &Store, herdr: &Herdr, pane_id: &str) -> anyhow::R
         .find(|agent| agent.pane_id.as_deref() == Some(pane_id))
         .and_then(|agent| agent.name);
     match name {
-        Some(name) => Ok(store.boards_of_agent(socket.as_deref(), pane_id, Some(&name))?),
+        Some(name) => Ok(store.boards_of_agent(pane_id, Some(&name))?),
         None => Ok(Vec::new()),
     }
 }
