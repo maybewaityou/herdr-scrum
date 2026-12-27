@@ -18,9 +18,9 @@ use crate::service::auto_review;
 use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
-    PreparationStep, ReworkOutcome, StartOutcome, Undelivered, agent_status_by_pane, announce,
-    cleanup_finished_rounds, clear_item_badges, refresh_changed_badges, refresh_workspace_summary,
-    release_managed_tab, sync_agents,
+    PreparationStep, ReworkOutcome, RunningBuild, StartOutcome, Undelivered, agent_status_by_pane,
+    announce, cleanup_finished_rounds, clear_item_badges, refresh_changed_badges,
+    refresh_workspace_summary, release_managed_tab, sync_agents,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui;
@@ -193,6 +193,8 @@ pub struct App {
     /// `Store::data_version` from before the last reload read anything, `None`
     /// if it could not be read.
     data_version: Option<i64>,
+    /// `None` for a development build, which no update replaces.
+    running_build: Option<RunningBuild>,
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -238,6 +240,7 @@ impl App {
             detail_stamp: None,
             last_refresh: Instant::now(),
             data_version: None,
+            running_build: RunningBuild::find(),
         };
         app.reload();
         app
@@ -360,7 +363,20 @@ impl App {
             problems.push(problem);
         }
 
-        match sync_agents(&mut self.store, &herdr, std::slice::from_ref(&self.board)) {
+        // Side by side: neither depends on the other, and if Herdr hangs, the board
+        // waits for both of them only once.
+        let (synced, replaced) = std::thread::scope(|scope| {
+            let herdr = &herdr;
+            let build = self.running_build.as_ref();
+            let replaced = build.map(|build| scope.spawn(move || build.is_replaced(herdr)));
+            let synced = sync_agents(&mut self.store, herdr, std::slice::from_ref(&self.board));
+            (synced, replaced.and_then(|thread| thread.join().ok()))
+        });
+        // If Herdr cannot say, what was known before still holds.
+        if let Some(Ok(replaced)) = replaced {
+            self.view.new_version = replaced;
+        }
+        match synced {
             Ok(sync) => {
                 self.view.agent_status = agent_status_by_pane(&sync.agents);
                 for changes in sync.boards {
@@ -571,6 +587,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::{Completion, Status};
+    use crate::service::install_plugin;
     use crate::store::Store;
     use crate::test_script::write_script;
     use crate::tui::app::keymap::KeyAction;
@@ -1038,5 +1055,127 @@ mod tests {
         app.reload_if_changed();
         assert_eq!(titles(&app), ["own", "external"]);
         assert!(!app.db_changed(), "one more reload is enough");
+    }
+
+    /// An app that runs an installed plugin, and a Herdr without agents that lists
+    /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
+    fn app_with_a_plugin(dir: &Path) -> App {
+        let script = r#"cd "$(dirname "$0")"
+            case "$*" in
+                "agent list")
+                    touch agents-asked
+                    [ -e agents-hang ] && exec sleep 30
+                    [ -e agents-fail ] && exit 1
+                    while [ -e together ] && [ ! -e plugin-asked ]; do sleep 0.01; done
+                    echo '{"result":{"agents":[]}}';;
+                "plugin list"*)
+                    touch plugin-asked
+                    [ -e plugin-hangs ] && exec sleep 30
+                    while [ -e together ] && [ ! -e agents-asked ]; do sleep 0.01; done
+                    cat plugins.json;;
+            esac"#;
+        let (mut app, _) = app_on_disk(dir, script);
+        app.running_build = Some(install(dir, "7-0", "one"));
+        std::fs::remove_file(dir.join("agents-asked")).expect("asked before");
+        app
+    }
+
+    /// Have Herdr install a version of the plugin into a new directory.
+    fn install(dir: &Path, installation: &str, version: &str) -> RunningBuild {
+        let plugin = dir.join("plugins/maybewaityou.scrum-19b3");
+        let checkout = plugin.join(installation).join("checkout");
+        let (build, plugin) = install_plugin(&checkout, version);
+        let source = serde_json::json!({
+            "managed_path": plugin.source.managed_path,
+            "resolved_commit": plugin.source.resolved_commit,
+        });
+        let list = serde_json::json!({ "result": { "plugins": [{ "source": source }] } });
+        std::fs::write(dir.join("plugins.json"), list.to_string()).expect("list");
+        build
+    }
+
+    fn mark(dir: &Path, file: &str) {
+        std::fs::write(dir.join(file), "").expect("mark");
+    }
+
+    #[test]
+    fn a_reload_notices_that_the_plugin_was_updated() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_a_plugin(dir.path());
+        app.reload();
+        assert!(!app.view.new_version);
+
+        install(dir.path(), "8-0", "two");
+        app.report("started S-3 as claude".to_string(), false);
+        app.reload();
+        assert!(app.view.new_version);
+        assert_eq!(app.view.status, "started S-3 as claude");
+        assert_eq!(app.view.notice, "");
+        assert!(!app.should_quit);
+
+        // Herdr cannot say it now, which changes nothing about the update.
+        mark(dir.path(), "plugins.json");
+        app.reload();
+        assert!(app.view.new_version);
+        assert_eq!(app.view.notice, "");
+    }
+
+    #[test]
+    fn the_same_version_again_is_no_update_even_if_herdr_did_not_answer_before() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_a_plugin(dir.path());
+        mark(dir.path(), "plugins.json");
+        app.reload();
+        assert!(!app.view.new_version);
+
+        install(dir.path(), "8-0", "one");
+        for _ in 0..3 {
+            app.reload();
+            assert!(!app.view.new_version);
+        }
+        install(dir.path(), "9-0", "two");
+        app.reload();
+        assert!(app.view.new_version);
+    }
+
+    #[test]
+    fn an_update_is_noticed_while_the_agents_cannot_be_read() {
+        for (how, problem) in [
+            ("agents-fail", "agent list` failed"),
+            ("agents-hang", "agent list` timed out"),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let mut app = app_with_a_plugin(dir.path());
+            mark(dir.path(), how);
+            install(dir.path(), "8-0", "two");
+            app.reload();
+            assert!(app.view.new_version, "{how}: on the first reload");
+            assert!(app.view.notice.contains(problem), "{}", app.view.notice);
+            assert!(app.view.notice_is_error);
+        }
+    }
+
+    /// Each call is answered only once Herdr has got the other one too, so that one
+    /// after the other would time out.
+    #[test]
+    fn the_board_waits_for_herdr_only_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_a_plugin(dir.path());
+        mark(dir.path(), "together");
+        install(dir.path(), "8-0", "two");
+        app.reload();
+        assert!(app.view.new_version);
+        assert_eq!(app.view.notice, "");
+
+        // What is known stays if both of them hang.
+        for file in ["agents-hang", "plugin-hangs"] {
+            mark(dir.path(), file);
+        }
+        let started = Instant::now();
+        app.reload();
+        let waited = started.elapsed();
+        assert!(app.view.new_version);
+        assert!(app.view.notice.contains("timed out"), "{}", app.view.notice);
+        assert!(waited < Duration::from_secs(6), "twice 3 s: {waited:?}");
     }
 }

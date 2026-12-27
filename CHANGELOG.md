@@ -142,6 +142,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The Retrospective document has new sections: *Rework* with the reasons, *Time in
   each stage*, and the unfinished items that went back to the Product Backlog,
   whose impediments used to be missing.
+- A board that is open during a plugin update says so from its next refresh on, in the
+  frame below the status line: `New version · press q and reopen the board`. It goes on
+  with the old version until then, and never quits by itself. A narrow pane shows a
+  shorter text. Builds that Herdr did not install do not show it, and installing the same
+  commit again does not count as an update.
 
 ### Changed
 

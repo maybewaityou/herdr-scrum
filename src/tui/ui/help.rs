@@ -15,12 +15,15 @@ use crate::tui::app::{BoardView, KeyAction};
 /// A key as the footer shows it, and what it does.
 type Hint = (String, &'static str);
 
-fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {
-    let key = match view.keymap.get(action) {
+pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
+    match view.keymap.get(action) {
         ' ' => "Space".to_string(),
         character => character.to_string(),
-    };
-    (key, description)
+    }
+}
+
+fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {
+    (key_label(view, action), description)
 }
 
 /// What helps most with the selected item comes first: a narrow footer loses its

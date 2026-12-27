@@ -52,6 +52,7 @@ pub(super) fn test_app() -> App {
         detail_stamp: None,
         last_refresh: Instant::now(),
         data_version: None,
+        running_build: None,
     }
 }
 
