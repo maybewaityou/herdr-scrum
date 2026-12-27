@@ -219,7 +219,7 @@ mod tests {
 
     use super::{TEST_THEME, Theme, accent, hint_text, is_light, muted_border, muted_text};
     use crate::domain::Status;
-    use crate::tui::app::{BoardView, ItemDetailView, NewItemForm, SprintForm};
+    use crate::tui::app::{BoardView, ItemDetailView, NewItemForm, SprintForm, SprintMode};
     use crate::tui::ui::board::tests::busy_card;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::test_support::*;
@@ -493,7 +493,7 @@ mod tests {
             ..sample_view()
         };
         let sprint = BoardView {
-            sprint_form: Some(SprintForm::new(14)),
+            sprint_form: Some(SprintForm::new(14, SprintMode::StartNow)),
             ..sample_view()
         };
         for form in [new_item, sprint] {

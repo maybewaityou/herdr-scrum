@@ -56,17 +56,12 @@ impl App {
             _ => suggestion.clone(),
         };
 
-        self.view.rework_form = Some(ReworkForm {
-            item_key: item.key,
-            suggestion,
-            text,
-            running_agent: match recipient {
-                Recipient::Linked(agent) => Some(agent),
-                Recipient::New => None,
-            },
-            field: ReworkField::Reason,
-            scroll: Default::default(),
-        });
+        let running_agent = match recipient {
+            Recipient::Linked(agent) => Some(agent),
+            Recipient::New => None,
+        };
+        let form = ReworkForm::new(item.key, suggestion, text, running_agent);
+        self.view.rework_form = Some(form);
         self.long_text_request = None;
         self.view
             .info(status_text!("rework: check the reason, then send it"));
@@ -276,6 +271,8 @@ mod tests {
         app.apply_long_text(request.target, "line one\nline two".to_string());
         assert_eq!(text(&app), "line one\nline two");
 
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(text(&app), "line one\nline two");
         press(&mut app, KeyCode::Esc);
         assert!(app.view.rework_form.is_none());
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();

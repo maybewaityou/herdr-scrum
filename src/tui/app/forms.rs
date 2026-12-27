@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use super::input::Input;
 use super::view::scroll_by;
-use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Status};
+use crate::domain::{GoalOutcome, GoalProgress, Item, ItemKind, Sprint, Status};
 use crate::tui::ui::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,11 +232,33 @@ pub struct NoteForm {
     pub text: String,
 }
 
+impl NoteForm {
+    pub(super) fn is_changed(&self) -> bool {
+        !self.text.is_empty()
+    }
+}
+
 /// Follow-up prompt sent to the agent linked to an item.
 #[derive(Debug, Clone)]
 pub struct PromptForm {
     pub item_key: String,
     pub text: String,
+    /// The text at first: a message that did not arrive comes back.
+    pub opened_with: String,
+}
+
+impl PromptForm {
+    pub fn new(item_key: String, text: String) -> Self {
+        Self {
+            item_key,
+            opened_with: text.clone(),
+            text,
+        }
+    }
+
+    pub(super) fn is_changed(&self) -> bool {
+        self.text != self.opened_with
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,9 +271,11 @@ pub enum ReworkField {
 #[derive(Debug, Clone)]
 pub struct ReworkForm {
     pub item_key: String,
-    /// The text that the form was opened with, from a Review or a merge.
+    /// What a Review or a merge had to say.
     pub suggestion: String,
     pub text: String,
+    /// The text at first: the suggestion, or a reason that could not be sent.
+    pub opened_with: String,
     /// The agent that gets the reason; `None` starts a new one.
     pub running_agent: Option<String>,
     pub field: ReworkField,
@@ -261,6 +285,27 @@ pub struct ReworkForm {
 }
 
 impl ReworkForm {
+    pub fn new(
+        item_key: String,
+        suggestion: String,
+        text: String,
+        running_agent: Option<String>,
+    ) -> Self {
+        Self {
+            item_key,
+            suggestion,
+            opened_with: text.clone(),
+            text,
+            running_agent,
+            field: ReworkField::Reason,
+            scroll: Cell::default(),
+        }
+    }
+
+    pub(super) fn is_changed(&self) -> bool {
+        self.text != self.opened_with
+    }
+
     /// The input that has the keyboard.
     pub(super) fn input(&mut self) -> Option<Input<'_>> {
         match self.field {
@@ -299,6 +344,21 @@ impl ReworkForm {
 #[derive(Debug, Clone)]
 pub struct RenameForm {
     pub text: String,
+    /// The name so far.
+    pub opened_with: String,
+}
+
+impl RenameForm {
+    pub fn new(name: &str) -> Self {
+        Self {
+            text: name.to_string(),
+            opened_with: name.to_string(),
+        }
+    }
+
+    pub(super) fn is_changed(&self) -> bool {
+        self.text != self.opened_with
+    }
 }
 
 /// Whether the sprint form starts a sprint now or only schedules it.
@@ -317,22 +377,34 @@ pub enum SprintField {
     Start,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SprintForm {
     pub days: String,
     pub goal: String,
     pub mode: SprintMode,
     pub field: SprintField,
+    /// The length and the mode that the form proposes.
+    pub proposed: (u32, SprintMode),
 }
 
 impl SprintForm {
-    pub fn new(days: u32) -> Self {
+    pub fn new(days: u32, mode: SprintMode) -> Self {
         Self {
             days: days.to_string(),
             goal: String::new(),
-            mode: SprintMode::StartNow,
+            mode,
             field: SprintField::Days,
+            proposed: (days, mode),
         }
+    }
+
+    pub(super) fn is_changed(&self) -> bool {
+        let (days, mode) = self.proposed;
+        let unchanged = Self {
+            field: self.field,
+            ..Self::new(days, mode)
+        };
+        *self != unchanged
     }
 
     pub fn toggle_mode(&mut self) {
@@ -398,9 +470,29 @@ pub struct SprintEditForm {
     pub days: String,
     pub goal: String,
     pub field: SprintEditField,
+    /// The three texts so far.
+    pub opened_with: [String; 3],
 }
 
 impl SprintEditForm {
+    pub fn new(sprint: &Sprint) -> Self {
+        let name = sprint.name.clone();
+        let days = sprint.total_days().unwrap_or(0).to_string();
+        let goal = sprint.goal.clone().unwrap_or_default();
+        Self {
+            sprint_id: sprint.id,
+            opened_with: [name.clone(), days.clone(), goal.clone()],
+            name,
+            days,
+            goal,
+            field: SprintEditField::Name,
+        }
+    }
+
+    pub(super) fn is_changed(&self) -> bool {
+        [&self.name, &self.days, &self.goal] != self.opened_with.each_ref()
+    }
+
     pub(super) fn next_field(&mut self) {
         self.field = match self.field {
             SprintEditField::Name => SprintEditField::Days,
@@ -499,9 +591,35 @@ pub struct LinkForm {
     pub pane: String,
     pub agent: String,
     pub field: LinkField,
+    /// The four texts so far.
+    pub opened_with: [String; 4],
 }
 
 impl LinkForm {
+    pub fn new(item: &Item) -> Self {
+        let link = [
+            &item.workspace_id,
+            &item.tab_id,
+            &item.pane_id,
+            &item.agent_name,
+        ];
+        let link = link.map(|text| text.clone().unwrap_or_default());
+        let [workspace, tab, pane, agent] = link.clone();
+        Self {
+            item_key: item.key.clone(),
+            workspace,
+            tab,
+            pane,
+            agent,
+            field: LinkField::Workspace,
+            opened_with: link,
+        }
+    }
+
+    pub(super) fn is_changed(&self) -> bool {
+        [&self.workspace, &self.tab, &self.pane, &self.agent] != self.opened_with.each_ref()
+    }
+
     pub(super) fn next_field(&mut self) {
         self.field = match self.field {
             LinkField::Workspace => LinkField::Tab,
@@ -546,7 +664,7 @@ impl LinkForm {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewItemForm {
     pub title: String,
     pub kind: ItemKind,
@@ -576,6 +694,14 @@ impl Default for NewItemForm {
 }
 
 impl NewItemForm {
+    pub(super) fn is_changed(&self) -> bool {
+        let unchanged = Self {
+            field: self.field,
+            ..Self::default()
+        };
+        *self != unchanged
+    }
+
     pub fn next_field(&mut self) {
         self.field = self.field.next();
     }

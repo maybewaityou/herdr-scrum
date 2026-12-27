@@ -252,6 +252,8 @@ translations! {
         "Select" => "确定",
         "Close" => "关闭",
         "Cancel" => "取消",
+        "Discard" => "放弃",
+        "Press again to discard what you entered" => "再按一次放弃已输入的内容",
         "Back" => "返回",
         "Later" => "以后再说",
         "Refresh" => "刷新",
@@ -519,7 +521,7 @@ translations! {
         "generate sprint plan" => "生成冲刺计划",
         "clear conversation" => "清空对话",
         "scroll transcript" => "滚动对话记录",
-        "close planner" => "关闭规划器",
+        "close planner; twice to discard an unsent message" => "关闭规划器；按两次放弃未发送的消息",
         "accept plan and create sprint" => "接受计划并创建冲刺",
         "close preview" => "关闭预览",
         "scroll" => "滚动",
@@ -532,7 +534,7 @@ translations! {
         "choose option" => "选择选项",
         "open / select / confirm" => "打开 / 选择 / 确认",
         "cycle option" => "循环选项",
-        "cancel" => "取消",
+        "cancel; twice to discard what you entered" => "取消；按两次放弃已输入的内容",
         "type" => "输入文字",
         "filter by key, title, agent, label, description, ref" => {
             "按键、标题、Agent、标签、描述、外部引用过滤"

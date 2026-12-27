@@ -1,8 +1,8 @@
 //! Item actions: creating, editing, renaming, linking and notes.
 
 use super::forms::{
-    LinkField, LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
-    TextEditRequest, TextTarget,
+    LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice, TextEditRequest,
+    TextTarget,
 };
 use super::{App, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
@@ -57,9 +57,7 @@ impl App {
     }
 
     pub(super) fn open_rename_form(&mut self) {
-        self.view.rename_form = Some(RenameForm {
-            text: self.board.name.clone(),
-        });
+        self.view.rename_form = Some(RenameForm::new(&self.board.name));
         self.view.info(status_text!("rename board: type a name"));
     }
 
@@ -254,14 +252,7 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
-        self.view.link_form = Some(LinkForm {
-            item_key: item.key.clone(),
-            workspace: item.workspace_id.clone().unwrap_or_default(),
-            tab: item.tab_id.clone().unwrap_or_default(),
-            pane: item.pane_id.clone().unwrap_or_default(),
-            agent: item.agent_name.clone().unwrap_or_default(),
-            field: LinkField::Workspace,
-        });
+        self.view.link_form = Some(LinkForm::new(item));
     }
 
     pub(super) fn open_unlink(&mut self) {
@@ -479,9 +470,7 @@ mod tests {
     #[test]
     fn renaming_rejects_blank_names() {
         let mut app = test_app();
-        app.view.rename_form = Some(RenameForm {
-            text: "   ".to_string(),
-        });
+        app.view.rename_form = Some(RenameForm::new("   "));
 
         app.submit_rename();
 

@@ -382,11 +382,18 @@ fn every_overlay_keeps_its_frame_around_chinese_text() {
     TEST_LOCALE.set(Some(Locale::Zh));
     for (width, text) in widths() {
         for modal in MODALS {
-            let view = full(modal, &text);
-            let cells = screen_cells(width, 40, |frame| {
-                draw_modal(frame, &view, modal, frame.area());
-            });
-            assert_framed(&cells, &format!("{modal:?}, {width} columns"));
+            let mut view = full(modal, &text);
+            // A form has the question on its frame then.
+            for asks in [false, true] {
+                if asks && !view.has_unsaved_input() {
+                    continue;
+                }
+                view.asks_to_discard = asks;
+                let cells = screen_cells(width, 40, |frame| {
+                    draw_modal(frame, &view, modal, frame.area());
+                });
+                assert_framed(&cells, &format!("{modal:?}, {width} columns, {asks}"));
+            }
         }
     }
 }

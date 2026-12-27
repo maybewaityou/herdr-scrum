@@ -659,6 +659,12 @@ fn forms(screens: &mut Screens) {
     screens.overlay(Modal::NoteForm, "unblock", |view| {
         view.note_form.as_mut().unwrap().action = NoteAction::Unblock;
     });
+    for asks in [false, true] {
+        screens.overlay(Modal::NoteForm, &format!("written, {asks}"), |view| {
+            view.note_form.as_mut().unwrap().text = "缺少账号".to_string();
+            view.asks_to_discard = asks;
+        });
+    }
 }
 
 fn dialogs(screens: &mut Screens) {
