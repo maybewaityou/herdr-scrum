@@ -14,6 +14,7 @@ use crate::store::migrations;
 
 mod agents;
 mod boards;
+mod completion;
 mod error;
 mod events;
 mod facilitator;

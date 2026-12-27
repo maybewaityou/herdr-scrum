@@ -8,7 +8,8 @@ use super::forms::{
     PendingArchive, PromptForm, RenameForm, SprintEditForm, SprintForm, StartForm,
 };
 use crate::domain::{
-    CfdPoint, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Sprint, SprintSnapshot, Status,
+    CfdPoint, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Sprint,
+    SprintSnapshot, Status,
 };
 use crate::service::{SprintPlan, StandupReport};
 
@@ -218,6 +219,9 @@ pub struct BoardView {
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
     pub finalizes: HashMap<i64, ItemFinalize>,
+    /// How the current work ended per item id, once it did: with a Completion
+    /// Report, or only with the agent stopping.
+    pub completions: HashMap<i64, Completion>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
@@ -424,6 +428,11 @@ impl BoardView {
         {
             lines += 1;
         }
+        lines += match self.completions.get(&item.id) {
+            Some(Completion::Reported { summary, .. }) => summary.lines().count().max(1),
+            Some(Completion::Missing) => 1,
+            None => 0,
+        };
         if item.status == Status::Blocked {
             lines += 1;
         }
@@ -471,13 +480,22 @@ impl BoardView {
         } else {
             for event in events.iter().rev().take(10).rev() {
                 lines += 1;
-                if let Some(note) = visible_event_note(event) {
+                if let Some(note) = self.history_note(event) {
                     lines += note.lines().count().max(1);
                 }
             }
         }
 
         lines + 1 // herdr version
+    }
+
+    /// The note to show under an event in the history. The current Completion
+    /// Report has its own section, so it is not repeated.
+    pub fn history_note<'a>(&self, event: &'a ItemEvent) -> Option<&'a str> {
+        match self.completions.get(&event.item_id) {
+            Some(Completion::Reported { event_id, .. }) if *event_id == event.id => None,
+            _ => visible_event_note(event),
+        }
     }
 
     pub fn max_details_scroll(&self) -> u16 {
@@ -622,12 +640,13 @@ impl BoardView {
 /// Only events where the note carries information are shown: `created` stores
 /// the title (duplicates the title line) and `edited` stores a generic
 /// "fields updated" marker.
-pub fn visible_event_note(event: &ItemEvent) -> Option<&str> {
+fn visible_event_note(event: &ItemEvent) -> Option<&str> {
     if !matches!(
         event.kind.as_str(),
         "blocked"
             | "unblocked"
             | "agent_sync"
+            | "completion_reported"
             | "sprint_closed"
             | "review_approved"
             | "review_rejected"

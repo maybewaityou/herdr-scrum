@@ -6,6 +6,7 @@
 mod backup;
 mod board_pane;
 mod common;
+mod completion;
 mod doctor;
 mod dod;
 mod facilitator;

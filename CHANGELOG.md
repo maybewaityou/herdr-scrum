@@ -12,9 +12,29 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `[finalize]` settings under `[boards.<slug>]`. The sections are merged field
   by field over the global ones, and an empty string goes back to the default,
   so `agent = ""` in `[boards.<slug>.finalize]` turns the gate off for one board.
+- Completion Reports: `item move KEY review --summary "..."` (or
+  `--summary-file FILE`, `-` for stdin) moves an item to Review and stores what
+  the agent did. `item show`, the TUI details and the review brief show the
+  report. Once the item is in progress again it stays in the history only. An
+  item that is already in Review takes a new report as well.
+- An item that reaches Review only because its agent stopped or exited is marked
+  as having no Completion Report: on the card, in the details, the Done dialog,
+  `item show` (`completion_report.state` is `missing`), the review brief, `sync`
+  and its notifications. The agent may only have asked a question.
+- With `notifications.enabled = true`, `item move KEY review --summary` and
+  `item block` send the notification themselves when the item's own agent runs
+  them, because `sync` only announces moves it makes. `sync --notify` alone does
+  not cover these two.
 
 ### Changed
 
+- Task briefs tell the agent to report with that command when it is finished,
+  and to run `item block --reason` when it is stuck and `item unblock` once it
+  has an answer. Custom briefs can place these steps with
+  `{report_instructions}`; they are appended to a brief that omits it.
+- The commands in task and review briefs run the build that wrote the brief, as
+  the finalizer's already did: by name when `herdr-scrum` leads to it, by its
+  full path otherwise.
 - A debug build (`cargo run`) no longer opens the default database, where the
   live board is: opening it migrates the schema, which an older installed
   release may not support. Without `HERDR_PLUGIN_STATE_DIR` it stops with an
@@ -46,6 +66,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   show it, and backups carry it. The database moves to schema v21.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
+- `item block --reason` no longer fails on an item that is blocked by its agent.
+  That happened when the agent needed approval to run the command and a sync ran
+  in the meantime; the reason was lost.
+- An item whose agent ran `item unblock` itself no longer stays In Progress after
+  the agent stops, if no sync had seen the agent work in between.
 
 ## [0.3.0] - 2026-12-26
 

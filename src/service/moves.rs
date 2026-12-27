@@ -3,8 +3,8 @@
 //! A move is more than a status update: dependency guards, the Definition of
 //! Done gate, the finalize gate, WIP and uncommitted-work warnings, and the
 //! Herdr badge/tab side effects all belong to it. The CLI and the TUI used to
-//! repeat this sequence and drifted apart; both now call [`move_one`] or
-//! [`move_many`] and only render the [`MoveOutcome`].
+//! repeat this sequence and drifted apart; both now call [`move_one`],
+//! [`move_many`] or [`report_completion`] and only render the [`MoveOutcome`].
 
 use anyhow::anyhow;
 
@@ -15,6 +15,7 @@ use crate::store::Store;
 
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::finalize::{FinalizeOptions, request_finalize};
+use super::notify::notify_agent_move;
 use super::start::{StartOutcome, release_managed_tab};
 use super::worktree::uncommitted_review_warning;
 
@@ -88,15 +89,60 @@ pub fn move_one(
     }
 
     let after = store.move_item(board.id, key, target)?;
+    settle_move(store, board, config, before, after, options, &mut outcome);
+    Ok(outcome)
+}
+
+/// Move one item to Review with its agent's Completion Report.
+///
+/// An item that is already in Review only gets the report. None of the guards
+/// in [`move_one`] apply to a move to Review. `caller_pane` is the Herdr pane
+/// the report comes from; see [`notify_agent_move`].
+pub fn report_completion(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    summary: &str,
+    options: MoveOptions,
+    caller_pane: Option<&str>,
+) -> anyhow::Result<MoveOutcome> {
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return Err(anyhow!("a Completion Report needs a summary"));
+    }
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let after = store.report_completion(board.id, key, summary)?;
+    let mut outcome = MoveOutcome::default();
+    if let Err(error) =
+        notify_agent_move(&config.notifications, board, &before, &after, caller_pane)
+    {
+        outcome.warnings.push(format!("notification: {error}"));
+    }
+    settle_move(store, board, config, before, after, options, &mut outcome);
+    Ok(outcome)
+}
+
+/// What follows the status change of a single item: badges, tabs and warnings.
+fn settle_move(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    before: Item,
+    after: Item,
+    options: MoveOptions,
+    outcome: &mut MoveOutcome,
+) {
     if !options.skip_herdr {
         let herdr = Herdr::new();
         let mode = config.workspace_mode_for(&board.slug);
         apply_link_side_effects(&herdr, store, Some(&before), &after, mode);
         refresh_workspace_summary(&herdr, store, board, mode);
     }
-    push_flow_warnings(store, board, config, &[before], target, &mut outcome);
+    push_flow_warnings(store, board, config, &[before], after.status, outcome);
     outcome.items.push(after);
-    Ok(outcome)
 }
 
 /// Move several items to one status in a single transaction.

@@ -11,7 +11,8 @@ use super::i18n::{fill, tr};
 use super::theme::{accent, on_accent, selection_bg};
 use super::truncate_chars;
 use crate::domain::{
-    FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState, Status,
+    Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState,
+    Status,
 };
 use crate::tui::app::{BoardView, SpawnKind, SprintView};
 
@@ -386,6 +387,12 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             Style::default().fg(Color::Yellow),
         ));
     }
+    if view.completions.get(&item.id) == Some(&Completion::Missing) {
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}⚠ {}", tr("no report")),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
     lines
 }
 
@@ -575,6 +582,16 @@ mod tests {
             false,
         );
         assert!(!card_text(&lines).contains("agent rejected"));
+    }
+
+    #[test]
+    fn a_card_says_when_its_agent_stopped_without_a_report() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        let card = |view: &BoardView| card_text(&card_lines_for(view, 4, 0, &view.items[0]));
+        assert!(!card(&view).contains("no report"));
+        view.completions.insert(1, Completion::Missing);
+        assert!(card(&view).contains("no report"));
     }
 
     #[test]

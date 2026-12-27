@@ -430,13 +430,13 @@ fn close_implementation_surfaces(
     }
 }
 
-/// How a finalizer should call this very build: by name when a shell would find
+/// How an agent should call this very build: by name when a shell would find
 /// it under that name, by its quoted path otherwise.
 ///
 /// Herdr does not put plugins on PATH, and older builds stay on disk after an
-/// update. A finalizer that had to look for the CLI could pick one of those,
-/// and would then finish the way that version did.
-fn own_command() -> String {
+/// update. An agent that had to look for the CLI could pick one of those, and
+/// would then finish the way that version did.
+pub(super) fn own_command() -> String {
     let name = "herdr-scrum";
     let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else {
         return name.to_string();

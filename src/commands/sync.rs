@@ -13,7 +13,7 @@ use crate::domain::{Board, EventKind, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox};
-use crate::service::notify::{notification_title, notify};
+use crate::service::notify::{no_report_suffix, notification_title, notify};
 use crate::service::{
     auto_backup, cleanup_finished_rounds, clear_item_badges, notify_change, refresh_board_badges,
     release_managed_tab, truncate_output, uncommitted_review_warning,
@@ -425,11 +425,12 @@ fn print_changes(outcome: &SyncOutcome, verbose: bool, label: Option<&str>) {
     } else {
         for change in &outcome.changes {
             println!(
-                "{prefix}{}: {} -> {} (agent {})",
+                "{prefix}{}: {} -> {} (agent {}){}",
                 change.key,
                 change.from.label(),
                 change.to.label(),
-                change.agent_status
+                change.agent_status,
+                no_report_suffix(change)
             );
         }
     }

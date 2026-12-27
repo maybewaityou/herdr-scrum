@@ -48,7 +48,7 @@ pub use self::forms::DropdownTarget;
 pub use self::view::{
     BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
     PromptPreview, SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup,
-    SwimlaneView, visible_event_note,
+    SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -419,6 +419,19 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(format!("finalizes: {error}")),
         }
+        self.view.completions.clear();
+        for item in &self.view.items {
+            match self.store.completion(item) {
+                Ok(Some(completion)) => {
+                    self.view.completions.insert(item.id, completion);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    problems.push(format!("completion reports: {error}"));
+                    break;
+                }
+            }
+        }
         self.view.dod.clear();
         self.view.not_ready.clear();
         {
@@ -561,6 +574,7 @@ mod tests {
     use std::time::Instant;
 
     use crate::config::Config;
+    use crate::domain::{Completion, Status};
     use crate::store::Store;
     use crate::tui::app::keymap::{KeyAction, Keymap};
     use crate::tui::app::test_support::*;
@@ -618,6 +632,34 @@ mod tests {
 
         app.reload();
         assert_eq!(app.view.events.len(), 1, "reload drops the cache");
+    }
+
+    #[test]
+    fn reload_shows_a_new_report_in_an_open_detail_overlay() {
+        let mut app = test_app();
+        let item = detail_test_item(&mut app);
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store
+                .move_item(app.board.id, &item.key, status)
+                .unwrap();
+        }
+        app.reload();
+        assert!(app.view.completions.is_empty());
+        app.select_item(&item.key);
+        app.open_item_detail();
+        let events = app.view.item_detail.as_ref().unwrap().events.len();
+
+        app.store
+            .report_completion(app.board.id, &item.key, "added a retry")
+            .unwrap();
+        app.reload();
+
+        assert!(matches!(
+            app.view.completions.get(&item.id),
+            Some(Completion::Reported { summary, .. }) if summary == "added a retry"
+        ));
+        let detail = app.view.item_detail.as_ref().unwrap();
+        assert_eq!(detail.events.len(), events + 1, "the overlay is refreshed");
     }
 
     #[test]

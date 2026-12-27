@@ -253,7 +253,7 @@ Rules for `plan`:
 
 ```bash
 herdr-scrum item block S-12 --reason "Need a staging API key" --json
-# ... once unblocked ...
+# ... ask the human and wait; once you have the answer, before you continue ...
 herdr-scrum item unblock S-12 --note "Key rotated; resumed" --json
 ```
 
@@ -262,12 +262,25 @@ it specific and actionable.
 
 ### Finish work
 
+Report the item as your last step, with a summary of what changed, which checks
+passed and what the reviewer should look at:
+
 ```bash
-herdr-scrum item move S-12 review --json
+herdr-scrum item move S-12 review --summary "Added a retry; cargo test passes" --json
+herdr-scrum item move S-12 review --summary-file - --json <<'EOF'   # longer text
+Added a retry for `upload`.
+cargo test passes. Not covered: uploads over 1 GB.
+EOF
 ```
 
-Then summarize what changed, which checks passed, and what the reviewer should
-look at. Do not move it to `done`; the human accepts it from Review.
+This **Completion Report** is stored on the board and given to the reviewer. If
+your brief spells the command out, run it as written: it names the board and the
+right build. Do not move the item to `done`; the human accepts it from Review.
+
+Never just stop. An item whose agent stops without a report also lands in Review,
+but marked as having no Completion Report. If you need an answer, use `item block`
+first (see above). If the item is already in Review because you stopped to ask,
+the same command adds the report.
 
 If your brief lists a **Definition of Done**, every entry must hold before you
 move to Review: run each listed check command and fix failures first. The
@@ -400,7 +413,7 @@ machine-readable view.
 | Create sprint + items | `plan --from plan.json --doc doc.md --json` |
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
-| Finish | `item move S-12 review --json` |
+| Finish | `item move S-12 review --summary "..." --json` |
 | Request a review | `item review start S-12 --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
 | Inspect finalize | `item finalize show S-12 --json` |

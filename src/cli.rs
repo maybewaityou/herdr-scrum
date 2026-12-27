@@ -341,6 +341,15 @@ pub struct ItemMoveArgs {
     #[arg(long)]
     pub force: bool,
 
+    /// Completion Report: what was done on the item. Only with `KEY review`;
+    /// an item that is already in Review gets the new report
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    pub summary: Option<String>,
+
+    /// Read the Completion Report from a file, or from stdin with `-`
+    #[arg(long, value_name = "FILE", conflicts_with = "summary")]
+    pub summary_file: Option<String>,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -720,7 +729,7 @@ pub struct ItemBlockArgs {
     /// Item key, for example S-12
     pub key: String,
 
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub reason: Option<String>,
 
     #[arg(long)]

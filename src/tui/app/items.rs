@@ -317,7 +317,7 @@ impl App {
             }
             NoteAction::Unblock => {
                 self.store
-                    .unblock_item(self.board.id, &form.item_key, note.as_deref())
+                    .unblock_item(self.board.id, &form.item_key, note.as_deref(), None)
             }
         };
 

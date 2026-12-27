@@ -12,8 +12,10 @@ use super::centered_rect_fixed;
 use super::dialogs::dod_entry_line;
 use super::i18n::tr;
 use super::theme::accent;
-use crate::domain::{FinalizeState, ItemEvent, ReviewState, Status};
-use crate::tui::app::{BoardView, ItemDetailView, SpawnKind, visible_event_note};
+use crate::domain::{Completion, FinalizeState, ItemEvent, ReviewState, Status};
+use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
+
+const NO_REPORT: &str = "none; the agent stopped without reporting completion";
 
 pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut lines = Vec::new();
@@ -48,6 +50,21 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(acceptance) = &item.acceptance {
             lines.push(Line::from(format!("acceptance:  {acceptance}")));
+        }
+        match view.completions.get(&item.id) {
+            Some(Completion::Reported { summary, .. }) => {
+                for (index, text_line) in summary.lines().enumerate() {
+                    let label = if index == 0 { "report:" } else { "" };
+                    lines.push(Line::from(format!("{label:<13}{text_line}")));
+                }
+            }
+            Some(Completion::Missing) => {
+                lines.push(Line::from(Span::styled(
+                    format!("report:      ⚠ {}", tr(NO_REPORT)),
+                    Style::default().fg(Color::Yellow),
+                )));
+            }
+            None => {}
         }
         if let Some(review) = view.reviews.get(&item.id)
             && review.state != ReviewState::Cancelled
@@ -247,7 +264,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         } else {
             for event in events.iter().rev().take(10).rev() {
                 lines.push(event_line(event));
-                if let Some(note) = visible_event_note(event) {
+                if let Some(note) = view.history_note(event) {
                     for note_line in note.lines() {
                         lines.push(Line::from(Span::styled(
                             format!("    {note_line}"),
@@ -337,6 +354,23 @@ pub(super) fn draw_item_detail(
         }
     }
 
+    match view.completions.get(&item.id) {
+        Some(Completion::Reported { summary, .. }) => {
+            detail_section(&mut lines, "Completion Report");
+            for text_line in summary.lines() {
+                lines.push(Line::from(format!("  {text_line}")));
+            }
+        }
+        Some(Completion::Missing) => {
+            detail_section(&mut lines, "Completion Report");
+            lines.push(Line::from(Span::styled(
+                format!("  ⚠ {}", tr(NO_REPORT)),
+                Style::default().fg(Color::Yellow),
+            )));
+        }
+        None => {}
+    }
+
     detail_section(&mut lines, "Meta");
     let sprint_label = match item.sprint_id {
         Some(id) => view
@@ -401,7 +435,7 @@ pub(super) fn draw_item_detail(
     } else {
         for event in &detail.events {
             lines.push(event_line(event));
-            if let Some(note) = visible_event_note(event) {
+            if let Some(note) = view.history_note(event) {
                 for note_line in note.lines() {
                     lines.push(Line::from(Span::styled(
                         format!("    {note_line}"),
@@ -512,7 +546,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::{ItemEvent, Status};
+    use crate::domain::{Completion, ItemEvent, Status};
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -550,6 +584,66 @@ mod tests {
         assert!(contents.contains("M1 read-only board"));
         assert!(contents.contains("need API key"));
         assert!(contents.contains("created"));
+    }
+
+    #[test]
+    fn a_completion_report_is_shown_once_and_older_ones_in_the_history() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let report = |id: i64, note: &str| ItemEvent {
+            id,
+            item_id: 1,
+            at: "2026-12-10T00:01:00Z".to_string(),
+            kind: "completion_reported".to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+        };
+        let events = vec![
+            report(1, "first attempt"),
+            report(2, "added a retry\ntests pass"),
+        ];
+        view.events.insert(1, events.clone());
+        let without = view.details_line_count();
+        view.completions.insert(
+            1,
+            Completion::Reported {
+                event_id: 2,
+                at: "2026-12-10T00:01:00Z".to_string(),
+                summary: "added a retry\ntests pass".to_string(),
+            },
+        );
+        // The two lines moved from the history to their own section.
+        assert_eq!(view.details_line_count(), without);
+
+        let render = |view: &_, height: u16| {
+            let mut terminal = Terminal::new(TestBackend::new(120, height)).expect("terminal");
+            terminal
+                .draw(|frame| draw(frame, view))
+                .expect("draw should succeed");
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        let pane = render(&view, 40);
+        assert!(pane.contains("report:      added a retry"), "{pane}");
+
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events,
+            scroll: 0,
+        });
+        let overlay = render(&view, 60);
+        assert!(overlay.contains("Completion Report"));
+        assert!(overlay.contains("first attempt"));
+        assert_eq!(overlay.matches("  tests pass").count(), 1, "{overlay}");
+
+        view.completions.insert(1, Completion::Missing);
+        assert!(render(&view, 60).contains("the agent stopped without reporting completion"));
     }
 
     #[test]

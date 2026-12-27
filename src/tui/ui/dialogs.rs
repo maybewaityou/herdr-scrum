@@ -11,7 +11,7 @@ use ratatui::widgets::{
 use super::i18n::{Locale, fill, locale, status_label, tr};
 use super::theme::accent;
 use super::{active_style, centered_rect, centered_rect_fixed};
-use crate::domain::{DodEntryStatus, DodStatus, GoalOutcome, Sprint};
+use crate::domain::{Completion, DodEntryStatus, DodStatus, GoalOutcome, Sprint};
 use crate::tui::app::{
     BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview, SprintHistory,
     SprintView,
@@ -64,6 +64,7 @@ pub(super) fn draw_done_modal(
     frame: &mut Frame,
     key: &str,
     agent_approved: bool,
+    completion: Option<&Completion>,
     dod: Option<&DodStatus>,
     area: Rect,
 ) {
@@ -76,7 +77,15 @@ pub(super) fn draw_done_modal(
         Line::from(tr(if agent_approved {
             "Agent review approved; verify the acceptance criteria."
         } else {
-            "Agent reported completion; verify the acceptance criteria."
+            match completion {
+                Some(Completion::Reported { .. }) => {
+                    "Agent reported completion; verify the acceptance criteria."
+                }
+                Some(Completion::Missing) => {
+                    "The agent stopped without a report; verify the acceptance criteria."
+                }
+                None => "Verify the acceptance criteria.",
+            }
         })),
     ];
     if let Some(dod) = dod.filter(|dod| !dod.is_empty()) {
@@ -404,7 +413,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::{Sprint, SprintState, Status};
+    use crate::domain::{Completion, Sprint, SprintState, Status};
     use crate::tui::app::{
         BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
         SprintHistory, SprintView,
@@ -493,9 +502,30 @@ mod tests {
         let mut view = sample_view();
         view.pending_done = Some("S-1".to_string());
 
-        terminal
-            .draw(|frame| draw(frame, &view))
-            .expect("draw should succeed");
+        for (completion, hint) in [
+            (None, "│Verify the acceptance criteria."),
+            (
+                Some(Completion::Missing),
+                "│The agent stopped without a report; verify the acceptance criteria.",
+            ),
+        ] {
+            view.completions.clear();
+            view.completions
+                .extend(completion.map(|completion| (1, completion)));
+            terminal
+                .draw(|frame| draw(frame, &view))
+                .expect("draw should succeed");
+            let contents: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(contents.contains(hint), "{contents}");
+            // A hint that wraps would push the keys out of the dialog.
+            assert!(contents.contains("[y] accept"), "{contents}");
+        }
     }
 
     #[test]

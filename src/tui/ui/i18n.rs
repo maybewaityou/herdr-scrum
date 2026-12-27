@@ -151,6 +151,15 @@ pub fn tr(text: &'static str) -> &'static str {
         "Agent reported completion; verify the acceptance criteria." => {
             "Agent 报告已完成；请核对验收标准。"
         }
+        "The agent stopped without a report; verify the acceptance criteria." => {
+            "Agent 没有报告完工就停下了；请核对验收标准。"
+        }
+        "Verify the acceptance criteria." => "请核对验收标准。",
+        "Completion Report" => "完工报告",
+        "no report" => "未报告完工",
+        "none; the agent stopped without reporting completion" => {
+            "没有；Agent 没有报告完工就停下了"
+        }
         "agent rejected" => "Agent 已驳回",
         "review cancelled" => "审核已取消",
         "review" => "审核",
