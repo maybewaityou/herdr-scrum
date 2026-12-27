@@ -13,7 +13,7 @@ use super::view::scroll_by;
 use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
-use crate::service::{refresh_workspace_summary, release_items};
+use crate::service::{MoveOptions, refresh_workspace_summary, release_items};
 use crate::tui::ui::{self, StatusText, status_text};
 
 impl App {
@@ -51,6 +51,22 @@ impl App {
                 self.view.pending_archive = None;
                 self.view
                     .info(status_text!("archive cancelled · marks kept"));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn key_pending_unplan(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
+                if let Some(pending) = self.view.pending_unplan.take() {
+                    self.apply_scope_change(&pending.sprint, &pending.change);
+                }
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                self.view.pending_unplan = None;
+                self.view
+                    .info(status_text!("return to the backlog cancelled · marks kept"));
             }
             _ => {}
         }
@@ -180,7 +196,8 @@ impl App {
                     return;
                 }
 
-                match self.move_with_side_effects(&picker.item_key, target, false) {
+                let options = MoveOptions::default();
+                match self.move_with_side_effects(&picker.item_key, target, options) {
                     Ok(outcome) => {
                         let Some(item) = outcome.items.into_iter().next() else {
                             self.reload_requested = true;

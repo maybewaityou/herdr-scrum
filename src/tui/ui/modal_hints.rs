@@ -41,6 +41,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::Swimlane => (vec![("g", "Change grouping")], CLOSE),
         Modal::SprintReview => sprint_review_keys(view),
         Modal::Retro => retro_keys(view),
+        Modal::FollowUps => follow_up_keys(view),
         Modal::Standup => (
             vec![("w", "Write Markdown"), SCROLL, ("r", "Refresh")],
             CLOSE,
@@ -49,9 +50,18 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::PendingDone => (vec![("y", "Accept"), SCROLL], NO),
         Modal::Round => round_keys(view),
         Modal::PendingArchive => (vec![("y", "Archive")], NO),
+        Modal::PendingUnplan => (vec![("y", "To backlog")], NO),
         Modal::PromptPreview => (vec![SCROLL], CLOSE),
         Modal::PendingUnlink => (vec![("y", "Unlink")], NO),
         Modal::BatchMove | Modal::MovePicker => (vec![CHOOSE, ("⏎", "Move")], CANCEL),
+        Modal::Dependencies => {
+            let mut keys = vec![("Space", "Add / remove"), CHOOSE];
+            let picker = view.dependency_picker.as_ref();
+            if picker.is_some_and(|picker| !picker.filter.is_empty()) {
+                keys.push(("Ctrl-U", "Clear filter"));
+            }
+            (keys, ("⏎/Esc", "Close"))
+        }
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
         Modal::StartForm => {
             let field = view.start_form.as_ref().map(|form| form.field);
@@ -209,28 +219,40 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     (keys, CLOSE)
 }
 
+fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+    let mut keys = Vec::new();
+    if view.selected_follow_up().is_some() {
+        keys = vec![("n", "New item from it"), ("x", "Dismiss"), CHOOSE];
+    }
+    let all = view.follow_up_list.as_ref().is_some_and(|list| list.all);
+    let show = if all { "Open only" } else { "Show all" };
+    keys.push(("a", show));
+    (keys, CLOSE)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
     use crate::domain::{
         CfdPoint, GoalProgress, ItemReview, ReviewState, Sprint, SprintSnapshot, Status,
     };
-    use crate::service::StandupReport;
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
+    use crate::service::{ScopeChange, StandupReport};
     use crate::tui::app::{
         BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole, CloseSprintPreview,
-        ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive,
-        PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog,
-        SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
-        StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm,
+        NoteForm, PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview,
+        RenameForm, ReworkForm, RoundDialog, SprintEditForm, SprintEventPrompt, SprintForm,
+        SprintHistory, SprintReviewView, SprintView, StandupView, StartForm, StartMode,
+        SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 31] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 34] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -239,15 +261,18 @@ pub(super) mod tests {
         Modal::Swimlane,
         Modal::SprintReview,
         Modal::Retro,
+        Modal::FollowUps,
         Modal::Standup,
         Modal::ItemDetail,
         Modal::PendingDone,
         Modal::Round,
         Modal::PendingArchive,
+        Modal::PendingUnplan,
         Modal::PromptPreview,
         Modal::PendingUnlink,
         Modal::BatchMove,
         Modal::MovePicker,
+        Modal::Dependencies,
         Modal::Dropdown,
         Modal::StartForm,
         Modal::LinkForm,
@@ -335,6 +360,7 @@ pub(super) mod tests {
                         excluded: Vec::new(),
                         unfinished: Vec::new(),
                         feedback: Vec::new(),
+                        follow_ups: Vec::new(),
                         tag: None,
                     },
                     scroll: Default::default(),
@@ -348,6 +374,11 @@ pub(super) mod tests {
             Modal::Retro => {
                 view.retro = Some(retro_view());
                 "d Draft  • e Edit  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close"
+            }
+            Modal::FollowUps => {
+                view.follow_ups = vec![follow_up(1, "S-1", "重试没有上限")];
+                view.follow_up_list = Some(FollowUpsView::default());
+                "n New item from it  • x Dismiss  • ↑/↓ Choose  • a Show all  • Esc Close"
             }
             Modal::Standup => {
                 view.standup = Some(StandupView {
@@ -395,6 +426,13 @@ pub(super) mod tests {
                 });
                 "y Archive  • n/Esc Cancel"
             }
+            Modal::PendingUnplan => {
+                let mut item = view.items[0].clone();
+                item.sprint_id = Some(sprint.id);
+                let change = ScopeChange::of([&item], &sprint);
+                view.pending_unplan = Some(PendingUnplan { sprint, change });
+                "y To backlog  • n/Esc Cancel"
+            }
             Modal::PromptPreview => {
                 let text = "简报\n".repeat(60);
                 view.prompt_preview = Some(PromptPreview {
@@ -423,6 +461,17 @@ pub(super) mod tests {
                     selected: 0,
                 });
                 "↑/↓ Choose  • ⏎ Move  • Esc Cancel"
+            }
+            Modal::Dependencies => {
+                let other = |id: i64| crate::domain::Item {
+                    id,
+                    key: format!("S-{id}"),
+                    title: "记录日志".to_string(),
+                    ..view.items[0].clone()
+                };
+                let picker = DependencyPicker::new(&view.items[0], vec![other(8), other(9)]);
+                view.dependency_picker = Some(picker);
+                "Space Add / remove  • ↑/↓ Choose  • ⏎/Esc Close"
             }
             Modal::Dropdown => {
                 // Over the form that it belongs to.
@@ -719,6 +768,11 @@ pub(super) mod tests {
             "e Edit  • Tab/Space Actions  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close";
         check(Modal::Retro, &change, expected);
 
+        check(
+            Modal::Dependencies,
+            &|view| view.dependency_picker.as_mut().unwrap().filter = "x".to_string(),
+            "Space Add / remove  • ↑/↓ Choose  • Ctrl-U Clear filter  • ⏎/Esc Close",
+        );
         let round = |round: Round, confirms| {
             move |view: &mut BoardView| {
                 let dialog = view.round_dialog.as_mut().unwrap();

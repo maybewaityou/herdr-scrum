@@ -138,6 +138,61 @@ pub struct ItemFilter {
     pub include_archived: bool,
 }
 
+/// See [`Store::set_item_sprint`].
+fn assign_sprint(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    sprint_id: Option<i64>,
+) -> Result<(), StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    if matches!(item.status, Status::Done | Status::Cancelled) {
+        return Err(StoreError::ItemNotPlannable(item.status));
+    }
+
+    let sprint_name = match sprint_id {
+        Some(id) => {
+            let name = tx
+                .query_row(
+                    "SELECT name FROM sprint
+                     WHERE id = ?1 AND board_id = ?2 AND state = 'active'",
+                    params![id, board_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            Some(name.ok_or(StoreError::NoActiveSprint(board_id))?)
+        }
+        None => None,
+    };
+
+    let now = now_rfc3339();
+    tx.execute(
+        "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![sprint_id, now, item.id],
+    )?;
+    if item.sprint_id != sprint_id {
+        if let Some(previous) = item.sprint_id {
+            let previous_name: String =
+                tx.query_row("SELECT name FROM sprint WHERE id = ?1", [previous], |row| {
+                    row.get(0)
+                })?;
+            record_scope_event(
+                tx,
+                item.id,
+                EventKind::RemovedFromSprint,
+                previous,
+                &previous_name,
+                &now,
+            )?;
+        }
+        if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
+            record_scope_event(tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn create_item(
         &mut self,
@@ -223,6 +278,16 @@ impl Store {
         Ok(query_item(&self.conn, board_id, key)?)
     }
 
+    /// Whether a board has ever had an item: archived ones count as well.
+    pub fn has_items(&self, board_id: i64) -> Result<bool, StoreError> {
+        let has_items = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item WHERE board_id = ?1)",
+            [board_id],
+            |row| row.get(0),
+        )?;
+        Ok(has_items)
+    }
+
     pub fn list_items(&self, board_id: i64, filter: ItemFilter) -> Result<Vec<Item>, StoreError> {
         let current_sprint_id = self.current_sprint(board_id)?.map(|sprint| sprint.id);
         let sprint_mode = match filter.sprint {
@@ -293,8 +358,23 @@ impl Store {
     }
 
     pub fn move_item(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
+        self.move_as(board_id, key, to, EventKind::Moved)
+    }
+
+    /// Take back the last move of an item, which goes back `to` where it was.
+    pub fn undo_move(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
+        self.move_as(board_id, key, to, EventKind::MoveUndone)
+    }
+
+    fn move_as(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        to: Status,
+        kind: EventKind,
+    ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        move_in_tx(&tx, board_id, key, to)?;
+        move_in_tx(&tx, board_id, key, to, kind)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -315,7 +395,7 @@ impl Store {
         let mut seen = HashSet::new();
         for key in keys {
             if seen.insert(key.as_str()) {
-                move_in_tx(&tx, board_id, key, to)?;
+                move_in_tx(&tx, board_id, key, to, EventKind::Moved)?;
             }
         }
         tx.commit()?;
@@ -590,55 +670,26 @@ impl Store {
         sprint_id: Option<i64>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        if matches!(item.status, Status::Done | Status::Cancelled) {
-            return Err(StoreError::ItemNotPlannable(item.status));
-        }
-
-        let sprint_name = match sprint_id {
-            Some(id) => {
-                let name = tx
-                    .query_row(
-                        "SELECT name FROM sprint
-                         WHERE id = ?1 AND board_id = ?2 AND state = 'active'",
-                        params![id, board_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?;
-                Some(name.ok_or(StoreError::NoActiveSprint(board_id))?)
-            }
-            None => None,
-        };
-
-        let now = now_rfc3339();
-        tx.execute(
-            "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
-            params![sprint_id, now, item.id],
-        )?;
-        if item.sprint_id != sprint_id {
-            if let Some(previous) = item.sprint_id {
-                let previous_name: String =
-                    tx.query_row("SELECT name FROM sprint WHERE id = ?1", [previous], |row| {
-                        row.get(0)
-                    })?;
-                record_scope_event(
-                    &tx,
-                    item.id,
-                    EventKind::RemovedFromSprint,
-                    previous,
-                    &previous_name,
-                    &now,
-                )?;
-            }
-            if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
-                record_scope_event(&tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
-            }
-        }
-
+        assign_sprint(&tx, board_id, key, sprint_id)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Like [`Self::set_item_sprint`] for several items: all of them, or none if one is
+    /// refused.
+    pub fn set_items_sprint(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        sprint_id: Option<i64>,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        for key in keys {
+            assign_sprint(&tx, board_id, key, sprint_id)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Hide an item from normal lists without deleting its history.
@@ -730,6 +781,22 @@ mod tests {
         assert_eq!(second.key, "S-2");
         assert_eq!(first.status, Status::Backlog);
         assert_eq!(first.labels, vec!["test".to_string()]);
+    }
+
+    #[test]
+    fn only_a_board_that_never_had_an_item_has_none() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store.get_or_create_board("other", "Other", None).unwrap();
+        assert!(!store.has_items(board.id).unwrap());
+
+        let item = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("item");
+        assert!(store.has_items(board.id).unwrap());
+        store.archive_item(board.id, &item.key).expect("archive");
+        assert!(store.has_items(board.id).unwrap());
+        assert!(!store.has_items(other.id).unwrap());
     }
 
     #[test]

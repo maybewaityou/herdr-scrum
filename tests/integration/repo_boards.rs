@@ -428,7 +428,7 @@ fn commands_that_only_read_leave_no_board_behind() {
     let sprint = home.path("sprint.json");
     fs::write(&sprint, r#"{"goal":"g","items":[{"title":"one"}]}"#).expect("sprint");
     let (plan, sprint) = (plan.to_str().unwrap(), sprint.to_str().unwrap());
-    let commands: [&[&str]; 25] = [
+    let commands: [&[&str]; 27] = [
         &["item", "list"],
         &["item", "list", "--json"],
         &["item", "list", "--ready"],
@@ -445,6 +445,8 @@ fn commands_that_only_read_leave_no_board_behind() {
         &["report", "aging"],
         &["report", "impediments"],
         &["retro", "actions"],
+        &["follow-up", "list"],
+        &["follow-up", "list", "--json"],
         &["requirements", "list"],
         &["boards", "goal", "show"],
         &["export", "--format", "csv"],
@@ -469,10 +471,18 @@ fn commands_that_only_read_leave_no_board_behind() {
             let text = |bytes: &[u8]| {
                 let text = String::from_utf8(bytes.to_vec()).expect("utf-8");
                 // The board and its directory differ, of course.
-                text.replace(real(repo).to_str().unwrap(), "<repo>")
+                let text = text
+                    .replace(real(repo).to_str().unwrap(), "<repo>")
                     .replace("board api", "board web")
                     .replace("· api", "· web")
-                    .replace("\"api\"", "\"web\"")
+                    .replace("\"api\"", "\"web\"");
+                // `standup` looks back from now, and the next second may have begun
+                // since the last run.
+                let Some((before, since)) = text.split_once("\nSince: ") else {
+                    return text;
+                };
+                let (_, after) = since.split_once('\n').expect("the end of the line");
+                format!("{before}\nSince: <a day ago>\n{after}")
             };
             (
                 output.status.code(),

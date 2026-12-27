@@ -9,8 +9,9 @@ use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::{
-    AutoReview, AutoReviewStep, Board, CheckRound, CheckState, EntryVerdict, FinalizeState, Item,
-    ItemFinalize, ItemReview, NewItem, ReviewState, Sprint, SprintProgress, SprintState, Status,
+    AutoReview, AutoReviewStep, Board, CheckRound, CheckState, EntryVerdict, FinalizeState,
+    FollowUp, FollowUpSource, FollowUpState, Item, ItemFinalize, ItemReview, NewItem, ReviewState,
+    Sprint, SprintProgress, SprintState, Status,
 };
 use crate::service::BoardOverview;
 use crate::service::retro::build_retro;
@@ -222,6 +223,41 @@ pub(super) fn burndown_sprint() -> Sprint {
         review_held_at: None,
         retro_held_at: None,
     }
+}
+
+/// One from a Reviewer that nobody has decided about.
+pub(super) fn follow_up(id: i64, item: &str, text: &str) -> FollowUp {
+    FollowUp {
+        id,
+        item: item.to_string(),
+        item_title: "上传".to_string(),
+        text: text.to_string(),
+        source: FollowUpSource::Reviewer,
+        agent: Some("乙".to_string()),
+        created_at: "2026-12-10T08:00:00Z".to_string(),
+        state: FollowUpState::Open,
+        filed_as: None,
+        settled_at: None,
+    }
+}
+
+/// Those of S-1 in every state and from everyone who can leave one.
+pub(super) fn follow_ups() -> Vec<FollowUp> {
+    vec![
+        follow_up(1, "S-1", "重试没有上限"),
+        FollowUp {
+            source: FollowUpSource::Developer,
+            state: FollowUpState::Filed,
+            filed_as: Some("S-3".to_string()),
+            ..follow_up(2, "S-1", "没有记录大小")
+        },
+        FollowUp {
+            source: FollowUpSource::Developer,
+            agent: None,
+            state: FollowUpState::Dismissed,
+            ..follow_up(3, "S-1", "可以再快一点")
+        },
+    ]
 }
 
 /// The Retrospective of the closed `s1`, which S-1 left while blocked.

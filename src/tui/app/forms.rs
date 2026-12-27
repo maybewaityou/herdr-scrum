@@ -4,9 +4,9 @@ use std::cell::Cell;
 
 use super::input::Input;
 use super::view::scroll_by;
-use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Sprint, Status};
-use crate::service::Round;
-use crate::tui::ui::tr;
+use crate::domain::{GoalOutcome, GoalProgress, Item, ItemKind, Sprint, Status};
+use crate::service::{Round, ScopeChange};
+use crate::tui::ui::{StatusText, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
@@ -155,6 +155,61 @@ pub struct BatchMovePicker {
     pub selected: usize,
 }
 
+/// What an item depends on, chosen from the other items of the board. Each choice is
+/// saved at once, so there is nothing to lose when it is closed.
+#[derive(Debug, Clone)]
+pub struct DependencyPicker {
+    pub item_id: i64,
+    pub item_key: String,
+    /// In the order in which it opened, so that a choice does not move the others:
+    /// first what the item depends on already, then what is unfinished.
+    pub items: Vec<Item>,
+    pub filter: String,
+    /// Row among the items that are [`Self::shown`].
+    pub selected: usize,
+    /// The first row on the screen. Drawing keeps the selected one in view.
+    pub top: Cell<usize>,
+    /// What the last choice came to, and whether it was refused.
+    pub message: Option<(StatusText, bool)>,
+}
+
+impl DependencyPicker {
+    pub fn new(item: &Item, items: Vec<Item>) -> Self {
+        Self {
+            item_id: item.id,
+            item_key: item.key.clone(),
+            items,
+            filter: String::new(),
+            selected: 0,
+            top: Cell::default(),
+            message: None,
+        }
+    }
+
+    /// The items whose key or title has the text of the filter in it.
+    pub fn shown(&self) -> Vec<&Item> {
+        let text = self.filter.trim().to_lowercase();
+        let matches = |field: &str| field.to_lowercase().contains(&text);
+        let items = self.items.iter();
+        items
+            .filter(|item| matches(&item.key) || matches(&item.title))
+            .collect()
+    }
+
+    pub(super) fn select(&mut self, step: isize) {
+        let rows = self.shown().len();
+        if rows > 0 {
+            self.selected = (self.selected + rows).saturating_add_signed(step) % rows;
+        }
+    }
+
+    pub(super) fn filter_changed(&mut self) {
+        self.selected = 0;
+        self.top.set(0);
+        self.message = None;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartField {
     Agent,
@@ -239,7 +294,7 @@ impl NoteForm {
     }
 }
 
-/// Follow-up prompt sent to the agent linked to an item.
+/// Prompt sent to the agent linked to an item.
 #[derive(Debug, Clone)]
 pub struct PromptForm {
     pub item_key: String,
@@ -582,6 +637,15 @@ pub struct PendingArchive {
     pub keys: Vec<String>,
     /// The keys whose status triggered the confirmation.
     pub active: Vec<(String, Status)>,
+}
+
+/// Confirmation shown before work that already entered the flow leaves the sprint,
+/// which changes the sprint's figures just as archiving it does.
+#[derive(Debug, Clone)]
+pub struct PendingUnplan {
+    pub sprint: Sprint,
+    /// What happens on confirm.
+    pub change: ScopeChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

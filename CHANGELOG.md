@@ -53,6 +53,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- Follow-ups: a Reviewer or a Developer Agent can leave what is worth handling later but
+  does not stand in the way of accepting the item, such as a suggestion or a known
+  limitation, with `--follow-up "..."` (repeatable) on `item review finish` with an
+  approval and on `item move KEY review --summary`. The task and review briefs say when to
+  use it. Until now this was only in notes, which nobody reads once items are accepted
+  automatically.
+- `item show` (`follow_ups` and `follow_up_of` in `--json`) and the TUI details show the
+  follow-ups of an item with who left them and what became of them. The Sprint Review
+  lists those of the sprint that nobody has decided about.
+- `O` in the TUI, and `follow-up list`, list the open follow-ups of the board. `n` or
+  `follow-up file ID` puts one into the Product Backlog as an item that says where it is
+  from, once at most; `x` or `follow-up dismiss ID` marks it as not to be done. Only you
+  do that: nothing is created by itself, and a follow-up never counts as your turn.
+- The database moves to schema v31 for the follow-ups. Backups carry them, and older
+  backups can still be restored.
 - The TUI header shows how many items wait for you, such as `⚠ your turn: 3 (y)`, at any
   width and whatever is on screen. `y` selects the next one, in another column if
   necessary, and clears a filter that hides it. It goes by the same rules as the
@@ -206,6 +221,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   with the old version until then, and never quits by itself. A narrow pane shows a
   shorter text. Builds that Herdr did not install do not show it, and installing the same
   commit again does not count as an update.
+- `a` in the TUI chooses what the selected item depends on, which used to need `item
+  depend` and `item undepend`. It lists the other items of the board with key, status and
+  title. Type to filter them, also in Chinese, and press `Space` to add or remove a
+  dependency; it is saved at once. One that would close a cycle is refused with the
+  reason. The key can be changed as `depend` under `[keys]`.
+- `P` in the TUI moves all marked items into the active sprint, or back to the backlog if
+  they are all in it. It says how many were moved, and how many were skipped and why. As
+  before archiving, items that already entered the flow only leave the sprint after a
+  confirmation. Without marks `P` works as before.
 - A review or a merge that goes on can be cancelled in the TUI. While an item is being
   reviewed, `v` shows who the Reviewer is and for how long it has been at work; while it
   is being merged, `d` does the same for the finalizer. `c` cancels it once you have
@@ -214,12 +238,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
   have it reviewed again, accept it or return it right away. If the review or merge ends
   while the dialog is open, nothing is cancelled. The TUI used to send you to the command
   line for this.
+- `--version` and `doctor` show the commit that the build was made from, such as
+  `herdr-scrum 0.3.0 (6f2e672)`, so you can tell whether an update of the plugin has
+  arrived. The number is still the second word. Without Git information only the number
+  is shown, and a debug build shows `(debug)`.
 
+- A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+  sprint with the planner and `?` shows all keys. If you have changed these keys under
+  `[keys]`, it names yours. It is gone once the board has its first item. If the filter hides
+  every item in the view, the board says that instead, with the key that clears the filter.
+  Until now the columns only said `empty`.
 - `boards` marks a board whose directory no longer exists with `(missing)`
   (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
 
 ### Changed
 
+- The review brief has the Reviewer record a problem below the bar for a rejection as a
+  follow-up, if it is worth handling later, and no longer as a suggestion in the note.
+- `[keys]` has a new action `follow_ups` on `O`. If you have another action on `O`, that
+  entry is ignored now; choose another character, or give `follow_ups` one.
 - The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
   Herdr needs about 2 ms, and one operation often makes several. The board now goes on as
   soon as `herdr` has answered. The same goes for checks, the setup of a worktree and the
@@ -272,6 +309,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `T` on the board is now taken by the new `retro` action. If you had bound
   another action to `T` under `[keys]`, that binding is ignored until you also
   bind `retro` to a free key.
+- `a` on the board is now taken by the new `depend` action. If you had bound
+  another action to `a` under `[keys]`, that binding is ignored until you also
+  bind `depend` to a free key.
 
 - A `sync` without `--watch` runs the Facilitator as well, once.
 - `sync --watch` remembers in the database when it last said that a sprint is
@@ -397,6 +437,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Product Backlog item for feedback of several lines from a Sprint Review has the
+  first line as its title. It could take the first 97 characters with their line breaks.
 - Repositories with the same folder name no longer share a board. Boards were only told
   apart by that name, so the items of `client-a/api` and `client-b/api` were mixed, and
   agents started in the repository that had come first. Now the path counts: the second
@@ -656,6 +698,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   a light variant of Tokyo Night if that suits it. Without a quick answer it is dark, as
   before, and nothing changes in dark terminals. `[ui] theme = "light"` or `"dark"`
   decides it for good; `"default"` and `"mono"` still work.
+- The history in the details of an item shows local times in the same format as when the
+  item was created and updated. They were in UTC. The output of the CLI, with `--json` as
+  well, keeps UTC.
+- The history calls a move that you take back with `Ctrl-Z` an undo, as a new `move_undone`
+  event. It used to be an ordinary move, and one back to Ready could add a `dor_bypassed`
+  event that said `--force`, as if somebody had overridden the Definition of Ready.
 - `item finalize cancel` works while the finalizer is still starting. The finalizer got
   its brief all the same, and an item that was accepted automatically could be announced
   as one that could not be accepted.

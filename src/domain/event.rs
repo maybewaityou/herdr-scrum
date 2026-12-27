@@ -35,6 +35,8 @@ pub enum EventKind {
     Created,
     Edited,
     Moved,
+    /// The human took back their last move.
+    MoveUndone,
     /// Legacy sprint membership change (before `added_to_sprint`).
     Planned,
     AddedToSprint,
@@ -110,6 +112,7 @@ impl EventKind {
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
+        EventKind::MoveUndone,
         EventKind::Planned,
         EventKind::AddedToSprint,
         EventKind::RemovedFromSprint,
@@ -163,6 +166,7 @@ impl EventKind {
             EventKind::Created => "created",
             EventKind::Edited => "edited",
             EventKind::Moved => "moved",
+            EventKind::MoveUndone => "move_undone",
             EventKind::Planned => "planned",
             EventKind::AddedToSprint => "added_to_sprint",
             EventKind::RemovedFromSprint => "removed_from_sprint",

@@ -41,6 +41,8 @@ impl App {
     }
 
     fn run_key_action(&mut self, action: KeyAction) {
+        // With marks this is about the marked items, whatever is selected.
+        let plans_marked = action == KeyAction::Plan && !self.view.marked.is_empty();
         // Only viewing, marking, toggling columns and the archive/restore
         // toggle are meaningful on an archived card.
         if matches!(
@@ -61,7 +63,9 @@ impl App {
                 | KeyAction::Plan
                 | KeyAction::RankUp
                 | KeyAction::RankDown
-        ) && self.guard_archived_selection()
+                | KeyAction::Depend
+        ) && !plans_marked
+            && self.guard_archived_selection()
         {
             return;
         }
@@ -81,7 +85,9 @@ impl App {
             KeyAction::Link => self.open_link_form(),
             KeyAction::Unlink => self.open_unlink(),
             KeyAction::Focus => self.focus_selected_item(),
+            KeyAction::Plan if plans_marked => self.plan_marked_items(),
             KeyAction::Plan => self.plan_selected_item(),
+            KeyAction::Depend => self.open_dependencies(),
             KeyAction::Archive => self.archive_marked(),
             KeyAction::RankUp => self.rank_selected(false),
             KeyAction::RankDown => self.rank_selected(true),
@@ -143,6 +149,7 @@ impl App {
             KeyAction::Burndown => self.open_burndown(),
             KeyAction::Cfd => self.open_cfd(),
             KeyAction::Swimlane => self.open_swimlane(),
+            KeyAction::FollowUps => self.open_follow_ups(),
             KeyAction::SprintReview => match self.sprint_for_event() {
                 Ok(sprint) => self.open_sprint_review(&sprint, false),
                 Err(error) => self
@@ -183,15 +190,18 @@ impl App {
             Some(Modal::Swimlane) => self.key_swimlane(code),
             Some(Modal::SprintReview) => self.key_sprint_review(code),
             Some(Modal::Retro) => self.key_retro(code),
+            Some(Modal::FollowUps) => self.key_follow_ups(code),
             Some(Modal::Standup) => self.key_standup(code),
             Some(Modal::ItemDetail) => self.key_item_detail(code, modifiers),
             Some(Modal::PendingDone) => self.key_pending_done(code),
             Some(Modal::Round) => self.key_round(code),
             Some(Modal::PendingArchive) => self.key_pending_archive(code),
+            Some(Modal::PendingUnplan) => self.key_pending_unplan(code),
             Some(Modal::PromptPreview) => self.key_prompt_preview(code),
             Some(Modal::PendingUnlink) => self.key_pending_unlink(code),
             Some(Modal::BatchMove) => self.key_batch_move(code),
             Some(Modal::MovePicker) => self.key_move_picker(code),
+            Some(Modal::Dependencies) => self.key_dependencies(code, modifiers),
             Some(Modal::Dropdown) => self.key_dropdown(code),
             Some(Modal::StartForm) => self.key_start_form(code),
             Some(Modal::LinkForm) => self.key_link_form(code),

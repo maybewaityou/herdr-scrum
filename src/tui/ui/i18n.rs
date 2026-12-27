@@ -77,6 +77,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::Created => "创建",
         EventKind::Edited => "编辑",
         EventKind::Moved => "移动",
+        EventKind::MoveUndone => "撤销移动",
         EventKind::Planned => "调整冲刺",
         EventKind::AddedToSprint => "加入冲刺",
         EventKind::RemovedFromSprint => "移出冲刺",
@@ -244,6 +245,10 @@ translations! {
         "Your turn" => "轮到你",
         "Boards" => "看板",
         "Switch" => "切换",
+        "New item from it" => "转为工作项",
+        "Dismiss" => "不处理",
+        "Show all" => "显示全部",
+        "Open only" => "只看未处理",
         "Details" => "详情",
         "Full details" => "完整详情",
         "New" => "新建",
@@ -261,6 +266,9 @@ translations! {
         "Accept" => "接受",
         "Archive" => "归档",
         "Restore" => "恢复",
+        "To sprint" => "加入冲刺",
+        "To backlog" => "移回 Backlog",
+        "Dependencies" => "依赖",
         "Clear" => "清除标记",
         "Clear filter" => "清除过滤",
         "Clear marks, filter" => "先清除标记，再清除过滤",
@@ -278,6 +286,7 @@ translations! {
         "Send" => "发送",
         "Save" => "保存",
         "Add" => "添加",
+        "Add / remove" => "添加/移除",
         "View" => "查看",
         "Change" => "切换",
         "Write" => "写入",
@@ -311,6 +320,7 @@ translations! {
         "Planner preview" => "规划预览",
         "Standup (t)" => "站会 (t)",
         "Details (Enter)" => "详情 (Enter)",
+        "Dependencies (a)" => "依赖 (a)",
         "Forms & pickers" => "表单与选择器",
         "Filter mode (/)" => "过滤模式 (/)",
         // Help descriptions
@@ -344,7 +354,15 @@ translations! {
         "rename item" => "重命名工作项",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
         "jump to the item's agent, tab or worktree" => "跳到工作项的 Agent、标签页或 worktree",
-        "plan selected item" => "把选中项加入冲刺",
+        "choose what the item depends on" => "选择工作项的依赖",
+        "into sprint / back to backlog (or marked items)" => {
+            "加入冲刺/移回 Backlog(或已标记项)"
+        }
+        "filter by key, title" => "按编号、标题过滤",
+        "choose item" => "选择工作项",
+        "add / remove the dependency, saved at once" => "添加/移除依赖,立即保存",
+        "Dependencies of {}" => "{} 的依赖",
+        "no item matches the filter" => "没有匹配的工作项",
         "start or plan a sprint" => "开始或计划冲刺",
         "edit the active sprint, or the viewed one" => "编辑活跃冲刺,或正在查看的冲刺",
         "close sprint" => "关闭冲刺",
@@ -357,6 +375,12 @@ translations! {
         "Cancel and set a final status (Done / Cancelled) instead." => {
             "请取消并先设置终态(完成 / 已取消)。"
         }
+        "Confirm return to the backlog" => "确认移回 Backlog",
+        "Take {} item(s) out of {}?" => "把 {} 个工作项移出 {}？",
+        "They keep their status and agent, but no longer count for the sprint." => {
+            "它们的状态和 Agent 不变，但不再计入这个冲刺。"
+        }
+        "return to the backlog cancelled · marks kept" => "已取消移回 Backlog · 标记保留",
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
         "request an independent agent review" => "请求独立的 Agent 审核",
@@ -531,6 +555,12 @@ translations! {
         "retrospective: what happened + your notes" => "回顾:冲刺数据与你的笔记",
         "Sprint Review (I)" => "冲刺评审 (I)",
         "Retrospective (T)" => "回顾 (T)",
+        "follow-ups: what agents left for later" => "遗留事项:Agent 留待以后处理的内容",
+        "Follow-ups (O)" => "遗留事项 (O)",
+        "choose" => "选择",
+        "make it an item in the Product Backlog" => "转为 Product Backlog 中的工作项",
+        "dismiss it" => "标记为不处理",
+        "show all / only the open ones" => "显示全部 / 只看未处理",
         "add feedback to the Product Backlog" => "把反馈加入 Product Backlog",
         "write docs/review, counts as held" => "写入 docs/review,记为已召开",
         "draft the notes with the planner" => "让规划器起草笔记",
@@ -625,6 +655,7 @@ translations! {
         "blocked by" => "依赖",
         "blocks" => "被依赖",
         "parent" => "父项",
+        "from" => "来源",
         "children" => "子项",
         "due" => "截止日",
         " (overdue)" => "（已超期）",
@@ -708,6 +739,7 @@ translations! {
         }
         "Not done" => "未完成",
         "Feedback" => "反馈",
+        "{} open, {} dealt with." => "{} 条未处理，{} 条已处理。",
         "None recorded. Add it with `sprint review --feedback \"...\"`; \
          each entry becomes a Product Backlog item." => {
             "还没有记录。用 `sprint review --feedback \"...\"` 添加；每条反馈会成为一个 Product Backlog 项。"
@@ -742,6 +774,16 @@ translations! {
         " · escalated {}×" => " · 已升级 {} 次",
         "What went well" => "做得好的地方",
         "What to improve" => "需要改进的地方",
+        // Follow-ups
+        "Follow-ups" | "follow-ups" => "遗留事项",
+        "{} open" => "{} 条未处理",
+        "Developer Agent" => "实现 Agent",
+        "open" => "未处理",
+        "filed as {}" => "已转为 {}",
+        "dismissed" => "不处理",
+        "follow-up #{} of {}" => "遗留事项 #{}，来自 {}",
+        "Agents have not left anything for later." => "Agent 还没有留下要以后处理的内容。",
+        "No follow-up is open." => "没有未处理的遗留事项。",
         // Burndown
         "Burndown" => "燃尽图",
         "Cumulative flow" => "累积流图",
@@ -959,6 +1001,14 @@ translations! {
         // Status messages: closed and cancelled overlays
         "standup closed" => "已关闭站会",
         "details closed" => "已关闭详情",
+        "dependencies closed" => "已关闭依赖清单",
+        "the board has no other item to depend on" => "看板里没有其他可以依赖的工作项",
+        "{} now depends on {}" => "{} 现在依赖 {}",
+        "{} no longer depends on {}" => "{} 不再依赖 {}",
+        "not added: {} already depends on {}, directly or through other items, \
+         so each would wait for the other" => {
+            "没有添加：{} 已经直接或间接依赖 {}，再加上就会互相等待"
+        }
         "dry run preview closed" => "已关闭试运行预览",
         "sprint review closed" => "已关闭冲刺评审",
         "sprint planner closed · G to reopen" => "已关闭冲刺规划器 · 按 G 重新打开",
@@ -1102,6 +1152,13 @@ translations! {
         "tag: {}" => "打 tag：{}",
         "{} is {}; cannot plan it" => "{} 处于“{}”状态，不能加入冲刺",
         "{} planned into {}" => "已把 {} 加入 {}",
+        "{} item(s) planned into {}" => "已把 {} 个工作项加入 {}",
+        "{} item(s) returned to the backlog" => "已把 {} 个工作项移回 Backlog",
+        "{} skipped: {}" => "跳过 {} 个：{}",
+        "already in the sprint ({})" => "已在冲刺里（{}）",
+        "{} ({})" => "{}（{}）",
+        "archived ({})" => "已归档（{}）",
+        "none of the marked items can be planned: {}" => "标记的工作项都不能加入或移出冲刺：{}",
         "{} returned to backlog" => "{} 已返回 Backlog",
         "plan: {}" => "加入冲刺：{}",
         "sprint history: {}" => "冲刺历史：{}",
@@ -1114,6 +1171,9 @@ translations! {
         "{} added to the Product Backlog" => "已把 {} 加入 Product Backlog",
         "feedback: {}" => "反馈：{}",
         "retro: {}" => "回顾：{}",
+        "follow-ups: {}" => "遗留事项：{}",
+        "#{} dismissed" => "#{} 已标记为不处理",
+        "#{} is already filed as {}" => "#{} 已经转为 {}",
         "draft failed: {}" => "起草失败：{}",
         "write: {}" => "写入：{}",
         "sprint planner: describe requirements" => "冲刺规划器：请描述需求",
@@ -1190,6 +1250,14 @@ translations! {
         "yes" => "是",
         "no" => "否",
         "empty" => "空",
+        // The guide in place of the cards
+        " No items yet " => " 还没有工作项 ",
+        "Press {} to create an item" => "按 {} 新建工作项",
+        "Press {} to plan a sprint with the planner" => "按 {} 和规划器一起规划冲刺",
+        "Press {} to see all keys" => "按 {} 查看所有按键",
+        " Filter " => " 过滤 ",
+        "No item in this view matches the filter" => "当前视图里没有匹配过滤条件的工作项",
+        "Press {} to clear the filter" => "按 {} 清除过滤",
         "◀ start now ▶" => "◀ 立即开始 ▶",
         "◀ plan only ▶" => "◀ 仅计划 ▶",
     }

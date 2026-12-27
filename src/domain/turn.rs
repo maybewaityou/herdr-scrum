@@ -24,6 +24,7 @@ impl Automation {
     pub fn decisive(self) -> Vec<EventKind> {
         let mut kinds = vec![
             EventKind::Moved,
+            EventKind::MoveUndone,
             EventKind::Blocked,
             EventKind::AgentSync,
             EventKind::ReviewRequested,
@@ -266,6 +267,7 @@ mod tests {
     fn what_a_human_did_or_someone_works_on_is_no_news() {
         for kind in [
             EventKind::Moved,
+            EventKind::MoveUndone,
             EventKind::ReviewRequested,
             EventKind::FinalizeRequested,
             EventKind::FinalizeCancelled,
@@ -303,6 +305,7 @@ mod tests {
             let nobody_asks = matches!(
                 kind,
                 EventKind::Moved
+                    | EventKind::MoveUndone
                     | EventKind::AgentSync
                     | EventKind::ReviewRequested
                     | EventKind::FinalizeRequested

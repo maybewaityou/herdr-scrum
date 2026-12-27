@@ -22,7 +22,9 @@ mod boards;
 mod charts;
 mod details;
 mod dialogs;
+mod follow_ups;
 mod forms;
+mod guide;
 mod help;
 mod i18n;
 mod modal_hints;
@@ -57,13 +59,15 @@ use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
-    draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview, draw_round_dialog,
-    draw_sprint_history, draw_unlink_modal,
+    draw_dependencies, draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview,
+    draw_round_dialog, draw_sprint_history, draw_unlink_modal, draw_unplan_modal,
 };
+use self::follow_ups::draw_follow_ups;
 use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
+use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
@@ -82,7 +86,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
         }
+        // The keys that these name do nothing while an overlay is open.
         if top.is_none() {
+            draw_guide(frame, view, &layout.columns);
             draw_footer(frame, view, layout.footer);
         }
     }
@@ -129,6 +135,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::MovePicker => {
             if let Some(picker) = &view.move_picker {
                 draw_move_picker(frame, picker, area);
+            }
+        }
+        Modal::Dependencies => {
+            if let Some(picker) = &view.dependency_picker {
+                draw_dependencies(frame, view, picker, area);
             }
         }
         Modal::BatchMove => {
@@ -212,6 +223,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 return draw_retro(frame, retro, area);
             }
         }
+        Modal::FollowUps => {
+            if let Some(list) = &view.follow_up_list {
+                return draw_follow_ups(frame, view, list, area);
+            }
+        }
         Modal::EventPrompt => {
             if let Some(prompt) = &view.event_prompt {
                 draw_event_prompt(frame, prompt, area);
@@ -257,6 +273,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::PendingArchive => {
             if let Some(pending) = &view.pending_archive {
                 draw_archive_modal(frame, pending, area);
+            }
+        }
+        Modal::PendingUnplan => {
+            if let Some(pending) = &view.pending_unplan {
+                draw_unplan_modal(frame, pending, area);
             }
         }
         Modal::Help => return draw_help(frame, &view.help_scroll, area),

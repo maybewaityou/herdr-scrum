@@ -1,4 +1,5 @@
 use super::watch;
+use crate::cli;
 use crate::config;
 use crate::domain::Board;
 use crate::herdr::{Herdr, PluginContext};
@@ -7,7 +8,7 @@ use crate::service::watch::{BackgroundTimer, has_watcher};
 use crate::store::Store;
 
 pub fn run() -> anyhow::Result<()> {
-    println!("herdr-scrum {}", env!("CARGO_PKG_VERSION"));
+    println!("herdr-scrum {}", cli::VERSION);
     println!("plugin id: {}", config::PLUGIN_ID);
     println!("herdr binary: {}", config::herdr_bin_path());
     println!("socket: {}", config::socket_path().display());

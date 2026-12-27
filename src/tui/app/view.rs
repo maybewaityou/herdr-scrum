@@ -8,16 +8,17 @@ use jiff::civil::Date;
 use ratatui::layout::Size;
 
 use super::PendingOperation;
+use super::follow_ups::FollowUpsView;
 use super::forms::{
-    BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
-    PendingArchive, PromptForm, RenameForm, ReworkForm, RoundDialog, SprintEditForm, SprintForm,
-    StartForm,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
+    NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm, ReworkForm,
+    RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
-    DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState, ScrumEvent, Sprint,
-    SprintProgress, SprintSnapshot, Status,
+    DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState,
+    ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
@@ -348,6 +349,15 @@ impl BoardColumn {
     }
 }
 
+/// Why there is no card on the board, if the human can do something about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCards {
+    /// The board is new.
+    NoItems,
+    /// The filter hides all that the columns have.
+    Filtered,
+}
+
 /// How far a column is scrolled, always by whole cards. Only drawing knows how
 /// tall they are, so it decides, and keeps this for the next frame and the mouse.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -388,6 +398,9 @@ pub struct BoardView {
     /// whatever the filter hides.
     pub progress: Option<SprintProgress>,
     pub items: Vec<Item>,
+    /// The board has never had an item. `items` is also empty if the view lacks those
+    /// that there are.
+    pub no_items: bool,
     /// Per-item event cache; holds the selected item (and items selected
     /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
@@ -415,6 +428,8 @@ pub struct BoardView {
     pub your_turns: HashSet<String>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
+    /// What agents left for later on any item of the board, oldest first.
+    pub follow_ups: Vec<FollowUp>,
     /// What the human wrote about an item and is not saved, per item id.
     pub unsaved: HashMap<i64, KeptText>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
@@ -450,6 +465,7 @@ pub struct BoardView {
     /// The review or merge that `v` or `d` found under way.
     pub round_dialog: Option<RoundDialog>,
     pub pending_archive: Option<PendingArchive>,
+    pub pending_unplan: Option<PendingUnplan>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
     pub rework_form: Option<ReworkForm>,
@@ -467,6 +483,7 @@ pub struct BoardView {
     pub board_list: Option<BoardList>,
     pub move_picker: Option<MovePicker>,
     pub batch_move: Option<BatchMovePicker>,
+    pub dependency_picker: Option<DependencyPicker>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
@@ -487,6 +504,8 @@ pub struct BoardView {
     pub sprint_review: Option<SprintReviewView>,
     /// Retrospective overlay; `None` when it is closed.
     pub retro: Option<RetroView>,
+    /// The list of Follow-ups; `None` when it is closed.
+    pub follow_up_list: Option<FollowUpsView>,
     /// What to hold now that a sprint has closed.
     pub event_prompt: Option<SprintEventPrompt>,
     /// Esc was the last key, and the next one discards what was entered in the
@@ -535,15 +554,18 @@ pub enum Modal {
     Swimlane,
     SprintReview,
     Retro,
+    FollowUps,
     Standup,
     ItemDetail,
     PendingDone,
     Round,
     PendingArchive,
+    PendingUnplan,
     PromptPreview,
     PendingUnlink,
     BatchMove,
     MovePicker,
+    Dependencies,
     Dropdown,
     StartForm,
     LinkForm,
@@ -578,15 +600,18 @@ impl BoardView {
             (self.swimlane.is_some(), Modal::Swimlane),
             (self.sprint_review.is_some(), Modal::SprintReview),
             (self.retro.is_some(), Modal::Retro),
+            (self.follow_up_list.is_some(), Modal::FollowUps),
             (self.standup.is_some(), Modal::Standup),
             (self.item_detail.is_some(), Modal::ItemDetail),
             (self.pending_done.is_some(), Modal::PendingDone),
             (self.round_dialog.is_some(), Modal::Round),
             (self.pending_archive.is_some(), Modal::PendingArchive),
+            (self.pending_unplan.is_some(), Modal::PendingUnplan),
             (self.prompt_preview.is_some(), Modal::PromptPreview),
             (self.pending_unlink.is_some(), Modal::PendingUnlink),
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
+            (self.dependency_picker.is_some(), Modal::Dependencies),
             // The dropdown sits above every form so its keys are captured
             // while a form (new item or start) is open behind it.
             (self.dropdown.is_some(), Modal::Dropdown),
@@ -652,7 +677,8 @@ impl BoardView {
                 .sprint_edit_form
                 .as_ref()
                 .is_some_and(SprintEditForm::is_changed),
-            // The rest has no input. A test goes through all overlays that take text.
+            // The rest has no input, or only a filter. A test goes through all overlays
+            // that take text.
             _ => false,
         }
     }
@@ -716,6 +742,12 @@ impl BoardView {
                 .is_none_or(|sprint| sprint.state.is_finished()),
             SprintView::CurrentWork | SprintView::All => false,
         }
+    }
+
+    /// Whether an item depends on the other one directly.
+    pub fn depends_on(&self, item_id: i64, blocker_id: i64) -> bool {
+        let blockers = self.dependencies.get(&item_id);
+        blockers.is_some_and(|blockers| blockers.contains(&blocker_id))
     }
 
     /// The review round of an item, unless Automatic Review has given up on it:
@@ -998,6 +1030,17 @@ impl BoardView {
         let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
         column.sort(&mut items);
         items
+    }
+
+    /// `None` if there are cards, or if the columns of this view have nothing to show.
+    pub fn no_cards(&self) -> Option<NoCards> {
+        if self.no_items {
+            return Some(NoCards::NoItems);
+        }
+        let columns = self.columns().into_iter();
+        let items: Vec<&Item> = columns.flat_map(|column| self.items_of(column)).collect();
+        let is_filtered = !items.is_empty() && !items.iter().any(|item| self.matches_filter(item));
+        is_filtered.then_some(NoCards::Filtered)
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {

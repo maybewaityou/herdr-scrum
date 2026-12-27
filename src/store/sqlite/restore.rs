@@ -8,8 +8,8 @@ use super::error::StoreError;
 use super::relations::ItemDependency;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    BlockedBy, Board, GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint,
-    SprintState, Status,
+    BlockedBy, Board, FollowUp, FollowUpState, GoalOutcome, Item, ItemEvent, ProductGoal,
+    ProductGoalState, Sprint, SprintState, Status,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
@@ -33,6 +33,8 @@ pub struct RestorePayload {
     pub dependencies: Vec<ItemDependency>,
     /// Product Goals, in any order; at most one may be active.
     pub product_goals: Vec<ProductGoal>,
+    /// Follow-ups name their items by key. Empty for a backup from before there were any.
+    pub follow_ups: Vec<FollowUp>,
 }
 
 impl Store {
@@ -130,6 +132,20 @@ impl Store {
                     dependency.blocker_key.clone(),
                     dependency.blocked_key.clone(),
                 ));
+            }
+        }
+
+        for follow_up in &payload.follow_ups {
+            for key in [Some(&follow_up.item), follow_up.filed_as.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                if !item_keys.contains(key) {
+                    return Err(StoreError::UnknownFollowUpItem(key.clone()));
+                }
+            }
+            if follow_up.filed_as.is_some() != (follow_up.state == FollowUpState::Filed) {
+                return Err(StoreError::InconsistentFollowUp(follow_up.id));
             }
         }
 
@@ -338,6 +354,25 @@ impl Store {
                     item_ids[&dependency.blocker_key],
                     item_ids[&dependency.blocked_key],
                     now
+                ],
+            )?;
+        }
+
+        for follow_up in &payload.follow_ups {
+            let filed = follow_up.filed_as.as_ref();
+            tx.execute(
+                "INSERT INTO follow_up (item_id, text, source, agent, created_at, state,
+                                        filed_id, settled_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    item_ids[&follow_up.item],
+                    follow_up.text,
+                    follow_up.source.as_str(),
+                    follow_up.agent,
+                    follow_up.created_at,
+                    follow_up.state.as_str(),
+                    filed.map(|key| item_ids[key]),
+                    follow_up.settled_at
                 ],
             )?;
         }

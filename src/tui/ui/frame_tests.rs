@@ -6,15 +6,15 @@ use std::cell::Cell;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::details::draw_details;
-use super::i18n::{Locale, TEST_LOCALE, tr};
+use super::i18n::{Locale, TEST_LOCALE};
 use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
-use super::{draw, draw_modal};
+use super::{StatusText, draw, draw_modal};
 use crate::domain::{
     AutoReviewStep, BlockedBy, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    DodStatus, Enforce, EventKind, FinalizeState, GoalProgress, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, Message, ReviewState, ScrumEvent, Sprint, SprintProgress, Status,
-    StopCause,
+    DodStatus, Enforce, EventKind, FinalizeState, FollowUp, FollowUpState, GoalProgress, Item,
+    ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, ReviewState, ScrumEvent, Sprint,
+    SprintProgress, Status, StopCause,
 };
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::ProposedAction;
@@ -167,6 +167,17 @@ fn board(text: &str) -> BoardView {
     let problem = Message::new("{} open dependencies", [text.to_string()]);
     view.not_ready.insert(id, vec![problem]);
     view.events.insert(id, vec![event(text)]);
+    let key = format!("S-{id}");
+    let found = FollowUp {
+        agent: some(text),
+        ..follow_up(1, &key, &list(text))
+    };
+    let origin = FollowUp {
+        state: FollowUpState::Filed,
+        filed_as: Some(key),
+        ..follow_up(2, "S-1", text)
+    };
+    view.follow_ups = vec![found, origin];
     view
 }
 
@@ -256,6 +267,9 @@ fn full(modal: Modal, text: &str) -> BoardView {
             title: text.repeat(2),
             status: Status::Backlog,
         }];
+        let mut follow_up = view.follow_ups[0].clone();
+        follow_up.agent = some(END);
+        review.follow_ups = vec![follow_up];
     }
     if let Some(shown) = &mut view.retro {
         shown.retro.sprint = sprint(text);
@@ -266,6 +280,10 @@ fn full(modal: Modal, text: &str) -> BoardView {
             selected,
         };
         notes.actions = vec![action(true), action(false)];
+    }
+    if view.follow_up_list.is_some() {
+        view.follow_ups = (1..=9).map(|id| follow_up(id, "S-1", text)).collect();
+        view.follow_ups[8].item_title = last.clone();
     }
     if let Some(standup) = &mut view.standup {
         let report = &mut standup.report;
@@ -341,6 +359,15 @@ fn full(modal: Modal, text: &str) -> BoardView {
     if let Some(preview) = &mut view.pending_close_sprint {
         preview.name = text.to_string();
         preview.goal = Some(text.repeat(2));
+    }
+    if let Some(pending) = &mut view.pending_unplan {
+        pending.sprint = sprint(text);
+    }
+    if let Some(picker) = &mut view.dependency_picker {
+        picker.items = vec![view.items.clone(); 8].concat();
+        picker.filter = text.chars().take(1).collect();
+        picker.selected = 9;
+        picker.message = Some((StatusText::verbatim(text), true));
     }
     if let Some(prompt) = &mut view.event_prompt {
         prompt.sprint = sprint(text);
@@ -435,6 +462,7 @@ fn scroll_of(view: &BoardView, modal: Modal) -> &Cell<u16> {
         Modal::Help => Some(&view.help_scroll),
         Modal::SprintReview => view.sprint_review.as_ref().map(|it| &it.scroll),
         Modal::Retro => view.retro.as_ref().map(|it| &it.scroll),
+        Modal::FollowUps => view.follow_up_list.as_ref().map(|it| &it.scroll),
         Modal::Standup => view.standup.as_ref().map(|it| &it.scroll),
         Modal::ItemDetail => view.item_detail.as_ref().map(|it| &it.scroll),
         Modal::PendingDone => Some(&view.done_scroll),
@@ -460,15 +488,15 @@ fn assert_at_the_end(cells: &[Vec<String>], end: &str, below: usize, place: &str
 #[test]
 fn overlays_scroll_to_the_last_line_of_chinese_text_and_no_further() {
     TEST_LOCALE.set(Some(Locale::Zh));
-    let status = tr(Status::Backlog.label());
     for (width, text) in widths() {
         for (modal, end, below) in [
             (Modal::PlannerPreview, END, 1),
             // A blank line and the input.
             (Modal::Planner, END, 5),
-            // A line for messages, as in the next two.
-            (Modal::SprintReview, status, 2),
+            // A line for messages, as in the next three.
+            (Modal::SprintReview, END, 2),
             (Modal::Retro, END, 2),
+            (Modal::FollowUps, END, 2),
             // And a blank line behind the last section.
             (Modal::Standup, END, 3),
             (Modal::ItemDetail, END, 1),
@@ -521,6 +549,8 @@ fn the_first_key_back_moves_the_text_after_any_number_past_its_end() {
         (Some(Modal::Help), PageDown, by_1_and_10, true),
         (Some(Modal::SprintReview), PageDown, by_3, false),
         (Some(Modal::Retro), PageDown, [(Up, 3), (PageUp, 10)], true),
+        // Up and Down choose there.
+        (Some(Modal::FollowUps), PageDown, [(PageUp, 10); 2], false),
         (Some(Modal::Standup), PageDown, by_3, false),
         (Some(Modal::ItemDetail), PageDown, by_1_and_10, true),
         (Some(Modal::PendingDone), PageDown, by_1_and_10, false),

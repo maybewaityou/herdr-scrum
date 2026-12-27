@@ -709,6 +709,7 @@ mod tests {
         let entries = EntryVerdicts {
             criteria: &criteria,
             dod: &dod,
+            follow_ups: &[],
         };
         demo.review(ReviewVerdict::Rejected, "The retry has no test.", entries);
 

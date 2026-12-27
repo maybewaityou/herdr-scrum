@@ -44,6 +44,8 @@ pub enum KeyAction {
     Retro,
     YourTurn,
     Boards,
+    Depend,
+    FollowUps,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +91,8 @@ pub struct Keymap {
     retro: char,
     your_turn: char,
     boards: char,
+    depend: char,
+    follow_ups: char,
 }
 
 impl Default for Keymap {
@@ -135,6 +139,8 @@ impl Default for Keymap {
             retro: 'T',
             your_turn: 'y',
             boards: 'o',
+            depend: 'a',
+            follow_ups: 'O',
         }
     }
 }
@@ -142,9 +148,11 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `o`, `y`, `i`, `w` or `T`
-    // before keeps that key.
+    // they are bound elsewhere, an action that a user had on `o`, `O`, `a`, `y`, `i`, `w`
+    // or `T` before keeps that key.
     ("boards", KeyAction::Boards),
+    ("follow_ups", KeyAction::FollowUps),
+    ("depend", KeyAction::Depend),
     ("your_turn", KeyAction::YourTurn),
     ("toggle_details", KeyAction::ToggleDetails),
     ("rework", KeyAction::Rework),
@@ -260,6 +268,8 @@ impl Keymap {
             KeyAction::Retro => self.retro,
             KeyAction::YourTurn => self.your_turn,
             KeyAction::Boards => self.boards,
+            KeyAction::Depend => self.depend,
+            KeyAction::FollowUps => self.follow_ups,
         }
     }
 
@@ -314,6 +324,8 @@ impl Keymap {
             KeyAction::Retro => self.retro = character,
             KeyAction::YourTurn => self.your_turn = character,
             KeyAction::Boards => self.boards = character,
+            KeyAction::Depend => self.depend = character,
+            KeyAction::FollowUps => self.follow_ups = character,
         }
     }
 }
@@ -358,6 +370,8 @@ mod tests {
             ("i", "toggle_details", KeyAction::ToggleDetails),
             ("y", "your_turn", KeyAction::YourTurn),
             ("o", "boards", KeyAction::Boards),
+            ("a", "depend", KeyAction::Depend),
+            ("O", "follow_ups", KeyAction::FollowUps),
         ] {
             let character = key.chars().next().unwrap();
             for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
