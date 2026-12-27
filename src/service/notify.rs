@@ -1,10 +1,10 @@
 use std::process::Command;
 
 use crate::config::NotificationsConfig;
-use crate::domain::Status;
+use crate::domain::{Board, Item, Status};
 use crate::store::AgentSyncChange;
 
-/// Notify the user about an agent-driven change worth interrupting for.
+/// Notify the user about a change `sync` made that is worth interrupting for.
 ///
 /// Only Review and Blocked transitions are announced; working/done bookkeeping
 /// stays silent. Notification failures are reported but never block syncing.
@@ -20,14 +20,35 @@ pub fn notify_change(
         return Ok(());
     }
 
-    let body = format!(
-        "{}: {} -> {}{}",
-        change.key,
-        change.from.label(),
-        change.to.label(),
-        no_report_suffix(change)
-    );
+    let body = move_body(&change.key, change.from, change.to) + no_report_suffix(change);
     notify(config, &notification_title(board), &body)
+}
+
+/// Notify the user that an item's own agent moved it, by reporting completion
+/// or a block. `sync` only announces the moves it makes itself.
+///
+/// `caller_pane` is the Herdr pane the command runs in. A user who moves an
+/// item knows about it, so only a call from the item's own pane counts.
+pub fn notify_agent_move(
+    config: &NotificationsConfig,
+    board: &Board,
+    before: &Item,
+    after: &Item,
+    caller_pane: Option<&str>,
+) -> Result<(), String> {
+    let by_its_agent = caller_pane.is_some() && caller_pane == before.pane_id.as_deref();
+    if !config.enabled || !by_its_agent || before.status == after.status {
+        return Ok(());
+    }
+    notify(
+        config,
+        &notification_title(Some(&board.slug)),
+        &move_body(&after.key, before.status, after.status),
+    )
+}
+
+fn move_body(key: &str, from: Status, to: Status) -> String {
+    format!("{key}: {} -> {}", from.label(), to.label())
 }
 
 /// The sync only moves an item to Review when its agent stopped without a

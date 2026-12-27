@@ -17,8 +17,8 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
     MoveOptions, StartOptions, StartOutcome, clear_item_badges, edit_item_interactive, move_many,
-    move_one, prompt_item, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
-    report_completion, start_items, startable_items,
+    move_one, notify_agent_move, prompt_item, refresh_item_badges, refresh_workspace_summary,
+    release_managed_tab, report_completion, start_items, startable_items,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -602,7 +602,15 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let outcome = match (&args.key, args.status, args.to) {
         (Some(key), Some(status), None) if args.keys.is_empty() => match &summary {
-            Some(summary) => report_completion(&mut store, &board, config, key, summary, options)?,
+            Some(summary) => report_completion(
+                &mut store,
+                &board,
+                config,
+                key,
+                summary,
+                options,
+                own_pane_id().as_deref(),
+            )?,
             None => move_one(&mut store, &board, config, key, status.into(), options)?,
         },
         (None, None, Some(to)) if !args.keys.is_empty() => {
@@ -1036,7 +1044,19 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
+    let before = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
+    if let Err(error) = notify_agent_move(
+        &ctx.config.notifications,
+        &board,
+        &before,
+        &item,
+        own_pane_id().as_deref(),
+    ) {
+        eprintln!("warning: notification: {error}");
+    }
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, &store, &item, mode);

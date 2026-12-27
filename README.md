@@ -970,6 +970,12 @@ reaches Review or Blocked; notification failures are reported on stderr and
 never stop the watcher. The default interval is 10s (`--interval 5s`, `1m`,
 `1h`).
 
+When an agent reports completion or runs `item block`, that command moves the
+item, not `sync`, so it also sends the notification. It cannot see `--notify`:
+to hear about these two, set `notifications.enabled = true`. With `--notify`
+alone you are only told about agents that stop without a report or wait for
+approval. Moves you make yourself are never announced.
+
 ```toml
 [wip_limits]
 in_progress = 3

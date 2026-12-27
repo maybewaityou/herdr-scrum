@@ -29,7 +29,7 @@ pub use cleanup::cleanup_finished_rounds;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion};
-pub use notify::notify_change;
+pub use notify::{notify_agent_move, notify_change};
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,
     save_requirements_doc, validate_requirements_document,

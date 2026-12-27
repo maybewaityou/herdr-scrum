@@ -592,6 +592,8 @@ enforce = "warn"                     # off | warn(默认)| block
 
 `sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
 
+Agent 报告完工或运行 `item block` 时,移动工作项的是这条命令而不是 `sync`,所以通知也由它发出。它不知道 `--notify`:要收到这两种通知,需要设置 `notifications.enabled = true`。只用 `--notify` 时,只有 Agent 没有报告就停下或等待审批才会通知。你自己移动工作项时不会通知。
+
 ```toml
 [wip_limits]
 in_progress = 3

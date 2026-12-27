@@ -15,6 +15,7 @@ use crate::store::Store;
 
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::finalize::{FinalizeOptions, request_finalize};
+use super::notify::notify_agent_move;
 use super::start::{StartOutcome, release_managed_tab};
 use super::worktree::uncommitted_review_warning;
 
@@ -95,7 +96,8 @@ pub fn move_one(
 /// Move one item to Review with its agent's Completion Report.
 ///
 /// An item that is already in Review only gets the report. None of the guards
-/// in [`move_one`] apply to a move to Review.
+/// in [`move_one`] apply to a move to Review. `caller_pane` is the Herdr pane
+/// the report comes from; see [`notify_agent_move`].
 pub fn report_completion(
     store: &mut Store,
     board: &Board,
@@ -103,6 +105,7 @@ pub fn report_completion(
     key: &str,
     summary: &str,
     options: MoveOptions,
+    caller_pane: Option<&str>,
 ) -> anyhow::Result<MoveOutcome> {
     let summary = summary.trim();
     if summary.is_empty() {
@@ -113,6 +116,11 @@ pub fn report_completion(
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
     let after = store.report_completion(board.id, key, summary)?;
     let mut outcome = MoveOutcome::default();
+    if let Err(error) =
+        notify_agent_move(&config.notifications, board, &before, &after, caller_pane)
+    {
+        outcome.warnings.push(format!("notification: {error}"));
+    }
     settle_move(store, board, config, before, after, options, &mut outcome);
     Ok(outcome)
 }

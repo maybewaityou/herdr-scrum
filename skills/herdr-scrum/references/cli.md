@@ -626,10 +626,12 @@ timestamped full-board backup once the interval elapses, keeping the newest
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
 human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. `--notify` (or
-`notifications.enabled`) announces Review/Blocked transitions. `--capture`
-records recent agent output for every item whose status changed (`agent_output`
-event, 2 KB cap). Agents should not run `--watch` and should not poll `sync`
-in a loop.
+`notifications.enabled`) announces Review/Blocked transitions that `sync` makes.
+With `notifications.enabled`, `item move KEY review --summary` and `item block`
+announce theirs when the item's own agent runs them; a failed notification is
+only a warning on stderr. `--capture` records recent agent output for every item
+whose status changed (`agent_output` event, 2 KB cap). Agents should not run
+`--watch` and should not poll `sync` in a loop.
 
 ## Configuration relevant to agents
 

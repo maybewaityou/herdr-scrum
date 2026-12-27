@@ -21,6 +21,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as having no Completion Report: on the card, in the details, the Done dialog,
   `item show` (`completion_report.state` is `missing`), the review brief, `sync`
   and its notifications. The agent may only have asked a question.
+- With `notifications.enabled = true`, `item move KEY review --summary` and
+  `item block` send the notification themselves when the item's own agent runs
+  them, because `sync` only announces moves it makes. `sync --notify` alone does
+  not cover these two.
 
 ### Changed
 

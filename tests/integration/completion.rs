@@ -2,8 +2,9 @@
 //! shows when an agent stops without one.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use serde_json::Value;
 
@@ -95,6 +96,11 @@ impl Started {
     /// Run the command line in the brief that contains `needle`, as the
     /// agent's shell would, with the text for `"..."` filled in.
     fn run_from_brief(&self, needle: &str, text: &str) {
+        self.run_from_brief_in(&self.pane, needle, text);
+    }
+
+    /// The same command line, run in any Herdr pane.
+    fn run_from_brief_in(&self, pane: &str, needle: &str, text: &str) -> Output {
         let line = self
             .brief
             .lines()
@@ -110,10 +116,39 @@ impl Started {
             .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
-            .env("HERDR_PANE_ID", &self.pane)
+            .env("HERDR_PANE_ID", pane)
             .output()
             .expect("run sh");
         assert!(output.status.success(), "{line}: {output:?}");
+        output
+    }
+
+    /// Set `[notifications]` with a notifier that logs its arguments and then
+    /// runs `then`.
+    fn notifications(&self, enabled: bool, then: &str) {
+        let notifier = self.state.join("notify.sh");
+        let log = self.state.join("notifications");
+        fs::write(
+            &notifier,
+            format!(
+                "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n{then}\n",
+                log.display()
+            ),
+        )
+        .expect("write notifier");
+        fs::set_permissions(&notifier, fs::Permissions::from_mode(0o755)).expect("chmod");
+        write_config(
+            &self.config,
+            &format!(
+                "[notifications]\nenabled = {enabled}\ncommand = \"{}\"\n",
+                notifier.display()
+            ),
+        );
+    }
+
+    /// What the notifier was told so far.
+    fn notified(&self) -> String {
+        fs::read_to_string(self.state.join("notifications")).unwrap_or_default()
     }
 }
 
@@ -315,4 +350,70 @@ fn a_report_survives_a_backup_and_restore() {
     assert!(restored.status.success(), "{restored:?}");
     let shown = item.json(&["--board", "copy", "item", "show", "S-1", "--json"]);
     assert_eq!(shown["completion_report"]["summary"], "added a retry");
+}
+
+#[test]
+fn a_report_and_a_block_by_the_agent_are_each_announced_once() {
+    let item = Started::new("");
+    item.notifications(true, "");
+
+    item.run_from_brief(" item block S-1 ", "which bucket?");
+    let blocked = "herdr-scrum · demo|S-1: In Progress -> Blocked\n";
+    assert_eq!(item.notified(), blocked);
+    item.agent_is("done");
+    assert_eq!(item.notified(), blocked, "sync repeats it");
+
+    item.run_from_brief(" item unblock S-1", "");
+    item.run_from_brief(" item move S-1 review ", "added a retry");
+    let both = format!("{blocked}herdr-scrum · demo|S-1: In Progress -> Review\n");
+    assert_eq!(item.notified(), both);
+    item.agent_is("done");
+    assert_eq!(item.notified(), both, "sync repeats it");
+
+    // A better report for an item that is in Review already moves nothing.
+    item.run_from_brief(" item move S-1 review ", "added a retry; tests pass");
+    assert_eq!(item.notified(), both);
+}
+
+#[test]
+fn moves_by_the_user_and_disabled_notifications_stay_silent() {
+    let item = Started::new("");
+    for (enabled, pane) in [(true, "w1:p7"), (false, item.pane.as_str())] {
+        item.notifications(enabled, "");
+        item.run_from_brief_in(pane, " item block S-1 ", "which bucket?");
+        item.run_from_brief_in(pane, " item unblock S-1", "");
+        item.run_from_brief_in(pane, " item move S-1 review ", "added a retry");
+        assert_eq!(item.shown()["item"]["status"], "review");
+        assert_eq!(item.notified(), "", "enabled: {enabled}, pane: {pane}");
+        item.json(&["item", "move", "S-1", "in-progress", "--json"]);
+    }
+
+    // Without a pane on either side, as outside Herdr, there is no agent.
+    item.notifications(true, "");
+    item.json(&["item", "new", "write docs", "--json"]);
+    for status in ["ready", "in-progress"] {
+        item.json(&["item", "move", "S-2", status, "--json"]);
+    }
+    item.json(&["item", "block", "S-2", "--reason", "which docs?", "--json"]);
+    assert_eq!(item.notified(), "");
+}
+
+#[test]
+fn a_failed_notification_does_not_fail_the_agents_command() {
+    let item = Started::new("");
+    item.notifications(true, "echo boom >&2; exit 3");
+    for (needle, status) in [
+        (" item block S-1 ", "blocked"),
+        (" item unblock S-1", "in_progress"),
+        (" item move S-1 review ", "review"),
+    ] {
+        let output = item.run_from_brief_in(&item.pane, needle, "text");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr.contains("warning: notification: ") && stderr.contains("boom"),
+            status != "in_progress",
+            "{needle}: {stderr}"
+        );
+        assert_eq!(item.shown()["item"]["status"], status);
+    }
 }
