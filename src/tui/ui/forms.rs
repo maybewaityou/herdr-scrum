@@ -5,13 +5,13 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Padding, Paragraph, Row,
-    Table, Wrap,
+    Block, BorderType, Borders, Cell, List, ListItem, ListState, Padding, Paragraph, Row, Table,
+    Wrap,
 };
 
 use super::i18n::{fill, tr};
 use super::theme::{hint_text, muted_text};
-use super::{active_style, active_text, centered_rect_fixed};
+use super::{active_style, active_text, centered_rect_fixed, clear_popup};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
     RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
@@ -27,7 +27,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("New item")));
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
@@ -155,7 +155,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
     let width = (widest as u16 + 8).clamp(24, 44).min(area.width);
     let rows = (dropdown.options.len() as u16).min(area.height.saturating_sub(4).max(3));
     let popup = centered_rect_fixed(width, rows + 2, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let items = dropdown
         .options
@@ -213,7 +213,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
             StartMode::Review => format!(" Review {keys} "),
         });
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
@@ -267,7 +267,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
         .border_type(BorderType::Rounded)
         .title(format!(" {} {} ", tr("Link"), form.item_key));
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
@@ -362,7 +362,7 @@ fn draw_text_form(
         .border_type(BorderType::Rounded)
         .title(format!(" {title} "));
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
@@ -421,7 +421,7 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
         .padding(Padding::horizontal(1))
         .title(format!(" {} {} ", tr("Rework"), form.item_key));
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
@@ -467,7 +467,7 @@ pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect)
 
 pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
     let popup = centered_rect_fixed(60, 7, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let text = Paragraph::new(vec![
         Line::from(tr("Board name:")),
@@ -495,7 +495,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
         .border_type(BorderType::Rounded)
         .title(format!(" {title} "));
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()
@@ -548,7 +548,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("Edit sprint")));
     let inner = block.inner(popup);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
     let chunks = Layout::default()

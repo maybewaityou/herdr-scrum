@@ -4,12 +4,12 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
-use super::centered_rect;
 use super::i18n::tr;
 use super::theme::{accent, hint_text, muted_text};
 use super::wrap::hanging;
+use super::{centered_rect, clear_popup};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
@@ -22,7 +22,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
             view.board_name
         ));
     let inner = outer.inner(area);
-    frame.render_widget(Clear, area);
+    clear_popup(frame, area);
     frame.render_widget(outer, area);
 
     // The underscore keeps the place of the cursor behind a trailing blank.
@@ -129,7 +129,7 @@ pub(super) fn draw_planner_preview(
     area: Rect,
 ) {
     let popup = centered_rect(90, 82, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
