@@ -16,7 +16,7 @@ use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::moves;
 use crate::service::{
-    StartOutcome, cleanup_finished_rounds, clear_item_badges, refresh_item_badges,
+    PreparationStep, StartOutcome, cleanup_finished_rounds, clear_item_badges, refresh_item_badges,
     refresh_workspace_summary, release_managed_tab,
 };
 use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
@@ -64,7 +64,8 @@ pub enum SpawnKind {
 }
 
 impl SpawnKind {
-    /// Label used on cards, the detail overlay and the status line.
+    /// Label used on cards, the detail overlay and the status line. The UI
+    /// translates it.
     pub fn label(self) -> &'static str {
         match self {
             SpawnKind::Start => "starting",
@@ -81,6 +82,27 @@ impl SpawnKind {
             SpawnKind::Finalize => "finalize",
         }
     }
+}
+
+/// A worker operation in flight, as cards and details show it.
+#[derive(Debug, Clone)]
+pub struct PendingOperation {
+    pub kind: SpawnKind,
+    /// How far the Preparation of a start is, and since when. `None` before
+    /// and after it.
+    pub step: Option<(PreparationStep, Instant)>,
+}
+
+impl From<SpawnKind> for PendingOperation {
+    fn from(kind: SpawnKind) -> Self {
+        Self { kind, step: None }
+    }
+}
+
+/// What the workers tell the board.
+enum WorkerUpdate {
+    Preparing { key: String, step: PreparationStep },
+    Finished(Box<StartResult>),
 }
 
 struct StartResult {
@@ -128,8 +150,8 @@ pub struct App {
     /// Item key -> worker operation in flight (also mirrored into
     /// `view.pending` for immediate card feedback).
     starting: HashMap<String, SpawnKind>,
-    start_tx: Sender<StartResult>,
-    start_rx: Receiver<StartResult>,
+    start_tx: Sender<WorkerUpdate>,
+    start_rx: Receiver<WorkerUpdate>,
     planner_tx: Sender<PlannerResult>,
     planner_rx: Receiver<PlannerResult>,
     /// Status to show after the next reload (e.g. "started S-1 as claude").
@@ -511,7 +533,14 @@ impl App {
             let mut pending: Vec<String> = self
                 .starting
                 .iter()
-                .map(|(key, kind)| format!("{} {}", kind.label(), key))
+                .map(|(key, kind)| {
+                    let step = self.view.pending.get(key);
+                    let step = step.and_then(|pending| ui::step_label(&pending.step.as_ref()?.0));
+                    match step {
+                        Some(step) => format!("{} {key} ({step})", ui::tr(kind.label())),
+                        None => format!("{} {key}", ui::tr(kind.label())),
+                    }
+                })
                 .collect();
             pending.sort_unstable();
             status.push_str(&format!(" · {}", pending.join(", ")));
@@ -697,12 +726,12 @@ mod tests {
             .create_item(app.board.id, &sample_new_item("started"), None)
             .expect("item");
         app.start_tx
-            .send(StartResult {
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Start,
                 outcome: Ok(Some(outcome("S-1"))),
                 warnings: Vec::new(),
-            })
+            })))
             .unwrap();
         app.poll_start_results();
         app.reload_if_changed();

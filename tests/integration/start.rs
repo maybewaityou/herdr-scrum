@@ -1086,3 +1086,246 @@ fn a_failed_start_remembers_the_base_of_the_worktree_it_left() {
     let started: Value = serde_json::from_slice(&started.stdout).expect("valid json");
     assert_eq!(started["base_branch"], "main");
 }
+
+/// A worktree-mode board with S-1 in Ready and these settings.
+struct PreparedBoard {
+    temp: tempfile::TempDir,
+    state: PathBuf,
+    config: PathBuf,
+    project: PathBuf,
+    herdr: PathBuf,
+    log: PathBuf,
+}
+
+impl PreparedBoard {
+    fn new(settings: &str) -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (state, config, project) = ready_worktree_board(temp.path(), 1);
+        let (herdr, log) = fake_herdr(temp.path());
+        write_config(
+            &config,
+            &format!("workspace_mode = \"worktree\"\n{settings}"),
+        );
+        Self {
+            temp,
+            state,
+            config,
+            project,
+            herdr,
+            log,
+        }
+    }
+
+    fn start(&self, args: &[&str]) -> std::process::Output {
+        let args = [&["item", "start", "S-1"], args].concat();
+        scrum_with_fake(
+            &self.state,
+            &self.config,
+            &self.project,
+            &self.herdr,
+            &self.log,
+            None,
+            &args,
+        )
+    }
+
+    /// The stderr of a start that must not work.
+    fn failed_start(&self) -> String {
+        let output = self.start(&[]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(!self.log().contains("agent start"), "{}", self.log());
+        assert!(self.shown()["item"]["agent_name"].is_null());
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    fn shown(&self) -> Value {
+        let args = ["item", "show", "S-1", "--json"];
+        scrum_json(&self.state, &self.config, &self.project, &args)
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn worktree(&self) -> PathBuf {
+        self.temp.path().join("herdr.log.state/wt-checkout")
+    }
+}
+
+/// The setup sees the log of the fake herdr, so it can tell that the worktree
+/// is open and the agent has not started.
+#[test]
+fn a_boards_setup_runs_in_the_worktree_before_the_agent_starts() {
+    let setup = "grep -q '^worktree create' $FAKE_HERDR_LOG \
+                 && ! grep -q '^agent start' $FAKE_HERDR_LOG && pwd > setup-ran";
+    let board = PreparedBoard::new(&format!(
+        "[worktree]\nsetup = \"exit 9\"\n[boards.demo-project.worktree]\nsetup = \"{setup}\"\n"
+    ));
+
+    let dry_run = board.start(&["--dry-run", "--json"]);
+    let dry_run: Value = serde_json::from_slice(&dry_run.stdout).expect("valid json");
+    assert_eq!(dry_run["setup"], setup);
+    assert!(!board.worktree().exists(), "a dry run changes nothing");
+
+    let output = board.start(&["--json"]);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("S-1: running `grep"), "{stderr}");
+    let started: Value = serde_json::from_slice(&output.stdout).expect("only json on stdout");
+    assert_eq!(started["setup"], setup);
+    let ran = fs::read_to_string(board.worktree().join("setup-ran")).expect("setup ran");
+    assert_eq!(
+        fs::canonicalize(ran.trim()).expect("setup directory"),
+        fs::canonicalize(board.worktree()).expect("worktree")
+    );
+    assert!(board.log().contains("agent start"), "{}", board.log());
+    assert_eq!(board.shown()["item"]["status"], "in_progress");
+}
+
+#[test]
+fn a_failed_setup_starts_no_agent_and_the_next_start_tries_again() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let network = temp.path().join("network");
+    let board = PreparedBoard::new(&format!(
+        "[worktree]\nsetup = \"echo x >> runs; echo fetching; \
+         test -f '{}' || {{ echo no network >&2; exit 4; }}\"\n",
+        network.display()
+    ));
+
+    let stderr = board.failed_start();
+
+    assert!(stderr.contains("prepare the worktree"), "{stderr}");
+    assert!(stderr.contains("exit status: 4"), "{stderr}");
+    // anyhow indents the lines of a cause.
+    assert!(stderr.contains("fetching\n    no network"), "{stderr}");
+    let shown = board.shown();
+    assert_eq!(shown["item"]["status"], "ready");
+    let event = shown["events"].as_array().and_then(|events| events.last());
+    let event = event.expect("an event");
+    assert_eq!(event["kind"], "preparation_failed");
+    let note = event["note"].as_str().expect("note");
+    assert!(note.ends_with("fetching\nno network"), "{note}");
+    // The surface is closed again, the checkout stays.
+    assert!(board.log().contains("workspace close w8"));
+    assert!(board.worktree().is_dir());
+
+    fs::write(&network, "").expect("connect");
+    let output = board.start(&[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(board.shown()["item"]["status"], "in_progress");
+    let runs = fs::read_to_string(board.worktree().join("runs")).expect("runs");
+    assert_eq!(runs, "x\nx\n");
+}
+
+#[test]
+fn a_setup_that_takes_too_long_is_stopped() {
+    let board = PreparedBoard::new(
+        "[worktree]\nsetup = \"echo resolving; (sleep 3; touch late) & sleep 60; true\"\n\
+         setup_timeout_secs = 1\n",
+    );
+
+    let stderr = board.failed_start();
+
+    assert!(stderr.contains("timed out after 1s"), "{stderr}");
+    assert!(stderr.contains("resolving"), "{stderr}");
+    assert_eq!(board.shown()["item"]["status"], "ready");
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(!board.worktree().join("late").exists(), "it went on");
+}
+
+/// Ctrl-C and quitting the TUI end herdr-scrum in the middle of a setup. If that
+/// went on, the next start would run a second one in the same worktree.
+#[test]
+fn a_setup_does_not_outlive_the_start() {
+    let board = PreparedBoard::new("[worktree]\nsetup = \"touch begun; sleep 2; touch late\"\n");
+    let mut start = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        .args(["item", "start", "S-1"])
+        .current_dir(&board.project)
+        .env("HERDR_PLUGIN_STATE_DIR", &board.state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &board.config)
+        .env("HERDR_BIN_PATH", &board.herdr)
+        .env("FAKE_HERDR_LOG", &board.log)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .spawn()
+        .expect("run herdr-scrum");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !board.worktree().join("begun").exists() {
+        assert!(std::time::Instant::now() < deadline, "no setup");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    start.kill().expect("kill");
+    start.wait().expect("wait");
+
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(!board.worktree().join("late").exists(), "it went on");
+    assert_eq!(board.shown()["item"]["status"], "ready");
+}
+
+#[test]
+fn a_start_brings_the_ignored_files_along_and_never_overwrites_them() {
+    let board = PreparedBoard::new("");
+    let write = |root: &Path, name: &str, text: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    };
+    write(&board.project, ".gitignore", ".env*\nnode_modules/\n");
+    git_run(&board.project, &["add", "."]);
+    git_run(&board.project, &["commit", "--quiet", "-m", "ignore"]);
+    write(&board.project, ".env", "KEY=1");
+    write(&board.project, "node_modules/pkg/index.js", "pkg");
+    write(&board.project, ".worktreeinclude", ".env*\nnode_modules/\n");
+
+    let output = board.start(&[]);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("copying ignored files (2)"), "{stderr}");
+    let read = |name: &str| fs::read_to_string(board.worktree().join(name)).expect("read");
+    assert_eq!(read(".env"), "KEY=1");
+    assert_eq!(read("node_modules/pkg/index.js"), "pkg");
+
+    // The agent changed one, and the source checkout got another.
+    write(&board.worktree(), ".env", "KEY=2");
+    write(&board.project, ".env.local", "NEW=1");
+    let ready = ["item", "move", "S-1", "ready", "--json"];
+    scrum_json(&board.state, &board.config, &board.project, &ready);
+    let output = board.start(&[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(read(".env"), "KEY=2");
+    assert_eq!(read(".env.local"), "NEW=1");
+}
+
+/// The board stays usable while the setup runs, so the item can change.
+#[test]
+fn the_agent_gets_the_item_as_it_is_after_the_setup() {
+    let scrum = env!("CARGO_BIN_EXE_herdr-scrum");
+    let setup = |args: &str| {
+        format!("[worktree]\nsetup = \"'{scrum}' --board demo-project item {args}\"\n")
+    };
+
+    let board = PreparedBoard::new(&setup("edit S-1 --title 'changed meanwhile'"));
+    let output = board.start(&["--json"]);
+    let started: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let prompt = started["prompt"].as_str().expect("prompt");
+    assert!(prompt.contains("changed meanwhile"), "{prompt}");
+
+    let board = PreparedBoard::new(&setup("move S-1 backlog"));
+    let stderr = board.failed_start();
+    assert!(stderr.contains("S-1 is Backlog"), "{stderr}");
+    assert!(board.log().contains("workspace close w8"));
+    assert_eq!(board.shown()["item"]["status"], "backlog");
+}
+
+/// There is no worktree to prepare in the other modes.
+#[test]
+fn only_worktree_mode_runs_the_setup() {
+    let board = PreparedBoard::new("");
+    write_config(&board.config, "[worktree]\nsetup = \"exit 9\"\n");
+    let output = board.start(&["--json"]);
+    let started: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    assert_eq!(started["workspace_mode"], "shared");
+    assert!(started["setup"].is_null());
+}

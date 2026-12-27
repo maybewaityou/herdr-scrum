@@ -9,12 +9,12 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::i18n::{fill, tr};
 use super::theme::{accent, on_accent, selection_bg};
-use super::truncate_chars;
+use super::{pending_label, truncate_chars};
 use crate::domain::{
     Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState,
     Status,
 };
-use crate::tui::app::{BoardView, SpawnKind, SprintView};
+use crate::tui::app::{BoardView, PendingOperation, SpawnKind, SprintView};
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
 /// gap after it. Both selected and unselected rows reserve it, so changing
@@ -136,7 +136,7 @@ fn card_lines(
     finalize: Option<&ItemFinalize>,
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
-    pending: Option<SpawnKind>,
+    pending: Option<&PendingOperation>,
     selected: bool,
     dim: bool,
     open_blockers: bool,
@@ -224,7 +224,7 @@ fn card_lines(
         // Once SQLite records the pending review/finalize round, its own badge
         // already says the same thing. Keep the optimistic line only until
         // then, so the card never shows "finalizing" twice.
-        let already_shown = match pending {
+        let already_shown = match pending.kind {
             SpawnKind::Finalize => {
                 finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
             }
@@ -233,7 +233,7 @@ fn card_lines(
         };
         if !already_shown {
             lines.push(Line::from(Span::styled(
-                format!("{CARD_GUTTER}{}…", pending.label()),
+                format!("{CARD_GUTTER}{}", pending_label(pending)),
                 style.fg(Color::Yellow),
             )));
         }
@@ -372,7 +372,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         agent_status,
         view.reviews.get(&item.id),
         view.finalizes.get(&item.id),
-        view.pending.get(&item.key).copied(),
+        view.pending.get(&item.key),
         selected,
         view.columns()[column].is_dim(),
         open_blockers,
@@ -514,7 +514,7 @@ mod tests {
             None,
             None,
             Some(&finalize),
-            Some(SpawnKind::Finalize),
+            Some(&SpawnKind::Finalize.into()),
             false,
             false,
             false,
@@ -539,7 +539,7 @@ mod tests {
             None,
             None,
             None,
-            Some(SpawnKind::Finalize),
+            Some(&SpawnKind::Finalize.into()),
             false,
             false,
             false,

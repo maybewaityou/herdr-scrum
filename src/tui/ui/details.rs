@@ -8,10 +8,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
 use super::board::item_key_for_id;
-use super::centered_rect_fixed;
 use super::dialogs::dod_entry_line;
 use super::i18n::tr;
 use super::theme::accent;
+use super::{centered_rect_fixed, pending_label};
 use crate::domain::{Completion, FinalizeState, ItemEvent, ReviewState, Status};
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
@@ -118,8 +118,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Style::default().fg(accent()),
             )));
         }
-        if let Some(kind) = view.pending.get(&item.key) {
-            let already_shown = match kind {
+        if let Some(pending) = view.pending.get(&item.key) {
+            let already_shown = match pending.kind {
                 SpawnKind::Finalize => view
                     .finalizes
                     .get(&item.id)
@@ -132,7 +132,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             };
             if !already_shown {
                 lines.push(Line::from(Span::styled(
-                    format!("pending:     {}…", kind.label()),
+                    format!("pending:     {}", pending_label(pending)),
                     Style::default().fg(Color::Yellow),
                 )));
             }

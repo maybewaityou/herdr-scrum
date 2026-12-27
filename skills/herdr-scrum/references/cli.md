@@ -98,6 +98,17 @@ the item out of the sprint.
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.
 
+### `item start`
+
+In `worktree` mode the worktree is prepared before the agent starts: the files
+named in the main checkout's `.worktreeinclude` that Git ignores are copied
+without overwriting anything, then `[worktree] setup` runs. Each step is printed
+to stderr. If one fails or exceeds `setup_timeout_secs`, no agent starts, the
+command exits with the end of the output, and the item stays in Ready with a
+`preparation_failed` event (`item show --json` → `.events`). Fix the cause and
+start again; every start repeats the preparation. `--dry-run` runs nothing and
+reports the command as `.setup`.
+
 ### `item prompt`
 
 `item prompt` sends a message to the agent already linked to an item and
@@ -673,13 +684,15 @@ workspace_mode = "worktree"
 
 [boards.demo.worktree]
 base_branch = "develop"
+setup = "pnpm install"        # runs in the worktree before every agent start
+setup_timeout_secs = 600      # default; also limits copying .worktreeinclude files
 ```
 
 A board can override `workspace_mode` and the sections `worktree`, `review`,
 `finalize`, `facilitator`, `dod` and `dor`. The first four sections are merged
 field by field over the global ones; `dod` and `dor` replace them. An empty
 string means the default, so `agent = ""` in `[boards.<slug>.finalize]` turns the
-finalize gate off for that board. `doctor` warns about slugs without a board.
+finalize gate off for that board, and `setup = ""` its worktree setup. `doctor` warns about slugs without a board.
 
 `sprint_planner` configures the TUI requirements chat; agents do not need it.
 
