@@ -420,6 +420,7 @@ fn items(screens: &mut Screens) {
             SpawnKind::Review,
             SpawnKind::Finalize,
             SpawnKind::Rework,
+            SpawnKind::Prompt,
         ] {
             screens.item(format!("{kind:?} at {step:?}"), |view| {
                 let step = step.clone().map(|step| (step, Instant::now()));

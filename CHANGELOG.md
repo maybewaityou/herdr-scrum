@@ -343,6 +343,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sending a message with `p` in the TUI no longer stops the board until Herdr answers,
+  which can take up to 90 seconds. The form closes at once and the card says
+  `messaging…`; until the message has arrived, other actions such as a second message, a
+  review or accepting the item are refused. If it does not arrive, the board says why, and
+  `p` brings the text back to change it and send it again.
+- When `item prompt` or `p` cannot deliver a message, the error gives Herdr's reason. The
+  CLI put the whole message in front of it, and the TUI left it out.
 - Text pasted into the TUI no longer acts as key presses. The first line break used to
   submit the form, for example sending half a message to the agent, and the rest ran as
   shortcuts. Now the whole text goes into the current input, and without one nothing
