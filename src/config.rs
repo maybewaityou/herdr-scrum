@@ -521,7 +521,8 @@ pub struct UiConfig {
     pub refresh_secs: Option<u64>,
     /// Enable mouse capture (default true).
     pub mouse: Option<bool>,
-    /// Palette name: `default` (Tokyo Night) or `mono`.
+    /// Palette name: `default` (Tokyo Night, dark or light like the terminal),
+    /// `dark`, `light` or `mono`.
     pub theme: Option<String>,
     /// TUI language: `en` (default) or `zh`.
     pub locale: Option<String>,

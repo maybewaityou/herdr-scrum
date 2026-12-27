@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
@@ -11,7 +11,7 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::i18n::{fill, tr};
 use super::refusal::joined;
-use super::theme::{accent, muted_text};
+use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::hanging;
 use super::{centered_rect_fixed, clear_popup, pending_label};
 use crate::domain::{
@@ -46,12 +46,12 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         lines.push(Line::from(item.title.clone()));
         // The panel is short, and this can be why the human has to act.
         if let Some(review) = view.auto_review(item) {
-            let yellow = Style::default().fg(Color::Yellow);
+            let yellow = Style::default().fg(yellow());
             let text = auto_review_text(review);
             lines.extend(panel_field("auto review:", &text, yellow, width));
         }
         if let Some(finalize) = view.stopped_finalize(item) {
-            let yellow = Style::default().fg(Color::Yellow);
+            let yellow = Style::default().fg(yellow());
             let text = stopped_finalize_text(finalize);
             lines.extend(panel_field("finalize:", &text, yellow, width));
         }
@@ -81,7 +81,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             Some(Completion::Missing) => {
                 lines.push(Line::from(Span::styled(
                     format!("report:      ⚠ {}", tr(NO_REPORT)),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(yellow()),
                 )));
             }
             None => {}
@@ -114,7 +114,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(problems) = view.not_ready.get(&item.id) {
             lines.push(Line::from(Span::styled(
                 format!("not ready:   {}", joined(problems, ", ")),
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(yellow()),
             )));
         }
         if item.goal_item {
@@ -136,7 +136,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             if !already_shown {
                 lines.push(Line::from(Span::styled(
                     format!("pending:     {}", pending_label(pending)),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(yellow()),
                 )));
             }
         }
@@ -161,7 +161,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             blocked_by.sort_unstable();
             lines.push(Line::from(Span::styled(
                 format!("blocked by:  {}", blocked_by.join(", ")),
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(yellow()),
             )));
         }
         let mut blocks: Vec<&str> = view
@@ -233,7 +233,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                     if overdue { " (overdue)" } else { "" }
                 ),
                 if overdue {
-                    Style::default().fg(Color::Yellow)
+                    Style::default().fg(yellow())
                 } else {
                     Style::default()
                 },
@@ -254,7 +254,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
             lines.push(Line::from(Span::styled(
                 format!("blocked:     by {by}"),
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(yellow()),
             )));
         }
 
@@ -339,12 +339,12 @@ pub(super) fn draw_item_detail(
 
     if let Some(review) = view.auto_review(item) {
         detail_section(&mut lines, "Automatic Review");
-        let yellow = Style::default().fg(Color::Yellow);
+        let yellow = Style::default().fg(yellow());
         lines.extend(section_text(&auto_review_text(review), yellow, text_width));
     }
     if let Some(finalize) = view.stopped_finalize(item) {
         detail_section(&mut lines, "Finalizer");
-        let yellow = Style::default().fg(Color::Yellow);
+        let yellow = Style::default().fg(yellow());
         let text = stopped_finalize_text(finalize);
         lines.extend(section_text(&text, yellow, text_width));
     }
@@ -367,7 +367,7 @@ pub(super) fn draw_item_detail(
             detail_section(&mut lines, "Completion Report");
             lines.push(Line::from(Span::styled(
                 format!("  ⚠ {}", tr(NO_REPORT)),
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(yellow()),
             )));
         }
         None => {}
@@ -450,8 +450,8 @@ pub(super) fn draw_item_detail(
     if item.status == Status::Blocked {
         let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
         lines.push(Line::from(vec![
-            Span::styled("  blocked_by  ", Style::default().fg(Color::Gray)),
-            Span::styled(format!("by {by}"), Style::default().fg(Color::Yellow)),
+            Span::styled("  blocked_by  ", Style::default().fg(gray())),
+            Span::styled(format!("by {by}"), Style::default().fg(yellow())),
         ]));
     }
     lines.push(detail_field("created", &format_timestamp(&item.created_at)));
@@ -593,10 +593,7 @@ fn format_timestamp(value: &str) -> String {
 
 fn detail_field(label: &'static str, value: &str) -> Line<'static> {
     Line::from(vec![
-        Span::styled(
-            format!("  {:<12} ", tr(label)),
-            Style::default().fg(Color::Gray),
-        ),
+        Span::styled(format!("  {:<12} ", tr(label)), Style::default().fg(gray())),
         Span::raw(value.to_string()),
     ])
 }
@@ -619,7 +616,7 @@ fn push_event(lines: &mut Vec<Line<'static>>, view: &BoardView, event: &ItemEven
     lines.push(event_line(event));
     if let Some(note) = view.history_note(event) {
         let blank = Span::raw("    ");
-        let yellow = Style::default().fg(Color::Yellow);
+        let yellow = Style::default().fg(yellow());
         lines.extend(hanging(blank.clone(), blank, note, yellow, width));
     }
 }

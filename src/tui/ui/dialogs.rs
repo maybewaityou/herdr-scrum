@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
 use super::i18n::{Locale, fill, locale, status_label, tr};
-use super::theme::{accent, muted_text};
+use super::theme::{accent, gray, green, muted_text, red, yellow};
 use super::wrap::hanging;
 use super::{active_style, centered_rect, centered_rect_fixed, clear_popup};
 use crate::domain::{
@@ -132,7 +132,7 @@ pub(super) fn draw_done_modal(
             lines.push(if *checks_running {
                 Line::from(Span::styled(
                     tr("the checks are running; accept once they are done"),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(yellow()),
                 ))
             } else {
                 Line::from(Span::styled(
@@ -194,7 +194,7 @@ pub(super) fn acceptance_lines(acceptance: &Acceptance, width: usize) -> Vec<Lin
         let style = Style::default();
         lines.extend(hanging(mark, blank, &criterion.text, style, width));
         if let Some(note) = &criterion.note {
-            let style = Style::default().fg(Color::Gray);
+            let style = Style::default().fg(gray());
             let bar = Span::styled(format!("{indent}    │ "), style);
             lines.extend(hanging(bar.clone(), bar, note, style, width));
         }
@@ -204,8 +204,8 @@ pub(super) fn acceptance_lines(acceptance: &Acceptance, width: usize) -> Vec<Lin
 
 fn verdict_color(met: Option<bool>) -> Color {
     match met {
-        Some(true) => Color::Green,
-        Some(false) => Color::Red,
+        Some(true) => green(),
+        Some(false) => red(),
         None => muted_text(),
     }
 }
@@ -248,9 +248,9 @@ pub(super) fn check_failure_lines(
     width: usize,
 ) -> Vec<Line<'static>> {
     let blank = Span::raw("      ");
-    let red = Style::default().fg(Color::Red);
+    let red = Style::default().fg(red());
     let mut lines = hanging(blank.clone(), blank, &failure.summary(), red, width);
-    let gray = Style::default().fg(Color::Gray);
+    let gray = Style::default().fg(gray());
     let bar = Span::styled("      │ ", gray);
     for line in failure.last_lines(count) {
         lines.extend(hanging(bar.clone(), bar.clone(), line, gray, width));

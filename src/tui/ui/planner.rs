@@ -2,12 +2,12 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
 use super::i18n::tr;
-use super::theme::{accent, muted_text};
+use super::theme::{accent, green, muted_text, red, yellow};
 use super::wrap::hanging;
 use super::{centered_rect, clear_popup};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
@@ -52,9 +52,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
             ),
             ChatRole::Assistant => (
                 tr("Planner: "),
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(green()).add_modifier(Modifier::BOLD),
                 Style::default(),
             ),
             ChatRole::Info => (
@@ -62,11 +60,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
                 Style::default().fg(muted_text()),
                 Style::default().fg(muted_text()),
             ),
-            ChatRole::Error => (
-                "! ",
-                Style::default().fg(Color::Red),
-                Style::default().fg(Color::Red),
-            ),
+            ChatRole::Error => ("! ", Style::default().fg(red()), Style::default().fg(red())),
         };
         let mut text = message.text.split('\n');
         lines.push(Line::from(vec![
@@ -89,7 +83,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
     let title = if planner.busy {
         Span::styled(
             format!(" {} ", tr("Message · planner is thinking…")),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(yellow()),
         )
     } else {
         Span::styled(format!(" {} ", tr("Message")), Style::default())
@@ -145,7 +139,7 @@ pub(super) fn draw_planner_preview(
                 "⚠ {} is active; close it before creating this sprint",
                 active.name
             ),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(yellow()),
         )));
     }
     lines.push(Line::from(""));
@@ -172,7 +166,7 @@ pub(super) fn draw_planner_preview(
                 format!("P{} {points}  ", item.priority),
                 Style::default().fg(muted_text()),
             ),
-            Span::styled(reuse, Style::default().fg(Color::Yellow)),
+            Span::styled(reuse, Style::default().fg(yellow())),
             Span::styled(
                 if item.goal_item { "◎ " } else { "" },
                 Style::default().fg(accent()),

@@ -3,7 +3,7 @@
 use jiff::civil::Date;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
@@ -11,7 +11,7 @@ use ratatui::widgets::{
 };
 
 use super::i18n::tr;
-use super::theme::{accent, muted_text, status_color};
+use super::theme::{accent, muted_text, status_color, yellow};
 use super::{centered_rect, clear_popup, fit_count, fit_line};
 use crate::domain::{Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
@@ -158,7 +158,7 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
             .name(tr("scope"))
             .marker(Marker::Braille)
             .graph_type(GraphType::Line)
-            .style(Style::default().fg(Color::Yellow))
+            .style(Style::default().fg(yellow()))
             .data(&scope),
     );
     datasets.push(

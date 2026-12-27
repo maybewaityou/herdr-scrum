@@ -1377,8 +1377,21 @@ shows what an action came to, or why a key did nothing, until you press the next
 key. What a background start or merge reports while a form or another overlay is
 open appears once that is closed.
 
-`[ui] theme = "mono"` switches the TUI to terminal-default colours; the
-default palette is Tokyo Night. Unknown names fall back to the default.
+`[ui] theme` sets the colours of the TUI:
+
+| Value | Colours |
+|---|---|
+| `"default"` | Tokyo Night, in a dark or a light variant to suit the background of your terminal |
+| `"dark"` | always the dark variant |
+| `"light"` | always the light variant |
+| `"mono"` | only the colours that your terminal itself defines |
+
+For `default`, the board asks the terminal for its background once, when it opens; in
+a Herdr pane, Herdr passes on what your terminal said. If there is no answer within
+about a tenth of a second, the board is dark. Set `"light"` if that happens in a light terminal, for
+example over a slow connection. Reopen the board after you change the background or
+this setting. Unknown names mean `default`.
+
 `[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
 form/detail labels, modal titles and hints, and common status-line messages.
 Detailed error strings from the store/CLI remain English, and CLI output stays
@@ -1568,7 +1581,7 @@ review = 5
 [ui]
 refresh_secs = 10   # 1..=300
 mouse = true
-theme = "default"   # or "mono"
+theme = "default"   # follows the terminal; or "dark", "light", "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true: the board opens with the Details panel
