@@ -15,11 +15,12 @@ use serde::Serialize;
 use crate::config::FacilitatorSettings;
 use crate::domain::facilitator::{
     CadenceInput, Escalation, EscalationKind, EscalationThresholds, Reminder, STANDUP_MARK,
-    cadence_due, date_key, escalation_due, format_lasted, standup_due,
+    approval_escalation_due, cadence_due, date_key, escalation_due, format_lasted, standup_due,
 };
 use crate::domain::{Board, EventKind, Item, Sprint, Status};
 use crate::store::{ItemFilter, SprintFilter, Store};
 
+use super::flow::overdue_message;
 use super::standup::{StandupReport, attach_sprint_goal, build_standup_report};
 
 /// One message for the human.
@@ -50,8 +51,8 @@ impl NoticeKind {
 
 /// Run every Facilitator rule for `board` at `now` (local time in `tz`).
 ///
-/// `agent_status` maps pane ids to Herdr agent statuses for the standup
-/// digest. Escalations are recorded before they are returned, so a failed
+/// `auto_close` is `[sprint] auto_close`. `agent_status` maps pane ids to Herdr
+/// agent statuses for the standup digest. Escalations are recorded before they are returned, so a failed
 /// notification is not retried; reminder marks likewise.
 ///
 /// The Background Timer, a `sync --watch` and a `sync` by hand can get here at
@@ -60,6 +61,7 @@ pub fn facilitate(
     store: &mut Store,
     board: &Board,
     settings: &FacilitatorSettings,
+    auto_close: bool,
     now: Timestamp,
     tz: &TimeZone,
     agent_status: &HashMap<String, String>,
@@ -93,6 +95,7 @@ pub fn facilitate(
         today: local.date(),
         tz,
         active: active.as_ref(),
+        auto_close,
         last_finished: last_finished.as_ref(),
         last_activity,
     };
@@ -143,11 +146,32 @@ fn escalate(
             escalation_text(&item, &escalation),
         ));
     }
+    for wait in store.waiting_agents(board.id)? {
+        let Ok(since) = wait.since.parse::<Timestamp>() else {
+            continue;
+        };
+        let events = store.events_for_item(wait.item_id)?;
+        let Some(lasted) = approval_escalation_due(since, &events, now, &thresholds) else {
+            continue;
+        };
+        let (role, agent) = (wait.role, &wait.agent);
+        let lasted = format!(
+            "{} for {}",
+            EscalationKind::WaitingForApproval.as_str(),
+            format_lasted(lasted)
+        );
+        let note = format!("{role} {agent} {lasted}");
+        store.record_item_event(board.id, &wait.key, EventKind::Escalated, Some(&note))?;
+        let text = format!(
+            "{} {}: {role} {agent} has been {lasted}; answer its prompt in Herdr",
+            wait.key, wait.title
+        );
+        notices.push(notice(board, NoticeKind::Escalation, text));
+    }
     Ok(())
 }
 
-/// Says how long it has lasted and what the human can do; the instant
-/// `--notify` message already said that it happened.
+/// Says how long it has lasted and what the human can do.
 fn escalation_text(item: &Item, escalation: &Escalation) -> String {
     let lasted = format_lasted(escalation.lasted);
     match escalation.kind {
@@ -250,6 +274,7 @@ fn reminder_text(reminder: &Reminder) -> String {
              the Retrospective (`herdr-scrum retro write`)",
             if *ends_today { "today" } else { "tomorrow" }
         ),
+        Reminder::SprintOverdue { sprint, days } => overdue_message(sprint, *days),
         Reminder::HoldSprintEvents {
             sprint,
             review,
@@ -344,6 +369,7 @@ mod tests {
             store,
             board,
             &settings(),
+            false,
             now,
             &TimeZone::UTC,
             &HashMap::new(),
@@ -366,7 +392,7 @@ mod tests {
             .move_item(board.id, &item.key, Status::InProgress)
             .unwrap();
         store
-            .block_item(board.id, &item.key, Some("waiting for API keys"))
+            .block_item(board.id, &item.key, Some("waiting for API keys"), None)
             .unwrap();
 
         let soon = Timestamp::now() + SignedDuration::from_hours(1);

@@ -7,18 +7,18 @@ use serde::Serialize;
 
 use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
-use crate::config::{Config, NotificationsConfig, WorkspaceMode};
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, EventKind, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Notice};
 use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox, timebox_reminder_due};
-use crate::service::notify::{no_report_suffix, notification_title, notify};
+use crate::service::notify::{Undelivered, announce, notification_title, notify};
 use crate::service::watch::hold_watcher;
 use crate::service::{
     AgentChanges, AgentSync, agent_status_by_pane, auto_backup, cleanup_finished_rounds,
-    clear_item_badges, notify_change, refresh_board_badges, release_managed_tab, sync_agents,
-    truncate_output, uncommitted_review_warning,
+    clear_item_badges, refresh_board_badges, release_managed_tab, sync_agents, truncate_output,
+    uncommitted_review_warning,
 };
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
@@ -33,7 +33,7 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         Target::Board(Box::new(resolve_board(&mut store, ctx)?.board))
     };
-    let config = ctx.config;
+    let config = &with_flags(ctx.config, &args);
     let interval = match args.interval.as_deref() {
         Some(value) => parse_interval(value)?,
         None => DEFAULT_INTERVAL,
@@ -60,9 +60,6 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             eprintln!("backup: {}{error}", prefix(label));
         }
         let changes = &outcome.changes;
-        if args.notify || config.notifications.enabled {
-            send_notifications(&config.notifications, &changes.items, label);
-        }
         if args.capture {
             capture_changed(&mut store, &board, &changes.items);
         }
@@ -93,6 +90,13 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The config with what the flags of this `sync` turn on.
+fn with_flags(config: &Config, args: &SyncArgs) -> Config {
+    let mut config = config.clone();
+    config.notifications.enabled |= args.notify;
+    config
+}
+
 /// The boards one `sync` covers.
 enum Target {
     Board(Box<Board>),
@@ -108,8 +112,8 @@ impl Target {
         }
     }
 
-    /// The board name shown in output and notifications; only needed when
-    /// one process covers several boards.
+    /// The board name shown in output; only needed when one process covers
+    /// several boards.
     fn label<'a>(&self, board: &'a Board) -> Option<&'a str> {
         match self {
             Target::Board(_) => None,
@@ -165,6 +169,7 @@ fn finish_sync(
     }
     let progress = auto_review::advance(store, &herdr, board, config, agents)?;
     warnings.extend(progress.warnings);
+    warnings.extend(announce(store, board, config, Undelivered::Drop));
     // Best effort: a snapshot failure must not break agent syncing. Taken
     // before a timebox auto-close so the last day is recorded.
     let _ = store.snapshot_sprint(board.id);
@@ -242,7 +247,7 @@ fn watch(
     loop {
         if polls > 0 {
             match Config::try_load() {
-                Ok(fresh) => config = fresh,
+                Ok(fresh) => config = with_flags(&fresh, args),
                 Err(error) => eprintln!("config: {error}; keeping the previous config"),
             }
         }
@@ -335,7 +340,7 @@ fn watch_board(
     let board = &poll.board;
     let label = target.label(board);
     let mut changes = poll.changes?;
-    let own_items = std::mem::replace(&mut changes.items, poll.recorded);
+    changes.items = poll.recorded;
     let outcome = finish_sync(store, board, config, changes, &sync.updates)?;
     let changes = &outcome.changes;
     for warning in &outcome.warnings {
@@ -349,13 +354,6 @@ fn watch_board(
     }
     if let Err(error) = auto_backup(store, board, &config.backup) {
         eprintln!("backup: {}{error}", prefix(label));
-    }
-    // With notifications enabled, the event hook has announced its changes
-    // itself. It cannot know about `--notify`.
-    if config.notifications.enabled {
-        send_notifications(&config.notifications, &own_items, label);
-    } else if args.notify {
-        send_notifications(&config.notifications, &changes.items, label);
     }
     if args.capture {
         capture_changed(store, board, &changes.items);
@@ -395,6 +393,7 @@ fn run_facilitator(
         store,
         board,
         &settings,
+        config.sprint.auto_close,
         Timestamp::now(),
         &TimeZone::system(),
         &agent_status_by_pane(agents),
@@ -474,18 +473,6 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
     }
 }
 
-pub(super) fn send_notifications(
-    config: &NotificationsConfig,
-    changes: &[AgentSyncChange],
-    board: Option<&str>,
-) {
-    for change in changes {
-        if let Err(error) = notify_change(config, change, board) {
-            eprintln!("notification: {error}");
-        }
-    }
-}
-
 pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
     let prefix = prefix(label);
     for change in &changes.items {
@@ -512,6 +499,16 @@ pub(super) fn print_notices(notices: &[Notice], label: Option<&str>, json: bool)
         } else {
             println!("{prefix}{notice}");
         }
+    }
+}
+
+/// The sync only moves an item to Review when its agent stopped without a
+/// Completion Report; a reader must not take that for finished work.
+fn no_report_suffix(change: &AgentSyncChange) -> &'static str {
+    if change.to == Status::Review {
+        " · no Completion Report"
+    } else {
+        ""
     }
 }
 

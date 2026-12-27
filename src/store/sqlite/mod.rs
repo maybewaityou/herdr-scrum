@@ -32,7 +32,9 @@ mod sprint_close;
 mod sprint_plan;
 mod sprints;
 mod transitions;
+mod turns;
 mod upgrade_backup;
+mod waiting;
 
 #[cfg(test)]
 mod test_support;
@@ -228,7 +230,9 @@ mod tests {
             include_str!("sprint_plan.rs"),
             include_str!("sprints.rs"),
             include_str!("transitions.rs"),
+            include_str!("turns.rs"),
             include_str!("upgrade_backup.rs"),
+            include_str!("waiting.rs"),
         ];
         let source = SOURCES.concat();
         let mut checked = 0;

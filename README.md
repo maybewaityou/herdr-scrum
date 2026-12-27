@@ -320,7 +320,7 @@ herdr-scrum sprint review --sprint sprint-1 --print
 
 # Sync agent states and refresh workspace/pane badges
 herdr-scrum sync --json
-# Keep syncing without the TUI open; notify on Review/Blocked and capture output
+# Keep syncing without the TUI open; notify when an item needs you and capture output
 herdr-scrum sync --watch --interval 10s --notify --capture
 # Have launchd or systemd sync every board once a minute and run the Facilitator
 herdr-scrum watch install
@@ -898,7 +898,7 @@ starts this:
 
 It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
 you`, `item show` and the top of the details say why, and with
-`notifications.enabled` you are told once:
+`notifications.enabled` you are [told once](#notifications):
 
 - The item was not accepted, and has already been returned `max_rework` times in a row
   (default 2; 0 never returns one). When you return it yourself with `item rework`, the
@@ -946,7 +946,8 @@ Review was still waiting for the checks: then it goes on with yours.
   `B` chart adds a scope line), so added work is not mistaken for slow work.
 - **Timebox**: an active sprint past its end date is flagged in the TUI header
   (`overdue Nd · X to close`) and by `sync` (`sync --watch` repeats it
-  hourly; the background timer writes it to its log). With
+  hourly; the background timer writes it to its log). The
+  [Facilitator](#facilitator) notifies you of it once a day. With
 
   ```toml
   [sprint]
@@ -994,22 +995,24 @@ Facilitator once. They can run at the same time without repeating a reminder.
 `doctor` warns if the Facilitator is on for a board and neither the timer nor a
 `sync --watch` runs it.
 
-Notifications are titled `herdr-scrum · <board>` and use `[notifications]
-command` or the platform default, independent of `--notify`.
+It sends its [notifications](#notifications) whether or not `[notifications]
+enabled` is set.
 
-- **Escalations**: an agent Waiting for Approval (`blocked_by = agent`) for
-  10 minutes is escalated once per wait (the clock restarts when the agent
-  resumes); an Impediment (`item block --reason`) after 4 hours, then at most
-  once a day. `--notify` says that something happened; an Escalation says how
-  long it has lasted. Each one is an `escalated` item event, counted by
-  `report impediments` and `retro write`.
+- **Escalations**: an agent that has been Waiting for Approval for 10 minutes is
+  escalated once per wait (the clock restarts when the agent resumes). That can
+  be the Developer Agent, whose item is Blocked meanwhile, or a Reviewer or
+  Finalizer, whose item stays in Review. An Impediment (`item block --reason`) is
+  escalated after 4 hours, then at most once a day. Each one is an `escalated`
+  item event, counted by `report impediments` and `retro write`.
 - **Daily standup**: after `standup_at` a one-notification digest around the
   Sprint Goal (goal items done, open goal items, in progress / review /
   blocked counts). A poll that missed the time (the machine slept) sends it
   later the same day; at most once a day, never without an active sprint.
   Nothing is written to disk; `herdr-scrum standup` shows the full report.
 - **Sprint events**: the day before the active sprint's last day (or on it,
-  if that day was missed). From the day after a sprint closes, once a day
+  if that day was missed). Once that day has passed, once a day until you close
+  or cancel the sprint; with `[sprint] auto_close = true` a sync closes it, so
+  there is no reminder. From the day after a sprint closes, once a day
   until its Sprint Review (`sprint review`) and Retrospective (`retro write`)
   are held; a cancelled sprint only needs the Retro. These reminders stop when
   the next sprint starts and never block starting it. Without an active sprint
@@ -1022,6 +1025,37 @@ Printing or drafting one does not, and neither does finding a document there
 already, unless you choose in the TUI to keep that. Which reminders were already
 sent is kept in a separate table that is not backed up. `doctor` validates
 `[facilitator]`.
+
+### Notifications
+
+A desktop notification means that an item cannot go on without you. What agents or
+Automatic Review deal with, such as a report that is reviewed next, is not announced,
+and neither is what you do yourself. Two settings decide what you are told:
+
+| You are told that | by |
+|---|---|
+| An item was approved and waits for you to accept it | `[notifications] enabled` |
+| An agent reported completion, unless Automatic Review takes it from there | `[notifications] enabled` |
+| An agent stopped without a report, or ran `item block` | `[notifications] enabled` |
+| Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
+| A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
+| The merge of an accepted item failed, or `auto_done` could not accept an approved one | `[notifications] enabled` |
+| An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
+| An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
+
+- Both are off by default. `[facilitator]` can differ per board; it needs
+  [something that syncs regularly](#facilitator).
+- On a board without the Facilitator, `[notifications] enabled` tells you at once that
+  a Developer Agent is Waiting for Approval. Nobody tells you about a Reviewer or
+  Finalizer then.
+- You are told once, whether the event hook, the background timer, a TUI or a `sync`
+  notices it first, and in whichever Herdr session. If the sandbox of an agent keeps
+  its command from notifying you, the next sync does.
+- `sync --notify` does what `[notifications] enabled = true` does, for that one `sync`.
+- What happened more than a day ago is not announced any more.
+- A notification is titled `herdr-scrum · <board>`. It is sent by `[notifications]
+  command`, or else by `osascript` on macOS and `notify-send` on Linux. If that fails,
+  you see a warning, and everything else goes on.
 
 ### Background timer
 
@@ -1311,15 +1345,8 @@ A sync only judges the agents of the Herdr session it runs in. Items whose agent
 was started in another session stay as they are until something syncs there, and so
 does their Automatic Review. The board shows the state of all of them.
 
-`notifications.enabled = true` sends a desktop notification when an item reaches
-Review or Blocked, also from the hook. `sync --watch --notify` does it without
-that setting. Failures are reported on stderr and never stop the watcher.
-
-When an agent reports completion or runs `item block`, that command moves the
-item, not `sync`, so it also sends the notification. It cannot see `--notify`:
-to hear about these two, set `notifications.enabled = true`. With `--notify`
-alone you are only told about agents that stop without a report or wait for
-approval. Moves you make yourself are never announced.
+With `notifications.enabled = true` you get a desktop notification when an item needs
+you; see [Notifications](#notifications).
 
 ```toml
 [wip_limits]

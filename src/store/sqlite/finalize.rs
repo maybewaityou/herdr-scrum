@@ -413,11 +413,9 @@ impl Store {
             if fresh {
                 continue;
             }
-            let alive = live.iter().any(|update| {
-                (finalize.pane_id.is_some()
-                    && update.pane_id.as_deref() == finalize.pane_id.as_deref())
-                    || update.agent_name.as_deref() == Some(finalize.agent.as_str())
-            });
+            let alive = live
+                .iter()
+                .any(|agent| agent.is(finalize.pane_id.as_deref(), &finalize.agent));
             if alive {
                 continue;
             }

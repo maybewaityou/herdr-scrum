@@ -358,14 +358,15 @@ fn a_report_and_a_block_by_the_agent_are_each_announced_once() {
     item.notifications(true, "");
 
     item.run_from_brief(" item block S-1 ", "which bucket?");
-    let blocked = "herdr-scrum · demo|S-1: In Progress -> Blocked\n";
+    let blocked = "herdr-scrum · demo|S-1 needs you: blocked · which bucket?\n";
     assert_eq!(item.notified(), blocked);
     item.agent_is("done");
     assert_eq!(item.notified(), blocked, "sync repeats it");
 
     item.run_from_brief(" item unblock S-1", "");
     item.run_from_brief(" item move S-1 review ", "added a retry");
-    let both = format!("{blocked}herdr-scrum · demo|S-1: In Progress -> Review\n");
+    let reported = "herdr-scrum · demo|S-1 needs you: reported as finished · added a retry\n";
+    let both = format!("{blocked}{reported}");
     assert_eq!(item.notified(), both);
     item.agent_is("done");
     assert_eq!(item.notified(), both, "sync repeats it");

@@ -21,8 +21,8 @@ use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
-    MoveOptions, StartOptions, StartOutcome, StartUpdate, clear_item_badges, edit_item_interactive,
-    focus_item, move_many, move_one, notify_agent_move, planner_cwd, prompt_item,
+    MoveOptions, StartOptions, StartOutcome, StartUpdate, Undelivered, announce, clear_item_badges,
+    edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
     refresh_item_badges, refresh_workspace_summary, release_managed_tab, report_completion,
     rework_item, start_items, startable_items, unblock_item,
 };
@@ -771,7 +771,8 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let herdr = Herdr::new();
     let progress = auto_review::after_checks_by_hand(&mut store, &herdr, &board, ctx.config, key);
     print_notices(&progress.notices, None, args.json);
-    for warning in &progress.warnings {
+    let undelivered = announce(&store, &board, ctx.config, Undelivered::LeaveToSync);
+    for warning in progress.warnings.iter().chain(&undelivered) {
         eprintln!("warning: {warning}");
     }
     if failed == 0 {
@@ -1222,18 +1223,14 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let before = store
-        .get_item(board.id, &args.key)?
-        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
-    let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
-    if let Err(error) = notify_agent_move(
-        &ctx.config.notifications,
-        &board,
-        &before,
-        &item,
+    let item = store.block_item(
+        board.id,
+        &args.key,
+        args.reason.as_deref(),
         own_pane_id().as_deref(),
-    ) {
-        eprintln!("warning: notification: {error}");
+    )?;
+    for warning in announce(&store, &board, ctx.config, Undelivered::LeaveToSync) {
+        eprintln!("warning: {warning}");
     }
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);

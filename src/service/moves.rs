@@ -20,7 +20,7 @@ use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::dod::Checks;
 use super::finalize::{FinalizeOptions, request_finalize};
-use super::notify::notify_agent_move;
+use super::notify::{Undelivered, announce};
 use super::start::{StartOutcome, release_managed_tab};
 use super::sync::HandBack;
 use super::worktree::uncommitted_review_warning;
@@ -109,7 +109,15 @@ pub fn move_one(
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
     start_auto_review(store, board, config, options, &mut outcome);
+    announce_news(store, board, config, &mut outcome);
     Ok(outcome)
+}
+
+/// Automatic Review may have stopped at once. An agent usually runs this, and its
+/// sandbox may not let it notify anybody.
+fn announce_news(store: &Store, board: &Board, config: &Config, outcome: &mut MoveOutcome) {
+    let warnings = announce(store, board, config, Undelivered::LeaveToSync);
+    outcome.warnings.extend(warnings);
 }
 
 /// A move to In Progress hands the items back to their agents, if they have any.
@@ -153,7 +161,7 @@ pub fn unblock_item(
 ///
 /// An item that is already in Review only gets the report. None of the guards
 /// in [`move_one`] apply to a move to Review. `caller_pane` is the Herdr pane
-/// the report comes from; see [`notify_agent_move`].
+/// the report comes from; see [`Store::report_completion`].
 pub fn report_completion(
     store: &mut Store,
     board: &Board,
@@ -170,17 +178,13 @@ pub fn report_completion(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let after = store.report_completion(board.id, key, summary)?;
+    let after = store.report_completion(board.id, key, summary, caller_pane)?;
     let mut outcome = MoveOutcome::default();
     // Also when it already is in Review: the agent went on and reports again.
     request_auto_review(store, board, config, &after, &mut outcome);
-    if let Err(error) =
-        notify_agent_move(&config.notifications, board, &before, &after, caller_pane)
-    {
-        outcome.warnings.push(format!("notification: {error}"));
-    }
     settle_move(store, board, config, before, after, options, &mut outcome);
     start_auto_review(store, board, config, options, &mut outcome);
+    announce_news(store, board, config, &mut outcome);
     Ok(outcome)
 }
 
@@ -193,11 +197,12 @@ fn request_auto_review(
     item: &Item,
     outcome: &mut MoveOutcome,
 ) {
-    if let Err(error) = auto_review::request(store, board, config, item) {
-        outcome.warnings.push(format!(
+    match auto_review::request(store, board, config, item) {
+        Ok(stopped) => outcome.review_notices.extend(stopped),
+        Err(error) => outcome.warnings.push(format!(
             "{}: Automatic Review did not start: {error:#}",
             item.key
-        ));
+        )),
     }
 }
 
@@ -214,7 +219,7 @@ fn start_auto_review(
     let keys: Vec<String> = outcome.items.iter().map(|item| item.key.clone()).collect();
     match auto_review::start_requested(store, &Herdr::new(), board, config, &keys) {
         Ok(progress) => {
-            outcome.review_notices = progress.notices;
+            outcome.review_notices.extend(progress.notices);
             outcome.warnings.extend(progress.warnings);
         }
         Err(error) => outcome
@@ -315,6 +320,7 @@ pub fn move_many(
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
     start_auto_review(store, board, config, options, &mut outcome);
+    announce_news(store, board, config, &mut outcome);
     Ok(outcome)
 }
 

@@ -12,6 +12,7 @@ use super::agents::{on_this_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
 use super::reviews::blocking_review;
+use super::turns::mark_known;
 use super::{Store, now_rfc3339};
 use crate::domain::{AutoReview, AutoReviewStep, EventKind, ReworkBy, StopCause};
 
@@ -41,12 +42,13 @@ fn map_auto_review(row: &Row<'_>) -> rusqlite::Result<AutoReview> {
 #[derive(Debug, Clone, Copy)]
 pub enum FirstStep<'a> {
     /// With the checks. `commit` is all that the checkout holds, if it is one.
-    Checking {
-        commit: Option<&'a str>,
-    },
+    Checking { commit: Option<&'a str> },
     /// With the Reviewer: there are no checks.
     Asking,
-    Stopped(StopCause),
+    Stopped {
+        cause: StopCause,
+        note: Option<&'a str>,
+    },
 }
 
 /// The step that follows, with what it needs to know.
@@ -106,7 +108,7 @@ fn step(
     let changed = tx.execute(
         "UPDATE auto_review
          SET step = ?1, opened_at = ?2, head_commit = COALESCE(?3, head_commit),
-             reason = COALESCE(?4, reason), stop_cause = ?5, note = ?6, announced_at = NULL
+             reason = COALESCE(?4, reason), stop_cause = ?5, note = ?6
          WHERE id = ?7 AND step = ?8 AND superseded_at IS NULL",
         params![
             next.step().as_str(),
@@ -152,6 +154,7 @@ fn cancel_its_review(tx: &Transaction<'_>, item_id: i64, note: &str) -> Result<(
              VALUES (?1, ?2, 'review_cancelled', 'review', 'review', ?3)",
             params![item_id, now, note],
         )?;
+        mark_known(tx, tx.last_insert_rowid())?;
     }
     Ok(())
 }
@@ -214,8 +217,8 @@ impl Store {
                 end_checks(&tx, item_id)?;
                 step(&tx, &review, NextStep::Asking, false)?;
             }
-            FirstStep::Stopped(cause) => {
-                let next = NextStep::Stopped { cause, note: None };
+            FirstStep::Stopped { cause, note } => {
+                let next = NextStep::Stopped { cause, note };
                 step(&tx, &review, next, false)?;
             }
         }
@@ -273,7 +276,7 @@ impl Store {
         self.conn.execute(
             &format!(
                 "UPDATE auto_review AS a
-                 SET step = 'reviewing', stop_cause = NULL, note = NULL, announced_at = NULL
+                 SET step = 'reviewing', stop_cause = NULL, note = NULL
                  WHERE a.review_id = ?1 AND {WITHOUT_VERDICT}"
             ),
             [review_id],
@@ -335,26 +338,6 @@ impl Store {
         Ok(())
     }
 
-    /// Get to be the only process that tells the human why it stopped.
-    pub fn claim_announcement(&self, id: i64) -> Result<bool, StoreError> {
-        let claimed = self.conn.execute(
-            "UPDATE auto_review SET announced_at = ?1
-             WHERE id = ?2 AND step = 'stopped' AND announced_at IS NULL
-               AND superseded_at IS NULL",
-            params![now_rfc3339(), id],
-        )?;
-        Ok(claimed == 1)
-    }
-
-    /// Leave telling the human to another process.
-    pub fn release_announcement(&self, id: i64) -> Result<(), StoreError> {
-        self.conn.execute(
-            "UPDATE auto_review SET announced_at = NULL WHERE id = ?1",
-            [id],
-        )?;
-        Ok(())
-    }
-
     /// The Automatic Review of the item's current visit to Review.
     pub fn current_auto_review(&self, item_id: i64) -> Result<Option<AutoReview>, StoreError> {
         Ok(self
@@ -393,7 +376,7 @@ impl Store {
             board_id,
             Some(this_server()),
             "a.superseded_at IS NULL AND i.archived_at IS NULL AND i.status = 'review'
-             AND a.step <> 'approved' AND (a.step <> 'stopped' OR a.announced_at IS NULL)",
+             AND a.step NOT IN ('approved', 'stopped')",
         )
     }
 
@@ -542,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_is_recorded_and_announced_once() {
+    fn a_stop_is_recorded_with_its_reason() {
         let (mut store, board, item) = in_review();
         let review = store.start_auto_review(item.id, None, CHECKING).unwrap();
         let next = NextStep::Stopped {
@@ -558,12 +541,9 @@ mod tests {
         assert!(last.is(EventKind::AutoReviewStopped));
         assert_eq!(last.note.as_deref(), Some(why));
 
-        assert_eq!(store.open_auto_reviews(board.id).unwrap().len(), 1);
-        assert!(store.claim_announcement(stopped.id).unwrap());
-        assert!(!store.claim_announcement(stopped.id).unwrap());
         assert!(store.open_auto_reviews(board.id).unwrap().is_empty());
-        store.release_announcement(stopped.id).unwrap();
-        assert_eq!(store.open_auto_reviews(board.id).unwrap().len(), 1);
+        assert!(!store.step_auto_review(&review, next, false).unwrap());
+        assert_eq!(store.events_for_item(item.id).unwrap().len(), events.len());
     }
 
     #[test]
@@ -602,15 +582,11 @@ mod tests {
         for cause in StopCause::ALL {
             let (mut store, board, item) = in_review();
             let round = stopped(&mut store, &board, &item, cause);
-            let review = current(&store, &item);
-            assert!(store.claim_announcement(review.id).unwrap());
             store.resume_auto_review(round.id).unwrap();
 
             let resumed = cause == StopCause::NoVerdict;
             let step = current(&store, &item).step;
             assert_eq!(step == AutoReviewStep::Reviewing, resumed, "{cause:?}");
-            let again = store.claim_announcement(review.id).unwrap();
-            assert!(!again, "{cause:?} was announced already");
         }
     }
 
@@ -738,7 +714,10 @@ mod tests {
         assert!(store.current_check(item.id).unwrap().is_none());
         assert!(store.open_checks(board.id).unwrap().is_empty());
 
-        let first = FirstStep::Stopped(StopCause::NoNewCommit);
+        let first = FirstStep::Stopped {
+            cause: StopCause::NoNewCommit,
+            note: None,
+        };
         let review = store.start_auto_review(item.id, None, first).unwrap();
         assert_eq!(review.step, AutoReviewStep::Stopped);
         let events = store.events_for_item(item.id).unwrap();
@@ -770,7 +749,9 @@ mod tests {
         let last = |store: &Store| store.last_rework_commit(item.id).unwrap();
         assert_eq!(last(&store).as_deref(), Some("abc"));
         // The agent asks something in between: that is still the same Rework.
-        store.block_item(board.id, &item.key, Some("why?")).unwrap();
+        store
+            .block_item(board.id, &item.key, Some("why?"), None)
+            .unwrap();
         store.unblock_item(board.id, &item.key, None, None).unwrap();
         assert_eq!(last(&store).as_deref(), Some("abc"));
         for status in [Status::Review, Status::InProgress] {

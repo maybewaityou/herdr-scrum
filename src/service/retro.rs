@@ -921,7 +921,7 @@ mod tests {
             store.move_item(board.id, "S-1", status).expect("move");
         }
         store
-            .block_item(board.id, "S-2", Some("no API key"))
+            .block_item(board.id, "S-2", Some("no API key"), None)
             .expect("block");
         store.close_sprint(board.id).expect("close");
         let sprint = store.sprint_by_id(sprint.id).unwrap().unwrap();

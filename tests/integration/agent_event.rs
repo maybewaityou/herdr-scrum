@@ -319,8 +319,8 @@ fn the_board_follows_an_agent_while_it_is_closed() {
 
     assert_eq!(
         fs::read_to_string(&notifications).expect("notifications"),
-        "herdr-scrum · demo|S-1: In Progress -> Blocked\n\
-         herdr-scrum · demo|S-1: In Progress -> Review · no Completion Report\n"
+        "herdr-scrum · demo|S-1 needs you: its agent is Waiting for Approval\n\
+         herdr-scrum · demo|S-1 needs you: agent stopped without a Completion Report\n"
     );
     let calls = fs::read_to_string(&board.log).expect("log");
     assert!(
@@ -557,7 +557,7 @@ fn a_watcher_reports_what_the_hook_changed() {
     );
     assert_eq!(
         fs::read_to_string(&notifications).expect("notifications"),
-        "herdr-scrum|S-1: In Progress -> Review · no Completion Report\n"
+        "herdr-scrum · demo|S-1 needs you: agent stopped without a Completion Report\n"
     );
     let shown = board.item();
     let events = shown["events"].as_array().expect("events");
@@ -671,8 +671,8 @@ fn an_agent_that_stops_while_its_item_is_handed_back_is_not_missed() {
     assert_eq!(board.status(), "review");
 }
 
-/// Only a sync announces what an agent did, so a command that hands back one
-/// item must not apply the states of other agents on the way.
+/// Only a sync reports what an agent did, so a command that hands back one item
+/// must not apply the states of other agents on the way.
 #[test]
 fn handing_back_an_item_leaves_the_news_about_others_to_their_hook() {
     const OTHER_PANE: &str = "w1:p2";
@@ -703,7 +703,7 @@ fn handing_back_an_item_leaves_the_news_about_others_to_their_hook() {
     );
     assert_eq!(
         fs::read_to_string(&notifications).expect("notifications"),
-        "herdr-scrum · demo|S-2: In Progress -> Review · no Completion Report\n"
+        "herdr-scrum · demo|S-2 needs you: agent stopped without a Completion Report\n"
     );
 }
 

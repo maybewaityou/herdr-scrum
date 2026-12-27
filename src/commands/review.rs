@@ -8,15 +8,15 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewVerdict, Status, hanging,
+    Acceptance, Enforce, EntryVerdict, EventKind, ItemReview, ReviewVerdict, Status, hanging,
     parse_dod_verdicts,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
 use crate::service::moves::apply_link_side_effects;
 use crate::service::{
-    MoveOptions, ReviewOptions, move_one, refresh_item_badges, refresh_workspace_summary,
-    request_review,
+    MoveOptions, ReviewOptions, Undelivered, announce, move_one, refresh_item_badges,
+    refresh_workspace_summary, request_review,
 };
 use crate::store::{EntryVerdicts, Store};
 
@@ -204,7 +204,12 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             }
             // The verdict is recorded either way; a failed gate only keeps
             // the item in Review for a human.
-            Err(error) => gate_error = Some(format!("{error:#}")),
+            Err(error) => {
+                let why = format!("{error:#}");
+                let kind = EventKind::AutoDoneFailed;
+                store.record_item_event(board.id, &args.key, kind, Some(&why))?;
+                gate_error = Some(why);
+            }
         }
     }
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
@@ -217,6 +222,9 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &outcome.review,
     )?;
     warnings.extend(progress.warnings);
+    // The sandbox of a Reviewer may not let it notify anybody.
+    let undelivered = announce(&store, &board, config, Undelivered::LeaveToSync);
+    warnings.extend(undelivered);
 
     for warning in &warnings {
         eprintln!("warning: {warning}");
@@ -324,7 +332,13 @@ fn dod_coverage_problem(
 fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let review = store.cancel_review(board.id, &args.key, args.note.as_deref())?;
+    let caller_pane = own_pane_id();
+    let review = store.cancel_review(
+        board.id,
+        &args.key,
+        args.note.as_deref(),
+        caller_pane.as_deref(),
+    )?;
     let progress = auto_review::after_cancelled_review(
         &mut store,
         &Herdr::new(),
@@ -332,9 +346,10 @@ fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ctx.config,
         &args.key,
         &review,
-        own_pane_id().as_deref(),
+        caller_pane.as_deref(),
     )?;
-    for warning in &progress.warnings {
+    let undelivered = announce(&store, &board, ctx.config, Undelivered::LeaveToSync);
+    for warning in progress.warnings.iter().chain(&undelivered) {
         eprintln!("warning: {warning}");
     }
 
