@@ -43,7 +43,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         ]));
         lines.push(Line::from(item.title.clone()));
         // The panel is short, and this can be why the human has to act.
-        if let Some(review) = view.auto_review(item.id) {
+        if let Some(review) = view.auto_review(item) {
             let yellow = Style::default().fg(Color::Yellow);
             lines.extend(hanging(
                 Span::styled("auto review: ", yellow),
@@ -85,7 +85,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
-        if let Some(review) = view.reviews.get(&item.id)
+        if let Some(review) = view.review(item.id)
             && review.state != ReviewState::Cancelled
         {
             let note = review
@@ -148,8 +148,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                     .get(&item.id)
                     .is_some_and(|finalize| finalize.state == FinalizeState::Pending),
                 SpawnKind::Review => view
-                    .reviews
-                    .get(&item.id)
+                    .review(item.id)
                     .is_some_and(|review| review.state == ReviewState::Pending),
                 SpawnKind::Start | SpawnKind::Rework => false,
             };
@@ -365,7 +364,7 @@ pub(super) fn draw_item_detail(
         Style::default().add_modifier(Modifier::BOLD),
     )));
 
-    if let Some(review) = view.auto_review(item.id) {
+    if let Some(review) = view.auto_review(item) {
         detail_section(&mut lines, "Automatic Review");
         let blank = Span::raw("  ");
         let yellow = Style::default().fg(Color::Yellow);

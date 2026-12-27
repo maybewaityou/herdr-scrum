@@ -69,6 +69,8 @@ pub fn move_one(
         dor_gate(store, board, config, &before, options.force, &mut outcome)?;
     }
     if accepts_done(&before, target) {
+        // The checks may take minutes, in which a verdict must not return it.
+        store.take_over_review(before.id)?;
         dod_gate(store, board, config, &before, options.force, &mut outcome)?;
 
         let finalize = config.finalize_for(&board.slug);
@@ -286,6 +288,7 @@ pub fn move_many(
             dor_gate(store, board, config, item, options.force, &mut outcome)?;
         }
         if accepts_done(item, target) {
+            store.take_over_review(item.id)?;
             dod_gate(store, board, config, item, options.force, &mut outcome)?;
         }
     }

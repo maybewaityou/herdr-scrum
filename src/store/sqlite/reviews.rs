@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::agents::{AgentStateUpdate, clear_link, on_this_server, this_server};
+use super::auto_review::{WITHOUT_VERDICT, end_without_verdict};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
@@ -125,6 +126,29 @@ pub(super) fn pending_review(
         .optional()?)
 }
 
+/// The pending round that keeps a human from returning, accepting or reviewing
+/// the item: its Reviewer is at work, or the human has asked for it.
+///
+/// One that Automatic Review has given up on does not. The human may wait for its
+/// verdict or go on without, see [`Store::take_over_review`].
+pub(super) fn blocking_review(
+    conn: &Connection,
+    item_id: i64,
+) -> Result<Option<ItemReview>, StoreError> {
+    let Some(review) = pending_review(conn, item_id)? else {
+        return Ok(None);
+    };
+    let given_up: bool = conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM auto_review a
+                            WHERE a.review_id = ?1 AND {WITHOUT_VERDICT})"
+        ),
+        [review.id],
+        |row| row.get(0),
+    )?;
+    Ok((!given_up).then_some(review))
+}
+
 /// Latest round that still describes the item's current state.
 ///
 /// While the item is in Review, only rounds requested during the current visit
@@ -239,6 +263,8 @@ impl Store {
             if linked == 0 {
                 return Err(StoreError::AutoReviewOver(item.key.clone()));
             }
+        } else {
+            end_without_verdict(&tx, item.id)?;
         }
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
@@ -394,6 +420,12 @@ impl Store {
     /// returned so callers can still show the last verdict as context.
     pub fn current_review(&self, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
         latest_review(&self.conn, item_id)
+    }
+
+    /// The pending review that a human has to wait for or cancel before they return,
+    /// accept or review the item.
+    pub fn blocking_review(&self, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
+        blocking_review(&self.conn, item_id)
     }
 
     /// Every review round for an item, oldest first.

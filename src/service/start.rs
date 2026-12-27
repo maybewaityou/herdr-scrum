@@ -685,9 +685,7 @@ pub fn request_review(
             item.key
         ));
     }
-    if let Some(review) = store.current_review(item.id)?
-        && review.is_pending()
-    {
+    if let Some(review) = store.blocking_review(item.id)? {
         return Err(anyhow!(
             "{} already has a pending review by {}; cancel it first",
             item.key,
@@ -712,6 +710,7 @@ pub fn request_review(
             reviewer_agent
         ));
     }
+    store.take_over_review(item.id)?;
 
     let target = create_target(
         store,

@@ -79,6 +79,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the Rework, when the Reviewer ends without a verdict, or when a step fails. The card
   then says `⚠ needs you`; the details and `item show` (`auto_review` in `--json`) say
   why, and the history keeps it as an `auto_review_stopped` event.
+- When Automatic Review stopped because the Reviewer gave no verdict, you can return the
+  item, accept it or start another review right away, in the TUI and the CLI. That
+  cancels the open review. Until then a late verdict still counts.
 - An agent that merely stopped does not start Automatic Review. If the sandbox of an
   agent or a Reviewer cannot reach Herdr, the next sync takes the next step. With
   `auto_done` on as well, Automatic Review does not run, and `doctor` says so.
@@ -256,7 +259,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   start or merge reports while a form is open is shown after that is closed.
 - A sync no longer returns an item to Review, aborts its review or closes a tab with
   the same number because its agent runs in another Herdr session. Each session only
-  knows its own agents, and such an agent looked as if it had exited.
+  knows its own agents, and such an agent looked as if it had exited. Automatic Review
+  goes on in the session of the item's agent; the board shows its state, and that of the
+  checks, in every session.
 - Processes that run the Facilitator at the same time no longer send a reminder twice.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.

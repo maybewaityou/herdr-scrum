@@ -138,9 +138,7 @@ pub fn request_finalize(
         return Ok(None);
     };
 
-    if let Some(review) = store.current_review(item.id)?
-        && review.is_pending()
-    {
+    if let Some(review) = store.blocking_review(item.id)? {
         return Err(anyhow!(
             "{} has a pending agent review by {}; finish or cancel it before finalizing",
             item.key,
@@ -184,6 +182,8 @@ pub fn request_finalize(
             warning: None,
         }));
     }
+
+    store.take_over_review(item.id)?;
 
     // A test command run without a path has to test the item's checkout.
     let worktree_path = target.worktree_path();

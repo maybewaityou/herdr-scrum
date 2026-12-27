@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-use super::CheckRound;
+use super::{CheckRound, ItemReview};
 
 /// What happens to the item now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -172,6 +172,14 @@ impl AutoReview {
             self.step,
             AutoReviewStep::Asking | AutoReviewStep::Returning
         )
+    }
+
+    /// Whether it waits for the verdict of `round` no longer: the Reviewer has
+    /// stopped without one. That can still come until a human goes on.
+    pub fn gave_up_on(&self, round: &ItemReview) -> bool {
+        round.is_pending()
+            && self.review_id == Some(round.id)
+            && self.stop_cause == Some(StopCause::NoVerdict)
     }
 
     /// What there is to know besides the label, like [`super::CheckRound::detail`].

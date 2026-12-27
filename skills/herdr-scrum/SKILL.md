@@ -365,6 +365,8 @@ Rules for the reviewer role:
   returns it for Rework` means that nothing is left for you to do.
 - If you cannot complete the review, run the `item review cancel` command from your
   brief. Never just stop: the board waits for your verdict.
+- If `item review finish` fails because the item has no pending review, or your token
+  does not match, a human went on without your verdict. Nothing is left for you to do.
 
 Requesting a review is a human (or orchestrator) action:
 

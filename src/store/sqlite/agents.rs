@@ -40,7 +40,9 @@ pub(super) fn this_server() -> String {
 }
 
 /// SQL condition: the link of the item `i` can be about the Herdr server `?2`,
-/// for which the caller passes [`this_server`].
+/// for which the caller passes [`this_server`]. What asks Herdr about an item,
+/// or changes something there, needs it; what only shows the board must not
+/// have it.
 ///
 /// Every Herdr session is a server of its own and numbers its tabs and panes
 /// from 1. An agent of another one is not listed here, which does not mean that
@@ -124,6 +126,17 @@ pub struct AgentSyncChange {
 }
 
 impl Store {
+    /// Whether the agent of an item can be one of the Herdr session that this
+    /// process would ask. See `on_this_server`.
+    pub fn is_in_this_session(&self, item_id: i64) -> Result<bool, StoreError> {
+        let here = on_this_server();
+        Ok(self.conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM item i WHERE i.id = ?1 AND {here})"),
+            params![item_id, this_server()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Record the branch an item's worktree is cut from and merged back into.
     pub fn record_base_branch(
         &mut self,

@@ -6,7 +6,7 @@ use super::agents::link_payload;
 use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
-use super::reviews::pending_review;
+use super::reviews::blocking_review;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
 use crate::domain::{EventKind, Item, Rework, ReworkBy, Status};
@@ -42,7 +42,7 @@ fn ensure_reworkable(conn: &Connection, item: &Item) -> Result<(), StoreError> {
         let status = item.status;
         return Err(StoreError::ReworkOutsideReview { key, status });
     }
-    if let Some(review) = pending_review(conn, item.id)? {
+    if let Some(review) = blocking_review(conn, item.id)? {
         let agent = review.reviewer_agent;
         return Err(StoreError::PendingReviewBlocksRework { key, agent });
     }
