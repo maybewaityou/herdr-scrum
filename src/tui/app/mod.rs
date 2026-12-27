@@ -28,6 +28,7 @@ use crate::tui::ui::{self, StatusText, status_text};
 mod agents;
 #[cfg(test)]
 mod another_session_tests;
+mod dependencies;
 mod form_keys;
 mod forms;
 mod input;
@@ -50,10 +51,10 @@ mod view;
 pub(super) mod test_support;
 
 pub use self::forms::{
-    BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
-    NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, ReworkField,
-    ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
-    StartForm, StartMode,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
+    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
+    PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm, SprintField,
+    SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 #[cfg(test)]

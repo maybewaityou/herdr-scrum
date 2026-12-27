@@ -3,55 +3,83 @@
 use std::cell::Cell;
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
 
 use super::i18n::{fill, status_label, tr, translate};
-use super::theme::{accent, gray, green, muted_text, red, yellow};
-use super::wrap::{blanks, hanging, wrapped};
+use super::theme::{accent, cyan, gray, green, muted_text, red, yellow};
+use super::wrap::{blanks, clamped, hanging, wrapped};
 use super::{
     active_style, centered_rect, centered_rect_fixed, clear_popup, keep_in_range, max_scroll,
     padded,
 };
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
-    ScrumEvent,
+    Item, ScrumEvent, Status,
 };
 use crate::tui::app::{
-    BatchMovePicker, BoardView, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
-    SprintEventPrompt, SprintHistory, SprintView,
+    BatchMovePicker, BoardView, CloseSprintPreview, DependencyPicker, MovePicker, PendingArchive,
+    PendingUnplan, PromptPreview, SprintEventPrompt, SprintHistory, SprintView,
 };
 
-pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
-    let popup = centered_rect_fixed(76, 9, area);
-    clear_popup(frame, popup);
-
-    // Keep the dialog predictable: long mark batches would otherwise push the
-    // explanation out of a fixed-height popup.
+/// How many of the `items` are in the flow already, and which. Long mark batches are
+/// cut, as they would push the explanation out of a popup with a fixed height.
+fn in_flight_line(items: &[(String, Status)]) -> Line<'static> {
     const SHOWN: usize = 3;
-    let mut active = pending
-        .active
+    let mut active = items
         .iter()
         .take(SHOWN)
         .map(|(key, status)| format!("{key} ({})", status_label(*status)))
         .collect::<Vec<_>>()
         .join(", ");
-    let remaining = pending.active.len().saturating_sub(SHOWN);
+    let remaining = items.len().saturating_sub(SHOWN);
     if remaining > 0 {
         active.push_str(&fill(" +{} more", &[remaining.to_string()]));
     }
+    Line::from(fill(
+        "{} already in the flow: {}",
+        &[items.len().to_string(), active],
+    ))
+}
+
+pub(super) fn draw_unplan_modal(frame: &mut Frame, pending: &PendingUnplan, area: Rect) {
+    let popup = centered_rect_fixed(76, 8, area);
+    clear_popup(frame, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr("Confirm return to the backlog")));
+    let lines = [
+        Line::from(fill(
+            "Take {} item(s) out of {}?",
+            &[
+                pending.change.items.len().to_string(),
+                pending.sprint.name.clone(),
+            ],
+        )),
+        in_flight_line(&pending.change.in_flight_leaving()),
+        Line::from(tr(
+            "They keep their status and agent, but no longer count for the sprint.",
+        )),
+    ];
+    let text = Paragraph::new(wrapped(lines, usize::from(block.inner(popup).width)));
+    frame.render_widget(text.block(block), popup);
+}
+
+pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
+    let popup = centered_rect_fixed(76, 9, area);
+    clear_popup(frame, popup);
+
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("Confirm archive")));
     let lines = [
         Line::from(tr("Confirm archiving the marked items?")),
-        Line::from(fill(
-            "{} already in the flow: {}",
-            &[pending.active.len().to_string(), active],
-        )),
+        in_flight_line(&pending.active),
         Line::from(tr(
             "Archiving removes them from sprint stats (remaining, WIP, carryover).",
         )),
@@ -517,6 +545,100 @@ pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker
     frame.render_widget(list, popup);
 }
 
+pub(super) fn draw_dependencies(
+    frame: &mut Frame,
+    view: &BoardView,
+    picker: &DependencyPicker,
+    area: Rect,
+) {
+    const WIDTH: u16 = 90;
+    const MIN_HEIGHT: u16 = 6;
+
+    let width = usize::from(WIDTH.min(area.width).saturating_sub(2));
+    let message = picker.message.as_ref().map(|(text, is_refusal)| {
+        let color = if *is_refusal { red() } else { green() };
+        Line::styled(text.to_string(), Style::default().fg(color))
+    });
+    let mut message = wrapped(message, width);
+    if message.is_empty() {
+        // Its row stays free, so that the first message does not move the list.
+        message.push(Line::default());
+    }
+    // All items count, so that the popup keeps its size while the filter is typed.
+    let height = u16::try_from(picker.items.len() + message.len() + 3).unwrap_or(u16::MAX);
+    let height = height.min(area.height.saturating_sub(2)).max(MIN_HEIGHT);
+    let popup = centered_rect_fixed(WIDTH, height, area);
+    clear_popup(frame, popup);
+
+    let blockers = view.dependencies.get(&picker.item_id).map_or(0, Vec::len);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(
+            " {} · {blockers} ",
+            fill("Dependencies of {}", &[&picker.item_key])
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    let message_rows = u16::try_from(message.len()).unwrap_or(u16::MAX);
+    let [filter, list, below] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(message_rows),
+    ])
+    .areas(inner);
+
+    let text = fill("filter: {}_", &[&picker.filter]);
+    frame.render_widget(Paragraph::new(text), filter);
+    frame.render_widget(Paragraph::new(message), below);
+
+    let shown = picker.shown();
+    if shown.is_empty() {
+        let text = Line::styled(
+            format!("  {}", tr("no item matches the filter")),
+            Style::default().fg(muted_text()),
+        );
+        frame.render_widget(Paragraph::new(text), list);
+        return;
+    }
+    let state_of = |item: &Item| match item.archived_at {
+        Some(_) => tr("Archived"),
+        None => status_label(item.status),
+    };
+    let widest = |text: &dyn Fn(&Item) -> usize| picker.items.iter().map(text).max().unwrap_or(0);
+    let key_width = widest(&|item| Span::raw(&item.key).width());
+    let state_width = widest(&|item| Span::raw(state_of(item)).width());
+    let rows = shown.iter().enumerate().map(|(row, item)| {
+        let is_chosen = view.depends_on(picker.item_id, item.id);
+        let (cursor, style) = if row == picker.selected {
+            ("▸", active_style())
+        } else if is_chosen {
+            let style = Style::default().fg(cyan()).add_modifier(Modifier::BOLD);
+            (" ", style)
+        } else {
+            (" ", Style::default())
+        };
+        let mark = if is_chosen { "x" } else { " " };
+        let before = format!(
+            "{cursor} [{mark}] {}  {}  ",
+            padded(&item.key, key_width),
+            padded(state_of(item), state_width)
+        );
+        ListItem::new(clamped(
+            Span::styled(before, style),
+            &item.title,
+            style,
+            width,
+            1,
+        ))
+    });
+    let mut state = ListState::default()
+        .with_offset(picker.top.get())
+        .with_selected(Some(picker.selected));
+    frame.render_stateful_widget(List::new(rows), list, &mut state);
+    picker.top.set(state.offset());
+}
+
 pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     let popup = centered_rect_fixed(52, 4, area);
     clear_popup(frame, popup);
@@ -560,14 +682,15 @@ mod tests {
     use ratatui::buffer::Cell;
 
     use crate::domain::{
-        Completion, DodItem, DodStatus, Enforce, EntryVerdict, Sprint, SprintState, Status,
+        Completion, DodItem, DodStatus, Enforce, EntryVerdict, Item, Sprint, SprintState, Status,
     };
+    use crate::service::ScopeChange;
     use crate::tui::app::{
-        BatchMovePicker, BoardView, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
-        SprintHistory, SprintView,
+        BatchMovePicker, BoardView, CloseSprintPreview, DependencyPicker, MovePicker,
+        PendingArchive, PendingUnplan, PromptPreview, SprintHistory, SprintView,
     };
-    use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{StatusText, draw};
 
     #[test]
     fn renders_move_picker_without_panicking() {
@@ -614,6 +737,98 @@ mod tests {
             "contents: {contents}"
         );
         assert!(contents.contains('✓'), "contents: {contents}");
+    }
+
+    #[test]
+    fn the_dependencies_show_key_title_and_state() {
+        let mut view = sample_view();
+        let other = |id: i64, title: &str, status| Item {
+            id,
+            key: format!("S-{id}"),
+            title: title.to_string(),
+            status,
+            ..view.items[0].clone()
+        };
+        let items = vec![
+            other(12, "重试上传", Status::InProgress),
+            other(3, "log uploads", Status::Backlog),
+        ];
+        let mut picker = DependencyPicker::new(&view.items[0], items);
+        picker.message = Some((StatusText::verbatim("what it came to"), false));
+        view.dependencies.insert(1, vec![12]);
+        view.dependency_picker = Some(picker);
+        let screen = |view: &BoardView| -> String {
+            let cells = screen_cells(100, 24, |frame| draw(frame, view));
+            let rows = cells.iter().map(|row| row.concat() + "\n");
+            rows.collect()
+        };
+        let shown = screen(&view);
+        for part in [
+            "╭ Dependencies of S-1 · 1 ─",
+            "│filter: _ ",
+            "│▸ [x] S-12  In Progress  重试上传 ",
+            "│  [ ] S-3   Backlog      log uploads ",
+            "│what it came to ",
+        ] {
+            assert!(shown.contains(part), "{part}:\n{shown}");
+        }
+
+        view.dependency_picker.as_mut().unwrap().filter = "none".to_string();
+        let empty = screen(&view);
+        assert!(empty.contains("│  no item matches the filter "), "{empty}");
+        assert_eq!(shown.find('╭'), empty.find('╭'), "it keeps its size");
+    }
+
+    #[test]
+    fn the_dependencies_scroll_with_the_selected_row() {
+        let mut view = sample_view();
+        let items = (2..=60).map(|id| Item {
+            id,
+            key: format!("S-{id}"),
+            ..view.items[0].clone()
+        });
+        let picker = DependencyPicker::new(&view.items[0], items.collect());
+        view.dependency_picker = Some(picker);
+        let rows = |view: &mut BoardView, selected: usize| -> Vec<String> {
+            view.dependency_picker.as_mut().unwrap().selected = selected;
+            let cells = screen_cells(100, 24, |frame| draw(frame, view));
+            let rows = cells.iter().map(|row| row.concat());
+            rows.filter(|row| row.contains(" [ ] S-")).collect()
+        };
+        assert!(rows(&mut view, 0)[0].contains("▸ [ ] S-2 "));
+        let end = rows(&mut view, 58);
+        assert!(end.last().unwrap().contains("▸ [ ] S-60"), "{end:#?}");
+        // One row up moves the cursor and not the list.
+        let back = rows(&mut view, 57);
+        assert!(back[back.len() - 2].contains("▸ [ ] S-59"), "{back:#?}");
+        assert!(rows(&mut view, 0)[0].contains("▸ [ ] S-2 "));
+    }
+
+    #[test]
+    fn leaving_the_sprint_is_confirmed_with_what_it_changes() {
+        let mut view = sample_view();
+        let sprint = burndown_sprint();
+        let items: Vec<Item> = (1..=5)
+            .map(|id| Item {
+                key: format!("S-{id}"),
+                sprint_id: Some(sprint.id),
+                ..view.items[0].clone()
+            })
+            .collect();
+        let change = ScopeChange::of(&items, &sprint);
+        let name = sprint.name.clone();
+        view.pending_unplan = Some(PendingUnplan { sprint, change });
+        let cells = screen_cells(100, 24, |frame| draw(frame, &view));
+        let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+        let screen = rows.join("\n");
+        for part in [
+            "Confirm return to the backlog",
+            &format!("Take 5 item(s) out of {name}?"),
+            "5 already in the flow: S-1 (Ready), S-2 (Ready), S-3 (Ready) +2 more",
+            "They keep their status and agent",
+        ] {
+            assert!(screen.contains(part), "{part}:\n{screen}");
+        }
     }
 
     #[test]

@@ -189,6 +189,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   with the old version until then, and never quits by itself. A narrow pane shows a
   shorter text. Builds that Herdr did not install do not show it, and installing the same
   commit again does not count as an update.
+- `a` in the TUI chooses what the selected item depends on, which used to need `item
+  depend` and `item undepend`. It lists the other items of the board with key, status and
+  title. Type to filter them, also in Chinese, and press `Space` to add or remove a
+  dependency; it is saved at once. One that would close a cycle is refused with the
+  reason. The key can be changed as `depend` under `[keys]`.
+- `P` in the TUI moves all marked items into the active sprint, or back to the backlog if
+  they are all in it. It says how many were moved, and how many were skipped and why. As
+  before archiving, items that already entered the flow only leave the sprint after a
+  confirmation. Without marks `P` works as before.
 
 ### Changed
 
@@ -239,6 +248,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `T` on the board is now taken by the new `retro` action. If you had bound
   another action to `T` under `[keys]`, that binding is ignored until you also
   bind `retro` to a free key.
+- `a` on the board is now taken by the new `depend` action. If you had bound
+  another action to `a` under `[keys]`, that binding is ignored until you also
+  bind `depend` to a free key.
 
 - A `sync` without `--watch` runs the Facilitator as well, once.
 - `sync --watch` remembers in the database when it last said that a sprint is
