@@ -8,8 +8,10 @@ use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
+use super::agents::{on_this_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
+use super::reviews::blocking_review;
 use super::{Store, now_rfc3339};
 use crate::domain::{AutoReview, AutoReviewStep, EventKind, ReworkBy, StopCause};
 
@@ -133,6 +135,45 @@ fn step(
     Ok(changed == 1)
 }
 
+/// Cancel the Reviewer that the current Automatic Review of an item started, if
+/// it is still to judge it.
+fn cancel_its_review(tx: &Transaction<'_>, item_id: i64, note: &str) -> Result<(), StoreError> {
+    let now = now_rfc3339();
+    let cancelled = tx.execute(
+        "UPDATE item_review SET state = 'cancelled', finished_at = ?1, note = ?2
+         WHERE state = 'pending' AND id = (
+           SELECT review_id FROM auto_review WHERE item_id = ?3 AND superseded_at IS NULL
+         )",
+        params![now, note, item_id],
+    )?;
+    if cancelled > 0 {
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'review_cancelled', 'review', 'review', ?3)",
+            params![item_id, now, note],
+        )?;
+    }
+    Ok(())
+}
+
+/// SQL condition: the Automatic Review `a` is one that stopped because its
+/// Reviewer gave no verdict, as in [`AutoReview::gave_up_on`].
+pub(super) const WITHOUT_VERDICT: &str =
+    "a.step = 'stopped' AND a.stop_cause = 'no_verdict' AND a.superseded_at IS NULL";
+
+/// End an Automatic Review that has no verdict, now that a human has started
+/// somebody who sees to the item. It does not need them any more.
+pub(super) fn end_without_verdict(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        &format!(
+            "UPDATE auto_review AS a SET superseded_at = ?1
+             WHERE a.item_id = ?2 AND {WITHOUT_VERDICT}"
+        ),
+        params![now_rfc3339(), item_id],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Begin the Automatic Review of an item in Review, whose checkout is at
     /// `commit`.
@@ -149,22 +190,7 @@ impl Store {
     ) -> Result<AutoReview, StoreError> {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
-        let outdated = tx.execute(
-            "UPDATE item_review
-             SET state = 'cancelled', finished_at = ?1, note = 'the item was reported again'
-             WHERE state = 'pending' AND id = (
-               SELECT review_id FROM auto_review WHERE item_id = ?2 AND superseded_at IS NULL
-             )",
-            params![now, item_id],
-        )?;
-        if outdated > 0 {
-            tx.execute(
-                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-                 VALUES (?1, ?2, 'review_cancelled', 'review', 'review',
-                         'the item was reported again')",
-                params![item_id, now],
-            )?;
-        }
+        cancel_its_review(&tx, item_id, "the item was reported again")?;
         tx.execute(
             "UPDATE auto_review SET superseded_at = ?1
              WHERE item_id = ?2 AND superseded_at IS NULL",
@@ -240,13 +266,32 @@ impl Store {
     }
 
     /// A Reviewer that seemed to have given up has a verdict after all.
+    ///
+    /// For any other cause, some process has seen that verdict already, and this
+    /// one would only stop once more.
     pub fn resume_auto_review(&self, review_id: i64) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE auto_review
-             SET step = 'reviewing', stop_cause = NULL, note = NULL, announced_at = NULL
-             WHERE review_id = ?1 AND step = 'stopped' AND superseded_at IS NULL",
+            &format!(
+                "UPDATE auto_review AS a
+                 SET step = 'reviewing', stop_cause = NULL, note = NULL, announced_at = NULL
+                 WHERE a.review_id = ?1 AND {WITHOUT_VERDICT}"
+            ),
             [review_id],
         )?;
+        Ok(())
+    }
+
+    /// A human goes on with an item whose Reviewer has given up. What that one
+    /// says from now on comes too late.
+    ///
+    /// The Automatic Review stays as it is: it needs the human until they have
+    /// done what they set out to.
+    pub fn take_over_review(&mut self, item_id: i64) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        if blocking_review(&tx, item_id)?.is_none() {
+            cancel_its_review(&tx, item_id, "a human went on without its verdict")?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -325,36 +370,43 @@ impl Store {
             .optional()?)
     }
 
-    /// [`Store::current_auto_review`] of every item on a board, by item id.
+    /// [`Store::current_auto_review`] of every item on a board, by item id,
+    /// whichever Herdr session its agent runs in.
     pub fn current_auto_reviews(
         &self,
         board_id: i64,
     ) -> Result<HashMap<i64, AutoReview>, StoreError> {
-        let reviews = self.auto_reviews_where(board_id, "a.superseded_at IS NULL")?;
+        let reviews = self.auto_reviews_where(board_id, None, "a.superseded_at IS NULL")?;
         Ok(reviews
             .into_iter()
             .map(|(_, review)| (review.item_id, review))
             .collect())
     }
 
-    /// Keys of the items with which there may be something to do.
-    pub fn open_auto_reviews(&self, board_id: i64) -> Result<Vec<String>, StoreError> {
-        let reviews = self.auto_reviews_where(
+    /// Those with which this Herdr session may have something to do, with the keys
+    /// of their items.
+    pub fn open_auto_reviews(
+        &self,
+        board_id: i64,
+    ) -> Result<Vec<(String, AutoReview)>, StoreError> {
+        self.auto_reviews_where(
             board_id,
+            Some(this_server()),
             "a.superseded_at IS NULL AND i.archived_at IS NULL AND i.status = 'review'
              AND a.step <> 'approved' AND (a.step <> 'stopped' OR a.announced_at IS NULL)",
-        )?;
-        Ok(reviews.into_iter().map(|(key, _)| key).collect())
+        )
     }
 
-    /// Those with a tab whose step is done. One that stopped may show there why,
-    /// which is of use until the item leaves Review or the board.
+    /// Those with a tab in this Herdr session whose step is done. One that stopped
+    /// may show there why, which is of use until the item leaves Review or the
+    /// board.
     pub fn auto_reviews_with_unused_tabs(
         &self,
         board_id: i64,
     ) -> Result<Vec<AutoReview>, StoreError> {
         let reviews = self.auto_reviews_where(
             board_id,
+            Some(this_server()),
             "a.tab_id IS NOT NULL
              AND (a.step IN ('reviewing', 'approved')
                   OR a.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL)",
@@ -362,18 +414,21 @@ impl Store {
         Ok(reviews.into_iter().map(|(_, review)| review).collect())
     }
 
+    /// With a `server`, only those of the items that it can know about.
     fn auto_reviews_where(
         &self,
         board_id: i64,
+        server: Option<String>,
         condition: &str,
     ) -> Result<Vec<(String, AutoReview)>, StoreError> {
+        let here = on_this_server();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {COLUMNS} FROM auto_review a
              JOIN item i ON i.id = a.item_id
-             WHERE i.board_id = ?1 AND ({condition})
+             WHERE i.board_id = ?1 AND ({condition}) AND (?2 IS NULL OR {here})
              ORDER BY a.id"
         ))?;
-        let rows = stmt.query_map([board_id], |row| {
+        let rows = stmt.query_map(params![board_id, server], |row| {
             Ok((row.get("key")?, map_auto_review(row)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -408,7 +463,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{Board, CheckState, Item, ReviewState, Status};
+    use crate::domain::{Board, CheckState, Item, ItemReview, ReviewState, Status};
     use crate::store::sqlite::test_support::*;
     use crate::store::{NewReview, NewRework};
 
@@ -503,12 +558,111 @@ mod tests {
         assert!(last.is(EventKind::AutoReviewStopped));
         assert_eq!(last.note.as_deref(), Some(why));
 
-        assert_eq!(store.open_auto_reviews(board.id).unwrap(), ["S-1"]);
+        assert_eq!(store.open_auto_reviews(board.id).unwrap().len(), 1);
         assert!(store.claim_announcement(stopped.id).unwrap());
         assert!(!store.claim_announcement(stopped.id).unwrap());
         assert!(store.open_auto_reviews(board.id).unwrap().is_empty());
         store.release_announcement(stopped.id).unwrap();
-        assert_eq!(store.open_auto_reviews(board.id).unwrap(), ["S-1"]);
+        assert_eq!(store.open_auto_reviews(board.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn another_session_shows_it_and_leaves_it_alone() {
+        let (mut store, board, item) = in_review();
+        let review = store.start_auto_review(item.id, None, CHECKING).unwrap();
+        store
+            .set_auto_review_tab(review.id, "w9", Some("w9:t2"))
+            .unwrap();
+        run_in_another_session(&store, item.id);
+        assert!(store.open_auto_reviews(board.id).unwrap().is_empty());
+        let shown = store.current_auto_reviews(board.id).unwrap();
+        assert_eq!(shown[&item.id].step, AutoReviewStep::Checking);
+
+        for step in [NextStep::Asking, NextStep::Approved] {
+            let review = current(&store, &item);
+            assert!(store.step_auto_review(&review, step, false).unwrap());
+        }
+        let unused = store.auto_reviews_with_unused_tabs(board.id).unwrap();
+        assert!(unused.is_empty(), "that tab is somebody else's");
+    }
+
+    /// Automatic Review stopped for `cause` while its Reviewer, whose round is
+    /// returned, still has to judge the item.
+    fn stopped(store: &mut Store, board: &Board, item: &Item, cause: StopCause) -> ItemReview {
+        let asking = FirstStep::Asking;
+        let review = store.start_auto_review(item.id, None, asking).unwrap();
+        let round = start_test_review_for(store, board.id, &item.key, Some(review.id));
+        let next = NextStep::Stopped { cause, note: None };
+        assert!(store.step_auto_review(&review, next, false).unwrap());
+        round
+    }
+
+    #[test]
+    fn a_verdict_only_resumes_what_stopped_without_one() {
+        for cause in StopCause::ALL {
+            let (mut store, board, item) = in_review();
+            let round = stopped(&mut store, &board, &item, cause);
+            let review = current(&store, &item);
+            assert!(store.claim_announcement(review.id).unwrap());
+            store.resume_auto_review(round.id).unwrap();
+
+            let resumed = cause == StopCause::NoVerdict;
+            let step = current(&store, &item).step;
+            assert_eq!(step == AutoReviewStep::Reviewing, resumed, "{cause:?}");
+            let again = store.claim_announcement(review.id).unwrap();
+            assert!(!again, "{cause:?} was announced already");
+        }
+    }
+
+    #[test]
+    fn a_human_only_takes_over_from_a_reviewer_that_gave_up() {
+        for cause in StopCause::ALL {
+            let (mut store, board, item) = in_review();
+            let round = stopped(&mut store, &board, &item, cause);
+            let gave_up = cause == StopCause::NoVerdict;
+            assert_eq!(current(&store, &item).gave_up_on(&round), gave_up);
+            let blocking = store.blocking_review(item.id).unwrap();
+            assert_eq!(blocking.is_none(), gave_up, "{cause:?}");
+
+            store.take_over_review(item.id).unwrap();
+            store.take_over_review(item.id).unwrap();
+            let round = store.review_by_id(round.id).unwrap().unwrap();
+            assert_eq!(!round.is_pending(), gave_up, "{cause:?}");
+            let events = store.events_for_item(item.id).unwrap();
+            let cancelled = events.iter().filter(|it| it.is(EventKind::ReviewCancelled));
+            assert_eq!(cancelled.count(), usize::from(gave_up));
+            let review = current(&store, &item);
+            assert_eq!(review.step, AutoReviewStep::Stopped, "until they are done");
+            assert!(!review.gave_up_on(&round), "it is over");
+        }
+
+        // At work, and asked for by a human.
+        let (mut store, board, item) = in_review();
+        let asking = FirstStep::Asking;
+        let review = store.start_auto_review(item.id, None, asking).unwrap();
+        start_test_review_for(&mut store, board.id, &item.key, Some(review.id));
+        store.take_over_review(item.id).unwrap();
+        assert!(store.blocking_review(item.id).unwrap().is_some());
+        let (mut store, board, item) = in_review();
+        start_test_review(&mut store, board.id, &item.key);
+        store.take_over_review(item.id).unwrap();
+        assert!(store.blocking_review(item.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn it_needs_the_human_until_somebody_they_started_sees_to_the_item() {
+        for merge in [false, true] {
+            let (mut store, board, item) = in_review();
+            stopped(&mut store, &board, &item, StopCause::NoVerdict);
+            store.take_over_review(item.id).unwrap();
+            assert!(store.current_auto_review(item.id).unwrap().is_some());
+            if merge {
+                start_test_finalize(&mut store, board.id, &item.key);
+            } else {
+                start_test_review(&mut store, board.id, &item.key);
+            }
+            assert!(store.current_auto_review(item.id).unwrap().is_none());
+        }
     }
 
     #[test]

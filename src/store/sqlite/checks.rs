@@ -250,48 +250,54 @@ impl Store {
             .optional()?)
     }
 
-    /// [`Store::current_check`] of every item on a board, by item id.
+    /// [`Store::current_check`] of every item on a board, by item id, whichever
+    /// Herdr session its agent runs in.
     pub fn current_checks(&self, board_id: i64) -> Result<HashMap<i64, CheckRound>, StoreError> {
-        let rounds = self.checks_where(board_id, "c.superseded_at IS NULL")?;
+        let rounds = self.checks_where(board_id, None, "c.superseded_at IS NULL")?;
         Ok(rounds
             .into_iter()
             .map(|(_, round)| (round.item_id, round))
             .collect())
     }
 
-    /// Rounds without a result, with the keys of their items.
+    /// Rounds without a result that this Herdr session has to see to, with the
+    /// keys of their items.
     pub fn open_checks(&self, board_id: i64) -> Result<Vec<(String, CheckRound)>, StoreError> {
         self.checks_where(
             board_id,
+            Some(this_server()),
             "c.state IN ('pending', 'running') AND i.archived_at IS NULL",
         )
     }
 
-    /// Rounds whose tab nobody needs any more. What a failed or interrupted one
-    /// shows is of use until the item leaves Review or the board, or is checked
-    /// again.
+    /// Rounds whose tab, in this Herdr session, nobody needs any more. What a
+    /// failed or interrupted one shows is of use until the item leaves Review or
+    /// the board, or is checked again.
     pub fn checks_with_unused_tabs(&self, board_id: i64) -> Result<Vec<CheckRound>, StoreError> {
         let rounds = self.checks_where(
             board_id,
+            Some(this_server()),
             "c.tab_id IS NOT NULL
              AND (c.state = 'passed' OR c.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL)",
         )?;
         Ok(rounds.into_iter().map(|(_, round)| round).collect())
     }
 
+    /// With a `server`, only those of the items that it can know about.
     fn checks_where(
         &self,
         board_id: i64,
+        server: Option<String>,
         condition: &str,
     ) -> Result<Vec<(String, CheckRound)>, StoreError> {
         let here = on_this_server();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {CHECK_COLUMNS} FROM item_check c
              JOIN item i ON i.id = c.item_id
-             WHERE i.board_id = ?1 AND ({condition}) AND {here}
+             WHERE i.board_id = ?1 AND ({condition}) AND (?2 IS NULL OR {here})
              ORDER BY c.id"
         ))?;
-        let rows = stmt.query_map(params![board_id, this_server()], |row| {
+        let rows = stmt.query_map(params![board_id, server], |row| {
             Ok((row.get("key")?, map_check(row)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -425,6 +431,24 @@ mod tests {
         store.move_item(board.id, &item.key, Status::Done).unwrap();
         assert!(!store.begin_check(round.id).unwrap(), "nobody waits for it");
         assert!(store.open_checks(board.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn another_session_shows_a_round_and_leaves_it_alone() {
+        let (mut store, board, item) = in_review();
+        let round = store.request_check(board.id, &item.key, None).unwrap();
+        store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
+        run_in_another_session(&store, item.id);
+        assert!(store.open_checks(board.id).unwrap().is_empty());
+        let shown = &store.current_checks(board.id).unwrap()[&item.id];
+        assert_eq!(shown.state, CheckState::Pending);
+
+        store.begin_check(round.id).unwrap();
+        let passed = [result("a", true, None)];
+        store.finish_check(&round, &passed).unwrap();
+        assert!(store.checks_with_unused_tabs(board.id).unwrap().is_empty());
+        let shown = &store.current_checks(board.id).unwrap()[&item.id];
+        assert_eq!(shown.state, CheckState::Passed);
     }
 
     #[test]

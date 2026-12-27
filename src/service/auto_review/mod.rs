@@ -248,9 +248,9 @@ pub fn advance(
 ) -> anyhow::Result<Progress> {
     let mut progress = Progress::default();
     checks::advance(store, herdr, board, config, &mut progress)?;
-    let keys = store.open_auto_reviews(board.id)?;
+    let reviews = store.open_auto_reviews(board.id)?;
     let mut conductor = Conductor::new(store, board, config);
-    for key in &keys {
+    for (key, _) in &reviews {
         conductor.go_on(herdr, key, agents, Announce::Once, &mut progress);
     }
     Ok(progress)
@@ -631,25 +631,32 @@ impl<'a> Conductor<'a> {
         item: &Item,
         review: &AutoReview,
     ) -> anyhow::Result<Option<Notice>> {
+        let key = item.key.clone();
+        let asking = review.step == AutoReviewStep::Asking;
+        let waiting = |key, reason| Notice::Waiting {
+            key,
+            what: if asking {
+                "starts a Reviewer"
+            } else {
+                "returns it for Rework"
+            },
+            reason,
+        };
+        // A human can move the item from any session. A tab here would be out of
+        // place, and the sync over there would close one of its own instead.
+        if !self.store.is_in_this_session(item.id)? {
+            let reason = "its agent runs in another Herdr session".to_string();
+            return Ok(Some(waiting(key, reason)));
+        }
         if !self.store.claim_auto_review(review)? {
             return Ok(None);
         }
-        let key = item.key.clone();
-        let asking = review.step == AutoReviewStep::Asking;
         Ok(Some(match self.open_tab(herdr, item, review, asking) {
             Ok(tab) if asking => Notice::Asking { key, tab },
             Ok(tab) => Notice::Returning { key, tab },
             Err(error) => {
                 self.store.release_auto_review(review)?;
-                Notice::Waiting {
-                    key,
-                    what: if asking {
-                        "starts a Reviewer"
-                    } else {
-                        "returns it for Rework"
-                    },
-                    reason: format!("{error:#}"),
-                }
+                waiting(key, format!("{error:#}"))
             }
         }))
     }
@@ -832,8 +839,11 @@ pub fn reviewer_settles_in(
     pane_id: &str,
     agents: &[AgentStateUpdate],
 ) -> anyhow::Result<Option<SignedDuration>> {
+    if !is_on(config, board) {
+        return Ok(None);
+    }
     let mut longest = None;
-    for review in current(store, config, board)?.into_values() {
+    for (_, review) in store.open_auto_reviews(board.id)? {
         if review.step != AutoReviewStep::Reviewing {
             continue;
         }

@@ -192,8 +192,8 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
-    use crate::domain::{ReviewVerdict, Status};
-    use crate::store::NewReview;
+    use crate::domain::{ReviewVerdict, Status, StopCause};
+    use crate::store::{FirstStep, NewReview, NextStep};
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
 
@@ -270,6 +270,49 @@ mod tests {
         assert!(app.view.rework_form.is_none());
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
         assert_eq!(item.status, Status::Review);
+    }
+
+    #[test]
+    fn a_reviewer_that_stopped_without_a_verdict_is_in_nobodys_way() {
+        let mut app = app_in_review();
+        let board = app.board.id;
+        let item = app.store.get_item(board, "S-1").unwrap().unwrap();
+        let asking = FirstStep::Asking;
+        let review = app.store.start_auto_review(item.id, None, asking).unwrap();
+        let round = app
+            .store
+            .start_review(NewReview {
+                auto_review: Some(review.id),
+                board_id: board,
+                key: "S-1",
+                reviewer_agent: "review-demo-s-1",
+                reviewer_pane: None,
+                reviewer_workspace: None,
+                reviewer_tab: None,
+                token: "t",
+                base_ref: None,
+                head_ref: None,
+            })
+            .expect("start review");
+        for key in ['w', 'v'] {
+            press(&mut app, KeyCode::Char(key));
+            assert!(app.view.rework_form.is_none() && app.view.start_form.is_none());
+            assert!(app.view.status.contains("review-demo-s-1"), "{key}");
+        }
+
+        let next = NextStep::Stopped {
+            cause: StopCause::NoVerdict,
+            note: Some("review-demo-s-1"),
+        };
+        assert!(app.store.step_auto_review(&review, next, false).unwrap());
+        press(&mut app, KeyCode::Char('w'));
+        assert!(app.view.rework_form.is_some(), "{}", app.view.status);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('v'));
+        assert!(app.view.start_form.is_some(), "{}", app.view.status);
+        press(&mut app, KeyCode::Esc);
+        let round = app.store.review_by_id(round.id).unwrap().unwrap();
+        assert!(round.is_pending(), "nothing was sent off");
     }
 
     #[test]

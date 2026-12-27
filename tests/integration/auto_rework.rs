@@ -1,13 +1,17 @@
 //! Automatic Review after the checks: the Reviewer, and Rework without a human.
 
 use std::fs;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
 
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
 use crate::common::{git, list_agent, list_agents};
 
 const REVIEWER: &str = "review-demo-s-1";
+/// The Reviewer that comes while `REVIEWER` is still there.
+const SECOND_REVIEWER: &str = "review-demo-s-1-2";
 
 /// `CHECKS`, whose failures return the item at once.
 fn blocking_checks() -> String {
@@ -23,6 +27,31 @@ fn under_review(config: &str) -> Board {
     succeeded(board.run_tab());
     assert_eq!(board.step(), "reviewing");
     board
+}
+
+/// The same, but the Reviewer has stopped without a verdict, and Automatic Review
+/// with it. The Developer Agent `dev` is still there.
+fn without_verdict(config: &str) -> Board {
+    let board = under_review(config);
+    let pane = board.review()["reviewer_pane"].clone();
+    let pane = pane.as_str().expect("a pane");
+    list_agents(
+        &board.log,
+        &[("dev", PANE, "done"), (REVIEWER, pane, "idle")],
+    );
+    board.age("item_review", "requested_at", 60);
+    board.age("auto_review", "opened_at", 60);
+    board.ok(&["sync"]);
+    assert_eq!(board.step(), "stopped");
+    assert_eq!(board.review()["state"], "pending");
+    assert_eq!(board.events("auto_review_stopped"), 1);
+    board
+}
+
+/// What `command` prints in the Herdr session that listens on `socket`.
+fn in_session(mut command: Command, socket: &str) -> String {
+    command.env("HERDR_SOCKET_PATH", socket);
+    succeeded(command.output().expect("run herdr-scrum"))
 }
 
 fn status(board: &Board) -> String {
@@ -356,6 +385,264 @@ fn a_reviewer_that_stops_can_still_give_its_verdict() {
     succeeded(board.run_tab());
     assert_eq!(status(&board), "in_progress");
     assert_eq!(board.notifications().lines().count(), 1);
+}
+
+/// Whoever is first, the board, the hook, the timer or the Reviewer itself, stops
+/// it, and the others have nothing to add.
+#[test]
+fn a_stop_that_another_process_noticed_first_is_not_repeated() {
+    let board = under_review("[review]\nauto = true\nmax_rework = 0\n");
+    // The process of the Reviewer has recorded the verdict and got no further.
+    let mut finish = board.verdict("rejected", "no tests");
+    let database = Connection::open(board.temp.path().join("state/scrum.db")).expect("open");
+    database
+        .execute(
+            "UPDATE item_review SET state = 'rejected', note = 'no tests',
+                 finished_at = strftime('%Y-%m-%dT%H:%M:%SZ')",
+            [],
+        )
+        .expect("reject");
+    let output = board.ok(&["sync"]);
+    assert!(output.contains("no automatic Rework left"), "{output}");
+
+    // Now it goes on.
+    database
+        .execute("UPDATE item_review SET state = 'pending'", [])
+        .expect("give the round back");
+    let output = succeeded(finish.output().expect("finish"));
+    assert!(!output.contains("needs you"), "{output}");
+    board.ok(&["sync"]);
+    assert_eq!(board.step(), "stopped");
+    assert_eq!(board.events("auto_review_stopped"), 1);
+    assert_eq!(board.notifications().lines().count(), 1);
+}
+
+#[test]
+fn a_human_goes_on_without_the_verdict_of_a_reviewer_that_stopped() {
+    // Returning it.
+    let board = without_verdict(AUTO);
+    let mut late = board.verdict("rejected", "too late");
+    board.ok(&["item", "rework", "S-1", "add tests"]);
+    assert_eq!(status(&board), "in_progress");
+    assert_eq!(board.events("review_cancelled"), 1);
+    assert!(!late.output().expect("finish").status.success());
+    assert_eq!(status(&board), "in_progress");
+    assert_eq!(board.prompts("dev").len(), 1, "only what the human said");
+
+    // Accepting it, with somebody to merge it.
+    let finalize = "[finalize]\nagent = \"claude\"\n";
+    let board = without_verdict(&format!("{AUTO}{finalize}"));
+    let mut late = board.verdict("rejected", "too late");
+    let output = board.ok(&["item", "move", "S-1", "done"]);
+    assert!(output.contains("finalize-demo-s-1"), "{output}");
+    assert_eq!(board.review()["state"], "cancelled");
+    assert_eq!(board.step(), "", "nobody has to do anything");
+    assert!(!late.output().expect("finish").status.success());
+    board.ok(&["sync"]);
+    assert_eq!(status(&board), "review", "until it is merged");
+    assert!(board.prompts("dev").is_empty());
+
+    // Asking somebody else.
+    let board = without_verdict(AUTO);
+    let mut late = board.verdict("rejected", "too late");
+    board.ok(&["item", "review", "start", "S-1"]);
+    let review = board.review();
+    assert_eq!(
+        (&review["state"], &review["reviewer_agent"]),
+        (&"pending".into(), &SECOND_REVIEWER.into())
+    );
+    assert_eq!(board.step(), "", "the human's Reviewer is at work");
+    assert!(!late.output().expect("finish").status.success());
+    assert_eq!(board.review()["state"], "pending");
+    // Nothing follows by itself from what this one says.
+    succeeded(board.verdict("rejected", "no tests").output().unwrap());
+    board.ok(&["sync"]);
+    assert_eq!(status(&board), "review");
+    assert_eq!(board.notifications().lines().count(), 1, "that it stopped");
+}
+
+/// The Definition of Done may take minutes, and nothing is merged or moved yet.
+#[test]
+fn a_verdict_does_not_count_while_the_human_accepts_the_item() {
+    let check = "echo test >> ../ran; while test -f ../hold; do sleep 0.02; done";
+    let dod = format!("[dod]\nitems = [{{ text = \"tests pass\", check = \"{check}\" }}]\n");
+    let board = without_verdict(&format!("{AUTO}{dod}"));
+    assert_eq!(board.ran(), "test");
+    let mut late = board.verdict("rejected", "too late");
+    // On more than a commit, the check runs again.
+    fs::write(board.project.join("more"), "").expect("write");
+    let hold = board.temp.path().join("hold");
+    fs::write(&hold, "").expect("write");
+    let mut accept = board.command(&["item", "move", "S-1", "done"]);
+    let accept = accept.stdout(Stdio::piped()).spawn().expect("accept");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while board.ran() != "test test" {
+        assert!(Instant::now() < deadline, "the check does not run");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    assert!(!late.output().expect("finish").status.success());
+    board.ok(&["sync"]);
+    assert_eq!(status(&board), "review");
+    fs::remove_file(&hold).expect("let the check finish");
+    succeeded(accept.wait_with_output().expect("wait"));
+    assert_eq!(status(&board), "done");
+    assert!(board.prompts("dev").is_empty());
+}
+
+#[test]
+fn a_human_who_only_looks_leaves_the_reviewer_its_verdict() {
+    let board = without_verdict(AUTO);
+    board.ok(&["item", "review", "start", "S-1", "--dry-run"]);
+    // Refused: its agent waits for an answer.
+    let pane = board.review()["reviewer_pane"].clone();
+    let pane = pane.as_str().expect("a pane");
+    let agents = |dev| list_agents(&board.log, &[("dev", PANE, dev), (REVIEWER, pane, "idle")]);
+    agents("blocked");
+    let error = board.fails(&["item", "rework", "S-1", "add tests"]);
+    assert!(error.contains("dev is Waiting for Approval"), "{error}");
+    agents("done");
+    assert_eq!(board.review()["state"], "pending");
+
+    let output = succeeded(board.verdict("rejected", "no tests").output().unwrap());
+    assert!(output.contains("returning it for Rework"), "{output}");
+    succeeded(board.run_tab());
+    assert_eq!(status(&board), "in_progress");
+    assert_eq!(board.events("auto_rework_requested"), 1);
+}
+
+/// It cannot be told what the human has in mind once that failed, except that
+/// the Reviewer's word does not count any more.
+#[test]
+fn what_a_human_could_not_finish_still_needs_them() {
+    let board = without_verdict(AUTO);
+    let mut late = board.verdict("approved", "too late");
+    let state = std::path::PathBuf::from(format!("{}.state", board.log.display()));
+    fs::write(state.join("prompt_blocked"), "").expect("block prompts");
+    board.fails(&["item", "rework", "S-1", "add tests"]);
+    assert_eq!(
+        (status(&board), board.step()),
+        ("review".into(), "stopped".into())
+    );
+    assert_eq!(board.review()["state"], "cancelled");
+    assert!(!late.output().expect("finish").status.success());
+
+    fs::remove_file(state.join("prompt_blocked")).expect("answer it");
+    board.ok(&["item", "rework", "S-1", "add tests"]);
+    assert_eq!(status(&board), "in_progress");
+    assert_eq!(board.events("auto_review_stopped"), 1);
+}
+
+#[test]
+fn a_reviewer_at_work_or_asked_by_a_human_is_not_passed_over() {
+    let finalize = "[finalize]\nagent = \"claude\"\n";
+    let config = format!("{AUTO}{finalize}");
+    let at_work = under_review(&config);
+    let pane = at_work.review()["reviewer_pane"].clone();
+    let pane = pane.as_str().expect("a pane");
+    let agents = [("dev", PANE, "done"), (REVIEWER, pane, "working")];
+    list_agents(&at_work.log, &agents);
+
+    let by_human = Board::new(&config);
+    list_agent(&by_human.log, "dev", PANE, "done");
+    by_human.report();
+    by_human.ok(&["item", "review", "start", "S-1"]);
+    let agents = [("dev", PANE, "done"), (REVIEWER, "w9:p9", "idle")];
+    list_agents(&by_human.log, &agents);
+
+    // The human asked the second one, which has stopped as well.
+    let second = without_verdict(&config);
+    second.ok(&["item", "review", "start", "S-1"]);
+    let agents = [("dev", PANE, "done"), (SECOND_REVIEWER, "w9:p9", "idle")];
+    list_agents(&second.log, &agents);
+
+    for board in [at_work, by_human, second] {
+        board.age("item_review", "requested_at", 60);
+        board.age("auto_review", "opened_at", 60);
+        board.ok(&["sync"]);
+        for (args, refusal) in [
+            (
+                &["item", "rework", "S-1", "add tests"][..],
+                "is being reviewed by",
+            ),
+            (
+                &["item", "move", "S-1", "done"],
+                "has a pending agent review",
+            ),
+            (
+                &["item", "finalize", "start", "S-1"],
+                "has a pending agent review",
+            ),
+            (
+                &["item", "review", "start", "S-1"],
+                "already has a pending review",
+            ),
+        ] {
+            let error = board.fails(args);
+            assert!(error.contains(refusal), "{args:?}: {error}");
+        }
+        assert_eq!(board.review()["state"], "pending");
+        assert_eq!(status(&board), "review");
+    }
+}
+
+/// Every Herdr session numbers its tabs and panes from 1.
+#[test]
+fn a_sync_leaves_the_automatic_reviews_of_other_sessions_alone() {
+    let (work, play) = ("/sessions/work/herdr.sock", "/sessions/play/herdr.sock");
+    let board = Board::new(AUTO);
+    let link = ["item", "link", "S-1", "--pane", PANE, "--agent", "dev"];
+    board.ok(&["item", "unlink", "S-1"]);
+    in_session(board.command(&link), work);
+    list_agent(&board.log, "dev", PANE, "done");
+
+    // The sandbox of its agent keeps it from opening the tab.
+    board.commit("work");
+    let mut report = board.command(&["item", "move", "S-1", "review", "--summary", "done"]);
+    report.env("HERDR_BIN_PATH", "/usr/bin/false");
+    in_session(report, work);
+    let sync = |socket| in_session(board.command(&["sync"]), socket);
+    let output = sync(play);
+    assert!(!output.contains("S-1"), "{output}");
+    assert!(board.tab_commands().is_empty(), "not its tab to open");
+    assert!(sync(work).contains("starting a Reviewer from tab w9:t1"));
+
+    // The tab is done, but `play` has another one of that name.
+    succeeded(board.tab().env("HERDR_SOCKET_PATH", work).output().unwrap());
+    assert_eq!(board.step(), "reviewing");
+    sync(play);
+    assert_eq!(board.closed(), "");
+    sync(work);
+    assert_eq!(board.closed(), "w9:t1\n");
+
+    // An agent with the pane id of the Reviewer has stopped.
+    let pane = board.review()["reviewer_pane"].clone();
+    let pane = pane.as_str().expect("a pane");
+    list_agents(&board.log, &[("somebody", pane, "idle")]);
+    board.age("auto_review", "opened_at", 60);
+    let output = sync(play);
+    assert!(!output.contains("S-1"), "{output}");
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(board.notifications(), "");
+    assert!(sync(work).contains("ended without a verdict"));
+    assert_eq!(board.notifications().lines().count(), 1);
+}
+
+#[test]
+fn a_move_from_another_session_leaves_the_tab_to_the_right_one() {
+    let (work, play) = ("/sessions/work/herdr.sock", "/sessions/play/herdr.sock");
+    let board = Board::new(AUTO);
+    let link = ["item", "link", "S-1", "--pane", PANE, "--agent", "dev"];
+    board.ok(&["item", "unlink", "S-1"]);
+    in_session(board.command(&link), work);
+    list_agent(&board.log, "dev", PANE, "done");
+
+    let output = in_session(board.command(&["item", "move", "S-1", "review"]), play);
+    let why = "S-1: the next sync starts a Reviewer (its agent runs in another Herdr session)";
+    assert!(output.contains(why), "{output}");
+    assert!(board.tab_commands().is_empty());
+    let output = in_session(board.command(&["sync"]), work);
+    assert!(output.contains("starting a Reviewer from tab"), "{output}");
 }
 
 #[test]

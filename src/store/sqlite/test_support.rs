@@ -72,6 +72,20 @@ pub(super) fn item_in_review(store: &mut Store, board_id: i64, title: &str) -> I
     store.get_item(board_id, &item.key).unwrap().unwrap()
 }
 
+/// Pretend that the agent of an item was started in another Herdr session.
+pub(super) fn run_in_another_session(store: &Store, item_id: i64) {
+    let linked = store
+        .conn
+        .execute(
+            "UPDATE item_event
+             SET payload_json = json_object('herdr_socket', '/sessions/other/herdr.sock')
+             WHERE item_id = ?1 AND kind IN ('started', 'linked')",
+            [item_id],
+        )
+        .expect("move the link");
+    assert!(linked > 0, "nobody is linked");
+}
+
 pub(super) fn start_test_review(store: &mut Store, board_id: i64, key: &str) -> ItemReview {
     start_test_review_for(store, board_id, key, None)
 }
