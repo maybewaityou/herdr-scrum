@@ -321,6 +321,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `item new` and `item edit` take values for `--desc` and `--accept` that start with
   `-`, such as a list. They used to fail with `unexpected argument`.
 - The details panel of the TUI scrolls to its last line, even when long text wraps.
+- The details panel of the TUI keeps the line breaks and the indentation of the
+  description, which used to run together into one paragraph. There and in the full
+  details (`Enter`), long lines of the description, the Completion Report and the
+  finalizer's note are aligned when they wrap, in Chinese too.
+- The full details (`Enter`) show how the merge of an item stands, with the finalizer's
+  note. The note of a successful merge was only in the panel. The note of a failed one is
+  no longer repeated in the history below it.
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
