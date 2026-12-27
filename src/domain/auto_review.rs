@@ -174,7 +174,7 @@ impl AutoReview {
     pub const OPEN_DEPENDENCIES: &str = "it depends on unfinished items: {}";
     pub const NOT_MERGED: &str = "the merge failed: {}";
     /// Without its length, like [`EventKind::ALL`].
-    const NOTES: &[&str] = &[
+    pub const NOTES: &[&str] = &[
         Assignment::Review.waiting(),
         Assignment::Rework.waiting(),
         Assignment::Finalize.waiting(),

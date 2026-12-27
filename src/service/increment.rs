@@ -4,6 +4,7 @@
 //! Increment, so Done items whose DoD failed (or was bypassed with `--force`)
 //! are listed separately instead of being presented.
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,8 +13,8 @@ use serde::Serialize;
 
 use crate::config::{Config, SprintReviewConfig};
 use crate::domain::{
-    Board, DodStatus, EventKind, FinalizeState, GoalProgress, Item, ItemKind, NewItem, Sprint,
-    SprintState, Status,
+    Board, DodStatus, EventKind, FinalizeState, GoalOutcome, GoalProgress, Item, ItemKind, Message,
+    NewItem, Sprint, SprintState, Status, Wording,
 };
 use crate::store::Store;
 
@@ -42,7 +43,7 @@ pub struct ExcludedEntry {
     #[serde(flatten)]
     pub entry: IncrementEntry,
     /// Why the item is not part of the Increment.
-    pub reason: String,
+    pub reason: Message,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -184,7 +185,7 @@ fn exclusion_reason(
     store: &Store,
     entry: &IncrementEntry,
     item: &Item,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<Message>> {
     let failing: Vec<&str> = entry
         .dod
         .entries
@@ -193,9 +194,9 @@ fn exclusion_reason(
         .map(|status| status.text.as_str())
         .collect();
     if !failing.is_empty() {
-        return Ok(Some(format!(
+        return Ok(Some(Message::new(
             "Definition of Done not met: {}",
-            failing.join(", ")
+            [failing.join(", ")],
         )));
     }
     if entry.dod.is_empty() {
@@ -214,9 +215,10 @@ fn exclusion_reason(
         .iter()
         .any(|event| event.is(EventKind::DodBypassed))
     {
-        return Ok(Some(
-            "accepted with --force; the Definition of Done was not checked".to_string(),
-        ));
+        return Ok(Some(Message::new(
+            "accepted with --force; the Definition of Done was not checked",
+            [],
+        )));
     }
     Ok(None)
 }
@@ -266,104 +268,132 @@ pub fn add_feedback(
 }
 
 pub fn render_sprint_review_markdown(review: &SprintReview) -> String {
+    render_sprint_review(review, Wording::ENGLISH)
+}
+
+/// The document as Markdown. What the human wrote stays as it is.
+pub fn render_sprint_review(review: &SprintReview, words: Wording) -> String {
     let sprint = &review.sprint;
-    let mut out = format!("# Sprint Review · {}\n\n", sprint.name);
-    out.push_str(&format!(
-        "- Dates: {} → {} ({})\n",
-        sprint.starts_on, sprint.ends_on, sprint.state
-    ));
+    let mut out = format!(
+        "# {} · {}\n\n",
+        words.say("Sprint Review", &[]),
+        sprint.name
+    );
+    let mut fact = |template, values: &[&dyn Display]| {
+        out.push_str(&format!("- {}\n", words.say(template, values)));
+    };
+    let state = words.say(sprint.state.as_str(), &[]);
+    let dates: [&dyn Display; 3] = [&sprint.starts_on, &sprint.ends_on, &state];
+    fact("Dates: {} → {} ({})", &dates);
     if let Some(goal) = &review.product_goal {
-        out.push_str(&format!("- Product Goal: {goal}\n"));
+        fact("Product Goal: {}", &[goal]);
     }
     if let Some(goal) = &sprint.goal {
-        out.push_str(&format!("- Sprint Goal: {goal}\n"));
+        fact("Sprint Goal: {}", &[goal]);
     }
-    if review.goal_progress.total > 0 {
-        out.push_str(&format!(
-            "- Goal items done: {}/{}\n",
-            review.goal_progress.done, review.goal_progress.total
-        ));
+    let GoalProgress { done, total } = review.goal_progress;
+    if total > 0 {
+        fact("Goal items done: {}/{}", &[&done, &total]);
     }
     if let Some(outcome) = sprint.goal_met {
-        let note = sprint
-            .goal_note
-            .as_deref()
-            .map(|note| format!(" — {note}"))
-            .unwrap_or_default();
-        out.push_str(&format!("- Goal outcome: {}{note}\n", outcome.label()));
+        let outcome = goal_outcome(outcome, sprint.goal_note.as_deref(), words);
+        fact("Goal outcome: {}", &[&outcome]);
     }
     if let Some(tag) = &review.tag {
-        out.push_str(&format!("- Increment tag: `{tag}`\n"));
+        fact("Increment tag: `{}`", &[tag]);
     }
 
+    let count = review.increment.len();
     out.push_str(&format!(
-        "\n## Increment\n\n{} item(s), {} points meet the Definition of Done.\n\n",
-        review.increment.len(),
-        review.increment_points
+        "\n## {}\n\n{}\n\n",
+        words.say("Increment", &[]),
+        words.say(
+            "{} item(s), {} points meet the Definition of Done.",
+            &[&count, &review.increment_points]
+        )
     ));
     if review.increment.is_empty() {
-        out.push_str("_Nothing meets the Definition of Done yet._\n");
+        let none = words.say("Nothing meets the Definition of Done yet.", &[]);
+        out.push_str(&format!("_{none}_\n"));
     }
     for entry in &review.increment {
-        out.push_str(&entry_line(entry));
+        out.push_str(&entry_line(entry, words));
         for status in &entry.dod.entries {
             out.push_str(&format!("  - {} {}\n", status.mark(), status.text));
         }
     }
 
     if !review.excluded.is_empty() {
-        out.push_str(
-            "\n## Not in the Increment\n\nDone, but not meeting the Definition of Done; \
-             these must not be presented as part of the Increment.\n\n",
-        );
+        out.push_str(&format!(
+            "\n## {}\n\n{}\n\n",
+            words.say("Not in the Increment", &[]),
+            words.say(
+                "Done, but not meeting the Definition of Done; \
+                 these must not be presented as part of the Increment.",
+                &[]
+            )
+        ));
         for excluded in &review.excluded {
-            out.push_str(&entry_line(&excluded.entry));
-            out.push_str(&format!("  - {}\n", excluded.reason));
+            out.push_str(&entry_line(&excluded.entry, words));
+            out.push_str(&format!("  - {}\n", words.message(&excluded.reason)));
         }
     }
 
+    let status = |status: Status| words.say(status.label(), &[]);
     if !review.unfinished.is_empty() {
-        out.push_str("\n## Not done\n\n");
+        out.push_str(&format!("\n## {}\n\n", words.say("Not done", &[])));
         for item in &review.unfinished {
-            let points = item
-                .points
-                .map(|points| format!(" ({points} pts)"))
-                .unwrap_or_default();
             out.push_str(&format!(
-                "- {} {} — {}{points}\n",
+                "- {} {} — {}{}\n",
                 item.key,
                 item.title,
-                item.status.label()
+                status(item.status),
+                points_suffix(item.points, words)
             ));
         }
     }
 
-    out.push_str("\n## Feedback\n\n");
+    out.push_str(&format!("\n## {}\n\n", words.say("Feedback", &[])));
     if review.feedback.is_empty() {
-        out.push_str(
-            "_None recorded. Add it with `sprint review --feedback \"...\"`; each entry becomes a Product Backlog item._\n",
+        let none = words.say(
+            "None recorded. Add it with `sprint review --feedback \"...\"`; \
+             each entry becomes a Product Backlog item.",
+            &[],
         );
+        out.push_str(&format!("_{none}_\n"));
     }
     for item in &review.feedback {
         out.push_str(&format!(
             "- {} {} — {}\n",
             item.key,
             item.title,
-            item.status.label()
+            status(item.status)
         ));
     }
     out
 }
 
-fn entry_line(entry: &IncrementEntry) -> String {
-    let points = entry
-        .points
-        .map(|points| format!(" ({points} pts)"))
-        .unwrap_or_default();
+/// Whether the Sprint Goal was met, and what the human noted about that.
+pub(super) fn goal_outcome(outcome: GoalOutcome, note: Option<&str>, words: Wording) -> String {
+    let outcome = words.say(outcome.label(), &[]);
+    let note = note.map(|note| format!(" — {note}"));
+    outcome + &note.unwrap_or_default()
+}
+
+/// ` (3 pts)`, or nothing without an estimate.
+pub(super) fn points_suffix(points: Option<u32>, words: Wording) -> String {
+    let points = points.map(|points| words.say(" ({} pts)", &[&points]));
+    points.unwrap_or_default()
+}
+
+fn entry_line(entry: &IncrementEntry, words: Wording) -> String {
+    let points = points_suffix(entry.points, words);
     let goal = if entry.goal_item { " ◎" } else { "" };
     let merge = match (&entry.branch, &entry.merge_commit) {
-        (Some(branch), Some(commit)) => format!(" · merged `{branch}` @ `{}`", short(commit)),
-        (Some(branch), None) => format!(" · merged `{branch}`"),
+        (Some(branch), Some(commit)) => {
+            words.say(" · merged `{}` @ `{}`", &[branch, &short(commit)])
+        }
+        (Some(branch), None) => words.say(" · merged `{}`", &[branch]),
         (None, Some(commit)) => format!(" · `{}`", short(commit)),
         (None, None) => String::new(),
     };
@@ -546,8 +576,9 @@ mod tests {
         assert_eq!(review.increment[0].key, keys[0]);
         assert_eq!(review.increment_points, 3);
         assert_eq!(review.excluded.len(), 2);
-        assert!(review.excluded[0].reason.contains("marker"));
-        assert!(review.excluded[1].reason.contains("--force"));
+        let reason = |index: usize| review.excluded[index].reason.to_string();
+        assert!(reason(0).contains("marker"));
+        assert!(reason(1).contains("--force"));
         assert_eq!(review.unfinished.len(), 1);
         assert_eq!(review.feedback.len(), 1);
 

@@ -28,11 +28,11 @@ impl App {
                     self.view.planner.scroll_back = 0;
                     match result.turn {
                         PlannerTurn::Chat => match result.result {
-                            Ok(text) => self.view.planner.note(ChatRole::Assistant, text),
+                            Ok(text) => self.view.planner.say(ChatRole::Assistant, text),
                             Err(error) => self
                                 .view
                                 .planner
-                                .note(ChatRole::Error, format!("planner error: {error}")),
+                                .note(ChatRole::Error, status_text!("planner error: {}", error)),
                         },
                         PlannerTurn::Plan => match result.result {
                             Ok(text) => {
@@ -41,23 +41,29 @@ impl App {
                                     Ok(plan) => {
                                         let missing_document = result.requirements_expected
                                             && plan.requirements.is_none();
-                                        let document = if plan.requirements.is_some() {
-                                            " · requirements doc included"
+                                        let (items, points) =
+                                            (plan.items.len(), plan.total_points());
+                                        let ready = if plan.requirements.is_some() {
+                                            status_text!(
+                                                "sprint plan ready · {} items · {} points · requirements doc included · preview below",
+                                                items,
+                                                points
+                                            )
                                         } else {
-                                            ""
+                                            status_text!(
+                                                "sprint plan ready · {} items · {} points · preview below",
+                                                items,
+                                                points
+                                            )
                                         };
-                                        self.view.planner.note(
-                                            ChatRole::Info,
-                                            format!(
-                                                "sprint plan ready · {} items · {} points{document} · preview below",
-                                                plan.items.len(),
-                                                plan.total_points()
-                                            ),
-                                        );
+                                        self.view.planner.note(ChatRole::Info, ready);
                                         if missing_document {
                                             self.view.planner.note(
                                                 ChatRole::Info,
-                                                "the planner did not include a requirements document; refine the conversation and generate the plan again to get one",
+                                                status_text!(
+                                                    "the planner did not include a requirements document; \
+                                                     refine the conversation and generate the plan again to get one"
+                                                ),
                                             );
                                         }
                                         self.view.planner_preview = Some(PlannerPreview {
@@ -72,8 +78,9 @@ impl App {
                                     }
                                     Err(error) => self.view.planner.note(
                                         ChatRole::Error,
-                                        format!(
-                                            "could not read the plan: {error}. Refine the conversation and generate the plan again."
+                                        status_text!(
+                                            "could not read the plan: {}. Refine the conversation and generate the plan again.",
+                                            error
                                         ),
                                     ),
                                 }
@@ -81,7 +88,7 @@ impl App {
                             Err(error) => self
                                 .view
                                 .planner
-                                .note(ChatRole::Error, format!("planner error: {error}")),
+                                .note(ChatRole::Error, status_text!("planner error: {}", error)),
                         },
                     }
                 }
@@ -110,9 +117,10 @@ impl App {
     pub(super) fn clear_planner(&mut self) {
         self.view.planner = PlannerView::default();
         self.view.planner_preview = None;
-        self.view
-            .planner
-            .note(ChatRole::Info, "conversation cleared · new session");
+        self.view.planner.note(
+            ChatRole::Info,
+            status_text!("conversation cleared · new session"),
+        );
     }
 
     pub(super) fn submit_planner_message(&mut self) {
@@ -124,7 +132,7 @@ impl App {
             return;
         }
         self.view.planner.input.clear();
-        self.view.planner.note(ChatRole::User, text.clone());
+        self.view.planner.say(ChatRole::User, text.clone());
         self.view.planner.busy = true;
         self.spawn_planner_turn(text, PlannerTurn::Chat);
     }
@@ -142,14 +150,14 @@ impl App {
         {
             self.view.planner.note(
                 ChatRole::Error,
-                "describe your requirements before generating a plan",
+                status_text!("describe your requirements before generating a plan"),
             );
             return;
         }
         if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
             self.view.planner.note(
                 ChatRole::Error,
-                format!(
+                status_text!(
                     "{} is active; close it from the board (X) before starting a new sprint",
                     active.name
                 ),
@@ -159,7 +167,7 @@ impl App {
 
         self.view
             .planner
-            .note(ChatRole::Info, "drafting the sprint plan…");
+            .note(ChatRole::Info, status_text!("drafting the sprint plan…"));
         self.view.planner.busy = true;
         self.spawn_planner_turn(PLAN_REQUEST.to_string(), PlannerTurn::Plan);
     }
@@ -224,7 +232,7 @@ impl App {
             self.view.planner_preview = None;
             self.view.planner.note(
                 ChatRole::Error,
-                format!(
+                status_text!(
                     "{} is active; close it from the board (X), then generate the plan again",
                     active.name
                 ),
@@ -244,7 +252,9 @@ impl App {
             else {
                 self.view.planner.note(
                     ChatRole::Error,
-                    "this board has no repository root, so the requirements document cannot be saved",
+                    status_text!(
+                        "this board has no repository root, so the requirements document cannot be saved"
+                    ),
                 );
                 return;
             };
@@ -260,7 +270,7 @@ impl App {
                 Err(error) => {
                     self.view.planner.note(
                         ChatRole::Error,
-                        format!("could not save the requirements document: {error}"),
+                        status_text!("could not save the requirements document: {}", error),
                     );
                     return;
                 }
@@ -337,7 +347,7 @@ impl App {
                 self.view.planner_preview = None;
                 self.view.planner.note(
                     ChatRole::Error,
-                    format!("could not create the sprint: {error}"),
+                    status_text!("could not create the sprint: {}", error),
                 );
             }
         }
@@ -385,7 +395,7 @@ mod tests {
         let mut app = test_app();
         app.view.planner_open = true;
         app.view.planner.input = "draft".to_string();
-        app.view.planner.note(ChatRole::User, "hello");
+        app.view.planner.say(ChatRole::User, "hello");
         let old_session = app.view.planner.session.clone();
 
         app.handle_key(KeyCode::Char('l'), KeyModifiers::CONTROL);
@@ -598,7 +608,7 @@ mod tests {
         app.store
             .start_sprint(app.board.id, "current", 7, None)
             .unwrap();
-        app.view.planner.note(ChatRole::User, "plan the next one");
+        app.view.planner.say(ChatRole::User, "plan the next one");
 
         app.generate_planner_plan();
 

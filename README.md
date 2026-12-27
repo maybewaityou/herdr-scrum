@@ -1407,11 +1407,14 @@ about a tenth of a second, the board is dark. Set `"light"` if that happens in a
 example over a slow connection. Reopen the board after you change the background or
 this setting. Unknown names mean `default`.
 
-`[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
-form/detail labels, modal titles and hints, and all status messages of the board.
-The detailed errors and warnings that these quote from the store, the services and
-Git remain English, as in the CLI, whose output stays English so agents can parse
-it. Unknown locales fall back to English.
+`[ui] locale = "zh"` localizes the TUI: the header, the cards, the details with the
+notes that the board itself writes into the history, the footer, the help, the forms,
+every overlay (the standup, Sprint Review and Retrospective as well), the hints of the
+planner, and all status messages of the board. What you and the agents write stays as
+it is. The detailed errors and warnings that the messages quote from the store, the
+services and Git remain English, as in the CLI, whose output stays English so agents
+can parse it, like the documents that are written to `docs/`. Unknown locales fall back
+to English.
 
 Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set

@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Message;
 use super::verdict::{EntryVerdict, parse_verdicts, same_text};
 
 /// One Definition of Done entry from `[dod] items`.
@@ -89,10 +90,11 @@ impl CheckFailure {
     }
 
     /// The command and how it ended.
-    pub fn summary(&self) -> String {
+    pub fn summary(&self) -> Message {
+        let command = self.command.clone();
         match self.exit_code {
-            Some(code) => format!("`{}` exit {code}", self.command),
-            None => format!("`{}` did not finish", self.command),
+            Some(code) => Message::new("`{}` exit {}", [command, code.to_string()]),
+            None => Message::new("`{}` did not finish", [command]),
         }
     }
 
@@ -301,7 +303,7 @@ mod tests {
         assert_eq!(status.entries[1].mark(), "[x]");
         assert_eq!(status.checked_commit.as_deref(), Some("abc"));
         let failure = status.entries[0].check_failure.as_ref().expect("failure");
-        assert_eq!(failure.summary(), "`cargo test` exit 101");
+        assert_eq!(failure.summary().to_string(), "`cargo test` exit 101");
         assert_eq!(failure.last_lines(1), ["1 failed"]);
         assert_eq!(failure.last_lines(9), ["test a", "1 failed"]);
         assert!(status.entries[1].check_failure.is_none());

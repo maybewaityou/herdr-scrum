@@ -1,0 +1,87 @@
+//! Notes in the history that the program writes itself, as templates for [`Message`].
+//! The history keeps them in English; the TUI finds the template again and shows the note
+//! in its own language.
+
+use super::auto_review::values_in;
+use super::{
+    Assignment, AutoReview, CheckRound, EventKind, ItemFinalize, Message, StopCause, agent_sync,
+};
+
+pub const VERDICT: &str = "reviewer {}";
+pub const VERDICT_WITH_NOTE: &str = "reviewer {}: {}";
+pub const REVIEWER_EXITED: &str = "reviewer {} exited without a verdict";
+pub const REVIEW_CANCELLED: &str = "review cancelled";
+pub const REPORTED_AGAIN: &str = "the item was reported again";
+pub const TAKEN_OVER: &str = "a human went on without its verdict";
+pub const APPROVED: &str = "reviewer {} approved it";
+pub const APPROVED_COMMIT: &str = "reviewer {} approved commit {}";
+pub const CHECKED: &str = "{}/{} DoD checks passed";
+pub const CHECKED_WITH_FAILURES: &str = "{}/{} DoD checks passed; failed: {}";
+pub const CHECKED_COMMIT: &str = "{}/{} DoD checks passed on {}";
+pub const CHECKED_COMMIT_WITH_FAILURES: &str = "{}/{} DoD checks passed on {}; failed: {}";
+
+impl EventKind {
+    /// The notes that the program writes for such an event and the TUI shows. One that
+    /// begins like another comes before it.
+    pub fn note_templates(self) -> Vec<&'static str> {
+        match self {
+            Self::AgentSync => agent_sync::NOTES.to_vec(),
+            Self::ReviewApproved | Self::ReviewRejected => vec![VERDICT_WITH_NOTE, VERDICT],
+            Self::ReviewCancelled => vec![
+                Assignment::Review.waiting(),
+                REVIEW_CANCELLED,
+                REPORTED_AGAIN,
+                TAKEN_OVER,
+            ],
+            Self::ReviewAborted => vec![REVIEWER_EXITED],
+            Self::AutoAccepted => vec![APPROVED_COMMIT, APPROVED],
+            Self::AutoDoneFailed => AutoReview::NOTES.to_vec(),
+            Self::AutoReviewStopped => {
+                let causes = StopCause::ALL.map(StopCause::template);
+                // That of `Failed` is the note alone.
+                let causes = causes.into_iter().filter(|template| *template != "{}");
+                causes.chain(AutoReview::NOTES.iter().copied()).collect()
+            }
+            Self::FinalizeStopped => vec![ItemFinalize::STOPPED],
+            Self::DodChecked => vec![
+                CHECKED_COMMIT_WITH_FAILURES,
+                CHECKED_COMMIT,
+                CHECKED_WITH_FAILURES,
+                CHECKED,
+            ],
+            Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
+            _ => Vec::new(),
+        }
+    }
+
+    /// What the program wrote as the note of such an event. `None` for what somebody
+    /// else wrote, and for an error.
+    pub fn read_note(self, note: &str) -> Option<Message> {
+        let mut templates = self.note_templates().into_iter();
+        templates.find_map(|template| {
+            let values = values_in(template, note)?;
+            Some(Message { template, values })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_note_is_read_by_the_template_that_it_was_made_of() {
+        for kind in EventKind::ALL {
+            for template in kind.note_templates() {
+                let count = template.matches("{}").count();
+                let values: Vec<String> = (1..=count).map(|value| value.to_string()).collect();
+                let note = Message { template, values };
+                let read = kind.read_note(&note.to_string());
+                assert_eq!(read, Some(note), "{kind}: {template}");
+            }
+        }
+        let theirs = EventKind::Blocked.read_note("reviewer 1 approved it");
+        assert_eq!(theirs, None, "the reason of a human");
+        assert_eq!(EventKind::AgentSync.read_note("agent resumed"), None);
+    }
+}

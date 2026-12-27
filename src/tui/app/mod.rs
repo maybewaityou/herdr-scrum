@@ -53,9 +53,9 @@ pub use self::forms::{
     ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
     StartForm, StartMode,
 };
-// Only the UI tests name the dropdown target directly.
+// Only the UI tests name these directly.
 #[cfg(test)]
-pub use self::forms::DropdownTarget;
+pub use self::forms::{DropdownTarget, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::view::{
     BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Modal,

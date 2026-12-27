@@ -7,10 +7,11 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
-use super::i18n::{fill, tr};
+use super::i18n::{WORDING, agent_status_label, fill, tr};
 use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
-use super::{centered_rect_fixed, clear_popup};
+use super::{centered_rect_fixed, clear_popup, points_label};
 use crate::service::StandupItem;
+use crate::service::increment::render_sprint_review;
 use crate::service::retro::{action_line, render_data};
 use crate::tui::app::{RetroView, SprintReviewView, StandupView};
 
@@ -52,8 +53,7 @@ fn document_lines(markdown: &str) -> Vec<Line<'static>> {
 }
 
 pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, area: Rect) -> bool {
-    let markdown = crate::service::increment::render_sprint_review_markdown(&view.review);
-    let lines = document_lines(&markdown);
+    let lines = document_lines(&render_sprint_review(&view.review, WORDING));
 
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
@@ -108,16 +108,16 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
 
 /// The sprint's data and the notes, and the line of the selected action.
 fn retro_lines(view: &RetroView) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut lines = document_lines(&render_data(&view.retro));
+    let mut lines = document_lines(&render_data(&view.retro, WORDING));
     lines.push(Line::from(""));
-    lines.extend(document_lines(&view.work.notes.reflection()));
+    lines.extend(document_lines(&view.work.notes.reflection(WORDING)));
     lines.push(Line::from(""));
     lines.push(heading(tr("Action items")));
     lines.push(Line::from(""));
     lines.extend(
         view.retro
             .own_actions()
-            .map(|action| Line::from(action_line(action))),
+            .map(|action| Line::from(action_line(action, WORDING))),
     );
 
     let actions = &view.work.notes.actions;
@@ -284,14 +284,14 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
     max_scroll > 0
 }
 
-fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[StandupItem]) {
+fn standup_section(lines: &mut Vec<Line<'static>>, title: &'static str, items: &[StandupItem]) {
     lines.push(Line::from(Span::styled(
-        title.to_string(),
+        tr(title),
         Style::default().fg(accent()).add_modifier(Modifier::BOLD),
     )));
     if items.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  none",
+            format!("  {}", tr("none")),
             Style::default().fg(muted_text()),
         )));
     } else {
@@ -307,15 +307,15 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
                     Style::default().fg(gray()),
                 ),
             ];
-            if let Some(points) = item.points {
+            if item.points.is_some() {
                 spans.push(Span::styled(
-                    format!(" · {points}pt"),
+                    format!(" · {}", points_label(item.points)),
                     Style::default().fg(gray()),
                 ));
             }
             match (&item.agent, &item.agent_status) {
                 (Some(agent), Some(status)) => spans.push(Span::styled(
-                    format!(" · {agent}:{status}"),
+                    format!(" · {agent}:{}", agent_status_label(status)),
                     Style::default().fg(green()),
                 )),
                 (Some(agent), None) => spans.push(Span::styled(
@@ -326,7 +326,7 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
             }
             if let Some(note) = &item.note {
                 spans.push(Span::styled(
-                    format!(" — {note}"),
+                    format!(" — {}", note.text(WORDING)),
                     Style::default().fg(yellow()),
                 ));
             }
@@ -341,10 +341,9 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::ScrumEvent;
-    use crate::domain::Status;
-    use crate::service::StandupItem;
+    use crate::domain::{BlockedBy, ScrumEvent, Status};
     use crate::service::retro::ProposedAction;
+    use crate::service::{StandupItem, standup};
     use crate::tui::app::{BoardView, SprintEventPrompt, StandupView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -437,14 +436,18 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         let standup_item =
-            |key: &str, title: &str, status: Status, note: Option<&str>| StandupItem {
+            |key: &str, title: &str, status: Status, by: Option<BlockedBy>| StandupItem {
                 key: key.to_string(),
                 title: title.to_string(),
                 status,
                 points: Some(3),
                 agent: Some("claude".to_string()),
                 agent_status: Some("done".to_string()),
-                note: note.map(str::to_string),
+                note: by.map(|by| standup::Block {
+                    by: Some(by),
+                    hours: None,
+                    reason: None,
+                }),
             };
         view.standup = Some(StandupView {
             report: crate::service::StandupReport {
@@ -461,7 +464,7 @@ mod tests {
                     "S-3",
                     "stuck",
                     Status::Blocked,
-                    Some("blocked by human"),
+                    Some(BlockedBy::Human),
                 )],
                 sprint_goal: None,
             },

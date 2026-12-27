@@ -43,7 +43,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
         ),
         form_row(
             "Kind",
-            format!("{} ▾", form.kind.as_str()),
+            format!("{} ▾", tr(form.kind.as_str())),
             form.field == NewItemField::Kind,
         ),
         form_row(
@@ -53,7 +53,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
         ),
         form_row(
             "Sprint",
-            format!("{} ▾", form.sprint.label()),
+            format!("{} ▾", tr(form.sprint.label())),
             form.field == NewItemField::Sprint,
         ),
         form_row(
@@ -79,7 +79,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
     ];
 
     let table = Table::new(rows, [Constraint::Length(13), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
+        .header(form_header())
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -118,6 +118,10 @@ fn form_row(label: &'static str, value: String, active: bool) -> Row<'static> {
     Row::new(vec![Cell::from(tr(label).to_string()), Cell::from(value)]).style(style)
 }
 
+fn form_header() -> Row<'static> {
+    Row::new(["FIELD", "VALUE"].map(tr)).style(Style::default().fg(muted_text()))
+}
+
 fn long_preview(text: &str) -> String {
     if text.trim().is_empty() {
         return tr("(empty)").to_string();
@@ -131,7 +135,7 @@ fn long_preview(text: &str) -> String {
         first.to_string()
     };
     if lines > 1 {
-        preview.push_str(&format!("  ({lines} lines)"));
+        preview.push_str(&fill("  ({} lines)", &[lines.to_string()]));
     }
     preview
 }
@@ -146,7 +150,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
     let widest = dropdown
         .options
         .iter()
-        .map(|option| option.chars().count())
+        .map(|option| Span::raw(option).width())
         .max()
         .unwrap_or(0);
     let width = (widest as u16 + 8).clamp(24, 44).min(area.width);
@@ -183,7 +187,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(format!(" {} ", dropdown.title)),
+            .title(format!(" {} ", tr(dropdown.title))),
     );
     let mut state = ListState::default().with_selected(Some(dropdown.selected));
     frame.render_stateful_widget(list, popup, &mut state);
@@ -204,8 +208,8 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
                     &[form.item_keys.len().to_string()]
                 )
             ),
-            StartMode::Start => format!(" Start {keys} "),
-            StartMode::Review => format!(" Review {keys} "),
+            StartMode::Start => format!(" {} ", fill("Start {}", &[&keys])),
+            StartMode::Review => format!(" {} ", fill("Review {}", &[&keys])),
         });
     let inner = block.inner(popup);
     clear_popup(frame, popup);
@@ -234,7 +238,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
         ),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
+        .header(form_header())
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -285,7 +289,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
         ),
     ];
     let table = Table::new(rows, [Constraint::Length(12), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
+        .header(form_header())
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -471,7 +475,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
         form_row("Mode", mode.to_string(), form.field == SprintField::Mode),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
+        .header(form_header())
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -516,7 +520,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
         ),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
+        .header(form_header())
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 

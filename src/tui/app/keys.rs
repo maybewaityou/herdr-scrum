@@ -210,7 +210,7 @@ impl App {
                 self.view.planner_preview = None;
                 self.view.planner.note(
                     ChatRole::Info,
-                    "plan preview closed · refine it and generate the plan again".to_string(),
+                    status_text!("plan preview closed · refine it and generate the plan again"),
                 );
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {

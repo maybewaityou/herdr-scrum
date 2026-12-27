@@ -1,6 +1,6 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::{ItemFinalize, Message, Status};
+use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -23,6 +23,91 @@ pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
 /// A message from the service, in the language of the TUI.
 pub fn translate(message: &Message) -> String {
     fill(message.template, &message.values)
+}
+
+/// For the reports that the service writes: the TUI shows them in its own language.
+pub(super) const WORDING: Wording = Wording::new(translate);
+
+/// The state of an agent, as Herdr names it.
+pub(super) fn agent_status_label(status: &str) -> &str {
+    if locale() == Locale::En {
+        return status;
+    }
+    match status {
+        "working" => "工作中",
+        "blocked" => "等待确认",
+        "done" => "已停下",
+        "idle" => "空闲",
+        "unknown" => "未知",
+        _ => status,
+    }
+}
+
+/// A status in the history, where the English is that of the CLI.
+pub(super) fn history_status(status: Status) -> &'static str {
+    match locale() {
+        Locale::En => status.as_str(),
+        Locale::Zh => status_label(status),
+    }
+}
+
+/// What happened, in at most 14 columns: the history aligns what follows. The English
+/// is that of the CLI, which is also what a newer version may have written.
+pub(super) fn event_label(event: &ItemEvent) -> &str {
+    let kind = event.event_kind().filter(|_| locale() == Locale::Zh);
+    let Some(kind) = kind else {
+        return &event.kind;
+    };
+    match kind {
+        EventKind::Created => "创建",
+        EventKind::Edited => "编辑",
+        EventKind::Moved => "移动",
+        EventKind::Planned => "调整冲刺",
+        EventKind::AddedToSprint => "加入冲刺",
+        EventKind::RemovedFromSprint => "移出冲刺",
+        EventKind::SprintClosed => "冲刺关闭",
+        EventKind::SprintCancelled => "冲刺取消",
+        EventKind::Started => "启动",
+        EventKind::PreparationFailed => "准备失败",
+        EventKind::StartFailed => "启动失败",
+        EventKind::Linked => "关联",
+        EventKind::Unlinked => "解除关联",
+        EventKind::Ranked => "排序",
+        EventKind::Archived => "归档",
+        EventKind::Unarchived => "恢复",
+        EventKind::MovedToBoard => "转移看板",
+        EventKind::ParentChanged => "修改父项",
+        EventKind::DependencyAdded => "添加依赖",
+        EventKind::DependencyRemoved => "移除依赖",
+        EventKind::Blocked => "阻塞",
+        EventKind::Unblocked => "解除阻塞",
+        EventKind::AgentSync => "同步 Agent",
+        EventKind::AgentOutput => "Agent 输出",
+        EventKind::CompletionReported => "报告完工",
+        EventKind::Prompted => "发送消息",
+        EventKind::ReviewRequested => "请求审核",
+        EventKind::ReviewApproved => "审核通过",
+        EventKind::ReviewRejected => "审核驳回",
+        EventKind::ReviewCancelled => "审核取消",
+        EventKind::ReviewAborted => "审核中止",
+        EventKind::AutoAccepted => "自动接受",
+        EventKind::AutoDoneFailed => "自动接受失败",
+        EventKind::ReworkRequested => "退回返工",
+        EventKind::AutoReworkRequested => "自动退回返工",
+        EventKind::FinalizeRequested => "开始收尾",
+        EventKind::FinalizeStopped => "收尾停下",
+        EventKind::FinalizeCancelled => "收尾取消",
+        EventKind::FinalizeAborted => "收尾中止",
+        EventKind::FinalizeFailed => "收尾失败",
+        EventKind::Finalized => "收尾完成",
+        EventKind::DodChecked => "完成定义校验",
+        EventKind::DodCheckInterrupted => "校验被中断",
+        EventKind::AutoReviewStopped => "自动审核停下",
+        EventKind::DodBypassed => "跳过完成定义",
+        EventKind::DorBypassed => "跳过就绪定义",
+        EventKind::Refined => "细化",
+        EventKind::Escalated => "升级提醒",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,12 +310,12 @@ translations! {
         "archive / restore marked items" => "归档/恢复已标记项",
         "move within the priority group" => "在同一优先级组内移动",
         "start Ready item (or marked items), one agent each" => {
-            "启动 Ready 项(或已标记项),每项一个 Agent"
+            "启动就绪项(或已标记项),每项一个 Agent"
         }
         "prompt the item's linked agent" => "向已关联 Agent 发送消息",
         "mark Done (human confirm)" => "标记完成(需人工确认)",
         "mark Done (human confirm; runs finalize when configured)" => {
-            "标记完成(需人工确认;配置 finalize 时先合并并清理)"
+            "标记完成(需人工确认;配置了收尾 Agent 时先合并并清理)"
         }
         "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
         "rename item" => "重命名工作项",
@@ -247,7 +332,7 @@ translations! {
             "归档会使它们退出冲刺统计(剩余点数、WIP、结转)。"
         }
         "Cancel and set a final status (Done / Cancelled) instead." => {
-            "请取消并先设置终态(Done / Cancelled)。"
+            "请取消并先设置终态(完成 / 已取消)。"
         }
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
@@ -258,7 +343,7 @@ translations! {
         "running setup" => "正在运行 setup",
         "reviewing" => "审核中",
         "returning" => "退回中",
-        "return Review item for rework, with the reason" => "附上原因，把 Review 项退回返工",
+        "return Review item for rework, with the reason" => "附上原因，把评审中的工作项退回返工",
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
@@ -364,7 +449,7 @@ translations! {
         }
         "the Finalizer {} is Waiting for Approval in {}; \
          answer it (`f` on the board), then accept the item again (`d`)" => {
-            "Finalizer {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
+            "收尾 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
         }
         "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
@@ -447,6 +532,7 @@ translations! {
         "open / select / confirm" => "打开 / 选择 / 确认",
         "cycle option" => "循环选项",
         "cancel" => "取消",
+        "type" => "输入文字",
         "filter by key, title, agent, label, description, ref" => {
             "按键、标题、Agent、标签、描述、外部引用过滤"
         }
@@ -460,7 +546,7 @@ translations! {
         "Points" => "点数",
         "Labels" => "标签",
         "Description" => "描述",
-        "Acceptance" => "验收",
+        "Acceptance" => "验收标准",
         "Acceptance criteria" => "验收标准",
         "Dry run" => "试运行",
         "Workspace" => "工作区",
@@ -470,7 +556,57 @@ translations! {
         "Goal" => "目标",
         "Mode" => "模式",
         "Name" => "名称",
+        "FIELD" => "字段",
+        "VALUE" => "值",
+        "auto" => "自动",
+        "current" => "当前冲刺",
+        "  ({} lines)" => "  （{} 行）",
+        "Start {}" => "启动 {}",
+        "Review {}" => "审核 {}",
+        // Kinds
+        "story" => "故事",
+        "task" => "任务",
+        "bug" => "缺陷",
+        "spike" => "探索",
+        "improvement" => "改进",
+        // Cards and the header
+        "{}pt" => "{}点",
+        "{}/{}pt" => "{}/{}点",
+        "{}… {}s" => "{}… {} 秒",
+        "filter: {}" => "过滤：{}",
+        "filter: {}_" => "过滤：{}_",
+        "due {}" => "截止 {}",
+        "due {} · overdue" => "截止 {} · 已超期",
         // Details
+        "No item selected. Use h/l and j/k to navigate." => "未选择工作项。用 h/l 和 j/k 移动。",
+        "auto review" => "自动审核",
+        "finalize" => "收尾",
+        "archived" => "归档",
+        "yes · Space + A restores" => "是 · 按 Space + A 恢复",
+        "description" => "描述",
+        "acceptance" => "验收标准",
+        "report" => "完工报告",
+        "checks" => "校验",
+        "goal" => "目标",
+        "pending" => "当前操作",
+        "blocked by" => "依赖",
+        "blocks" => "被依赖",
+        "parent" => "父项",
+        "children" => "子项",
+        "due" => "截止日",
+        " (overdue)" => "（已超期）",
+        "time" => "耗时",
+        "estimate {} min · spent {} min" => "估时 {} 分钟 · 实际 {} 分钟",
+        "blocked" => "阻塞",
+        // The width of the other fields, which the English misses by one.
+        "  blocked_by  " => "  阻塞         ",
+        "by {}" => "由{}提出",
+        "by -" => "提出者未知",
+        "events" => "历史",
+        "(none)" => "（无）",
+        "workspace={} tab={} pane={} agent={} ({})" => {
+            "工作区={} 标签页={} 窗格={} Agent={}（{}）"
+        }
         "Meta" => "元信息",
         "History" => "历史",
         "sprint" => "冲刺",
@@ -483,6 +619,96 @@ translations! {
         "created" => "创建",
         "updated" => "更新",
         "completed" => "完成时间",
+        // What the program writes into the history
+        "agent working" => "Agent 正在工作",
+        "agent blocked" => "Agent 等待确认",
+        "agent stopped without a Completion Report" => "Agent 没有报告完工就停下了",
+        "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
+        "reviewer {}" => "审核者 {}",
+        "reviewer {}: {}" => "审核者 {}：{}",
+        "reviewer {} exited without a verdict" => "审核者 {} 没有给出结论就退出了",
+        "the item was reported again" => "工作项又报告了完工",
+        "a human went on without its verdict" => "人没有等它的结论就继续了",
+        "reviewer {} approved it" => "审核者 {} 已通过",
+        "reviewer {} approved commit {}" => "审核者 {} 已通过提交 {}",
+        "{}/{} DoD checks passed" => "完成定义的校验通过 {}/{}",
+        "{}/{} DoD checks passed; failed: {}" => "完成定义的校验通过 {}/{}；未通过：{}",
+        "{}/{} DoD checks passed on {}" => "完成定义的校验通过 {}/{}，提交 {}",
+        "{}/{} DoD checks passed on {}; failed: {}" => {
+            "完成定义的校验通过 {}/{}，提交 {}；未通过：{}"
+        }
+        // Standup, Sprint Review and Retrospective
+        "Yesterday" => "昨天",
+        "Today" => "今天",
+        "Blockers" => "阻塞",
+        "none" => "无",
+        "blocked by human" => "由人提出的阻塞",
+        "blocked by agent" => "由 Agent 提出的阻塞",
+        "{} for {}" => "{}，已持续 {}",
+        "{}: {}" => "{}：{}",
+        "{}m" => "{} 分钟",
+        "{}h" => "{} 小时",
+        "{}h {}m" => "{} 小时 {} 分钟",
+        "{}d {}h" => "{} 天 {} 小时",
+        "Dates: {} → {} ({})" => "日期：{} → {}（{}）",
+        "Dates: {} → {}" => "日期：{} → {}",
+        "State: {}" => "状态：{}",
+        "Goal: {}" => "目标：{}",
+        "Product Goal: {}" => "产品目标：{}",
+        "Sprint Goal: {}" => "冲刺目标：{}",
+        "Goal items done: {}/{}" => "已完成的目标项：{}/{}",
+        "Goal outcome: {}" => "目标达成：{}",
+        "Increment tag: `{}`" => "增量的 tag：`{}`",
+        "Increment" => "增量",
+        "{} item(s), {} points meet the Definition of Done." => {
+            "{} 个工作项（{} 点）满足完成定义。"
+        }
+        "Nothing meets the Definition of Done yet." => "还没有工作项满足完成定义。",
+        "Not in the Increment" => "不属于增量",
+        "Done, but not meeting the Definition of Done; \
+         these must not be presented as part of the Increment." => {
+            "已完成，但不满足完成定义；不能作为增量的一部分展示。"
+        }
+        "Definition of Done not met: {}" => "不满足完成定义：{}",
+        "accepted with --force; the Definition of Done was not checked" => {
+            "用 --force 接受；没有检查完成定义"
+        }
+        "Not done" => "未完成",
+        "Feedback" => "反馈",
+        "None recorded. Add it with `sprint review --feedback \"...\"`; \
+         each entry becomes a Product Backlog item." => {
+            "还没有记录。用 `sprint review --feedback \"...\"` 添加；每条反馈会成为一个 Product Backlog 项。"
+        }
+        " ({} pts)" => "（{} 点）",
+        " · merged `{}` @ `{}`" => " · 已合并 `{}` @ `{}`",
+        " · merged `{}`" => " · 已合并 `{}`",
+        "Capacity: {} points" => "容量：{} 点",
+        "Committed: {} points" => "承诺点数：{} 点",
+        "Committed: -" => "承诺点数：-",
+        "Velocity: {} points ({})" => "速率：{} 点（{} 项）",
+        "Remaining at close: {} points" => "关闭时剩余：{} 点",
+        "Completed items:" => "已完成的工作项：",
+        "Returned to the Product Backlog when the sprint ended:" => {
+            "冲刺结束时返回 Product Backlog 的工作项："
+        }
+        "{} — was {}" => "{} — 当时为“{}”",
+        "Time in each stage" => "各阶段耗时",
+        "{} across {} item(s), longest {} ({})" => "{}，涉及 {} 个工作项，最长 {}（{}）",
+        "Open action items from earlier retrospectives" => "往期回顾中未完成的行动项",
+        " (from {})" => "（来自 {}）",
+        "Nothing was returned from Review." => "没有工作项从评审退回。",
+        "{} return(s) from Review:" => "从评审退回 {} 次：",
+        "by {}: {}" => "由{}退回：{}",
+        "human" => "人",
+        // With the blanks that it needs between Chinese characters.
+        "agent" => " Agent ",
+        "Impediments" => "阻塞记录",
+        "Nothing was blocked." => "没有工作项被阻塞。",
+        "{} blocked period(s), {} in total:" => "阻塞 {} 次，共 {}：",
+        "{} by {}" => "{}，由{}提出",
+        " · escalated {}×" => " · 已升级 {} 次",
+        "What went well" => "做得好的地方",
+        "What to improve" => "需要改进的地方",
         // Burndown
         "Burndown" => "燃尽图",
         "Cumulative flow" => "累积流图",
@@ -501,9 +727,22 @@ translations! {
         "remaining" => "剩余",
         "Remaining" => "剩余",
         "ideal" => "理想",
+        "done" => "已完成",
+        "… +{} lanes" => "… 还有 {} 个泳道",
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
             "尚无快照。请在冲刺进行时运行 `herdr-scrum report snapshot`。"
         }
+        // Dialogs
+        " +{} more" => " 还有 {} 个",
+        "Accept {} as Done?" => "接受 {} 为完成？",
+        "review ✓" => "审核 ✓",
+        "review ✗" => "审核 ✗",
+        "check ✓" => "校验 ✓",
+        "check ✗" => "校验 ✗",
+        "`{}` exit {}" => "`{}` 退出码 {}",
+        "`{}` did not finish" => "`{}` 没有运行完",
+        "{} pts" => "{} 点",
+        " Move {} · from {} " => " 移动 {} · 从“{}” ",
         // Overlay titles and buttons
         "New item" => "新建工作项",
         "Start sprint" => "开始冲刺",
@@ -617,6 +856,48 @@ translations! {
         "{} is no longer available" => "{} 已不可用",
         "{} is already starting" => "{} 已在启动中",
         "{}: {}…" => "{}：{}…",
+        // The planner and its plan
+        "Describe what this sprint should achieve. I will ask clarifying questions. \
+         Once they are answered, generate the plan." => {
+            "请描述这个冲刺要达成什么。我会提问来澄清需求；问题都回答之后，就可以生成计划。"
+        }
+        "conversation cleared · new session" => "已清空对话 · 新会话",
+        "describe your requirements before generating a plan" => "请先描述需求，再生成计划",
+        "{} is active; close it from the board (X) before starting a new sprint" => {
+            "{} 是活跃冲刺；请先在看板上关闭它（X），再开始新冲刺"
+        }
+        "{} is active; close it from the board (X), then generate the plan again" => {
+            "{} 是活跃冲刺；请先在看板上关闭它（X），再重新生成计划"
+        }
+        "drafting the sprint plan…" => "正在起草冲刺计划…",
+        "planner error: {}" => "规划器出错：{}",
+        "sprint plan ready · {} items · {} points · preview below" => {
+            "冲刺计划已就绪 · {} 项 · {} 点 · 预览见下方"
+        }
+        "sprint plan ready · {} items · {} points · requirements doc included · preview below" => {
+            "冲刺计划已就绪 · {} 项 · {} 点 · 含需求文档 · 预览见下方"
+        }
+        "the planner did not include a requirements document; \
+         refine the conversation and generate the plan again to get one" => {
+            "规划器没有附上需求文档；如果需要，请补充对话后重新生成计划"
+        }
+        "could not read the plan: {}. Refine the conversation and generate the plan again." => {
+            "无法读取计划：{}。请补充对话后重新生成计划。"
+        }
+        "this board has no repository root, so the requirements document cannot be saved" => {
+            "这个看板没有仓库根目录，无法保存需求文档"
+        }
+        "could not save the requirements document: {}" => "无法保存需求文档：{}",
+        "could not create the sprint: {}" => "无法创建冲刺：{}",
+        "plan preview closed · refine it and generate the plan again" => {
+            "已关闭计划预览 · 可以补充对话后重新生成计划"
+        }
+        " New sprint · {} · describe requirements " => " 新冲刺 · {} · 请描述需求 ",
+        "Timebox  {} days  ·  {} items  ·  {} points" => "时间盒  {} 天  ·  {} 项  ·  {} 点",
+        "⚠ {} is active; close it before creating this sprint" => {
+            "⚠ {} 是活跃冲刺；创建这个冲刺前请先关闭它"
+        }
+        "reuse {}  " => "移入 {}  ",
         // Status messages: closed and cancelled overlays
         "standup closed" => "已关闭站会",
         "details closed" => "已关闭详情",
@@ -846,6 +1127,8 @@ mod tests {
         // Some templates only have punctuation around their values.
         let has_words =
             |text: &str| text.contains(|character: char| character.is_ascii_alphabetic());
+        // An agent is an Agent in Chinese as well.
+        let has_words = |text: &str| has_words(text) && text != "agent";
         for (english, chinese) in TRANSLATIONS.iter().filter(|(text, _)| has_words(text)) {
             assert!(chinese.contains(is_chinese), "{english} => {chinese}");
         }

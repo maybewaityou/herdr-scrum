@@ -10,9 +10,9 @@ use ratatui::widgets::{
     Axis, Block, BorderType, Borders, Chart, Dataset, Fill, GraphType, Paragraph, Wrap,
 };
 
-use super::i18n::tr;
+use super::i18n::{fill, tr};
 use super::theme::{accent, muted_border, muted_text, status_color, yellow};
-use super::{centered_rect, clear_popup, fit_count, fit_line};
+use super::{centered_rect, clear_popup, fit_count, fit_line, padded};
 use crate::domain::{CfdPoint, Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
@@ -36,7 +36,9 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
 
     let mut header = vec![Line::from(format!(
         "{} → {} · {}",
-        burndown.sprint.starts_on, burndown.sprint.ends_on, burndown.sprint.state
+        burndown.sprint.starts_on,
+        burndown.sprint.ends_on,
+        tr(burndown.sprint.state.as_str())
     ))];
     if let Some(capacity) = burndown.sprint.capacity_points {
         header.push(Line::from(format!("{} {capacity}", tr("capacity"))));
@@ -224,7 +226,9 @@ pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
     frame.render_widget(
         Paragraph::new(format!(
             "{} → {} · {}",
-            cfd.sprint.starts_on, cfd.sprint.ends_on, cfd.sprint.state
+            cfd.sprint.starts_on,
+            cfd.sprint.ends_on,
+            tr(cfd.sprint.state.as_str())
         )),
         header,
     );
@@ -485,9 +489,9 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
     if groups.len() > max_rows && max_rows > 0 {
         body.pop();
         body.push(format!(
-            "{} │ … +{} lanes",
+            "{} │ {}",
             fit_width("…", label_width),
-            groups.len() - body.len()
+            fill("… +{} lanes", &[(groups.len() - body.len()).to_string()])
         ));
     }
 
@@ -508,8 +512,7 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
 /// `text` in exactly `width` terminal columns. One that is cut ends in `…`.
 fn fit_width(text: &str, width: usize) -> String {
     let line = fit_line(Line::from(text.to_string()), width);
-    let padding = width.saturating_sub(line.width());
-    format!("{line}{}", " ".repeat(padding))
+    padded(&line.to_string(), width)
 }
 
 /// As many whole `keys` as fit in `width` terminal columns, and `+N` for the
@@ -539,7 +542,7 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
             continue;
         }
         let keys: Vec<String> = match group_by {
-            SwimlaneGroup::Kind => vec![item.kind.as_str().to_string()],
+            SwimlaneGroup::Kind => vec![tr(item.kind.as_str()).to_string()],
             SwimlaneGroup::Label => {
                 if item.labels.is_empty() {
                     vec![tr("unlabeled").to_string()]

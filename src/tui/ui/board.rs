@@ -8,12 +8,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::help::key_label;
-use super::i18n::{fill, tr};
+use super::i18n::{agent_status_label, fill, tr};
 use super::theme::{
     accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
 };
 use super::wrap::{clamped, hanging};
-use super::{fit_count, fit_line, pending_label, step_label};
+use super::{fit_count, fit_line, pending_label, points_label, step_label};
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, SprintProgress,
     SprintState, Status,
@@ -166,9 +166,9 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     let mut room = Room(width.saturating_sub(title.width() + taken));
 
     let filter = if view.filter_mode {
-        format!("filter: {}_{SEPARATOR}", view.filter)
+        fill("filter: {}_", &[&view.filter]) + SEPARATOR
     } else if !view.filter.is_empty() {
-        format!("filter: {}{SEPARATOR}", view.filter)
+        fill("filter: {}", &[&view.filter]) + SEPARATOR
     } else {
         String::new()
     };
@@ -215,12 +215,11 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
 
 /// Such as `12/40pt`.
 fn progress_label(progress: SprintProgress) -> String {
-    match progress {
-        SprintProgress::Points { done, total } => format!("{done}/{total}pt"),
-        SprintProgress::Items { done, total } => {
-            fill("{}/{} items", &[done.to_string(), total.to_string()])
-        }
-    }
+    let (template, done, total) = match progress {
+        SprintProgress::Points { done, total } => ("{}/{}pt", done, total),
+        SprintProgress::Items { done, total } => ("{}/{} items", done, total),
+    };
+    fill(template, &[done.to_string(), total.to_string()])
 }
 
 /// How many items wait for the human, on the whole board, and the key that goes to
@@ -394,8 +393,9 @@ fn card_heading(
     }
 
     // A narrow column gets a shorter form, never a part of a number.
-    let (points, priority) = (item.points_label(), item.priority_label());
-    let bare_points = points.trim_end_matches("pt");
+    let (points, priority) = (points_label(item.points), item.priority_label());
+    let bare_points = item.points.map(|points| points.to_string());
+    let bare_points = bare_points.as_deref().unwrap_or("-");
     let room = width.saturating_sub(heading.width());
     let meta = [
         format!("  {points} · {priority}"),
@@ -461,7 +461,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             AgentStatus::Blocked => yellow(),
             AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => gray(),
         };
-        states.push(("● ", status.clone(), color));
+        states.push(("● ", agent_status_label(status).to_string(), color));
     }
 
     // A verdict describes the Review column, not the item forever. Once the
@@ -515,9 +515,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             && item.archived_at.is_none()
             && !matches!(item.status, Status::Done | Status::Cancelled);
         states.push(if overdue {
-            ("", format!("due {due} · overdue"), yellow())
+            ("", fill("due {} · overdue", &[due]), yellow())
         } else {
-            ("", format!("due {due}"), gray())
+            ("", fill("due {}", &[due]), gray())
         });
     }
     if view.marks_sprint(item) {
@@ -839,9 +839,10 @@ pub(super) mod tests {
                     "{status}"
                 );
                 let label: String = sprint_view_label(&view).chars().take(10).collect();
-                let start = format!("filter: retry  ·  {label}");
+                let start = format!("{}  ·  {label}", fill("filter: {}", &["retry"]));
                 assert!(title.contains(&start), "{title}");
-                assert!(title.contains("  ·  ⚠ 12/40pt · "), "{title}");
+                let progress = fill("{}/{}pt", &["12", "40"]);
+                assert!(title.contains(&format!("  ·  ⚠ {progress} · ")), "{title}");
             }
         }
     }
@@ -906,15 +907,15 @@ pub(super) mod tests {
                  ⚠ sprint-12 · 12/40pt · overdue 2d · X to close",
             ],
             [
-                "herdr-scrum  ·  当前工作  ·  sprint-12 · 12/40pt · 剩 3 天",
+                "herdr-scrum  ·  当前工作  ·  sprint-12 · 12/40点 · 剩 3 天",
                 "herdr-scrum  ·  当前工作  ·  ◆ 不离开终端就能规划、启动、审核并接受所有的…  ·  \
-                 sprint-12 · 12/40pt · 剩 3 天",
-                "⚠ 轮到你：2（y）  当前工作  ·  sprint-12 · 12/40pt · 剩 3 天",
+                 sprint-12 · 12/40点 · 剩 3 天",
+                "⚠ 轮到你：2（y）  当前工作  ·  sprint-12 · 12/40点 · 剩 3 天",
                 "⚠ 轮到你：2（y）  herdr-scrum  ·  当前工作  ·  ◆ 不离开终端就能规划、启动…  ·  \
-                 sprint-12 · 12/40pt · 剩 3 天",
-                "⚠ 轮到你：2（y）  filter: retry  ·  当…  ·  ⚠ 12/40pt · 已超期 2 天",
-                "⚠ 轮到你：2（y）  filter: retry  ·  当前工作  ·  \
-                 ⚠ sprint-12 · 12/40pt · 已超期 2 天 · 按 X 关闭",
+                 sprint-12 · 12/40点 · 剩 3 天",
+                "⚠ 轮到你：2（y）  过滤：retry  ·  当前…  ·  ⚠ 12/40点 · 已超期 2 天",
+                "⚠ 轮到你：2（y）  过滤：retry  ·  当前工作  ·  \
+                 ⚠ sprint-12 · 12/40点 · 已超期 2 天 · 按 X 关闭",
             ],
         ]) {
             TEST_LOCALE.set(Some(locale));
@@ -934,7 +935,10 @@ pub(super) mod tests {
 
     #[test]
     fn the_header_gives_up_the_dates_first_and_then_the_product_goal() {
-        for ((locale, goal), left) in GOALS.into_iter().zip(["3d left", "剩 3 天"]) {
+        for ((locale, goal), left) in GOALS
+            .into_iter()
+            .zip(["12/40pt · 3d left", "12/40点 · 剩 3 天"])
+        {
             TEST_LOCALE.set(Some(locale));
             for goal in [goal, "Ship"] {
                 let mut view = sprint_board(goal, 3);
@@ -944,7 +948,7 @@ pub(super) mod tests {
                     view.filter = filter.to_string();
                     let title = |width| title(&view, width);
                     let shown = |part: &str| (80..=220).find(|width| title(*width).contains(part));
-                    assert_eq!(shown(&format!("12/40pt · {left}")), Some(80));
+                    assert_eq!(shown(left), Some(80));
                     let board = shown("herdr-scrum").expect("the board");
                     let goal = shown("◆ ").expect("the goal");
                     let dates = shown(&dates).expect("the dates");
@@ -961,8 +965,10 @@ pub(super) mod tests {
 
     #[test]
     fn the_header_has_room_for_the_progress_next_to_long_names() {
-        for ((locale, mut view), days) in crowded_views().into_iter().zip(["overdue", "已超期"])
-        {
+        for ((locale, mut view), [facts, filter]) in crowded_views().into_iter().zip([
+            ["12/40pt · overdue", "filter: retry"],
+            ["12/40点 · 已超期", "过滤：retry"],
+        ]) {
             TEST_LOCALE.set(Some(locale));
             view.board_name = "a-board-with-quite-a-long-name-".repeat(3);
             view.your_turns = (1..=12).map(|id| format!("S-{id}")).collect();
@@ -973,9 +979,8 @@ pub(super) mod tests {
                     view.filter_mode = filter_mode;
                     for width in 80..=200 {
                         let title = title(&view, width);
-                        let facts = format!("12/40pt · {days}");
-                        assert!(title.contains(&facts), "{width}: {title}");
-                        assert!(title.contains("filter: retry"), "{width}: {title}");
+                        assert!(title.contains(facts), "{width}: {title}");
+                        assert!(title.contains(filter), "{width}: {title}");
                     }
                 }
             }
@@ -996,7 +1001,7 @@ pub(super) mod tests {
             (
                 Locale::Zh,
                 [
-                    "冲刺 older（已关闭）  ·  2026-12-01 → 2026-12-14 · 12/40pt",
+                    "冲刺 older（已关闭）  ·  2026-12-01 → 2026-12-14 · 12/40点",
                     "冲刺 older（已关闭）  ·  2026-12-01 → 2026-12-14 · 3/5 项",
                     "当前工作  ·  无活跃冲刺",
                 ],

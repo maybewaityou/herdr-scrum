@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::tr;
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
-use super::{centered_rect_fixed, clear_popup};
+use super::{centered_rect_fixed, clear_popup, padded};
 use crate::domain::{Item, Status};
 use crate::tui::app::{BoardView, KeyAction, Modal};
 
@@ -360,14 +360,13 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) -> bool {
             Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         )));
         for (key, description) in section.keys {
-            let gap = KEY_WIDTH.saturating_sub(key.chars().count()) + 2;
             lines.push(Line::from(vec![
                 Span::raw("  "),
                 Span::styled(
-                    (*key).to_string(),
+                    padded(tr(key), KEY_WIDTH),
                     Style::default().fg(accent()).add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(" ".repeat(gap)),
+                Span::raw("  "),
                 Span::raw(tr(description).to_string()),
             ]));
         }
