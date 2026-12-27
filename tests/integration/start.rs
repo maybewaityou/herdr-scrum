@@ -7,7 +7,8 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
+    fake_herdr, git, git_init, git_run, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake,
+    write_config,
 };
 
 #[test]
@@ -968,4 +969,116 @@ fn a_start_that_fails_leaves_the_rest_of_the_batch_running() {
     assert_eq!(started.as_array().map(Vec::len), Some(1));
     assert_eq!(item_status(&state, &config, &project, "S-1"), "ready");
     assert_eq!(item_status(&state, &config, &project, "S-2"), "in_progress");
+}
+
+/// The board's setting, else the global one, else the branch of the main
+/// checkout, which is on neither of the other two here.
+#[test]
+fn a_new_worktree_is_cut_from_the_base_branch() {
+    let board = "[boards.demo-project.worktree]\nbase_branch = \"develop\"\n";
+    let global = "[worktree]\nbase_branch = \"main\"\n";
+    for (settings, base) in [
+        (format!("{global}{board}"), "develop"),
+        (global.to_string(), "main"),
+        (String::new(), "other"),
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (state, config, project) = ready_worktree_board(temp.path(), 1);
+        write_config(
+            &config,
+            &format!("workspace_mode = \"worktree\"\n{settings}"),
+        );
+        for branch in ["develop", "other"] {
+            git_run(&project, &["checkout", "--quiet", "-b", branch, "main"]);
+            git_run(
+                &project,
+                &["commit", "--quiet", "--allow-empty", "-m", branch],
+            );
+        }
+        let (herdr, log) = fake_herdr(temp.path());
+
+        let started = scrum_json_with_fake(
+            &state,
+            &config,
+            &project,
+            &herdr,
+            &log,
+            None,
+            &["item", "start", "S-1", "--json"],
+        );
+
+        assert_eq!(started["base_branch"], base);
+        let shown = scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "show", "S-1", "--json"],
+        );
+        assert_eq!(shown["item"]["base_branch"], base);
+        let shown = scrum(&state, &config, &project, &["item", "show", "S-1"]);
+        let shown = String::from_utf8_lossy(&shown.stdout);
+        assert!(shown.contains(&format!("base branch: {base}\n")), "{shown}");
+        assert_eq!(
+            git(&project, &["rev-parse", "scrum/demo-project/s-1"]),
+            git(&project, &["rev-parse", base]),
+            "cut from {base}"
+        );
+    }
+}
+
+#[test]
+fn a_start_without_a_usable_base_branch_changes_nothing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 1);
+    let (herdr, log) = fake_herdr(temp.path());
+    let refusal = || {
+        let args = ["item", "start", "S-1"];
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args);
+        assert!(!output.status.success(), "{output:?}");
+        assert_eq!(item_status(&state, &config, &project, "S-1"), "ready");
+        assert!(!log.exists(), "herdr was called");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+
+    git_run(&project, &["checkout", "--quiet", "--detach"]);
+    let detached = refusal();
+    assert!(detached.contains("not on a branch"), "{detached}");
+    assert!(detached.contains("[worktree] base_branch"), "{detached}");
+
+    write_config(
+        &config,
+        "workspace_mode = \"worktree\"\n[worktree]\nbase_branch = \"develop\"\n",
+    );
+    let missing = refusal();
+    assert!(missing.contains("develop does not exist"), "{missing}");
+}
+
+/// The worktree outlives a start whose agent did not boot, so the base it was
+/// cut from has to outlive it as well.
+#[test]
+fn a_failed_start_remembers_the_base_of_the_worktree_it_left() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 1);
+    git_run(&project, &["branch", "develop"]);
+    let (herdr, log) = fake_herdr(temp.path());
+    let start = || {
+        let args = ["item", "start", "S-1", "--json"];
+        scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args)
+    };
+    let broken = temp.path().join("herdr.log.state/agents_broken");
+    fs::create_dir_all(broken.parent().unwrap()).expect("fake herdr state dir");
+    fs::write(&broken, "").expect("break agents");
+
+    let failed = start();
+    assert!(!failed.status.success(), "{failed:?}");
+    write_config(
+        &config,
+        "workspace_mode = \"worktree\"\n[worktree]\nbase_branch = \"develop\"\n",
+    );
+    fs::remove_file(&broken).expect("repair agents");
+    let started = start();
+
+    assert!(started.status.success(), "{started:?}");
+    let started: Value = serde_json::from_slice(&started.stdout).expect("valid json");
+    assert_eq!(started["base_branch"], "main");
 }

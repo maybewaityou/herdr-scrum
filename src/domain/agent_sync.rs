@@ -186,6 +186,7 @@ mod tests {
             spent_minutes: None,
             goal_item: false,
             awaiting_agent_work: false,
+            base_branch: None,
         }
     }
 

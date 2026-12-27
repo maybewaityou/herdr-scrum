@@ -4,7 +4,9 @@ use std::fs;
 
 use serde_json::Value;
 
-use crate::common::{scrum, scrum_json};
+use crate::common::{
+    fake_herdr, git_init, item_in_review_with_fake, scrum, scrum_json, write_config,
+};
 
 #[test]
 fn backup_includes_sprint_history_items_and_events() {
@@ -568,4 +570,27 @@ fn m7_backup_round_trips_parents() {
         &["--board", "restored", "item", "show", "S-1", "--json"],
     );
     assert_eq!(parent["hierarchy"]["children"][0], "S-2");
+}
+
+#[test]
+fn backup_round_trips_the_base_branch() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    write_config(&config, "workspace_mode = \"worktree\"\n");
+    let (herdr, log) = fake_herdr(temp.path());
+    item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+    let file = temp.path().join("backup.json");
+    let file = file.to_str().expect("path");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, args);
+
+    let backup = run(&["backup", "--out", file, "--json"]);
+    run(&["restore", "--from", file, "--as-slug", "restored", "--json"]);
+
+    assert_eq!(backup["items"][0]["base_branch"], "main");
+    let restored = run(&["--board", "restored", "item", "show", "S-1", "--json"]);
+    assert_eq!(restored["item"]["base_branch"], "main");
 }

@@ -190,6 +190,12 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 item.agent_name.as_deref().unwrap_or("-"),
             )));
         }
+        if let Some(base) = &item.base_branch {
+            lines.push(Line::from(format!(
+                "{:<13}{base}",
+                format!("{}:", tr("base branch"))
+            )));
+        }
         if !item.labels.is_empty() {
             lines.push(Line::from(format!(
                 "labels:      {}",
@@ -370,6 +376,9 @@ pub(super) fn draw_item_detail(
             ),
         ));
     }
+    if let Some(base) = &item.base_branch {
+        lines.push(detail_field("base branch", base));
+    }
     if item.status == Status::Blocked {
         let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
         lines.push(Line::from(vec![
@@ -504,7 +513,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use crate::domain::{ItemEvent, Status};
-    use crate::tui::app::ItemDetailView;
+    use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
 
@@ -541,6 +550,38 @@ mod tests {
         assert!(contents.contains("M1 read-only board"));
         assert!(contents.contains("need API key"));
         assert!(contents.contains("created"));
+    }
+
+    #[test]
+    fn both_detail_views_show_the_base_branch() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.items[0].base_branch = Some("develop".to_string());
+        let screen = |view: &BoardView| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(120, 60)).expect("terminal");
+            terminal
+                .draw(|frame| draw(frame, view))
+                .expect("draw should succeed");
+            let buffer = terminal.backend().buffer();
+            buffer.content().iter().map(|cell| cell.symbol()).collect()
+        };
+
+        // The panel under the board is short; scroll to the line.
+        let shown = (0..10).any(|scroll| {
+            view.details_scroll = scroll;
+            screen(&view).contains("base branch: develop")
+        });
+        assert!(shown, "details panel");
+
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: 0,
+        });
+        assert!(
+            screen(&view).contains("base branch  develop"),
+            "detail overlay"
+        );
     }
 
     #[test]

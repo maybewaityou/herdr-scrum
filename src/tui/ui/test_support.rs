@@ -40,6 +40,7 @@ pub(super) fn sample_view() -> BoardView {
         estimate_minutes: None,
         spent_minutes: None,
         awaiting_agent_work: false,
+        base_branch: None,
         goal_item: false,
     };
 

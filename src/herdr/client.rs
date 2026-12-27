@@ -138,20 +138,16 @@ impl Herdr {
         &self,
         cwd: &Path,
         branch: &str,
+        base: Option<&str>,
         label: &str,
     ) -> Result<WorktreeCreated, HerdrError> {
         let cwd = cwd.to_string_lossy().to_string();
-        self.run_json(&[
-            "worktree",
-            "create",
-            "--cwd",
-            &cwd,
-            "--branch",
-            branch,
-            "--label",
-            label,
-            "--no-focus",
-        ])
+        let mut args = vec!["worktree", "create", "--cwd", &cwd, "--branch", branch];
+        if let Some(base) = base {
+            args.extend(["--base", base]);
+        }
+        args.extend(["--label", label, "--no-focus"]);
+        self.run_json(&args)
     }
 
     /// Open an existing worktree checkout as a workspace.
