@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines};
@@ -13,7 +13,7 @@ use super::i18n::{fill, tr};
 use super::refusal::joined;
 use super::theme::{accent, hint_text, muted_text};
 use super::wrap::hanging;
-use super::{centered_rect_fixed, pending_label};
+use super::{centered_rect_fixed, clear_popup, pending_label};
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ItemFinalize,
     ItemReview, ReviewState, Status, automatic_acceptance,
@@ -496,7 +496,7 @@ pub(super) fn draw_item_detail(
         .min(area.height.saturating_mul(80) / 100)
         .max(6);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let block = Block::default()
         .borders(Borders::ALL)

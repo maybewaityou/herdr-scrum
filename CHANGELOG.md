@@ -205,6 +205,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   or the sprint with its state. *All items* used to look like the active sprint.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
+- Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
+  the marks, the points and the priority, in a shorter form if the column is narrow. The
+  title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles
+  fill a line before they go on to the next. The agent has a line with its status, such
+  as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
+  below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
@@ -430,6 +436,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   gray, which Tokyo Night makes almost as dark as its background. The key hints now have
   the colour of those in the footer. `theme = "mono"` still uses only the colours of the
   terminal, with gray instead of dark gray for the text.
+- An overlay of the TUI keeps its left border over Chinese titles. Where the border
+  covered the right half of a character, it was missing from that row. A character that
+  is covered by half is now a space.
 
 ## [0.3.0] - 2026-12-26
 

@@ -6,6 +6,8 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use super::fit_line;
+
 /// The least room for text, whatever stands before it: one wide character.
 const MIN_ROOM: usize = 2;
 
@@ -30,8 +32,33 @@ pub(super) fn hanging(
     .collect()
 }
 
+/// `text` as one paragraph in at most `max_rows` lines, with `before` in front of
+/// each. If there is more of it, the last line is filled up and ends in `…`.
+pub(super) fn clamped(
+    before: Span<'static>,
+    text: &str,
+    style: Style,
+    width: usize,
+    max_rows: usize,
+) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(before.width());
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rows = wrap_into(&text, room, max_rows).into_iter();
+    rows.map(|row| {
+        let line = Line::from(vec![before.clone(), Span::styled(row, style)]);
+        fit_line(line, width)
+    })
+    .collect()
+}
+
 /// One line of text in rows of at most `width` columns, all indented like it.
 fn wrap(line: &str, width: usize) -> Vec<String> {
+    wrap_into(line, width, usize::MAX)
+}
+
+/// Like [`wrap`], but the last of `max_rows` rows takes all that is left, however
+/// long it is.
+fn wrap_into(line: &str, width: usize, max_rows: usize) -> Vec<String> {
     let text = line.trim_start();
     let indent = columns(&line[..line.len() - text.len()]).min(width / 2);
     let room = (width - indent).max(MIN_ROOM);
@@ -42,7 +69,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     let symbols = span.styled_graphemes(Style::default());
     for word in words(symbols.map(|it| (it.symbol, columns(it.symbol)))) {
         let gap = if used == 0 { 0 } else { word.gap };
-        let fits = used + gap + word.width <= room;
+        let fits = used + gap + word.width <= room || rows.len() == max_rows;
         // One that is too long for any row does not need a new one.
         if fits || word.width > room && used + gap < room {
             push(&mut rows, &" ".repeat(gap));
@@ -52,7 +79,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
             used = 0;
         }
         for (symbol, width) in word.symbols {
-            if used + width > room && used > 0 {
+            if used + width > room && used > 0 && rows.len() < max_rows {
                 rows.push(" ".repeat(indent));
                 used = 0;
             }
@@ -150,6 +177,23 @@ mod tests {
             ["in /very/l", "ong/path/f", "ile.rs now"]
         );
         assert_eq!(wrap("中文", 1), ["中", "文"], "a row holds one character");
+    }
+
+    #[test]
+    fn the_last_line_of_a_clamped_text_is_filled_up() {
+        let lines = |text: &str, width| -> Vec<String> {
+            let lines = clamped(Span::raw("  "), text, Style::default(), width, 2);
+            lines.iter().map(Line::to_string).collect()
+        };
+        let text = "Sync as soon as an agent changes its status";
+        assert_eq!(lines(text, 18), ["  Sync as soon as", "  an agent change…"]);
+        assert_eq!(lines("one two three", 9), ["  one two", "  three"]);
+        assert_eq!(lines("one\n\ttwo", 9), ["  one two"], "one paragraph");
+        assert_eq!(
+            lines("重试全部失败时，用户能看到原因", 12),
+            ["  重试全部失", "  败时，用…"]
+        );
+        assert_eq!(lines("a/very/long/path", 9), ["  a/very/", "  long/p…"]);
     }
 
     #[test]
