@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::PendingOperation;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
-    PendingArchive, PromptForm, RenameForm, SprintEditForm, SprintForm, StartForm,
+    PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
 };
 use crate::domain::{
     CfdPoint, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Sprint,
@@ -249,6 +249,7 @@ pub struct BoardView {
     pub pending_archive: Option<PendingArchive>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
+    pub rework_form: Option<ReworkForm>,
     pub prompt_form: Option<PromptForm>,
     pub rename_form: Option<RenameForm>,
     pub sprint_form: Option<SprintForm>,
@@ -319,6 +320,7 @@ pub enum Modal {
     Dropdown,
     StartForm,
     LinkForm,
+    ReworkForm,
     PromptForm,
     NoteForm,
     RenameForm,
@@ -359,6 +361,7 @@ impl BoardView {
             (self.dropdown.is_some(), Modal::Dropdown),
             (self.start_form.is_some(), Modal::StartForm),
             (self.link_form.is_some(), Modal::LinkForm),
+            (self.rework_form.is_some(), Modal::ReworkForm),
             (self.prompt_form.is_some(), Modal::PromptForm),
             (self.note_form.is_some(), Modal::NoteForm),
             (self.rename_form.is_some(), Modal::RenameForm),
@@ -652,6 +655,9 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "review_rejected"
             | "review_cancelled"
             | "review_aborted"
+            | "finalize_failed"
+            | "rework_requested"
+            | "auto_rework_requested"
     ) {
         return None;
     }

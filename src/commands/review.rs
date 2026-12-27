@@ -228,7 +228,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 outcome.item.key, outcome.item.key
             ),
             (ReviewVerdict::Rejected, _) => println!(
-                "{} review rejected; item stays in Review (move it to in-progress to request changes)",
+                "{} review rejected; item stays in Review (a human can return it with `item rework`)",
                 outcome.item.key
             ),
         }

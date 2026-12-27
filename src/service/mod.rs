@@ -3,11 +3,13 @@ pub mod badges;
 pub mod board_pane;
 pub mod cleanup;
 mod completion;
+pub mod diff;
 pub mod dod;
 pub mod edit;
 pub mod facilitator;
 pub mod finalize;
 pub mod flow;
+pub mod focus;
 pub mod increment;
 pub mod moves;
 pub mod notify;
@@ -15,6 +17,7 @@ pub mod planner;
 mod prepare;
 pub mod prompt;
 pub mod refine;
+pub mod rework;
 mod shell;
 pub mod skills;
 pub mod standup;
@@ -29,8 +32,10 @@ pub use badges::{
 };
 pub use board_pane::{BoardPane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
+pub use diff::show_diff;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
+pub use focus::{FocusError, focus_item};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion};
 pub use notify::{notify_agent_move, notify_change};
 pub use planner::{
@@ -39,6 +44,7 @@ pub use planner::{
 };
 pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
+pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,

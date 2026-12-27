@@ -1,0 +1,394 @@
+//! `item rework`: returning an item from Review, with the reason.
+
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::common::{
+    fake_herdr, git, git_init, git_run, item_in_review_with_fake, list_agent,
+    review_token_from_log, scrum_with_fake, write_config,
+};
+
+const AGENT: &str = "scrum-demo-project-s-1";
+
+/// A board whose S-1 was started and is in Review. Its agent is gone until
+/// [`Demo::agent_is`] says otherwise.
+struct Demo {
+    temp: TempDir,
+    state: PathBuf,
+    config: PathBuf,
+    project: PathBuf,
+    herdr: PathBuf,
+    log: PathBuf,
+}
+
+impl Demo {
+    fn new(config_body: &str) -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state = temp.path().join("state");
+        let config = temp.path().join("config");
+        let project = temp.path().join("demo-project");
+        fs::create_dir_all(&project).expect("project dir");
+        git_init(&project);
+        write_config(&config, config_body);
+        let (herdr, log) = fake_herdr(temp.path());
+        item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+        fs::write(&log, "").expect("forget the calls of the start");
+        Self {
+            temp,
+            state,
+            config,
+            project,
+            herdr,
+            log,
+        }
+    }
+
+    fn worktree() -> Self {
+        Self::new("workspace_mode = \"worktree\"\n")
+    }
+
+    fn agent_is(&self, status: &str) {
+        let pane = self.item()["pane_id"].as_str().expect("pane").to_string();
+        list_agent(&self.log, AGENT, &pane, status);
+    }
+
+    fn herdr_state(&self, name: &str) -> PathBuf {
+        PathBuf::from(format!("{}.state", self.log.display())).join(name)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        scrum_with_fake(
+            &self.state,
+            &self.config,
+            &self.project,
+            &self.herdr,
+            &self.log,
+            None,
+            args,
+        )
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let output = self.run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).expect("valid json")
+    }
+
+    fn rework_from_stdin(&self, reason: &str) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+            .args(["item", "rework", "S-1", "--from-file", "-"])
+            .current_dir(&self.project)
+            .env("HERDR_PLUGIN_STATE_DIR", &self.state)
+            .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn herdr-scrum");
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(reason.as_bytes()).expect("write stdin");
+        drop(stdin);
+        child.wait_with_output().expect("wait for herdr-scrum")
+    }
+
+    /// The rework must be refused and leave the item alone; returns the error.
+    fn refused(&self, args: &[&str]) -> String {
+        let before = self.show();
+        let output = self.run(args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(self.show()["events"], before["events"]);
+        assert_eq!(self.item()["status"], before["item"]["status"]);
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    fn show(&self) -> Value {
+        self.json(&["item", "show", "S-1", "--json"])
+    }
+
+    fn item(&self) -> Value {
+        self.show()["item"].clone()
+    }
+
+    fn events(&self, kind: &str) -> Vec<Value> {
+        let shown = self.show();
+        let events = shown["events"].as_array().expect("events").iter();
+        events
+            .filter(|event| event["kind"] == kind)
+            .cloned()
+            .collect()
+    }
+
+    fn herdr_calls(&self) -> String {
+        fs::read_to_string(&self.log).expect("read fake herdr log")
+    }
+
+    fn started_agents(&self) -> usize {
+        let calls = self.herdr_calls();
+        calls
+            .lines()
+            .filter(|line| line.starts_with("agent start"))
+            .count()
+    }
+}
+
+fn stdout(output: &Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn a_running_agent_gets_the_reason_from_stdin() {
+    let demo = Demo::worktree();
+    demo.agent_is("done");
+
+    let output = demo.rework_from_stdin("The retry has no test.\nUse `backoff`, not $SLEEP.\n");
+
+    assert_eq!(
+        stdout(&output),
+        format!("S-1 is In Progress again; sent the reason to {AGENT}\n")
+    );
+    let item = demo.item();
+    assert_eq!(item["status"], "in_progress");
+    assert_eq!(item["agent_name"], AGENT);
+
+    let calls = demo.herdr_calls();
+    assert!(
+        calls.contains(&format!("agent prompt {AGENT} Scrum item S-1")),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("Reason:\nThe retry has no test.\nUse `backoff`, not $SLEEP.\n"),
+        "{calls}"
+    );
+    // It works on a branch and has to report again, like after a start.
+    assert!(calls.contains("Commit the completed work"), "{calls}");
+    assert!(
+        calls.contains("--board demo-project item move S-1 review --summary"),
+        "{calls}"
+    );
+    assert_eq!(demo.started_agents(), 0, "{calls}");
+
+    let events = demo.events("rework_requested");
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["from_status"], "review");
+    assert_eq!(events[0]["to_status"], "in_progress");
+    assert_eq!(
+        events[0]["note"],
+        "The retry has no test.\nUse `backoff`, not $SLEEP."
+    );
+}
+
+#[test]
+fn a_gone_agent_is_replaced_in_the_same_worktree_with_every_reason() {
+    let demo = Demo::worktree();
+    let checkout = demo.herdr_state("wt-checkout");
+    fs::write(checkout.join("work.txt"), "first try\n").expect("write");
+    git_run(&checkout, &["add", "work.txt"]);
+    git_run(&checkout, &["commit", "--quiet", "-m", "first try"]);
+    demo.agent_is("done");
+    demo.json(&["item", "rework", "S-1", "the first reason", "--json"]);
+    demo.json(&["item", "move", "S-1", "review", "--json"]);
+    fs::remove_file(demo.herdr_state("agents.json")).expect("stop the agent");
+    fs::write(&demo.log, "").expect("forget the calls so far");
+
+    let outcome = demo.json(&["item", "rework", "S-1", "the second reason", "--json"]);
+
+    assert_eq!(outcome["item"]["status"], "in_progress");
+    assert_eq!(outcome["agent"], AGENT);
+    assert_eq!(outcome["warnings"], serde_json::json!([]));
+    let started = &outcome["started"];
+    assert_eq!(started["worktree_path"], checkout.to_str().unwrap());
+    assert_eq!(started["branch"], "scrum/demo-project/s-1");
+
+    let calls = demo.herdr_calls();
+    assert!(!calls.contains("worktree create"), "{calls}");
+    assert_eq!(demo.started_agents(), 1, "{calls}");
+    assert_eq!(
+        git(&checkout, &["log", "-1", "--format=%s"]),
+        "first try",
+        "the work is still there"
+    );
+    let brief = started["prompt"].as_str().expect("brief");
+    assert!(calls.contains(brief), "{calls}");
+    assert!(brief.contains("returned from Review 2 times"), "{brief}");
+    let first = brief.find("by a human:\nthe first reason\n");
+    let second = brief.find("by a human:\nthe second reason\n");
+    assert!(first.is_some() && first < second, "{brief}");
+
+    // The link follows the new agent.
+    let item = demo.item();
+    assert_eq!(item["agent_name"], started["agent_name"]);
+    assert_eq!(item["pane_id"], started["pane_id"]);
+    assert_eq!(demo.events("rework_requested").len(), 2);
+    assert_eq!(demo.events("started").len(), 2);
+}
+
+/// The work stays where it is, whatever the settings say by now.
+#[test]
+fn a_new_agent_finds_the_worktree_after_the_mode_changed() {
+    let demo = Demo::worktree();
+    write_config(&demo.config, "workspace_mode = \"shared\"\n");
+
+    let outcome = demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+
+    let checkout = demo.herdr_state("wt-checkout");
+    assert_eq!(outcome["started"]["workspace_mode"], "worktree");
+    assert_eq!(
+        outcome["started"]["worktree_path"],
+        checkout.to_str().unwrap()
+    );
+}
+
+#[test]
+fn an_unlinked_item_gets_a_new_agent_of_the_wanted_kind() {
+    let demo = Demo::new("");
+    demo.json(&["item", "unlink", "S-1", "--json"]);
+
+    let output = demo.run(&[
+        "item",
+        "rework",
+        "S-1",
+        "no tests",
+        "--agent",
+        "codex",
+        "--agent-arg",
+        "--fast",
+    ]);
+
+    assert_eq!(
+        stdout(&output),
+        format!("S-1 is In Progress again; started {AGENT} with the reason\n")
+    );
+    let calls = demo.herdr_calls();
+    assert!(
+        calls.contains(&format!("agent start {AGENT} --kind codex")),
+        "{calls}"
+    );
+    assert!(calls.contains("-- --fast"), "{calls}");
+    assert!(!calls.contains("Commit the completed work"), "{calls}");
+}
+
+#[test]
+fn an_agent_waiting_for_approval_has_to_be_answered_first() {
+    let demo = Demo::worktree();
+    let rework = ["item", "rework", "S-1", "no tests"];
+
+    demo.agent_is("blocked");
+    let listed = demo.refused(&rework);
+    assert!(!demo.herdr_calls().contains("agent prompt"));
+
+    // It can also stop to ask between the check and the message.
+    demo.agent_is("working");
+    fs::write(demo.herdr_state("prompt_blocked"), "").expect("block prompts");
+    let refused = demo.refused(&rework);
+
+    for error in [listed, refused] {
+        assert!(error.contains("stays in Review"), "{error}");
+        assert!(error.contains("Waiting for Approval"), "{error}");
+        assert!(
+            error.contains(&format!("herdr agent focus {AGENT}")),
+            "{error}"
+        );
+    }
+    assert_eq!(demo.started_agents(), 0);
+}
+
+#[test]
+fn a_new_agent_that_does_not_get_the_reason_leaves_the_item_in_review() {
+    let demo = Demo::worktree();
+    for failure in ["agents_broken", "prompt_blocked"] {
+        fs::write(demo.herdr_state(failure), "").expect("break agents");
+
+        let output = demo.run(&["item", "rework", "S-1", "no tests"]);
+
+        assert_eq!(output.status.code(), Some(1), "{failure}: {output:?}");
+        assert_eq!(demo.item()["status"], "review", "{failure}");
+        assert!(demo.events("rework_requested").is_empty(), "{failure}");
+        fs::remove_file(demo.herdr_state(failure)).expect("repair agents");
+    }
+
+    // Nothing is in the way of another try.
+    demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+    assert_eq!(demo.item()["status"], "in_progress");
+    assert_eq!(demo.events("rework_requested").len(), 1);
+}
+
+#[test]
+fn only_a_review_item_that_nobody_works_on_can_be_returned() {
+    let demo = Demo::worktree();
+    let rework = ["item", "rework", "S-1", "no tests"];
+
+    demo.json(&["item", "review", "start", "S-1", "--json"]);
+    let error = demo.refused(&rework);
+    assert!(error.contains("is being reviewed by"), "{error}");
+    let token = review_token_from_log(&demo.log);
+    demo.json(&[
+        "item",
+        "review",
+        "finish",
+        "S-1",
+        "--verdict",
+        "rejected",
+        "--note",
+        "no tests",
+        "--token",
+        &token,
+        "--json",
+    ]);
+
+    demo.json(&[
+        "item", "finalize", "start", "S-1", "--agent", "claude", "--json",
+    ]);
+    let error = demo.refused(&rework);
+    assert!(error.contains("item finalize cancel S-1"), "{error}");
+    demo.json(&["item", "finalize", "cancel", "S-1", "--json"]);
+
+    demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+    let error = demo.refused(&rework);
+    assert!(error.contains("S-1 is In Progress"), "{error}");
+}
+
+#[test]
+fn a_rework_needs_one_reason() {
+    let demo = Demo::new("");
+
+    let none = demo.refused(&["item", "rework", "S-1"]);
+    assert!(none.contains("provide REASON or --from-file"), "{none}");
+    let both = demo.refused(&["item", "rework", "S-1", "no tests", "--from-file", "-"]);
+    assert!(
+        both.contains("either REASON or --from-file, not both"),
+        "{both}"
+    );
+    let blank = demo.refused(&["item", "rework", "S-1", " \n"]);
+    assert!(blank.contains("needs a reason"), "{blank}");
+}
+
+/// A restore must not turn the rounds into something Automatic Review would
+/// not count.
+#[test]
+fn a_backup_keeps_the_reworks() {
+    let demo = Demo::new("");
+    demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+    let file = demo.temp.path().join("backup.json");
+    let file = file.to_str().expect("utf-8 path");
+    demo.run(&["backup", "--out", file]);
+
+    let restored = demo.run(&["restore", "--from", file, "--as-slug", "copy"]);
+
+    stdout(&restored);
+    let shown = demo.json(&["--board", "copy", "item", "show", "S-1", "--json"]);
+    let events = shown["events"].as_array().expect("events");
+    let rework = events
+        .iter()
+        .find(|event| event["kind"] == "rework_requested")
+        .expect("the rework");
+    assert_eq!(rework["note"], "no tests");
+}

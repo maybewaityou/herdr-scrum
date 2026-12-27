@@ -99,6 +99,10 @@ impl Herdr {
         self.run_ok(&["workspace", "rename", workspace_id, label])
     }
 
+    pub fn workspace_focus(&self, workspace_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["workspace", "focus", workspace_id])
+    }
+
     pub fn workspace_close(&self, workspace_id: &str) -> Result<(), HerdrError> {
         self.run_ok(&["workspace", "close", workspace_id])
     }
@@ -156,6 +160,7 @@ impl Herdr {
         cwd: &Path,
         path: &str,
         label: &str,
+        focus: bool,
     ) -> Result<WorktreeCreated, HerdrError> {
         let cwd = cwd.to_string_lossy().to_string();
         self.run_json(&[
@@ -167,8 +172,13 @@ impl Herdr {
             path,
             "--label",
             label,
-            "--no-focus",
+            if focus { "--focus" } else { "--no-focus" },
         ])
+    }
+
+    /// Focus a tab, switching to its workspace.
+    pub fn tab_focus(&self, tab_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["tab", "focus", tab_id])
     }
 
     pub fn tab_close(&self, tab_id: &str) -> Result<(), HerdrError> {
@@ -244,6 +254,7 @@ impl Herdr {
         )
     }
 
+    /// Focus a running agent, given its name or its pane.
     pub fn agent_focus(&self, target: &str) -> Result<(), HerdrError> {
         self.run_ok(&["agent", "focus", target])
     }
@@ -252,14 +263,20 @@ impl Herdr {
         self.run_json(&["pane", "list"])
     }
 
-    /// Open one of this plugin's panes, where its manifest entry places it.
+    /// Open one of this plugin's panes, where its manifest entry places it, with
+    /// `env` added to its environment.
     pub fn plugin_pane_open(
         &self,
         entrypoint: &str,
         cwd: &Path,
+        env: &[(&str, &str)],
     ) -> Result<PluginPaneOpened, HerdrError> {
         let cwd = cwd.to_string_lossy();
-        self.run_json(&[
+        let env: Vec<String> = env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let mut args = vec![
             "plugin",
             "pane",
             "open",
@@ -269,7 +286,11 @@ impl Herdr {
             entrypoint,
             "--cwd",
             &cwd,
-        ])
+        ];
+        for variable in &env {
+            args.extend(["--env", variable]);
+        }
+        self.run_json(&args)
     }
 
     /// Focus a plugin pane, switching to its workspace and tab.
@@ -521,7 +542,40 @@ pub enum HerdrError {
 
 impl HerdrError {
     fn is_pane_busy(&self) -> bool {
-        matches!(self, Self::Command { message, .. } if message.starts_with("agent_pane_busy"))
+        self.code() == Some("agent_pane_busy")
+    }
+
+    /// What the command names does not exist (any more). Other errors say
+    /// nothing about that.
+    pub fn is_not_found(&self) -> bool {
+        self.code().is_some_and(|code| code.ends_with("_not_found"))
+    }
+
+    pub fn is_not_git(&self) -> bool {
+        self.code() == Some("not_git_worktree")
+    }
+
+    /// The code that [`error_message`] puts in front of Herdr's own errors.
+    fn code(&self) -> Option<&str> {
+        match self {
+            Self::Command { message, .. } => message.split_once(": ").map(|(code, _)| code),
+            _ => None,
+        }
+    }
+
+    /// Whether Herdr refused a prompt because the agent waits for an answer.
+    pub fn is_agent_blocked(&self) -> bool {
+        matches!(self, Self::Command { message, .. } if message.starts_with("agent_blocked"))
+    }
+
+    /// The error without the command line, which for a prompt holds all of its
+    /// text.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Command { message, .. } => message.clone(),
+            Self::Timeout { secs, .. } => format!("herdr did not answer within {secs}s"),
+            _ => self.to_string(),
+        }
     }
 }
 
@@ -640,6 +694,36 @@ echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agen
             .expect_err("fails at once");
 
         assert_eq!(calls(temp.path()), 1);
+    }
+
+    #[test]
+    fn a_plugin_pane_gets_its_environment_unchanged() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let args = temp.path().join("args");
+        let herdr = Herdr {
+            bin: script(
+                temp.path(),
+                &format!(
+                    r#"#!/bin/sh
+printf '%s\n' "$@" > '{}'
+echo '{{"result":{{"plugin_pane":{{"entrypoint":"diff","pane":{{"pane_id":"w1:p2"}}}}}}}}'
+"#,
+                    args.display()
+                ),
+            ),
+        };
+
+        let opened = herdr
+            .plugin_pane_open("diff", Path::new("/work tree"), &[("RUN", "a 'b' $c=d")])
+            .expect("opens");
+
+        assert_eq!(opened.plugin_pane.pane.pane_id, "w1:p2");
+        let args = std::fs::read_to_string(args).expect("args");
+        let expected = format!(
+            "plugin\npane\nopen\n--plugin\n{}\n--entrypoint\ndiff\n--cwd\n/work tree\n--env\nRUN=a 'b' $c=d\n",
+            config::PLUGIN_ID
+        );
+        assert_eq!(args, expected);
     }
 
     #[test]

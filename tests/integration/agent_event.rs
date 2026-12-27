@@ -312,6 +312,42 @@ fn an_agent_of_another_herdr_session_is_not_mistaken_for_the_linked_one() {
     assert_eq!(hook_in("/sessions/work/herdr.sock"), "review");
 }
 
+/// The agent that a Rework starts takes over the link, so the session has to be
+/// recorded for it as well.
+#[test]
+fn an_agent_started_for_a_rework_is_known_by_its_herdr_session() {
+    let board = Board::new();
+    board.json(&["item", "move", "S-1", "review", "--json"]);
+    let rework = ["item", "rework", "S-1", "no tests"].map(String::from);
+    stdout(
+        board
+            .command(&rework)
+            .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
+            .output()
+            .expect("rework"),
+    );
+    board.age_item(60);
+    let shown = board.item();
+    let pane = shown["item"]["pane_id"].as_str().expect("pane");
+    assert_ne!(
+        shown["item"]["agent_name"], AGENT,
+        "a new agent has the link"
+    );
+    list_agent(&board.log, "", pane, "done");
+    let hook_in = |socket: &str| {
+        let output = board
+            .hook(pane)
+            .env("HERDR_SOCKET_PATH", socket)
+            .output()
+            .expect("run the hook");
+        stdout(output);
+        board.status()
+    };
+
+    assert_eq!(hook_in("/sessions/play/herdr.sock"), "in_progress");
+    assert_eq!(hook_in("/sessions/work/herdr.sock"), "review");
+}
+
 #[test]
 fn an_agent_without_a_board_neither_creates_nor_upgrades_the_database() {
     let board = Board::empty();

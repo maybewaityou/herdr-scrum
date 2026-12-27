@@ -47,7 +47,7 @@ pub fn show_board_pane(herdr: &Herdr, board: &Board, cwd: &Path) -> anyhow::Resu
     }
 
     let pane_id = herdr
-        .plugin_pane_open("board", cwd)
+        .plugin_pane_open("board", cwd, &[])
         .context("open the board pane")?
         .plugin_pane
         .pane

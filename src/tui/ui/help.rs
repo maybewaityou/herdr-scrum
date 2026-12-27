@@ -10,50 +10,32 @@ use super::centered_rect_fixed;
 use super::i18n::tr;
 use super::theme::{accent, hint_key, hint_text};
 
+/// A key, what it does and its rank: a footer that is too narrow loses the hint
+/// with the highest rank first.
+type Hint = (&'static str, &'static str, u8);
+
 // Footer hints follow the lazyssh/lazytmux convention: navigation and the
 // main workflow first, utilities next, then help, with quit always last.
-type Hint = (&'static str, &'static str);
-
-const FOOTER_WIDE: &[Hint] = &[
-    ("hjkl", "Navigate"),
-    ("⏎", "Details"),
-    ("n", "New"),
-    ("m", "Move"),
-    ("s", "Start"),
-    ("p", "Prompt"),
-    ("d", "Done"),
-    ("/", "Filter"),
-    ("r", "Reload"),
-    ("?", "Help"),
-    ("q", "Quit"),
+const FOOTER: &[Hint] = &[
+    ("hjkl", "Navigate", 1),
+    ("⏎", "Details", 8),
+    ("n", "New", 7),
+    ("m", "Move", 5),
+    ("s", "Start", 2),
+    ("f", "Focus", 4),
+    ("p", "Prompt", 9),
+    ("d", "Done", 6),
+    ("/", "Filter", 3),
+    ("r", "Reload", 10),
+    ("?", "Help", 0),
+    ("q", "Quit", 0),
 ];
 
-const FOOTER_MID: &[Hint] = &[
-    ("hjkl", "Navigate"),
-    ("⏎", "Details"),
-    ("n", "New"),
-    ("m", "Move"),
-    ("s", "Start"),
-    ("d", "Done"),
-    ("/", "Filter"),
-    ("?", "Help"),
-    ("q", "Quit"),
-];
-
-const FOOTER_SMALL: &[Hint] = &[
-    ("hjkl", "Navigate"),
-    ("s", "Start"),
-    ("/", "Filter"),
-    ("?", "Help"),
-    ("q", "Quit"),
-];
-
-const FOOTER_NARROW: &[Hint] = &[("?", "Help"), ("q", "Quit")];
-
-fn hint_line(hints: &[Hint]) -> Line<'static> {
-    let mut spans = Vec::with_capacity(hints.len() * 3);
-    for (index, (key, description)) in hints.iter().enumerate() {
-        if index > 0 {
+/// The hints up to `rank`.
+fn hint_line(rank: u8) -> Line<'static> {
+    let mut spans = Vec::with_capacity(FOOTER.len() * 3);
+    for (key, description, _) in FOOTER.iter().filter(|hint| hint.2 <= rank) {
+        if !spans.is_empty() {
             spans.push(Span::styled("  • ", Style::default().fg(hint_text())));
         }
         spans.push(Span::styled(*key, Style::default().fg(hint_key())));
@@ -65,20 +47,21 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
     Line::from(spans)
 }
 
+/// As many hints as fit into `width`, which depends on the language.
+fn footer_line(width: u16) -> Line<'static> {
+    let last = FOOTER.iter().map(|hint| hint.2).max().unwrap_or(0);
+    (1..=last)
+        .rev()
+        .map(hint_line)
+        .find(|line| line.width() <= usize::from(width))
+        .unwrap_or_else(|| hint_line(0))
+}
+
 pub(super) fn draw_footer(frame: &mut Frame, area: Rect) {
     // Only the most-used keys fit in the footer; the complete, grouped list
     // lives behind `?`. Hints stay packed to the left: stretching them across
     // a wide terminal would leave huge, uneven-looking gaps.
-    let hints = if area.width >= 110 {
-        FOOTER_WIDE
-    } else if area.width >= 98 {
-        FOOTER_MID
-    } else if area.width >= 56 {
-        FOOTER_SMALL
-    } else {
-        FOOTER_NARROW
-    };
-    frame.render_widget(Paragraph::new(hint_line(hints)), area);
+    frame.render_widget(Paragraph::new(footer_line(area.width)), area);
 }
 
 struct HelpSection {
@@ -112,6 +95,8 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("[ / ]", "move within the priority group"),
             ("s", "start Ready item (or marked items), one agent each"),
             ("v", "request an independent agent review"),
+            ("D", "show the item's changes in a pane"),
+            ("w", "return Review item for rework, with the reason"),
             ("p", "prompt the item's linked agent"),
             (
                 "d",
@@ -120,7 +105,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("b / u", "block (reason) / unblock (note)"),
             ("R", "rename item"),
             ("L / U", "link workspace/tab/pane/agent / unlink"),
-            ("f", "focus item's agent pane"),
+            ("f", "jump to the item's agent, tab or worktree"),
             ("P", "plan selected item"),
         ],
     },
@@ -280,8 +265,29 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use super::footer_line;
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
+
+    #[test]
+    fn the_footer_never_cuts_off_a_hint() {
+        for width in 16..=200 {
+            let line = footer_line(width);
+            assert!(line.width() <= usize::from(width), "{width}: {line}");
+            assert!(line.to_string().ends_with("? Help  • q Quit"), "{line}");
+        }
+        assert_eq!(
+            footer_line(133).to_string(),
+            "hjkl Navigate  • ⏎ Details  • n New  • m Move  • s Start  • f Focus  • p Prompt  \
+             • d Done  • / Filter  • r Reload  • ? Help  • q Quit"
+        );
+        // The usual width of a terminal.
+        assert_eq!(
+            footer_line(80).to_string(),
+            "hjkl Navigate  • m Move  • s Start  • f Focus  • / Filter  • ? Help  • q Quit"
+        );
+        assert_eq!(footer_line(1).to_string(), "? Help  • q Quit");
+    }
 
     #[test]
     fn renders_the_key_binding_help_overlay() {
@@ -307,5 +313,6 @@ mod tests {
             rendered.contains("start Ready item"),
             "help should list the start key: {rendered}"
         );
+        assert!(rendered.contains("jump to the item's agent, tab or worktree"));
     }
 }

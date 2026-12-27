@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::Status;
+use crate::service::focus::Message;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -8,12 +9,17 @@ pub fn status_label(status: Status) -> &'static str {
 }
 
 /// Fill `{}` placeholders in a translated template, left to right.
-pub(super) fn fill(template: &'static str, values: &[String]) -> String {
+pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
     let mut output = tr(template).to_string();
     for value in values {
-        output = output.replacen("{}", value, 1);
+        output = output.replacen("{}", value.as_ref(), 1);
     }
     output
+}
+
+/// A message from the service, in the language of the TUI.
+pub fn translate(message: &Message) -> String {
+    fill(message.template, &message.values)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +65,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "New" => "新建",
         "Move" => "移动",
         "Start" => "启动",
+        "Focus" => "跳转",
         "Prompt" => "消息",
         "Filter" => "过滤",
         "Reload" => "刷新",
@@ -101,7 +108,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
         "rename item" => "重命名工作项",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
-        "focus item's agent pane" => "聚焦工作项的 Agent 窗格",
+        "jump to the item's agent, tab or worktree" => "跳到工作项的 Agent、标签页或 worktree",
         "plan selected item" => "把选中项加入冲刺",
         "start or plan a sprint" => "开始或计划冲刺",
         "edit the viewed active/planned sprint" => "编辑当前查看的活跃/计划冲刺",
@@ -119,10 +126,13 @@ pub fn tr(text: &'static str) -> &'static str {
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "sprint history / all items" => "冲刺历史 / 全部工作项",
         "request an independent agent review" => "请求独立的 Agent 审核",
+        "show the item's changes in a pane" => "在窗格中查看工作项的改动",
         "starting" => "启动中",
         "copying ignored files ({})" => "正在复制被忽略的文件（{}）",
         "running setup" => "正在运行 setup",
         "reviewing" => "审核中",
+        "returning" => "退回中",
+        "return Review item for rework, with the reason" => "附上原因，把 Review 项退回返工",
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
@@ -296,6 +306,16 @@ pub fn tr(text: &'static str) -> &'static str {
         "[ Create item ]" => "[ 新建工作项 ]",
         "[ Start ]" => "[ 启动 ]",
         "[ Link ]" => "[ 关联 ]",
+        "[ Return for rework ]" => "[ 退回返工 ]",
+        "Rework" => "返工",
+        "To: {} (still running)" => "发给：{}（仍在运行）",
+        "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
+        "(empty: type the reason, or press Enter to open $EDITOR)" => {
+            "（空：直接输入原因，或按 Enter 打开 $EDITOR）"
+        }
+        "Tab field · Enter edit in $EDITOR/send · ↑/↓ scroll · Esc cancel" => {
+            "Tab 切换 · Enter 在 $EDITOR 中编辑/发送 · ↑/↓ 滚动 · Esc 取消"
+        }
         "[ Start sprint ]" => "[ 开始冲刺 ]",
         "[ Schedule sprint ]" => "[ 计划冲刺 ]",
         "[ Save sprint ]" => "[ 保存冲刺 ]",
@@ -331,11 +351,34 @@ pub fn tr(text: &'static str) -> &'static str {
         "Esc / Enter close" => "Esc / Enter 关闭",
         // Status messages
         "no item selected" => "未选择工作项",
+        "focused agent {} of {}" => "已跳到 Agent {}（{}）",
+        "{}: its agent is not running; focused its tab" => "{} 的 Agent 不在运行；已跳到它的标签页",
+        "{}: its agent is not running; focused its workspace" => {
+            "{} 的 Agent 不在运行；已跳到它的工作区"
+        }
+        "{}: its agent is not running; reopened its worktree" => {
+            "{} 的 Agent 不在运行；已重新打开它的 worktree"
+        }
+        "{} has not been started yet" => "{} 还没有启动",
+        "{} is merged into {}; its worktree is gone" => "{} 已合并到 {}，worktree 已删除",
+        "{} has no agent, workspace or worktree" => "{} 没有 Agent、工作区或 worktree",
+        "{}: its agent, tab and workspace are closed" => {
+            "{} 的 Agent 已退出，标签页和工作区也已关闭"
+        }
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
+        "diff opened in a pane" => "已在窗格中打开改动",
         "no items marked" => "没有已标记的工作项",
         "mark items with Space before archiving" => "归档前请先用 Space 标记工作项",
         "move cancelled" => "已取消移动",
+        "rework: check the reason, then send it" => "返工：请核对原因，然后发送",
+        "rework: a reason is required" => "返工：必须填写原因",
+        "rework cancelled" => "已取消返工",
+        "returning {} for rework…" => "正在把 {} 退回返工…",
+        "{} is back In Progress; sent the reason to {}" => "{} 已回到进行中；原因已发给 {}",
+        "{} is back In Progress; started {} with the reason" => {
+            "{} 已回到进行中；已启动 {} 并附上原因"
+        }
         "batch move cancelled" => "已取消批量移动",
         "no active sprint" => "无活跃冲刺",
         "no active or closed sprint" => "没有活跃或已关闭的冲刺",

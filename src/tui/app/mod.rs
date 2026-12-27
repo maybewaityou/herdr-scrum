@@ -16,7 +16,7 @@ use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::moves;
 use crate::service::{
-    PreparationStep, StartOutcome, agent_status_by_pane, cleanup_finished_rounds,
+    PreparationStep, ReworkOutcome, StartOutcome, agent_status_by_pane, cleanup_finished_rounds,
     clear_item_badges, refresh_changed_badges, refresh_workspace_summary, release_managed_tab,
     sync_agents,
 };
@@ -32,6 +32,7 @@ mod keymap;
 mod keys;
 mod planner;
 mod reports;
+mod rework;
 mod sprints;
 mod view;
 
@@ -40,8 +41,9 @@ mod test_support;
 
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
-    NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, SprintEditField,
-    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+    NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, ReworkField,
+    ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
+    StartForm, StartMode,
 };
 // Only the UI tests name the dropdown target directly.
 #[cfg(test)]
@@ -56,12 +58,14 @@ use self::agents::StartReport;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
 use self::keymap::Keymap;
+use self::rework::ReworkDraft;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnKind {
     Start,
     Review,
     Finalize,
+    Rework,
 }
 
 impl SpawnKind {
@@ -72,6 +76,7 @@ impl SpawnKind {
             SpawnKind::Start => "starting",
             SpawnKind::Review => "reviewing",
             SpawnKind::Finalize => "finalizing",
+            SpawnKind::Rework => "returning",
         }
     }
 
@@ -81,6 +86,7 @@ impl SpawnKind {
             SpawnKind::Start => "start",
             SpawnKind::Review => "review",
             SpawnKind::Finalize => "finalize",
+            SpawnKind::Rework => "rework",
         }
     }
 }
@@ -102,8 +108,15 @@ impl From<SpawnKind> for PendingOperation {
 
 /// What the workers tell the board.
 enum WorkerUpdate {
-    Preparing { key: String, step: PreparationStep },
+    Preparing {
+        key: String,
+        step: PreparationStep,
+    },
     Finished(Box<StartResult>),
+    Reworked {
+        key: String,
+        result: Result<Box<ReworkOutcome>, String>,
+    },
 }
 
 struct StartResult {
@@ -161,6 +174,8 @@ pub struct App {
     pending_failed: bool,
     /// Starts that finished while others are still under way.
     start_report: StartReport,
+    /// Item key -> the reason of a Rework that is under way or failed.
+    rework_drafts: HashMap<String, ReworkDraft>,
     /// Review/finalize state captured when the detail overlay was opened.
     /// A reload that changes it refreshes the overlay once, so an async
     /// `finalized` / `finalize failed` verdict appears without pressing `r`.
@@ -221,6 +236,7 @@ impl App {
             pending_status: None,
             pending_failed: false,
             start_report: StartReport::default(),
+            rework_drafts: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,
@@ -750,6 +766,7 @@ mod tests {
             pending_status: None,
             pending_failed: false,
             start_report: StartReport::default(),
+            rework_drafts: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,

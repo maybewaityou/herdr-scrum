@@ -44,6 +44,12 @@ placement = "overlay"
 command = ["./target/release/herdr-scrum", "board"]
 
 [[panes]]
+id = "diff"
+title = "Diff"
+placement = "overlay"
+command = ["./scripts/show-diff.sh"]
+
+[[panes]]
 id = "standup"
 title = "Standup"
 placement = "popup"

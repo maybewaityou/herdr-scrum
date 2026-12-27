@@ -28,6 +28,15 @@ flag_value() {
   printf '%s' "$value"
 }
 
+# Answer `KIND focus ID`. A closed workspace takes its tabs with it.
+focus() {
+  if grep -qxF -e "$3" -e "${3%%:*}" "$state/closed" 2>/dev/null; then
+    printf '{"error":{"code":"%s_not_found","message":"%s %s not found"}}\n' "$1" "$1" "$3" >&2
+    exit 1
+  fi
+  printf '{"id":"cli:%s:focus","result":{"type":"%s_info"}}\n' "$1" "$1"
+}
+
 case "$1" in
   --version)
     echo 'herdr 0.9.5'
@@ -58,7 +67,11 @@ case "$1" in
         if grep -q "^agent start finalize-.* --pane $3:" "$log"; then
           kill -9 "$PPID"
         fi
+        echo "$3" >> "$state/closed"
         echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
+        ;;
+      focus)
+        focus "$@"
         ;;
       report-metadata)
         echo '{"id":"cli:workspace:report-metadata","result":{"type":"ok"}}'
@@ -83,7 +96,11 @@ case "$1" in
         printf '{"id":"cli:tab:create","result":{"tab":{"tab_id":"%s","workspace_id":"%s"},"root_pane":{"pane_id":"%s","tab_id":"%s"}}}\n' "$tab" "$ws" "$pane" "$tab"
         ;;
       close)
+        echo "$3" >> "$state/closed"
         echo '{"id":"cli:tab:close","result":{"type":"ok"}}'
+        ;;
+      focus)
+        focus "$@"
         ;;
       *)
         echo '{"error":{"code":"unexpected","message":"unexpected tab command"}}' >&2
@@ -149,7 +166,8 @@ case "$1" in
           label=$(cat "$state/worktree_label")
           ws=$(cat "$state/worktree_workspace" 2>/dev/null || echo "")
           if [ -n "$ws" ]; then open="\"$ws\""; else open="null"; fi
-          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}]}}\n' "$path" "$branch" "$label" "$open"
+          if [ -d "$path" ]; then prunable=false; else prunable=true; fi
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":%s}]}}\n' "$path" "$branch" "$label" "$open" "$prunable"
         else
           echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[]}}'
         fi
@@ -174,6 +192,7 @@ case "$1" in
         printf '%s' "$path" > "$state/worktree_path"
         printf '%s' "$label" > "$state/worktree_label"
         printf 'w8' > "$state/worktree_workspace"
+        rm -f "$state/closed"
         printf '{"id":"cli:worktree:create","result":{"type":"worktree_created","workspace":{"workspace_id":"w8","label":"demo"},"tab":{"tab_id":"w8:t1","workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1","tab_id":"w8:t1"},"worktree":{"path":"%s","branch":"%s","label":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}}}\n' "$path" "$branch" "$label"
         ;;
       *)
@@ -198,6 +217,10 @@ case "$1" in
           echo '{"error":{"code":"agent_failed","message":"agent did not boot"}}' >&2
           exit 1
         fi
+        if [ "$2" = prompt ] && [ -f "$state/prompt_blocked" ]; then
+          echo '{"error":{"code":"agent_blocked","message":"agent is waiting for input"}}' >&2
+          exit 1
+        fi
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;
@@ -205,7 +228,12 @@ case "$1" in
         printf 'recent output for %s\n' "$3"
         ;;
       focus)
-        echo '{"id":"cli:agent:focus","result":{"type":"ok"}}'
+        # Only a running agent can have the focus.
+        if ! grep -qF "\"$3\"" "$state/agents.json" 2>/dev/null; then
+          echo "{\"error\":{\"code\":\"agent_not_found\",\"message\":\"agent target $3 not found\"}}" >&2
+          exit 1
+        fi
+        echo '{"id":"cli:agent:focus","result":{"type":"agent_info"}}'
         ;;
       *)
         echo '{"error":{"code":"unexpected","message":"unexpected agent command"}}' >&2
@@ -248,6 +276,17 @@ pub fn list_agent(log: &Path, name: &str, pane: &str, status: &str) {
     let state = PathBuf::from(format!("{}.state", log.display()));
     fs::create_dir_all(&state).expect("fake herdr state dir");
     fs::write(state.join("agents.json"), list.to_string()).expect("write agent list");
+}
+
+/// Close a tab or workspace of the fake herdr, as the user would.
+pub fn close_surface(herdr: &Path, log: &Path, kind: &str, id: &str) {
+    let status = Command::new(herdr)
+        .args([kind, "close", id])
+        .env("FAKE_HERDR_LOG", log)
+        .stdout(Stdio::null())
+        .status()
+        .expect("run fake herdr");
+    assert!(status.success(), "{kind} close {id}");
 }
 
 /// Worktree mode needs a real Git working tree, and a commit on `main` that a

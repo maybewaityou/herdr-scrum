@@ -51,6 +51,7 @@ impl App {
                 | KeyAction::Move
                 | KeyAction::Start
                 | KeyAction::Review
+                | KeyAction::Rework
                 | KeyAction::Prompt
                 | KeyAction::Done
                 | KeyAction::Block
@@ -72,6 +73,8 @@ impl App {
             KeyAction::Move => self.open_move_picker(),
             KeyAction::Start => self.open_start_form(),
             KeyAction::Review => self.open_review_form(),
+            KeyAction::Diff => self.show_selected_diff(),
+            KeyAction::Rework => self.open_rework_form(),
             KeyAction::Prompt => self.open_prompt_form(),
             KeyAction::Done => self.request_done(),
             KeyAction::Block => self.open_note_form(NoteAction::Block),
@@ -79,7 +82,7 @@ impl App {
             KeyAction::Rename => self.open_rename_form(),
             KeyAction::Link => self.open_link_form(),
             KeyAction::Unlink => self.open_unlink(),
-            KeyAction::Focus => self.focus_selected_agent(),
+            KeyAction::Focus => self.focus_selected_item(),
             KeyAction::Plan => self.plan_selected_item(),
             KeyAction::Archive => self.archive_marked(),
             KeyAction::RankUp => self.rank_selected(false),
@@ -173,6 +176,7 @@ impl App {
             Some(Modal::Dropdown) => self.key_dropdown(code),
             Some(Modal::StartForm) => self.key_start_form(code),
             Some(Modal::LinkForm) => self.key_link_form(code),
+            Some(Modal::ReworkForm) => self.key_rework_form(code),
             Some(Modal::PromptForm) => self.key_prompt_form(code),
             Some(Modal::NoteForm) => self.key_note_form(code),
             Some(Modal::RenameForm) => self.key_rename_form(code),

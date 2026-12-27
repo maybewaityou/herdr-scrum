@@ -42,11 +42,30 @@ intends to follow [Semantic Versioning](https://semver.org/).
   session. Simultaneous events apply and announce a change only once. With
   `notifications.enabled = true` the hook sends the notification. Herdr reports
   no change when the pane of a working agent is closed; the next sync notices.
+- `item rework KEY "reason"` (or `--from-file FILE`, `-` for stdin) returns an
+  item from Review for Rework in one step: it moves the item to In Progress,
+  tells the Developer Agent why and keeps the reason in the item's history. If
+  the agent is gone, a new one starts where the work is, in `worktree` mode in
+  the same worktree, with every reason so far in its brief. The item stays in
+  Review if the agent is Waiting for Approval, if a review or finalize is
+  pending, or if the reason cannot be delivered. In the TUI `w` does the same: it
+  opens a form with what the Reviewer said or why the merge failed, to edit before
+  sending. The history tells a Rework by a human (`rework_requested`) from one by
+  Automatic Review (`auto_rework_requested`), which will follow.
+- Custom briefs can place the earlier reasons with `{rework_reasons}`; they are
+  appended to a brief that omits it.
 - The database is backed up before its schema is upgraded, because an upgrade
   cannot be undone. The backup is a complete SQLite file in the state directory,
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
+  in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
+  can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
+  the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
+  gives `D` to another action, that entry is ignored now; choose another character.
+- `item focus KEY` jumps in Herdr to whoever is working on the item, as `f` does
+  in the TUI.
 
 ### Changed
 
@@ -54,6 +73,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   not only those it made itself, because the event hook usually gets there first.
   This covers its output, `--json`, `--notify` and `--capture`. A `sync` without
   `--watch` still reports only its own changes.
+- `f` follows the agent whose turn it is: the Finalizer while a merge is under
+  way, the Reviewer during a review, otherwise the Developer Agent. If that agent
+  is not running, `f` goes to its tab, its workspace or the item's worktree, whose
+  workspace it reopens if necessary. If nothing is left, it says why, for example
+  that the item has not been started or that its worktree went with the merge.
+- The TUI footer shows `f`. It drops the least important hints until the rest
+  fits, so narrow terminals show more of them than before.
+- `w` on the board is now taken by the new `rework` action. If you had bound
+  another action to `w` under `[keys]`, that binding is ignored until you also
+  bind `rework` to a free key.
 - An item that is edited while it starts in `worktree` mode is briefed as it is
   when the agent starts, and one that has left Ready by then is not started.
 - Task briefs tell the agent to report with that command when it is finished,
@@ -89,6 +118,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- `f` without a selected item no longer claims that the item has no agent.
 - The Base Branch only gets work that passed its tests. The finalizer used to
   merge in the main checkout and test afterwards, so a failure left the merge on
   the Base Branch. Now it merges the Base Branch into the item's branch in the

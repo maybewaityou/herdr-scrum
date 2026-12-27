@@ -26,6 +26,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   board is closed, but **Done requires human confirmation** by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
+- See what an item changed, with the diff tool of your choice, before you accept it
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
   the worktree, moves the item to Done, and closes the implementation
@@ -161,7 +162,8 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
-#        n new · s start · v review · m move · d done · / filter · r reload)
+#        n new · s start · f focus · v review · D diff · m move · d done ·
+#        / filter · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -239,11 +241,18 @@ herdr-scrum item start S-1 S-2 S-3
 # Native agent args go after `--`; repeat --agent-arg for more than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
+# Return a Review item for Rework: status, message to the agent and history in one
+herdr-scrum item rework S-1 "The retry has no test."
+herdr-scrum item rework S-1 --from-file -   # read the reason from stdin
+
 # Send a follow-up prompt to the item's linked agent
 herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
 herdr-scrum item prompt S-1 --from-file review-notes.md
 # Also record the agent's recent terminal output as an event
 herdr-scrum item prompt S-1 "Run the full suite." --capture
+
+# Jump in Herdr to the agent working on an item, or to its tab or worktree
+herdr-scrum item focus S-1
 
 # Manual link / unlink
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
@@ -624,15 +633,17 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 ```
 
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
-`{repo_root}`, `{description}`, `{acceptance}`, `{definition_of_done}` (see
-[Definition of Done](#definition-of-done)),
+`{repo_root}`, `{description}`, `{acceptance}`, `{rework_reasons}` (why the item
+was returned from Review so far, empty if it never was, see [Rework](#rework)),
+`{definition_of_done}` (see [Definition of Done](#definition-of-done)),
 `{commit_instructions}` (a commit step in `worktree` mode, empty in `shared`
 and `per-item`), and `{report_instructions}` (the commands to report completion
 or a blocker, see [Completion Report](#completion-report)). A custom `worktree`
 brief that omits `{commit_instructions}` still gets the commit step appended, so
 the finalize merge cannot silently miss uncommitted work;
-`{report_instructions}` is appended to every brief that omits it. Unset fields
-render as `(none)`. The built-in template is used when neither field is set.
+`{rework_reasons}` and `{report_instructions}` are appended to every brief that
+omits them. Unset fields render as `(none)`. The built-in template is used when
+neither field is set.
 
 An agent review is human-confirmed by default. `[review] agent` selects the
 reviewer kind pre-selected by the TUI `v` form and `item review start`; it
@@ -713,6 +724,79 @@ details, the Done dialog, `item show`, the review brief and the notification. If
 it only had a question, answer it; the agent can report from Review as well,
 which removes the mark. When an item goes back to In Progress, its report stays
 in the history only.
+
+### Looking at the changes
+
+`D` in the TUI shows what an item has changed, so that you can judge it before you
+accept it. The board has no diff viewer of its own: it runs your command in a Herdr
+pane over the board, in the item's worktree. The board is back when the command ends.
+
+```toml
+[ui]
+diff_command = "git diff {base}...{branch}"   # default
+```
+
+| Placeholder | Value |
+|---|---|
+| `{base}` | the item's Base Branch |
+| `{branch}` | the item's branch |
+| `{worktree}` | the path of the item's worktree |
+| `{key}` | the item's key, such as `S-12` |
+| `{board}` | the board's slug, for `herdr-scrum --board` |
+
+- The command runs with `sh`. Values are quoted where the shell needs it, so leave
+  out quotes of your own.
+- The default shows what accepting the item would merge, so uncommitted changes are
+  not in it.
+- Only items started in `worktree` mode have a branch to compare. After the worktree
+  is removed, commands without `{worktree}` still work, in the main checkout.
+- The pane waits for Enter if the command fails or ends within two seconds, as a pager
+  does when the diff fits on the screen.
+
+To comment on lines and send the comments back as Rework, use
+[`plannotator-tui`](https://github.com/plannotator/plannotator-tui):
+
+```toml
+[ui]
+diff_command = '''
+notes=$(mktemp) &&
+PLANNOTATOR_TUI_DELIVER_CMD="sed '/^Treat the findings above/,\$d' >> $notes" \
+  plannotator-tui review {worktree} --base {base} &&
+if [ -s "$notes" ]; then
+  herdr-scrum --board {board} item rework {key} --from-file - < "$notes"
+fi
+'''
+```
+
+Write your comments and send them with `E`. Once you quit with `q`, `item rework`
+returns the item to its agent with all of them; without comments nothing happens.
+`sed` drops the closing instructions that `plannotator-tui` adds, because they tell
+the agent not to change any code yet. The pane has to find both programs on the
+`PATH` of the Herdr server; [Install](#install) shows how to link `herdr-scrum`.
+
+### Rework
+
+`item rework KEY "reason"` returns an item from Review in one step: it moves the
+item to In Progress, tells the Developer Agent why, and keeps the whole reason in
+the item's history as a `rework_requested` event. `--from-file FILE` reads the
+reason from a file, `-` from stdin.
+
+- If the item's agent is still running, it gets the reason as a message.
+- If it is gone, a new agent starts where the work is; in `worktree` mode that is
+  the same worktree. Its brief lists every reason so far. `--agent` and
+  `--agent-arg` choose the agent, as for `item start`.
+- If it is Waiting for Approval, nothing happens: answer it first, then return
+  the item again. A second agent would work on the same files.
+
+The item also stays in Review while a review or finalize is pending, and when the
+reason cannot be delivered or the new agent does not start. An open dependency
+stops a Rework like it stops a start; `--force` skips that check.
+
+In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
+Reviewer said, with the unmet Definition of Done entries, or why the merge failed,
+whichever came last. Type to add to it or press Enter to edit it in `$EDITOR`, then
+press Tab and Enter to send it. If sending fails, the next `w` brings your text
+back. Moving the item to In Progress with `m` still only changes the status.
 
 ### Definition of Done
 
@@ -952,8 +1036,8 @@ Cancelled items are not shown as overdue.
 `[ui] columns` sets the column subset and order; unknown or duplicate names
 are ignored and an empty list restores the standard six. `[keys]` overrides
 single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
-`review`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`,
-`focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
+`review`, `rework`, `diff`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`,
+`unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `burndown`, `cfd`, `swimlane`. A
@@ -1012,7 +1096,8 @@ its own pane (never the implementing agent), receives a read-only brief with
 the acceptance criteria and a one-time token, and ends by calling `item review
 finish` with `approved` or `rejected`. An approval marks the card `agent
 approved` but leaves it in Review for the human unless `[review] auto_done` is
-enabled. A rejection leaves the note on the item and also keeps it in Review.
+enabled. A rejection leaves the note on the item and also keeps it in Review;
+return it with [`item rework`](#rework).
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
 verdict. A round belongs to one Review visit: leaving Review supersedes the
@@ -1086,6 +1171,7 @@ mouse = true
 theme = "default"   # or "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
 new_item = "n"
@@ -1114,6 +1200,14 @@ and records a `prompted` event. `--from-file -` reads stdin. It fails when the
 item has no linked agent, and it does **not** retry `agent_blocked` or
 `agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
 opens the same prompt form.
+
+`item focus`, or `f` in the TUI, jumps to where an item is being worked on: to
+the Finalizer while a merge is under way, to the Reviewer during a review, and
+otherwise to the Developer Agent. If that agent is not running, it goes to the
+tab the agent was in, then to its workspace. If the workspace is closed as well
+but the item's worktree still exists, the worktree is opened again. When there
+is nowhere to go, the message says why: the item has not been started, for
+example, or its worktree was removed after the merge.
 
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,
@@ -1246,8 +1340,11 @@ TUI item actions mirror the CLI:
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
+| — | `D` (the item's changes; see [Looking at the changes](#looking-at-the-changes)) |
+| `item rework` | `w` on a Review item (form with the Reviewer's opinion or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |
+| `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
@@ -1375,7 +1472,8 @@ MIT. See [LICENSE](LICENSE).
 ## Layout
 
 - `herdr-plugin.toml` — Herdr plugin manifest
-- `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`)
+- `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`,
+  `show-diff.sh`)
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository
