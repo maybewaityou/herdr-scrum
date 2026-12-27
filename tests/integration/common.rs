@@ -198,6 +198,10 @@ case "$1" in
           echo '{"error":{"code":"agent_failed","message":"agent did not boot"}}' >&2
           exit 1
         fi
+        if [ "$2" = prompt ] && [ -f "$state/prompt_blocked" ]; then
+          echo '{"error":{"code":"agent_blocked","message":"agent is waiting for input"}}' >&2
+          exit 1
+        fi
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;

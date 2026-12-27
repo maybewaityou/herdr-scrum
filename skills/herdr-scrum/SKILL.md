@@ -75,16 +75,16 @@ to see each board's `slug` and `repo_root`.
    the item to `done` directly.
 2. **Do not run `item start`.** It creates a Herdr tab and starts another
    coding agent for the item; you are already that agent. Claim work with
-   `item move ... in-progress`. The same applies to `item review start` and
-   `item finalize start`: they spawn another agent, so run them only when the
-   user explicitly asks. If the user asks you to start several items, pass all
+   `item move ... in-progress`. The same applies to `item review start`,
+   `item finalize start` and `item rework`: they spawn or instruct another agent,
+   so run them only when the user explicitly asks. If the user asks you to start several items, pass all
    keys to one `item start S-1 S-2`; the agents start in parallel.
 3. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`
    - `in-progress ↔ blocked`, `review ↔ blocked`
    - `in-progress → ready` (return to the queue)
-   - `review → in-progress` (changes requested)
+   - `review → in-progress` (Rework; see `item rework` below)
    - `done → in-progress` (reopen)
    - `backlog|ready|in-progress|blocked|review → cancelled`
    - `cancelled → backlog` (reopen)
@@ -345,6 +345,29 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 `--agent` is optional: it defaults to `[review] agent`, then
 `default_agent_kind`, then `claude`.
 
+### Rework
+
+When a human returns your item from Review, you get a message with the reason, or
+a new agent gets a brief with every reason so far. Continue from the existing work,
+address each point, and report completion again with
+`item move S-12 review --summary "..."`. All reasons stay in the history:
+
+```bash
+herdr-scrum item show S-12 --json \
+  | jq '.events[] | select(.kind == "rework_requested" or .kind == "auto_rework_requested") | .note'
+```
+
+When the user asks you to return an item, use one command instead of a move plus a
+prompt, and pass a longer reason on stdin:
+
+```bash
+herdr-scrum item rework S-12 "The retry has no test." --json
+herdr-scrum item rework S-12 --from-file - --json < reasons.md
+```
+
+It starts a new agent if the old one is gone. If it says the agent is Waiting for
+Approval, tell the user: only they can answer it. Do not start another agent.
+
 ### Finalize an item (finalizer role)
 
 When the board configures `[finalize] agent`, a Review → Done move starts you
@@ -423,6 +446,7 @@ machine-readable view.
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --summary "..." --json` |
 | Request a review | `item review start S-12 --json` |
+| Return for Rework | `item rework S-12 "reason" --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
 | Inspect finalize | `item finalize show S-12 --json` |
 | Record a finalize | `item finalize finish S-12 --token ...` |

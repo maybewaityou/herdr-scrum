@@ -239,6 +239,10 @@ herdr-scrum item start S-1 S-2 S-3
 # Native agent args go after `--`; repeat --agent-arg for more than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
+# Return a Review item for Rework: status, message to the agent and history in one
+herdr-scrum item rework S-1 "The retry has no test."
+herdr-scrum item rework S-1 --from-file -   # read the reason from stdin
+
 # Send a follow-up prompt to the item's linked agent
 herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
 herdr-scrum item prompt S-1 --from-file review-notes.md
@@ -624,15 +628,17 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 ```
 
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
-`{repo_root}`, `{description}`, `{acceptance}`, `{definition_of_done}` (see
-[Definition of Done](#definition-of-done)),
+`{repo_root}`, `{description}`, `{acceptance}`, `{rework_reasons}` (why the item
+was returned from Review so far, empty if it never was, see [Rework](#rework)),
+`{definition_of_done}` (see [Definition of Done](#definition-of-done)),
 `{commit_instructions}` (a commit step in `worktree` mode, empty in `shared`
 and `per-item`), and `{report_instructions}` (the commands to report completion
 or a blocker, see [Completion Report](#completion-report)). A custom `worktree`
 brief that omits `{commit_instructions}` still gets the commit step appended, so
 the finalize merge cannot silently miss uncommitted work;
-`{report_instructions}` is appended to every brief that omits it. Unset fields
-render as `(none)`. The built-in template is used when neither field is set.
+`{rework_reasons}` and `{report_instructions}` are appended to every brief that
+omits them. Unset fields render as `(none)`. The built-in template is used when
+neither field is set.
 
 An agent review is human-confirmed by default. `[review] agent` selects the
 reviewer kind pre-selected by the TUI `v` form and `item review start`; it
@@ -713,6 +719,30 @@ details, the Done dialog, `item show`, the review brief and the notification. If
 it only had a question, answer it; the agent can report from Review as well,
 which removes the mark. When an item goes back to In Progress, its report stays
 in the history only.
+
+### Rework
+
+`item rework KEY "reason"` returns an item from Review in one step: it moves the
+item to In Progress, tells the Developer Agent why, and keeps the whole reason in
+the item's history as a `rework_requested` event. `--from-file FILE` reads the
+reason from a file, `-` from stdin.
+
+- If the item's agent is still running, it gets the reason as a message.
+- If it is gone, a new agent starts where the work is; in `worktree` mode that is
+  the same worktree. Its brief lists every reason so far. `--agent` and
+  `--agent-arg` choose the agent, as for `item start`.
+- If it is Waiting for Approval, nothing happens: answer it first, then return
+  the item again. A second agent would work on the same files.
+
+The item also stays in Review while a review or finalize is pending, and when the
+reason cannot be delivered or the new agent does not start. An open dependency
+stops a Rework like it stops a start; `--force` skips that check.
+
+In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
+Reviewer said, with the unmet Definition of Done entries, or why the merge failed,
+whichever came last. Type to add to it or press Enter to edit it in `$EDITOR`, then
+press Tab and Enter to send it. If sending fails, the next `w` brings your text
+back. Moving the item to In Progress with `m` still only changes the status.
 
 ### Definition of Done
 
@@ -952,8 +982,8 @@ Cancelled items are not shown as overdue.
 `[ui] columns` sets the column subset and order; unknown or duplicate names
 are ignored and an empty list restores the standard six. `[keys]` overrides
 single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
-`review`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`, `unlink`,
-`focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
+`review`, `rework`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`,
+`unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `burndown`, `cfd`, `swimlane`. A
@@ -1012,7 +1042,8 @@ its own pane (never the implementing agent), receives a read-only brief with
 the acceptance criteria and a one-time token, and ends by calling `item review
 finish` with `approved` or `rejected`. An approval marks the card `agent
 approved` but leaves it in Review for the human unless `[review] auto_done` is
-enabled. A rejection leaves the note on the item and also keeps it in Review.
+enabled. A rejection leaves the note on the item and also keeps it in Review;
+return it with [`item rework`](#rework).
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
 verdict. A round belongs to one Review visit: leaving Review supersedes the
@@ -1237,6 +1268,7 @@ TUI item actions mirror the CLI:
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
+| `item rework` | `w` on a Review item (form with the Reviewer's opinion or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item link` | `L` |

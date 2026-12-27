@@ -126,7 +126,7 @@ pub fn report_completion(
 }
 
 /// What follows the status change of a single item: badges, tabs and warnings.
-fn settle_move(
+pub(super) fn settle_move(
     store: &Store,
     board: &Board,
     config: &Config,
@@ -427,7 +427,7 @@ pub fn apply_link_side_effects(
     }
 }
 
-fn push_flow_warnings(
+pub(super) fn push_flow_warnings(
     store: &Store,
     board: &Board,
     config: &Config,

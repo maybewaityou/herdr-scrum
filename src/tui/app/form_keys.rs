@@ -4,8 +4,8 @@ use crossterm::event::KeyCode;
 
 use super::App;
 use super::forms::{
-    DropdownTarget, LinkField, NewItemField, NoteAction, NoteForm, SprintEditField, SprintField,
-    StartField,
+    DropdownTarget, LinkField, NewItemField, NoteAction, NoteForm, ReworkField, SprintEditField,
+    SprintField, StartField,
 };
 use super::item_moves::UndoMove;
 use super::items::note_action_for_move;
@@ -337,6 +337,28 @@ impl App {
                     form.input_char(character);
                 }
             }
+            _ => {}
+        }
+    }
+
+    pub(super) fn key_rework_form(&mut self, code: KeyCode) {
+        let Some(form) = &mut self.view.rework_form else {
+            return;
+        };
+        match (code, form.field) {
+            (KeyCode::Esc, _) => {
+                self.view.rework_form = None;
+                self.view.info(ui::tr("rework cancelled"));
+            }
+            (KeyCode::Tab | KeyCode::BackTab, _) => form.switch_field(),
+            (KeyCode::Up, _) => form.scroll_by(-1),
+            (KeyCode::Down, _) => form.scroll_by(1),
+            (KeyCode::PageUp, _) => form.scroll_by(-10),
+            (KeyCode::PageDown, _) => form.scroll_by(10),
+            (KeyCode::Enter, ReworkField::Reason) => self.request_rework_text(),
+            (KeyCode::Enter, ReworkField::Send) => self.submit_rework(),
+            (KeyCode::Backspace, ReworkField::Reason) => form.backspace(),
+            (KeyCode::Char(character), ReworkField::Reason) => form.input_char(character),
             _ => {}
         }
     }

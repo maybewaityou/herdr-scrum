@@ -128,7 +128,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                     .reviews
                     .get(&item.id)
                     .is_some_and(|review| review.state == ReviewState::Pending),
-                SpawnKind::Start => false,
+                SpawnKind::Start | SpawnKind::Rework => false,
             };
             if !already_shown {
                 lines.push(Line::from(Span::styled(

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
-use super::transitions::apply_transition;
+use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
 use crate::domain::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, EventKind, Item, Status,
@@ -244,16 +244,9 @@ impl Store {
             EventKind::Unblocked,
             note,
         )?;
-        let link_present = item.workspace_id.is_some()
-            || item.pane_id.is_some()
-            || item.tab_id.is_some()
-            || item.agent_name.is_some();
         let by_own_agent = caller_pane.is_some() && caller_pane == item.pane_id.as_deref();
-        if link_present && !by_own_agent {
-            tx.execute(
-                "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
-                params![item.id],
-            )?;
+        if !by_own_agent {
+            await_linked_agent(&tx, &item)?;
         }
         tx.commit()?;
         self.get_item(board_id, key)?
