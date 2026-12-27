@@ -64,8 +64,9 @@ impl App {
                                             scroll: 0,
                                         });
                                         if !self.view.planner_open {
-                                            self.view.info(
+                                            self.report(
                                                 "sprint plan ready · G to review".to_string(),
+                                                false,
                                             );
                                         }
                                     }

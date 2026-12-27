@@ -82,30 +82,13 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some((key, archived)) = self
-            .view
-            .selected_item()
-            .map(|item| (item.key.clone(), item.archived_at.is_some()))
-        else {
+        let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
             self.view.error(ui::tr("no item selected").to_string());
             return;
         };
-        if self.view.marked.remove(&key) {
-            self.view.info(format!(
-                "unmarked {key} · {} marked",
-                self.view.marked.len()
-            ));
-        } else {
-            self.view.marked.insert(key.clone());
-            let actions = if archived {
-                "A restore"
-            } else {
-                "m move · s start · A archive"
-            };
-            self.view.info(format!(
-                "marked {key} · {} marked · {actions} · Esc clear",
-                self.view.marked.len()
-            ));
+        // The header counts the marks and the footer has the keys for them.
+        if !self.view.marked.remove(&key) {
+            self.view.marked.insert(key);
         }
     }
 

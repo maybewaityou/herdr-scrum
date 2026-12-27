@@ -766,7 +766,8 @@ diff_command = "git diff {base}...{branch}"   # default
 - The default shows what accepting the item would merge, so uncommitted changes are
   not in it.
 - Only items started in `worktree` mode have a branch to compare. After the worktree
-  is removed, commands without `{worktree}` still work, in the main checkout.
+  is removed, commands without `{worktree}` still work, in the main checkout. For a
+  Done item, `D` runs the default instead of a command that needs the worktree.
 - For a Done item that the finalizer merged, `{base}` and `{branch}` are the two
   commits that its merge joined, so the default shows what the merge brought in. The
   branch itself is gone by then. If `[finalize] merge_args` made it a fast-forward,
@@ -1098,6 +1099,14 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 character already used by another action is ignored; arrows, Enter, Esc, Ctrl-*
 and the detail scroll keys stay fixed.
 
+The footer shows the keys that help with the selected item, as `[keys]` binds
+them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
+`s` in Ready. In a narrow window the most useful ones stay, and `?` and `q` are
+always there; `?` lists every key with its default. The line above the columns
+shows what an action came to, or why a key did nothing, until you press the next
+key. What a background start or merge reports while a form or another overlay is
+open appears once that is closed.
+
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.
 `[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
@@ -1113,8 +1122,8 @@ undone). The board also watches the SQLite database and `-wal` mtime and
 reloads within about 250 ms when another process (for example the CLI) writes.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
 
-In the TUI, `Space` marks or unmarks the selected card (`✓`); the footer status
-shows how many are marked. `m` with marks opens a batch move picker that only
+In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows
+how many are marked, and the footer the keys for them. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
 (use `b` for a single item with a reason). `s` starts an agent on every marked
 item, while `m` to In Progress only changes the status. `A` archives all marked items and

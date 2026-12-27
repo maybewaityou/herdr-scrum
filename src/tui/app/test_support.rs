@@ -7,7 +7,6 @@ use std::sync::mpsc::{self};
 use std::time::Instant;
 
 use super::App;
-use super::keymap::Keymap;
 use super::view::{BoardColumn, BoardView};
 use crate::config::{Config, TEST_HERDR_BIN};
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
@@ -33,7 +32,6 @@ pub(super) fn test_app() -> App {
         },
         store,
         board,
-        keymap: Keymap::default(),
         config: Config::default(),
         config_path: None,
         should_quit: false,
@@ -47,8 +45,7 @@ pub(super) fn test_app() -> App {
         start_rx,
         planner_tx,
         planner_rx,
-        pending_status: None,
-        pending_failed: false,
+        waiting_reports: Vec::new(),
         start_report: Default::default(),
         rework_drafts: HashMap::new(),
         retro_work: HashMap::new(),

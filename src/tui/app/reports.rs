@@ -516,7 +516,8 @@ mod tests {
     #[test]
     fn a_configured_reload_key_also_refreshes_the_detail() {
         let mut app = test_app();
-        app.keymap = Keymap::from_config(&HashMap::from([("reload".to_string(), "z".to_string())]));
+        app.view.keymap =
+            Keymap::from_config(&HashMap::from([("reload".to_string(), "z".to_string())]));
         let item = detail_test_item(&mut app);
         let events = app.store.events_for_item(item.id).expect("events");
         app.view.item_detail = Some(ItemDetailView {
