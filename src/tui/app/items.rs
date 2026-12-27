@@ -374,7 +374,7 @@ impl App {
             self.view.error(ui::tr("no item selected").to_string());
             return;
         };
-        match show_diff(&Herdr::new(), &self.board, &item, &self.config) {
+        match show_diff(&Herdr::new(), &self.store, &self.board, &item, &self.config) {
             Ok(()) => self
                 .view
                 .info(format!("{}: {}", item.key, ui::tr("diff opened in a pane"))),

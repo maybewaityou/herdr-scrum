@@ -390,10 +390,10 @@ herdr-scrum --board <board> item finalize fail S-12 \
 ```
 
 Never run `finish` unless the checks passed: it merges the item's branch into the
-Base Branch, removes the worktree, moves the item to Done, and closes the
-implementation workspace/tab/agent last. If you run in that workspace, you are
-closed with it: make `finish` your last step and put everything worth keeping in
-`--note`.
+Base Branch, removes the worktree, moves the item to Done, deletes the merged
+branch, and closes the implementation workspace/tab/agent last. If you run in that
+workspace, you are closed with it: make `finish` your last step and put everything
+worth keeping in `--note`.
 
 If `finish` asks you to retry, usually because the Base Branch has new commits,
 nothing has changed: merge and test again as it says, then run `finish` again
