@@ -1612,9 +1612,15 @@ sprint's real dates, so a day without a snapshot leaves a visible gap.
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
 `I` in progress, `X` blocked, `V` review, `D` done), or JSON with `--format
-json`. It counts items currently in that sprint and not archived; `F` opens the
-same cumulative flow diagram in the TUI. For a closed sprint whose items have
-since moved away, the rebuild undercounts.
+json`. It counts items currently in that sprint and not archived. For a closed
+sprint whose items have since moved away, the rebuild undercounts.
+
+`F` opens the same cumulative flow diagram in the TUI. Each day is a column in
+which the statuses are stacked, from Done at the bottom to Backlog at the top, so
+its height is the total of that day. The legend to the right of the chart shows
+the colour and the pattern of each status, with the counts of the latest day.
+Every status with items gets at least one row if there is room, so with more
+items than rows the heights are approximate.
 
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
