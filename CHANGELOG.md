@@ -427,6 +427,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   note of the approval as a suggestion. With `auto_done` the same bar applies.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
+- The help (`?`) shows the keys as `[keys]` binds them, and marks an action as `no key` if
+  no key sends what it is bound to. It is in two columns in a window of at least 116
+  columns, and fits into one of 160 by 45 without scrolling. It also has the keys that it
+  lacked: those of the lists of boards and sprints, the swimlanes, the questions, a running
+  review or merge, and the refresh in the full details. The key that you bind to `help`
+  closes it as well, in place of `?`.
 
 ### Removed
 
@@ -437,6 +443,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Long lines of the help are no longer cut off, such as the one for `d`.
+- While you type a filter, the footer shows how to clear it and how to end the input. It
+  showed the keys of the board, which were typed into the filter.
 - The Product Backlog item for feedback of several lines from a Sprint Review has the
   first line as its title. It could take the first 97 characters with their line breaks.
 - Repositories with the same folder name no longer share a board. Boards were only told

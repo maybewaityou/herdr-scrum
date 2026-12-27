@@ -1,9 +1,7 @@
 //! The key hint footer and the key binding help overlay.
 
-use std::cell::Cell;
-
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
@@ -11,10 +9,11 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::tr;
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
+use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{centered_rect_fixed, clear_popup, keep_in_range, padded};
 use crate::domain::{FollowUp, Item, Sprint, Status};
 use crate::service::ScopeChange;
-use crate::tui::app::{BoardView, KeyAction, Modal};
+use crate::tui::app::{BoardView, KeyAction, Keymap, Modal};
 
 /// A key as the footer shows it, and what it does.
 pub(super) type Hint = (String, &'static str);
@@ -75,12 +74,8 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     hints
 }
 
-/// What `Esc` clears before it quits: one thing at a time, in this order. While
-/// a filter is being typed it only ends the input.
+/// What `Esc` clears before it quits: one thing at a time, in this order.
 fn esc_clears(view: &BoardView) -> Option<&'static str> {
-    if view.filter_mode {
-        return None;
-    }
     match (!view.marked.is_empty(), !view.filter.is_empty()) {
         (true, true) => Some("Clear marks, filter"),
         (true, false) => Some("Clear"),
@@ -175,6 +170,13 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
 }
 
 fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
+    if view.filter_mode {
+        // All other keys are typed into the filter.
+        let clear = ("Ctrl-U".to_string(), "Clear filter");
+        let clear = (!view.filter.is_empty()).then_some(clear);
+        let end = ("⏎/Esc".to_string(), "End input");
+        return fitted_line(clear.into_iter().collect(), &[end], width);
+    }
     let last = [
         hint(view, KeyAction::Help, "Help"),
         hint(view, KeyAction::Quit, "Quit"),
@@ -216,220 +218,428 @@ pub(super) fn draw_modal_footer(
     frame.render_widget(Paragraph::new(line), area);
 }
 
-struct HelpSection {
-    title: &'static str,
-    keys: &'static [(&'static str, &'static str)],
+/// Keys and what they do. The keys are a template: each `{}` stands for the key of one of
+/// the actions. Alternatives for the same come after two blanks.
+type HelpEntry = (&'static str, &'static [KeyAction], &'static str);
+
+/// The name of an overlay, and its keys.
+type OverlayHelp = (&'static str, &'static [HelpEntry]);
+
+/// The board itself, one line for each entry. All that `[keys]` can change belongs here.
+const BOARD_HELP: &[(&str, &[HelpEntry])] = {
+    use KeyAction::*;
+    &[
+        (
+            "Navigate",
+            &[
+                ("h / l  ← / →", &[], "previous / next column"),
+                ("j / k  ↓ / ↑", &[], "next / previous item"),
+                ("{}", &[YourTurn], "next item that is your turn"),
+                ("{}", &[Boards], "all boards: what waits there, and switch"),
+                ("Enter", &[], "full details (read-only)"),
+                ("{}", &[ToggleDetails], "show / hide details"),
+                ("J / K  PgDn / PgUp", &[], "scroll details (when shown)"),
+                ("Home / End", &[], "details top / bottom (when shown)"),
+                (
+                    "{} / {}",
+                    &[ToggleCancelled, ToggleArchived],
+                    "show / hide the Cancelled / Archived column",
+                ),
+                ("{}", &[Filter], "filter items"),
+                ("{}", &[ClearFilter], "clear filter"),
+            ],
+        ),
+        (
+            "Items",
+            &[
+                ("{}", &[NewItem], "new item"),
+                (
+                    "{} / {}",
+                    &[Edit, Rename],
+                    "edit item in $EDITOR / only its title",
+                ),
+                ("{}", &[Mark], "mark / unmark for batch actions"),
+                ("{}", &[Move], "move item (or marked items)"),
+                (
+                    "{}",
+                    &[Plan],
+                    "into sprint / back to backlog (or marked items)",
+                ),
+                ("{}", &[Archive], "archive / restore marked items"),
+                (
+                    "{} / {}",
+                    &[RankUp, RankDown],
+                    "up / down within the priority group",
+                ),
+                ("{}", &[Depend], "choose what the item depends on"),
+                (
+                    "{}",
+                    &[Start],
+                    "start Ready item (or marked items), one agent each",
+                ),
+                ("{}", &[Prompt], "prompt the item's linked agent"),
+                ("{}", &[Focus], "jump to the item's agent, tab or worktree"),
+                ("{}", &[Diff], "show the item's changes in a pane"),
+                ("{}", &[Review], "request an independent agent review"),
+                (
+                    "{}",
+                    &[Rework],
+                    "return Review item for rework, with the reason",
+                ),
+                (
+                    "{}",
+                    &[Done],
+                    "mark Done (human confirm; runs finalize when configured)",
+                ),
+                (
+                    "{} / {}",
+                    &[Review, Done],
+                    "while a review / merge goes on: see or cancel it",
+                ),
+                (
+                    "{} / {}",
+                    &[Block, Unblock],
+                    "block (reason) / unblock (note)",
+                ),
+                (
+                    "{} / {}",
+                    &[Link, Unlink],
+                    "link workspace/tab/pane/agent / unlink",
+                ),
+            ],
+        ),
+        (
+            "Sprints & reports",
+            &[
+                (
+                    "{} / {} / {}",
+                    &[SprintStart, SprintEdit, SprintClose],
+                    "start or plan / edit / close a sprint",
+                ),
+                (
+                    "{}",
+                    &[SprintHistory],
+                    "view current work, all items or one sprint",
+                ),
+                ("{}", &[Planner], "requirements → sprint planner"),
+                ("{}", &[Standup], "daily standup"),
+                (
+                    "{} / {} / {}",
+                    &[Burndown, Cfd, Swimlane],
+                    "burndown / cumulative flow / swimlanes",
+                ),
+                ("{}", &[SprintReview], "sprint review: increment + feedback"),
+                ("{}", &[Retro], "retrospective: what happened + your notes"),
+                ("{}", &[FollowUps], "follow-ups: what agents left for later"),
+            ],
+        ),
+        (
+            "General",
+            &[
+                ("{}", &[Help], "show / hide this help"),
+                ("{}", &[Reload], "reload board"),
+                ("Ctrl-Z", &[], "undo the last single-item move"),
+                ("Esc", &[], "clear the marks, then the filter, then quit"),
+                ("{}  Ctrl-C", &[Quit], "quit"),
+            ],
+        ),
+    ]
+};
+
+/// What takes the keys while it is open, with its own keys behind the name. These are
+/// fixed, except for actions of the board that work there as well.
+const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
+    use KeyAction::*;
+    &[
+        (
+            "Overlays",
+            &[
+                (
+                    "All of them",
+                    &[
+                        ("↑ / ↓  k / j", &[], "scroll or choose"),
+                        ("PgUp / PgDn", &[], "scroll"),
+                        ("Esc / q", &[], "close"),
+                    ],
+                ),
+                (
+                    "Help",
+                    &[
+                        ("Home / End", &[], "top / bottom"),
+                        ("{}", &[Help], "close"),
+                    ],
+                ),
+                (
+                    "Full details",
+                    &[
+                        ("{}", &[Reload], "refresh"),
+                        ("Home / End", &[], "top / bottom"),
+                        ("Enter", &[], "close"),
+                    ],
+                ),
+                (
+                    "Boards",
+                    &[("Enter", &[], "switch"), ("{}", &[Boards], "close")],
+                ),
+                (
+                    "Sprint history",
+                    &[("Enter", &[], "view"), ("V", &[], "close")],
+                ),
+                (
+                    "Standup",
+                    &[
+                        ("w", &[], "write Markdown"),
+                        ("r", &[], "refresh"),
+                        ("Home", &[], "top"),
+                        ("t", &[], "close"),
+                    ],
+                ),
+                ("Swimlanes", &[("g", &[], "change grouping")]),
+                (
+                    "Sprint Review",
+                    &[
+                        ("a", &[], "add feedback"),
+                        ("w", &[], "write docs/review"),
+                        ("r", &[], "refresh"),
+                        ("Home", &[], "top"),
+                        ("I", &[], "close"),
+                    ],
+                ),
+                (
+                    "Retrospective",
+                    &[
+                        ("d", &[], "draft"),
+                        ("e", &[], "edit in $EDITOR"),
+                        ("w", &[], "write docs/retro"),
+                        ("Tab / Shift-Tab", &[], "next / previous action"),
+                        ("Space", &[], "select it"),
+                        ("r", &[], "refresh"),
+                        ("Home / End", &[], "top / bottom"),
+                        ("T", &[], "close"),
+                    ],
+                ),
+                (
+                    "Follow-ups",
+                    &[
+                        ("n", &[], "new item from it"),
+                        ("x", &[], "dismiss it"),
+                        ("a", &[], "show all / open only"),
+                        ("O", &[], "close"),
+                    ],
+                ),
+                (
+                    "Review, merge",
+                    &[("c", &[], "cancel it"), ("f", &[], "jump to the agent")],
+                ),
+            ],
+        ),
+        (
+            "Input & questions",
+            &[
+                (
+                    "Filter",
+                    &[
+                        (
+                            "type",
+                            &[],
+                            "a key, title, agent, label, description or ref",
+                        ),
+                        ("Backspace / Ctrl-U", &[], "delete character / clear"),
+                        ("Enter / Esc", &[], "end the input, keep the filter"),
+                    ],
+                ),
+                (
+                    "Forms",
+                    &[
+                        ("Tab / Shift-Tab", &[], "next / previous field"),
+                        ("← / →", &[], "change"),
+                        ("Enter / Space", &[], "open / select / confirm"),
+                        ("Esc", &[], "cancel; twice to discard what you entered"),
+                    ],
+                ),
+                (
+                    "Lists",
+                    &[
+                        ("↑ / ↓  k / j", &[], "choose"),
+                        ("Enter / Space", &[], "select"),
+                        ("Esc", &[], "cancel"),
+                    ],
+                ),
+                (
+                    "Dependencies",
+                    &[
+                        ("type", &[], "a key or title"),
+                        ("Ctrl-U", &[], "clear"),
+                        ("↑ / ↓", &[], "choose"),
+                        ("Space", &[], "add / remove, saved at once"),
+                        ("Enter / Esc", &[], "close"),
+                    ],
+                ),
+                (
+                    "Questions",
+                    &[
+                        ("y", &[], "yes"),
+                        ("n / Esc", &[], "no"),
+                        ("g", &[], "change goal outcome"),
+                        ("k", &[], "keep the document"),
+                        ("s", &[], "skip to Retrospective"),
+                    ],
+                ),
+                (
+                    "Planner",
+                    &[
+                        ("Enter", &[], "send"),
+                        ("Ctrl-G", &[], "generate plan"),
+                        ("Ctrl-L", &[], "clear chat"),
+                        ("↑ / ↓  PgUp / PgDn", &[], "scroll"),
+                        ("Esc", &[], "close; twice to discard an unsent message"),
+                    ],
+                ),
+                (
+                    "Planner preview",
+                    &[
+                        ("y / Enter", &[], "create sprint"),
+                        ("n / Esc / q", &[], "close"),
+                    ],
+                ),
+            ],
+        ),
+    ]
+};
+
+/// Wide enough for the keys of nearly every entry, and for the names of the overlays.
+const KEY_WIDTH: usize = 18;
+/// A longer line is hard to read, and a narrower one has too little room behind the keys.
+const COLUMN_WIDTHS: std::ops::RangeInclusive<u16> = 56..=78;
+const COLUMN_GAP: u16 = 2;
+
+/// `keys` of the board, as the human has bound them.
+fn board_keys(keymap: &Keymap, (keys, actions, _): HelpEntry) -> String {
+    let mut actions = actions.iter();
+    let keys = keys.split(' ').map(|part| {
+        let mut characters = part.chars();
+        match (characters.next(), characters.next()) {
+            (Some('{'), _) => {
+                let key = actions.next().and_then(|action| keymap.key(*action));
+                key.unwrap_or_else(|| tr("no key").to_string())
+            }
+            // It moves only while no action is bound to it.
+            (Some(letter), None)
+                if letter.is_ascii_alphabetic() && keymap.action_for(letter).is_some() =>
+            {
+                "–".to_string()
+            }
+            _ => part.to_string(),
+        }
+    });
+    keys.collect::<Vec<_>>().join(" ")
 }
 
-const HELP_SECTIONS: &[HelpSection] = &[
-    HelpSection {
-        title: "Navigate",
-        keys: &[
-            ("h / l  ← / →", "previous / next column"),
-            ("j / k  ↓ / ↑", "next / previous item"),
-            ("y", "next item that is your turn"),
-            ("o", "all boards: what waits there, and switch"),
-            ("Enter", "full details (read-only)"),
-            ("i", "show / hide details"),
-            ("J / K  PgDn / PgUp", "scroll details (when shown)"),
-            ("Home / End", "details top / bottom (when shown)"),
-            ("C", "toggle Cancelled column"),
-            ("H", "toggle Archived column"),
-            ("/", "filter items"),
-            ("c", "clear filter"),
-        ],
-    },
-    HelpSection {
-        title: "Items",
-        keys: &[
-            ("n", "new item"),
-            ("e", "edit item in $EDITOR"),
-            ("m", "move item (or marked items)"),
-            ("Space", "mark / unmark for batch actions"),
-            ("A", "archive / restore marked items"),
-            ("[ / ]", "move within the priority group"),
-            ("s", "start Ready item (or marked items), one agent each"),
-            ("v", "request an independent agent review"),
-            ("D", "show the item's changes in a pane"),
-            ("w", "return Review item for rework, with the reason"),
-            ("p", "prompt the item's linked agent"),
-            (
-                "d",
-                "mark Done (human confirm; runs finalize when configured)",
-            ),
-            ("v / d", "while a review / merge goes on: see or cancel it"),
-            ("b / u", "block (reason) / unblock (note)"),
-            ("R", "rename item"),
-            ("L / U", "link workspace/tab/pane/agent / unlink"),
-            ("f", "jump to the item's agent, tab or worktree"),
-            ("a", "choose what the item depends on"),
-            ("P", "into sprint / back to backlog (or marked items)"),
-        ],
-    },
-    HelpSection {
-        title: "Sprints & reports",
-        keys: &[
-            ("S", "start or plan a sprint"),
-            ("E", "edit the active sprint, or the viewed one"),
-            ("X", "close sprint"),
-            ("V", "view current work, all items or one sprint"),
-            ("t", "daily standup"),
-            ("B", "burndown for the active/closed sprint"),
-            ("F", "cumulative flow for the active/closed sprint"),
-            ("W", "swimlanes by kind/label/agent"),
-            ("I", "sprint review: increment + feedback"),
-            ("T", "retrospective: what happened + your notes"),
-            ("O", "follow-ups: what agents left for later"),
-            ("G", "requirements → sprint planner"),
-        ],
-    },
-    HelpSection {
-        title: "General",
-        keys: &[
-            ("r", "reload board"),
-            ("Ctrl-Z", "undo the last single-item move"),
-            ("?", "toggle this help"),
-            ("Esc", "clear the marks, then the filter, then quit"),
-            ("q", "quit"),
-            ("Ctrl-C", "quit"),
-        ],
-    },
-    HelpSection {
-        title: "Planner (G)",
-        keys: &[
-            ("Enter", "send message"),
-            ("Ctrl-G", "generate sprint plan"),
-            ("Ctrl-L", "clear conversation"),
-            ("↑ / ↓  PgUp / PgDn", "scroll transcript"),
-            ("Esc", "close planner; twice to discard an unsent message"),
-        ],
-    },
-    HelpSection {
-        title: "Planner preview",
-        keys: &[
-            ("y / Enter", "accept plan and create sprint"),
-            ("n / Esc / q", "close preview"),
-            ("j / k  ↑ / ↓", "scroll"),
-        ],
-    },
-    HelpSection {
-        title: "Standup (t)",
-        keys: &[
-            ("j / k  ↑ / ↓", "scroll"),
-            ("r", "refresh"),
-            ("w", "write Markdown"),
-            ("Esc / q / t", "close"),
-        ],
-    },
-    HelpSection {
-        title: "Sprint Review (I)",
-        keys: &[
-            ("j / k  ↑ / ↓", "scroll"),
-            ("a", "add feedback to the Product Backlog"),
-            ("w", "write docs/review, counts as held"),
-            ("r", "refresh"),
-            ("Esc / q / I", "close"),
-        ],
-    },
-    HelpSection {
-        title: "Retrospective (T)",
-        keys: &[
-            ("j / k  ↑ / ↓", "scroll"),
-            ("d", "draft the notes with the planner"),
-            ("e", "edit the notes in $EDITOR"),
-            ("Tab / Shift-Tab", "next / previous action"),
-            ("Space", "select the action for the Product Backlog"),
-            ("w", "write docs/retro, counts as held"),
-            ("r", "refresh"),
-            ("Esc / q / T", "close"),
-        ],
-    },
-    HelpSection {
-        title: "Follow-ups (O)",
-        keys: &[
-            ("j / k  ↑ / ↓", "choose"),
-            ("PgUp / PgDn", "scroll"),
-            ("n", "make it an item in the Product Backlog"),
-            ("x", "dismiss it"),
-            ("a", "show all / only the open ones"),
-            ("Esc / q / O", "close"),
-        ],
-    },
-    HelpSection {
-        title: "Details (Enter)",
-        keys: &[
-            ("j / k  ↑ / ↓", "scroll"),
-            ("PgUp / PgDn", "scroll faster"),
-            ("Home / End", "top / bottom"),
-            ("Esc / q / Enter", "close"),
-        ],
-    },
-    HelpSection {
-        title: "Dependencies (a)",
-        keys: &[
-            ("type", "filter by key, title"),
-            ("↑ / ↓", "choose item"),
-            ("Space", "add / remove the dependency, saved at once"),
-            ("Backspace / Ctrl-U", "delete character / clear"),
-            ("Enter / Esc", "close"),
-        ],
-    },
-    HelpSection {
-        title: "Forms & pickers",
-        keys: &[
-            ("Tab / Shift-Tab", "next / previous field"),
-            ("↑ / ↓  j / k", "choose option"),
-            ("Enter / Space", "open / select / confirm"),
-            ("← / →", "cycle option"),
-            ("Esc", "cancel; twice to discard what you entered"),
-        ],
-    },
-    HelpSection {
-        title: "Filter mode (/)",
-        keys: &[
-            (
-                "type",
-                "filter by key, title, agent, label, description, ref",
-            ),
-            ("Backspace / Ctrl-U", "delete character / clear"),
-            ("Enter / Esc", "end the input, keep the filter"),
-        ],
-    },
-];
+/// The key of a board action that an overlay takes as well. Its own keys come first there.
+pub(super) fn overlay_key(keymap: &Keymap, action: KeyAction) -> Option<String> {
+    let key = keymap.key(action)?;
+    (!["j", "k", "q"].contains(&key.as_str())).then_some(key)
+}
 
-pub(super) fn draw_help(frame: &mut Frame, scroll: &Cell<u16>, area: Rect) -> bool {
-    const KEY_WIDTH: usize = 18;
+fn overlay_keys(keymap: &Keymap, (keys, actions, _): HelpEntry) -> String {
+    let Some(action) = actions.first() else {
+        return tr(keys).to_string();
+    };
+    overlay_key(keymap, *action).unwrap_or_else(|| tr("no key").to_string())
+}
 
-    let mut lines = Vec::new();
-    for (index, section) in HELP_SECTIONS.iter().enumerate() {
-        if index > 0 {
-            lines.push(Line::from(""));
-        }
-        lines.push(Line::from(Span::styled(
-            tr(section.title),
-            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-        )));
-        for (key, description) in section.keys {
-            lines.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled(
-                    padded(tr(key), KEY_WIDTH),
-                    Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-                ),
-                Span::raw("  "),
-                Span::raw(tr(description).to_string()),
-            ]));
+/// `entries` behind each other in lines of at most `width` columns. One that does not fit
+/// any more starts a line.
+fn flowing(keymap: &Keymap, entries: &[HelpEntry], width: usize) -> Vec<Line<'static>> {
+    const SEPARATOR: &str = " · ";
+    let between = Span::raw(SEPARATOR).width();
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for entry in entries {
+        let entry = Line::from(vec![
+            Span::styled(overlay_keys(keymap, *entry), key_style()),
+            Span::raw(format!(" {}", tr(entry.2))),
+        ]);
+        match rows.last_mut() {
+            Some(row) if row.width() + between + entry.width() <= width => {
+                row.push_span(SEPARATOR);
+                row.spans.extend(entry.spans);
+            }
+            _ => rows.extend(wrapped([entry], width)),
         }
     }
-    let total = lines.len() as u16;
+    rows
+}
 
-    let width = (area.width.saturating_mul(84) / 100).clamp(1, 78);
-    let height = total
-        .saturating_add(2) // borders
-        .min(area.height.saturating_sub(2))
-        .min(area.height.saturating_mul(80) / 100)
-        .max(6);
-    let popup = centered_rect_fixed(width, height, area);
+fn key_style() -> Style {
+    Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+}
+
+/// Each section in lines of at most `width` columns, below its title.
+fn help_sections(keymap: &Keymap, width: usize) -> Vec<Vec<Line<'static>>> {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let title = |title: &'static str| Line::styled(tr(title), key_style());
+    let first = |text: &str, style| Span::styled(format!("  {}  ", padded(text, KEY_WIDTH)), style);
+    let board = BOARD_HELP.iter().map(|(name, entries)| {
+        let mut lines = vec![title(name)];
+        for entry in *entries {
+            let keys = first(&board_keys(keymap, *entry), key_style());
+            let further = blanks(&keys);
+            lines.extend(hanging(keys, further, tr(entry.2), Style::default(), width));
+        }
+        lines
+    });
+    let overlays = OVERLAY_HELP.iter().map(|(name, overlays)| {
+        let mut lines = vec![title(name)];
+        for (name, entries) in *overlays {
+            let name = first(tr(name), bold);
+            let further = blanks(&name);
+            let entries = flowing(keymap, entries, width.saturating_sub(name.width()));
+            lines.extend(hanging_lines(name, further, entries, width));
+        }
+        lines
+    });
+    board.chain(overlays).collect()
+}
+
+/// `sections` below each other, with a blank line between them.
+fn stacked(sections: &[Vec<Line<'static>>]) -> Vec<Line<'static>> {
+    sections.join(&Line::default())
+}
+
+/// `sections` in two columns of about the same height.
+fn in_two(sections: &[Vec<Line<'static>>]) -> Vec<Vec<Line<'static>>> {
+    let splits = (1..sections.len()).map(|at| {
+        let (left, right) = sections.split_at(at);
+        vec![stacked(left), stacked(right)]
+    });
+    let height = |columns: &Vec<Vec<_>>| columns.iter().map(Vec::len).max();
+    splits.min_by_key(height).unwrap_or_default()
+}
+
+/// All keys, as the human has bound them. In a wide window they are in two columns, which
+/// scroll together.
+pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool {
+    let borders = 2;
+    let half = (area.width.saturating_sub(borders + COLUMN_GAP)) / 2;
+    let is_wide = half >= *COLUMN_WIDTHS.start();
+    let width = if is_wide {
+        half
+    } else {
+        area.width.saturating_sub(borders)
+    };
+    let width = width.min(*COLUMN_WIDTHS.end());
+    let sections = help_sections(&view.keymap, usize::from(width));
+    let columns = if is_wide {
+        in_two(&sections)
+    } else {
+        vec![stacked(&sections)]
+    };
+    let total = columns.iter().map(Vec::len).max().unwrap_or(0) as u16;
+
+    let gaps = COLUMN_GAP * (columns.len() as u16 - 1);
+    let popup_width = width * columns.len() as u16 + gaps + borders;
+    let height = total.saturating_add(borders).min(area.height);
+    let popup = centered_rect_fixed(popup_width, height, area);
     clear_popup(frame, popup);
 
     let block = Block::default()
@@ -440,17 +650,19 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: &Cell<u16>, area: Rect) -> bo
     frame.render_widget(block, popup);
 
     let max_scroll = total.saturating_sub(inner.height);
-    let offset = keep_in_range(scroll, max_scroll);
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    let offset = keep_in_range(&view.help_scroll, max_scroll);
+    let areas = Layout::horizontal(columns.iter().map(|_| Constraint::Length(width)))
+        .spacing(COLUMN_GAP)
+        .split(inner);
+    for (lines, area) in columns.into_iter().zip(areas.iter()) {
+        frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), *area);
+    }
     max_scroll > 0
 }
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    use super::footer_line;
+    use super::*;
     use crate::domain::Status;
     use crate::tui::app::{BoardView, Keymap};
     use crate::tui::ui::draw;
@@ -549,7 +761,7 @@ mod tests {
             let cells = screen_cells(120, 70, |frame| draw(frame, &view));
             let row = cells.iter().map(|row| row.concat());
             let mut row = row.filter(|row| row.contains(help));
-            assert!(row.next().is_some_and(|row| row.contains("  y  ")));
+            assert!(row.next().is_some_and(|row| row.contains("  x  ")));
         }
     }
 
@@ -639,10 +851,6 @@ mod tests {
                 view.filter = "nomatch".to_string();
                 let line = footer(&view, 80);
                 assert!(line.starts_with(&format!("{clear_filter}  • ")), "{line}");
-
-                // `Esc` ends the input first.
-                view.filter_mode = true;
-                assert!(!footer(&view, 200).contains("Esc"));
             }
         }
     }
@@ -722,30 +930,236 @@ mod tests {
         }
     }
 
-    #[test]
-    fn renders_the_key_binding_help_overlay() {
-        let backend = TestBackend::new(120, 70);
-        let mut terminal = Terminal::new(backend).expect("terminal");
-        let mut view = sample_view();
-        view.help_open = true;
-
-        terminal
-            .draw(|frame| draw(frame, &view))
-            .expect("draw should succeed");
-        let rendered: String = terminal
-            .backend()
-            .buffer()
-            .content()
+    fn bound(keys: &[(&str, &str)]) -> Keymap {
+        let keys = keys
             .iter()
-            .map(|cell| cell.symbol())
+            .map(|(name, key)| (name.to_string(), key.to_string()));
+        Keymap::from_config(&keys.collect())
+    }
+
+    /// The columns of the help in a window of this size, from top to bottom and
+    /// [`squeezed`], and whether they can be scrolled.
+    fn help(view: &BoardView, width: u16, height: u16) -> (Vec<String>, bool) {
+        let mut scrolls = false;
+        let cells = screen_cells(width, height, |frame| {
+            scrolls = draw_help(frame, view, frame.area());
+        });
+        let at = |corner| {
+            let mut found = cells
+                .iter()
+                .map(|row| row.iter().position(|it| it == corner));
+            found.find_map(|column| column).expect("a frame")
+        };
+        let (left, right) = (at("╭") + 1, at("╮"));
+        let count = if width >= 116 { 2 } else { 1 };
+        let column = |index| {
+            let half = (right - left) / count;
+            let start = left + index * half;
+            let rows = cells.iter().filter(|row| row[left - 1] == "│");
+            squeezed(
+                &rows
+                    .map(|row| row[start..start + half].concat())
+                    .collect::<String>(),
+            )
+        };
+        ((0..count).map(column).collect(), scrolls)
+    }
+
+    /// Without blanks, so that it does not matter where a line ends.
+    fn squeezed(text: &str) -> String {
+        text.split_whitespace().collect()
+    }
+
+    /// All that the help says, [`squeezed`], with the default keys.
+    fn help_texts() -> Vec<String> {
+        let keymap = Keymap::default();
+        let board = BOARD_HELP.iter().flat_map(|(title, entries)| {
+            let entries = entries.iter();
+            let entries = entries.map(|entry| board_keys(&keymap, *entry) + tr(entry.2));
+            [tr(title).to_string()].into_iter().chain(entries)
+        });
+        let overlays = OVERLAY_HELP.iter().flat_map(|(title, overlays)| {
+            let overlays = overlays.iter().flat_map(|(name, entries)| {
+                let entries = entries.iter();
+                let mut entries: Vec<String> = entries
+                    .map(|entry| overlay_keys(&keymap, *entry) + tr(entry.2))
+                    .collect();
+                entries[0].insert_str(0, tr(name));
+                entries
+            });
+            [tr(title).to_string()].into_iter().chain(overlays)
+        });
+        board.chain(overlays).map(|text| squeezed(&text)).collect()
+    }
+
+    #[test]
+    fn every_action_with_a_configurable_key_is_in_the_help() {
+        let entries = BOARD_HELP.iter().flat_map(|(_, entries)| *entries);
+        let listed: Vec<KeyAction> = entries
+            .flat_map(|(_, actions, _)| *actions)
+            .copied()
             .collect();
-        assert!(rendered.contains("Help · key bindings"));
-        assert!(rendered.contains("toggle this help"));
-        assert!(rendered.contains("mark Done"));
-        assert!(
-            rendered.contains("start Ready item"),
-            "help should list the start key: {rendered}"
-        );
-        assert!(rendered.contains("jump to the item's agent, tab or worktree"));
+        for (name, action) in Keymap::configurable() {
+            assert!(
+                listed.contains(action),
+                "add `{name}` to BOARD_HELP in src/tui/ui/help.rs"
+            );
+        }
+    }
+
+    #[test]
+    fn the_help_shows_the_keys_from_the_config() {
+        // Another key for each action, which is nowhere else on the screen.
+        let actions = Keymap::configurable();
+        let keys: Vec<String> = ('α'..).take(actions.len()).map(String::from).collect();
+        let names = actions.iter().map(|(name, _)| name.to_string());
+        let keymap = Keymap::from_config(&names.zip(keys.iter().cloned()).collect());
+        let mut view = BoardView {
+            keymap: keymap.clone(),
+            ..sample_view()
+        };
+        let shown = help(&view, 160, 45).0.concat();
+        for ((name, _), key) in actions.iter().zip(&keys) {
+            assert!(shown.contains(key), "{name}: {shown}");
+        }
+
+        for (keys, actions, _) in BOARD_HELP.iter().flat_map(|(_, entries)| *entries) {
+            assert_eq!(keys.matches("{}").count(), actions.len(), "{keys}");
+            // No action has its default key there.
+            let mut parts = keys.split(' ').filter(|part| *part != "/");
+            let default = Keymap::default();
+            let fixed = parts.find(|part| match part.parse() {
+                Ok(key) => default.action_for(key).is_some(),
+                Err(_) => false,
+            });
+            assert_eq!(fixed, None, "{keys}");
+        }
+        for (keys, actions, _) in OVERLAY_HELP
+            .iter()
+            .flat_map(|(_, overlays)| *overlays)
+            .flat_map(|(_, entries)| *entries)
+        {
+            assert_eq!(*keys == "{}", actions.len() == 1, "{keys}");
+        }
+
+        view.keymap = bound(&[("mark", "x"), ("filter", " "), ("start", "e")]);
+        let shown = help(&view, 160, 45).0.concat();
+        for text in [
+            "xmark/unmark",
+            "Spacefilteritems",
+            "sstartReady",
+            "e/Redititem",
+        ] {
+            assert!(shown.contains(text), "{text}: {shown}");
+        }
+    }
+
+    #[test]
+    fn the_help_says_what_has_no_key() {
+        for (locale, texts) in [
+            (
+                Locale::En,
+                [
+                    "nokeyfilteritems",
+                    "[/nokeyup/down",
+                    "–/l←/→previous/nextcolumn",
+                    "–/k↓/↑next/previousitem",
+                    "Fulldetailsnokeyrefresh",
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    "未绑定过滤工作项",
+                    "[/未绑定在同一优先级组内",
+                    "–/l←/→上一列/下一列",
+                    "–/k↓/↑下一项/上一项",
+                    "完整详情未绑定刷新",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            // No key sends these two, and an action takes `h` and `j` from the moves.
+            view.keymap = bound(&[
+                ("filter", "\t"),
+                ("rank_down", "\n"),
+                ("start", "h"),
+                ("reload", "j"),
+            ]);
+            let shown = help(&view, 160, 45).0.concat();
+            for text in texts {
+                assert!(shown.contains(text), "{text}: {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_window_shows_the_whole_help_in_two_columns() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            let view = BoardView {
+                help_open: true,
+                ..sample_view()
+            };
+            let mut scrolls = true;
+            screen_cells(160, 45, |frame| {
+                // As the board draws it: the footer takes the last line.
+                let area = frame.area();
+                scrolls = draw_help(frame, &view, Rect { height: 44, ..area });
+            });
+            assert!(!scrolls);
+            let cells = screen_cells(160, 45, |frame| draw(frame, &view));
+            let footer = cells[44].concat();
+            assert_eq!(footer.trim_end(), format!("?/Esc {}", tr("Close")));
+
+            // One column scrolls, down to its last line.
+            for (width, height) in [(80, 24), (100, 45), (115, 45)] {
+                view.help_scroll.set(0);
+                let (top, scrolls) = help(&view, width, height);
+                assert!(scrolls && top.len() == 1, "{width}x{height}");
+                assert!(top[0].starts_with(tr("Navigate")), "{}", top[0]);
+                view.help_scroll.set(u16::MAX);
+                let (end, _) = help(&view, width, height);
+                let last = help_texts().pop().expect("a last entry");
+                assert!(end[0].ends_with(&last), "{}", end[0]);
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_in_the_help_is_cut() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            let texts = help_texts();
+            for width in 40..=200 {
+                let (columns, scrolls) = help(&sample_view(), width, 300);
+                assert!(!scrolls, "{width}");
+                for text in &texts {
+                    let shown = columns.iter().any(|column| column.contains(text));
+                    assert!(shown, "{width}, {text}: {columns:#?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn while_a_filter_is_typed_the_footer_has_the_keys_for_that() {
+        for (locale, clear, end) in [
+            (Locale::En, "Ctrl-U Clear filter", "⏎/Esc End input"),
+            (Locale::Zh, "Ctrl-U 清除过滤", "⏎/Esc 结束输入"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for status in Status::BOARD {
+                let mut view = view_of(status);
+                view.marked.insert("S-1".to_string());
+                view.your_turns.insert("S-1".to_string());
+                view.filter_mode = true;
+                assert_eq!(footer(&view, 200), end);
+                view.filter = "render".to_string();
+                assert_eq!(footer(&view, 200), format!("{clear}  • {end}"));
+                assert_eq!(footer(&view, 20), end);
+            }
+        }
     }
 }

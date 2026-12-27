@@ -1,7 +1,7 @@
 //! What the keys do while an overlay is open. The footer is the only place that
 //! shows them, so an overlay does not name them again.
 
-use super::help::{Hint, key_label};
+use super::help::{Hint, overlay_key};
 use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::tui::app::{
@@ -26,7 +26,9 @@ const NO: Key = ("n/Esc", "Cancel");
 /// that closes it or goes one step back. `scrolls` says whether it has more text
 /// than it can show.
 pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec<Hint>, Hint) {
-    let reload = key_label(view, KeyAction::Reload);
+    let reload = overlay_key(&view.keymap, KeyAction::Reload);
+    let help = overlay_key(&view.keymap, KeyAction::Help);
+    let close_help = help.map_or("Esc".to_string(), |key| format!("{key}/Esc"));
     let (keys, close): (Vec<Key>, Key) = match modal {
         Modal::PlannerPreview => (vec![("y/⏎", "Create sprint"), SCROLL], ("n/Esc", "Back")),
         Modal::Planner => {
@@ -36,7 +38,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             }
             (keys, CLOSE)
         }
-        Modal::Help => (vec![SCROLL], ("?/Esc", "Close")),
+        Modal::Help => (vec![SCROLL], (&close_help, "Close")),
         Modal::Burndown | Modal::Cfd => (Vec::new(), CLOSE),
         Modal::Swimlane => (vec![("g", "Change grouping")], CLOSE),
         Modal::SprintReview => sprint_review_keys(view),
@@ -46,7 +48,10 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             vec![("w", "Write Markdown"), SCROLL, ("r", "Refresh")],
             CLOSE,
         ),
-        Modal::ItemDetail => (vec![SCROLL, (&reload, "Refresh")], CLOSE),
+        Modal::ItemDetail => {
+            let refresh = reload.as_deref().map(|key| (key, "Refresh"));
+            ([SCROLL].into_iter().chain(refresh).collect(), CLOSE)
+        }
         Modal::PendingDone => (vec![("y", "Accept"), SCROLL], NO),
         Modal::Round => round_keys(view),
         Modal::PendingArchive => (vec![("y", "Archive")], NO),
@@ -796,13 +801,19 @@ pub(super) mod tests {
             check(Modal::Round, &round, expected);
         }
 
-        // The only key in an overlay that `[keys]` changes.
-        let reload = [("reload".to_string(), "x".to_string())];
-        check(
-            Modal::ItemDetail,
-            &|view| view.keymap = Keymap::from_config(&reload.clone().into()),
-            "x Refresh  • Esc Close",
-        );
+        // The keys of overlays that `[keys]` changes. Their own come first: `j` scrolls.
+        for (modal, name, key, expected) in [
+            (Modal::ItemDetail, "reload", "x", "x Refresh  • Esc Close"),
+            (Modal::ItemDetail, "reload", "j", "Esc Close"),
+            (Modal::Help, "help", "x", "↑/↓ Scroll  • x/Esc Close"),
+            (Modal::Help, "help", "j", "↑/↓ Scroll  • Esc Close"),
+        ] {
+            let keys = [(name.to_string(), key.to_string())];
+            let bind = |view: &mut BoardView| {
+                view.keymap = Keymap::from_config(&keys.clone().into());
+            };
+            check(modal, &bind, expected);
+        }
     }
 
     /// What came of the last key took the place of the hints before.
