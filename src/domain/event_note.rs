@@ -19,6 +19,7 @@ pub const CHECKED: &str = "{}/{} DoD checks passed";
 pub const CHECKED_WITH_FAILURES: &str = "{}/{} DoD checks passed; failed: {}";
 pub const CHECKED_COMMIT: &str = "{}/{} DoD checks passed on {}";
 pub const CHECKED_COMMIT_WITH_FAILURES: &str = "{}/{} DoD checks passed on {}; failed: {}";
+pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
     /// The notes that the program writes for such an event and the TUI shows. One that
@@ -50,6 +51,7 @@ impl EventKind {
                 CHECKED,
             ],
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
+            Self::TabLeftOpen => vec![LEFT_OPEN],
             _ => Vec::new(),
         }
     }

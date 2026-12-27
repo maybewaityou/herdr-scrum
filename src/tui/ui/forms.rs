@@ -787,7 +787,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
-        view.link_form = Some(LinkForm::new(&view.items[0]));
+        view.link_form = Some(LinkForm::new("S-1".to_string(), Default::default()));
 
         terminal
             .draw(|frame| draw(frame, &view))

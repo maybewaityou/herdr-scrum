@@ -14,6 +14,7 @@ use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
+use crate::service::release::LeftOpen;
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
@@ -211,6 +212,7 @@ pub fn request_finalize(
             dry_run: true,
             prompt_error: None,
             warning: None,
+            left_open: LeftOpen::default(),
         }));
     }
 
@@ -290,6 +292,7 @@ pub fn request_finalize(
         dry_run: false,
         prompt_error: None,
         warning: None,
+        left_open: LeftOpen::of(store, item)?,
     }))
 }
 
@@ -358,6 +361,9 @@ pub fn finish_finalize(
         ));
     }
 
+    let elsewhere = store.other_session_of_item(item.id)?;
+    let finalizer_is_here = store.other_session_of_finalize(finalize.id)?.is_none();
+
     let mut merge = None;
     if let (Some(head), Some(base)) = (finalize.head_ref.as_deref(), finalize.base_ref.as_deref()) {
         let source = finalize
@@ -399,14 +405,20 @@ pub fn finish_finalize(
     {
         warnings.push(format!("branch {branch} was not deleted: {error:#}"));
     }
-    close_implementation_surfaces(
-        &herdr,
-        board,
-        item,
-        &finalize,
-        worktree_workspace.as_deref(),
-        &mut warnings,
-    );
+    if elsewhere.is_some() {
+        // The ids of the item are those of somebody else here.
+        let left_open = LeftOpen::of(store, item)?.messages();
+        warnings.extend(left_open.iter().map(ToString::to_string));
+    } else {
+        close_implementation_surfaces(
+            &herdr,
+            board,
+            item,
+            finalizer_is_here.then_some(&finalize),
+            worktree_workspace.as_deref(),
+            &mut warnings,
+        );
+    }
     Ok(FinalizeFinish {
         finalize: outcome.finalize,
         item: outcome.item,
@@ -772,11 +784,13 @@ fn remove_worktree(
         .filter(|workspace| !workspace.is_empty()))
 }
 
+/// Close what `item` has in this Herdr session, except for what the Finalizer runs
+/// in. `finalize` is its round if it is in this session as well.
 fn close_implementation_surfaces(
     herdr: &Herdr,
     board: &Board,
     item: &Item,
-    finalize: &ItemFinalize,
+    finalize: Option<&ItemFinalize>,
     worktree_workspace: Option<&str>,
     warnings: &mut Vec<String>,
 ) {
@@ -785,7 +799,8 @@ fn close_implementation_surfaces(
         // The caller closes it, with every tab in it.
         return;
     }
-    let finalizer_workspace = finalize.workspace_id.as_deref();
+    let finalizer_workspace = finalize.and_then(|round| round.workspace_id.as_deref());
+    let finalizer_tab = finalize.and_then(|round| round.tab_id.as_deref());
     let board_workspace = board.workspace_id.as_deref();
 
     // A shared-mode item is one tab in the board workspace. A dedicated item
@@ -800,7 +815,7 @@ fn close_implementation_surfaces(
     }
 
     if let Some(tab) = item.tab_id.as_deref()
-        && Some(tab) != finalize.tab_id.as_deref()
+        && Some(tab) != finalizer_tab
         && (item_workspace == board_workspace
             || item_workspace.is_none()
             || item_workspace == finalizer_workspace)

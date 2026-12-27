@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use super::input::Input;
 use super::view::scroll_by;
-use crate::domain::{GoalOutcome, GoalProgress, Item, ItemKind, Sprint, Status};
+use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Sprint, Status};
 use crate::tui::ui::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,17 +596,12 @@ pub struct LinkForm {
 }
 
 impl LinkForm {
-    pub fn new(item: &Item) -> Self {
-        let link = [
-            &item.workspace_id,
-            &item.tab_id,
-            &item.pane_id,
-            &item.agent_name,
-        ];
-        let link = link.map(|text| text.clone().unwrap_or_default());
+    /// `link` is what the item has now: workspace, tab, pane and agent.
+    pub fn new(item_key: String, link: [Option<String>; 4]) -> Self {
+        let link = link.map(Option::unwrap_or_default);
         let [workspace, tab, pane, agent] = link.clone();
         Self {
-            item_key: item.key.clone(),
+            item_key,
             workspace,
             tab,
             pane,

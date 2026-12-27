@@ -280,7 +280,16 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
-        self.view.link_form = Some(LinkForm::new(item));
+        // The ids of another Herdr session are of no use here, where this links to.
+        let is_here = self.store.is_in_this_session(item.id).unwrap_or(true);
+        let link = [
+            &item.workspace_id,
+            &item.tab_id,
+            &item.pane_id,
+            &item.agent_name,
+        ];
+        let known = link.map(|id| id.clone().filter(|_| is_here));
+        self.view.link_form = Some(LinkForm::new(item.key.clone(), known));
     }
 
     pub(super) fn open_unlink(&mut self) {

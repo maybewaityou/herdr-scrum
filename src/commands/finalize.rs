@@ -7,6 +7,7 @@ use crate::cli::{
     FinalizeStartArgs,
 };
 use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::item::warn_left_open;
 use crate::commands::sync::print_notices;
 use crate::config::Config;
 use crate::domain::{AutoReviewStep, Board, ItemFinalize};
@@ -75,6 +76,7 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if !outcome.dry_run {
         outcome.prompt.clear();
     }
+    warn_left_open(&outcome.left_open);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);

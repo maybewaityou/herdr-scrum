@@ -13,7 +13,7 @@ use super::view::scroll_by;
 use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
-use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
+use crate::service::{refresh_workspace_summary, release_items};
 use crate::tui::ui::{self, StatusText, status_text};
 
 impl App {
@@ -65,26 +65,20 @@ impl App {
                 self.view.pending_unlink = None;
                 let herdr = Herdr::new();
                 let existing = self.store.get_item(self.board.id, &item_key).ok().flatten();
-                if let Some(item) = existing.as_ref() {
-                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                }
                 match self.store.unlink_item(self.board.id, &item_key) {
                     Ok(item) => {
-                        if let Some(existing) = existing.as_ref() {
-                            release_managed_tab(
-                                &herdr,
-                                &self.store,
-                                existing,
-                                self.workspace_mode(),
-                            );
-                        }
+                        let released = existing.as_slice();
+                        let mode = self.workspace_mode();
+                        let left_open = release_items(&herdr, &self.store, released, mode);
                         refresh_workspace_summary(
                             &herdr,
                             &self.store,
                             &self.board,
                             self.workspace_mode(),
                         );
-                        self.view.info(status_text!("{} unlinked", item.key));
+                        let mut message = status_text!("{} unlinked", item.key);
+                        message.push_left_open(&left_open);
+                        self.view.info(message);
                         self.pending_select = Some(item.key);
                         self.reload_requested = true;
                     }
@@ -202,6 +196,7 @@ impl App {
                         for warning in outcome.warnings {
                             message.push(StatusText::verbatim(warning));
                         }
+                        message.push_left_open(&outcome.left_open);
                         for notice in &outcome.review_notices {
                             message.push(StatusText::verbatim(notice.to_string()));
                         }

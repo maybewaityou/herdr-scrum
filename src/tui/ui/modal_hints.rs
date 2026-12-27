@@ -194,7 +194,7 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::domain::{CfdPoint, GoalProgress, Item, Sprint, Status};
+    use crate::domain::{CfdPoint, GoalProgress, Sprint, Status};
     use crate::service::StandupReport;
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
@@ -402,13 +402,8 @@ pub(super) mod tests {
             }
             Modal::LinkForm => {
                 let some = |text: &str| Some(text.to_string());
-                view.link_form = Some(LinkForm::new(&Item {
-                    workspace_id: some("w1"),
-                    tab_id: some("w1:t2"),
-                    pane_id: some("w1:p1"),
-                    agent_name: some("claude"),
-                    ..view.items[0].clone()
-                }));
+                let link = [some("w1"), some("w1:t2"), some("w1:p1"), some("claude")];
+                view.link_form = Some(LinkForm::new(key(), link));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::ReworkForm => {
