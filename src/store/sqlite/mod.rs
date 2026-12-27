@@ -266,6 +266,21 @@ mod tests {
         );
     }
 
+    /// Their lock would slow the unit tests down; see `.cargo/config.toml`.
+    #[test]
+    fn sqlite_is_built_without_memory_statistics() {
+        let store = Store::open_in_memory().expect("store");
+        let off: bool = store
+            .conn
+            .query_row(
+                "SELECT sqlite_compileoption_used('DEFAULT_MEMSTATUS=0')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("compile options");
+        assert!(off, "LIBSQLITE3_FLAGS of .cargo/config.toml did not apply");
+    }
+
     #[test]
     fn migrates_v1_databases_to_shared_workspace_columns() {
         let temp = tempfile::tempdir().expect("tempdir");

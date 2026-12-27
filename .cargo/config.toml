@@ -1,0 +1,8 @@
+# SQLite counts the memory it uses under one lock for the whole process, and every
+# allocation takes it. Nothing here reads these numbers, and the unit tests, each with
+# a database of its own, spend most of their time waiting for that lock.
+#
+# Set here rather than with `sqlite3_config`, which has to run before anything else
+# uses SQLite and is not thread-safe: tests open databases on many threads at once.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
