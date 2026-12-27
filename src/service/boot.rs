@@ -131,7 +131,7 @@ fn mark(board: &Board, item: &Item) -> String {
 }
 
 /// `path` as a shell abbreviates it. A notification has little room.
-fn below_home(path: &str, home: &Path) -> String {
+pub(super) fn below_home(path: &str, home: &Path) -> String {
     match Path::new(path).strip_prefix(home) {
         Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
         _ => path.to_string(),

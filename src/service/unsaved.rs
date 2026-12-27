@@ -1,0 +1,565 @@
+//! Text from the human's editor, which is not lost before it is saved.
+//!
+//! Each thing that is edited has a directory of its own for its file. It is removed once
+//! the text is saved. Until then the next edit of the same thing goes on from the file,
+//! also if herdr-scrum itself was gone before the editor was.
+
+use std::collections::HashMap;
+use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, anyhow, bail};
+use serde::{Deserialize, Serialize};
+
+use super::file_lock::FileLock;
+use super::sprint_events::file_stem;
+use crate::config;
+use crate::domain::{Board, Item};
+
+/// Starts each line that herdr-scrum writes above the text. No line needs another one,
+/// so whatever the human does to them, nothing of the text is taken for a notice.
+const NOTICE: &str = "<!-- herdr-scrum: ";
+
+/// The text was not saved, but it is still there.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{what} was not saved: {problem}\nwhat you wrote is kept in {}", .path.display())]
+pub struct Unsaved {
+    /// What the human edited, such as the key of an item.
+    pub what: String,
+    pub problem: String,
+    pub path: PathBuf,
+}
+
+impl Unsaved {
+    /// The path as a shell abbreviates it. A status line has little room.
+    pub fn shown_path(&self) -> String {
+        below_home(&self.path)
+    }
+}
+
+/// The directory and the file for the thing called `name` on this board.
+fn place(root: &Path, board: &Board, name: &str) -> (PathBuf, PathBuf) {
+    // A restored board may have any name, and the directory is deleted in the end.
+    let name = file_stem(name, &['-', '_']);
+    let dir = root.join(format!("{}-{name}", file_stem(&board.slug, &['-', '_'])));
+    let file = dir.join(format!("{name}.md"));
+    (dir, file)
+}
+
+/// A text that waits to be edited further.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptText {
+    /// Why it was not saved, if that is known.
+    pub problem: Option<String>,
+    /// Where it is, as a shell abbreviates it.
+    pub path: String,
+}
+
+/// The texts of these items that are not saved, by the id of the item.
+pub fn unsaved_items(root: &Path, board: &Board, items: &[Item]) -> HashMap<i64, KeptText> {
+    let kept = items.iter().filter_map(|item| {
+        let (dir, file) = place(root, board, &item.key);
+        file.exists().then(|| {
+            let text = KeptText {
+                problem: About::read(&dir).problem,
+                path: below_home(&file),
+            };
+            (item.id, text)
+        })
+    });
+    kept.collect()
+}
+
+fn below_home(path: &Path) -> String {
+    super::boot::below_home(&path.display().to_string(), &config::home_dir())
+}
+
+/// What is known about a text besides the text itself.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct About {
+    /// What the human started from.
+    before: String,
+    /// Why it was not saved. Missing if herdr-scrum ended before it could tell.
+    problem: Option<String>,
+}
+
+impl About {
+    fn path(dir: &Path) -> PathBuf {
+        dir.join("about.json")
+    }
+
+    /// Empty if there is nothing to read.
+    fn read(dir: &Path) -> Self {
+        let about = fs::read(Self::path(dir)).ok();
+        let about = about.and_then(|about| serde_json::from_slice(&about).ok());
+        about.unwrap_or_default()
+    }
+}
+
+/// One edit, from opening the editor until the text is saved.
+#[derive(Debug)]
+pub struct UnsavedText {
+    what: String,
+    dir: PathBuf,
+    file: PathBuf,
+    about: About,
+    /// What an earlier edit left.
+    kept: Option<String>,
+    /// The file cannot be read, so it is opened as it is.
+    unreadable: bool,
+    /// The editor failed and the text is as it was, and so is what is wrong with it.
+    problem_stands: bool,
+    _lock: FileLock,
+}
+
+impl UnsavedText {
+    /// Get ready to edit `what`, whose text is `current` at the moment. `name` tells it
+    /// from everything else on the board.
+    pub fn open(
+        root: &Path,
+        board: &Board,
+        name: &str,
+        what: &str,
+        current: &str,
+    ) -> anyhow::Result<Self> {
+        let (dir, file) = place(root, board, name);
+        let context = || format!("open {}", dir.display());
+        fs::create_dir_all(&dir).with_context(context)?;
+        // The editor may put a new file in place of the old one, so the directory is locked.
+        let lock = match FileLock::try_exclusive(File::open(&dir).with_context(context)?) {
+            Ok(lock) => lock,
+            Err(TryLockError::WouldBlock) => {
+                bail!("{what} is open in another editor already; finish there first")
+            }
+            Err(TryLockError::Error(error)) => return Err(error).with_context(context),
+        };
+
+        let mut edit = Self {
+            what: what.to_string(),
+            about: About::read(&dir),
+            file,
+            dir,
+            kept: None,
+            unreadable: false,
+            problem_stands: false,
+            _lock: lock,
+        };
+        match edit.read() {
+            Ok(text) if edit.is_written(&text, current) => edit.kept = Some(text),
+            Err(error) if error.kind() != ErrorKind::NotFound => edit.unreadable = true,
+            _ => {
+                edit.about = About {
+                    before: current.to_string(),
+                    problem: None,
+                }
+            }
+        }
+        Ok(edit)
+    }
+
+    /// What an earlier edit left, for this one to go on from.
+    pub fn kept(&self) -> Option<&str> {
+        self.kept.as_deref()
+    }
+
+    /// What the human started from, which may have changed since.
+    pub fn before(&self) -> &str {
+        &self.about.before
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.file
+    }
+
+    /// Let the human edit `text`. If that is what an earlier edit left, it says so above
+    /// the text, followed by `remark`.
+    pub fn edit(
+        &mut self,
+        editor: &str,
+        text: &str,
+        remark: Option<&str>,
+    ) -> anyhow::Result<String> {
+        if !self.unreadable {
+            let mut content = String::new();
+            if self.kept.take().is_some() {
+                let what = &self.what;
+                let why = match &self.about.problem {
+                    Some(problem) => format!("{what} was not saved: {problem}"),
+                    None => format!("the last edit of {what} ended before it was saved"),
+                };
+                let advice = "This is what you wrote. To discard it, empty the file.";
+                for line in why.lines().chain([advice]).chain(remark) {
+                    content.push_str(&format!("{NOTICE}{line} -->\n"));
+                }
+                content.push('\n');
+            }
+            content.push_str(text);
+            self.write_about()?;
+            replace(&self.file, &content)?;
+        }
+        let ended = run_editor(editor, &self.file);
+        let edited = self.read();
+        self.problem_stands =
+            ended.is_err() && matches!(&edited, Ok(now) if now.trim() == text.trim());
+        ended?;
+        self.unreadable = false;
+        Ok(edited?)
+    }
+
+    /// The text is where it belongs.
+    pub fn saved(self) {
+        // If this fails, the next edit finds out that nothing in the file is new.
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+
+    /// The text cannot be saved, or not yet. Returns an [`Unsaved`], or `problem` itself
+    /// if the human wrote nothing that could get lost.
+    pub fn keep(mut self, current: &str, problem: anyhow::Error) -> anyhow::Error {
+        match self.read() {
+            Ok(text) if self.is_written(&text, current) => {
+                // Best effort: the text is there, only with the notice from before.
+                let _ = replace(&self.file, &text);
+            }
+            Err(error) if error.kind() != ErrorKind::NotFound => {}
+            _ => {
+                self.saved();
+                return problem;
+            }
+        }
+        let problem = format!("{problem:#}");
+        if self.about.problem.is_none() || !self.problem_stands {
+            self.about.problem = Some(problem.clone());
+        }
+        let _ = self.write_about();
+        anyhow::Error::new(Unsaved {
+            what: self.what,
+            problem,
+            path: self.file,
+        })
+    }
+
+    /// Whether the human has written something that is not saved.
+    fn is_written(&self, text: &str, current: &str) -> bool {
+        let text = text.trim();
+        !text.is_empty() && text != current.trim() && text != self.about.before.trim()
+    }
+
+    /// The file without the lines that herdr-scrum wrote above the text.
+    fn read(&self) -> std::io::Result<String> {
+        let content = fs::read_to_string(&self.file).map_err(|error| {
+            let path = self.file.display();
+            std::io::Error::new(error.kind(), format!("cannot read {path}: {error}"))
+        })?;
+        if !content.contains(NOTICE) {
+            return Ok(content);
+        }
+        let lines = content.split_inclusive('\n');
+        let text: String = lines.filter(|line| !line.starts_with(NOTICE)).collect();
+        Ok(text.trim_start_matches(['\r', '\n']).to_string())
+    }
+
+    fn write_about(&self) -> anyhow::Result<()> {
+        replace(
+            &About::path(&self.dir),
+            &serde_json::to_string(&self.about)?,
+        )
+    }
+}
+
+/// Write a file as a whole or not at all: it may hold the only copy of a text.
+fn replace(path: &Path, content: &str) -> anyhow::Result<()> {
+    let new = path.with_extension("new");
+    fs::write(&new, content)
+        .and_then(|()| fs::rename(&new, path))
+        .with_context(|| format!("write {}", path.display()))
+}
+
+/// A text as the editor left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditedText {
+    pub text: String,
+    /// Why the editor failed. The human may not have finished then.
+    pub failure: Option<String>,
+}
+
+/// Let the human edit a text that belongs to a form on the board, which keeps it.
+pub fn edit_text_interactive(initial: &str) -> anyhow::Result<EditedText> {
+    edit_text(&std::env::temp_dir(), &editor_command(), initial)
+}
+
+fn edit_text(dir: &Path, editor: &str, initial: &str) -> anyhow::Result<EditedText> {
+    let path = dir.join(format!("herdr-scrum-text-{}.md", std::process::id()));
+    fs::write(&path, initial).with_context(|| format!("write {}", path.display()))?;
+    let ended = run_editor(editor, &path);
+    // If this fails, the file is all there is, so it stays.
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("cannot read what you wrote in {}", path.display()))?;
+    let _ = fs::remove_file(&path);
+    match ended {
+        Err(error) if text.trim() == initial.trim() => Err(error),
+        ended => Ok(EditedText {
+            text: text.trim().to_string(),
+            failure: ended.err().map(|error| format!("{error:#}")),
+        }),
+    }
+}
+
+/// What opens the human's editor. A variable that is empty counts as not set.
+pub fn editor_command() -> String {
+    editor_from(|name| std::env::var(name).ok())
+}
+
+fn editor_from(variable: impl Fn(&str) -> Option<String>) -> String {
+    ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(variable)
+        .find(|command| !command.trim().is_empty())
+        .unwrap_or_else(|| "vi".to_string())
+}
+
+/// Open `path` in the editor and wait until the human is done.
+pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg(format!("{editor} \"$1\""))
+        .arg("sh")
+        .arg(path)
+        .status()
+        .with_context(|| format!("run editor: {editor}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(anyhow!("editor exited with {status}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ItemKind, NewItem};
+    use crate::store::Store;
+
+    fn board() -> Board {
+        let mut store = Store::open_in_memory().expect("store");
+        store.get_or_create_board("demo", "Demo", None).unwrap()
+    }
+
+    fn open(root: &Path, current: &str) -> anyhow::Result<UnsavedText> {
+        UnsavedText::open(root, &board(), "S-1", "S-1", current)
+    }
+
+    fn left_in(root: &Path) -> usize {
+        fs::read_dir(root).expect("read dir").count()
+    }
+
+    #[test]
+    fn an_empty_variable_names_no_editor() {
+        for (visual, editor, expected) in [
+            (None, None, "vi"),
+            (Some(""), Some(" "), "vi"),
+            (Some(""), Some("nano"), "nano"),
+            (Some("code --wait"), Some("nano"), "code --wait"),
+            (None, Some("nano"), "nano"),
+        ] {
+            let command = editor_from(|name| {
+                let value = if name == "VISUAL" { visual } else { editor };
+                value.map(str::to_string)
+            });
+            assert_eq!(command, expected, "{visual:?} {editor:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_kept_until_it_is_saved() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut edit = open(root.path(), "old").unwrap();
+        assert_eq!(edit.kept(), None);
+        let text = edit.edit("printf new >", "old", None).unwrap();
+        assert_eq!(text, "new");
+        let error = edit.keep("old", anyhow!("disk full"));
+        let unsaved: &Unsaved = error.downcast_ref().expect("unsaved");
+        assert_eq!(unsaved.problem, "disk full");
+        assert_eq!(fs::read_to_string(&unsaved.path).unwrap(), "new");
+
+        // The next edit says why above the text, and gives back only the text.
+        let mut edit = open(root.path(), "old").unwrap();
+        assert_eq!(edit.kept(), Some("new"));
+        let seen = root.path().join("seen");
+        let editor = format!("cp \"$1\" '{}'; printf ' and more' >>", seen.display());
+        let text = edit.edit(&editor, "new", Some("Mind the gap.")).unwrap();
+        assert_eq!(text, "new and more");
+        assert_eq!(
+            fs::read_to_string(&seen).unwrap(),
+            "<!-- herdr-scrum: S-1 was not saved: disk full -->\n\
+             <!-- herdr-scrum: This is what you wrote. To discard it, empty the file. -->\n\
+             <!-- herdr-scrum: Mind the gap. -->\n\nnew"
+        );
+        fs::remove_file(seen).unwrap();
+        edit.saved();
+        assert_eq!(left_in(root.path()), 0);
+    }
+
+    #[test]
+    fn the_board_finds_the_text_of_an_item() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        for title in ["first", "second"] {
+            let new = NewItem {
+                kind: ItemKind::Task,
+                title: title.to_string(),
+                description: None,
+                acceptance: None,
+                priority: 3,
+                points: None,
+                labels: Vec::new(),
+                external_ref: None,
+                workspace_id: None,
+                pane_id: None,
+                tab_id: None,
+                agent_name: None,
+                due_on: None,
+                estimate_minutes: None,
+                spent_minutes: None,
+                goal_item: false,
+            };
+            store.create_item(board.id, &new, None).unwrap();
+        }
+        let items: Vec<Item> = ["S-1", "S-2"]
+            .map(|key| store.get_item(board.id, key).unwrap().unwrap())
+            .into();
+
+        let mut edit = open(root.path(), "old").unwrap();
+        edit.edit("printf new >", "old", None).unwrap();
+        let path = edit.path().display().to_string();
+        let kept = |problem: Option<&str>| {
+            let text = KeptText {
+                problem: problem.map(str::to_string),
+                path: path.clone(),
+            };
+            HashMap::from([(items[0].id, text)])
+        };
+        let found = || unsaved_items(root.path(), &board, &items);
+        assert_eq!(found(), kept(None));
+        edit.keep("old", anyhow!("disk full"));
+        assert_eq!(found(), kept(Some("disk full")));
+        open(root.path(), "old").unwrap().saved();
+        assert!(found().is_empty());
+    }
+
+    #[test]
+    fn nothing_is_kept_of_an_edit_that_wrote_nothing() {
+        let root = tempfile::tempdir().expect("tempdir");
+        for editor in ["false", ": >", "rm", "/nonexistent/editor"] {
+            let mut edit = open(root.path(), "old").unwrap();
+            let problem = match edit.edit(editor, "old", None) {
+                Ok(_) => anyhow!("empty"),
+                Err(problem) => problem,
+            };
+            let error = edit.keep("old", problem);
+            assert!(!error.is::<Unsaved>(), "{editor}: {error}");
+            assert_eq!(left_in(root.path()), 0, "{editor}");
+        }
+    }
+
+    #[test]
+    fn a_failing_editor_does_not_hide_what_is_wrong_with_the_text() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut edit = open(root.path(), "old").unwrap();
+        edit.edit("printf new >", "old", None).unwrap();
+        edit.keep("old", anyhow!("priority is wrong"));
+
+        for (editor, reason) in [
+            ("false", "priority is wrong"),
+            ("f() { printf newer > \"$1\"; false; }; f", "editor exited"),
+        ] {
+            let mut edit = open(root.path(), "old").unwrap();
+            let text = edit.kept().expect("kept").to_string();
+            let problem = edit.edit(editor, &text, None).unwrap_err();
+            let error = edit.keep("old", problem);
+            assert!(error.to_string().contains("editor exited"), "{error}");
+            let edit = open(root.path(), "old").unwrap();
+            let noted = edit.about.problem.as_deref().unwrap();
+            assert!(noted.contains(reason), "{editor}: {noted}");
+        }
+    }
+
+    #[test]
+    fn a_text_survives_the_end_of_herdr_scrum() {
+        let root = tempfile::tempdir().expect("tempdir");
+        for (written, kept) in [("new", Some("new")), ("old", None)] {
+            let mut edit = open(root.path(), "old").unwrap();
+            edit.edit(&format!("printf {written} >"), "old", None)
+                .unwrap();
+            drop(edit);
+            // Whether the item has changed or not, only what was written counts.
+            for current in ["old", "changed"] {
+                let edit = open(root.path(), current).unwrap();
+                assert_eq!(edit.kept(), kept, "{written}, {current}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_is_left_as_it_is() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut edit = open(root.path(), "old").unwrap();
+        let problem = edit.edit("printf '\\304\\343' >", "old", None).unwrap_err();
+        let error = edit.keep("old", problem);
+        let path = &error.downcast_ref::<Unsaved>().expect("unsaved").path;
+        assert_eq!(fs::read(path).unwrap(), [0o304, 0o343]);
+
+        // The editor gets the same file again, not an empty one.
+        let mut edit = open(root.path(), "old").unwrap();
+        let text = edit
+            .edit(
+                "f() { test -s \"$1\" && printf ok > \"$1\"; }; f",
+                "old",
+                None,
+            )
+            .unwrap();
+        assert_eq!(text, "ok");
+    }
+
+    #[test]
+    fn one_text_is_open_in_one_editor_at_a_time() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let first = open(root.path(), "old").unwrap();
+        let error = open(root.path(), "old").unwrap_err();
+        assert!(error.to_string().contains("another editor"), "{error}");
+        first.saved();
+        open(root.path(), "old").expect("free again");
+    }
+
+    #[test]
+    fn a_board_name_leads_nowhere_else() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let board = Board {
+            slug: "../../other".to_string(),
+            ..board()
+        };
+        let edit = UnsavedText::open(root.path(), &board, "../S-1", "S-1", "old").unwrap();
+        assert_eq!(edit.path().parent().unwrap().parent(), Some(root.path()));
+    }
+
+    #[test]
+    fn a_text_for_a_form_comes_back_even_if_the_editor_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let edit = |editor: &str| edit_text(dir.path(), editor, "old");
+
+        let edited = edit("printf new >").unwrap();
+        assert_eq!((edited.text.as_str(), edited.failure), ("new", None));
+        let edited = edit("f() { printf new > \"$1\"; exit 3; }; f").unwrap();
+        assert_eq!(edited.text, "new");
+        assert!(edited.failure.unwrap().contains("exit status: 3"));
+        assert!(edit("false").is_err(), "nothing was written");
+        assert_eq!(left_in(dir.path()), 0);
+
+        let error = edit("printf '\\304\\343' >").unwrap_err();
+        let path = dir.path().display().to_string();
+        assert!(error.to_string().contains(&path), "{error}");
+        assert_eq!(left_in(dir.path()), 1);
+    }
+}
