@@ -82,6 +82,10 @@ pub struct ItemFinalize {
     pub note: Option<String>,
     #[serde(default)]
     pub finished_at: Option<String>,
+    /// For a round that no human asked for: the commit that a Reviewer approved,
+    /// and the only work that may be merged.
+    #[serde(default)]
+    pub reviewed_commit: Option<String>,
     /// Tip of the base branch after the verified merge.
     #[serde(default)]
     pub merge_commit: Option<String>,

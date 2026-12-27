@@ -1,0 +1,575 @@
+//! `review.auto_done`: what a Reviewer has approved is accepted and merged
+//! without a human.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Stdio;
+
+use rusqlite::Connection;
+
+use crate::auto_review::{Board, PANE, succeeded};
+use crate::common::{git, list_agent, list_agents};
+use crate::notifications::{everybody_syncs, finalize, finalizer, sent};
+
+const BOTH: &str = "[review]\nauto = true\nauto_done = true\n";
+const ACCEPT: &str = "[review]\nauto_done = true\n";
+const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+const REVIEWER: &str = "review-demo-s-1";
+const FINALIZER: &str = "finalize-demo-s-1";
+const NOT_ACCEPTED: &str = "S-1 needs you: approved, but it could not be accepted · ";
+
+/// `check` has to pass before an item is Done.
+fn blocking(check: &str) -> String {
+    let entry = format!("{{ text = \"tests pass\", check = \"{check}\" }}");
+    format!("[dod]\nenforce = \"block\"\nitems = [{entry}]\n")
+}
+
+fn status(board: &Board) -> String {
+    let shown = board.show();
+    let status = shown["item"]["status"].as_str();
+    status.expect("status").to_string()
+}
+
+/// A board on which S-1 has a Reviewer at work: one that the human asked for,
+/// unless `config` has them come by themselves.
+fn under_review(config: &str) -> Board {
+    let board = Board::new(config);
+    list_agent(&board.log, "dev", PANE, "done");
+    board.commit("work");
+    review(&board, config);
+    board
+}
+
+fn review(board: &Board, config: &str) {
+    board.report();
+    if config.contains("auto = true") {
+        succeeded(board.run_tab());
+    } else {
+        board.ok(&["item", "review", "start", "S-1"]);
+    }
+    assert_eq!(board.review()["state"], "pending");
+}
+
+/// Approve S-1 as the Reviewer does, whose sandbox may keep it from Herdr.
+fn approve(board: &Board, config: &str, sandbox: bool) -> String {
+    let mut verdict = board.verdict("approved", "fine");
+    if config.contains("[dod]") {
+        verdict.args(["--dod-json", r#"[{"text": "tests pass", "met": true}]"#]);
+    }
+    if sandbox {
+        verdict.env("HERDR_BIN_PATH", "/usr/bin/false");
+    }
+    succeeded(verdict.output().expect("finish"))
+}
+
+/// Approved in a sandbox: nobody has set out to accept S-1 yet.
+fn approved(config: &str) -> Board {
+    let board = under_review(config);
+    approve(&board, config, true);
+    assert_eq!((status(&board), board.step()), waiting());
+    board
+}
+
+fn waiting() -> (String, String) {
+    ("review".to_string(), "accepting".to_string())
+}
+
+fn count(board: &Board, agent: &str) -> usize {
+    let log = fs::read_to_string(&board.log).expect("log");
+    let start = format!("agent start {agent} ");
+    log.lines().filter(|line| line.starts_with(&start)).count()
+}
+
+#[test]
+fn a_reported_item_is_checked_reviewed_and_merged_without_a_human() {
+    let check = blocking("echo test >> ${log}.ran");
+    let mode = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
+    let config = format!("{BOTH}{FINALIZE}{check}{mode}");
+    let board = Board::with_an_item("");
+    let ran = PathBuf::from(format!("{}.ran", board.log.display()));
+    board.configure(&config.replace("${log}", &board.log.display().to_string()));
+    board.ok(&["item", "start", "S-1", "--agent", "claude"]);
+    let checkout = PathBuf::from(format!("{}.state", board.log.display())).join("wt-checkout");
+    fs::write(checkout.join("work.txt"), "work\n").expect("write");
+    git(&checkout, &["add", "."]);
+    git(&checkout, &["commit", "--quiet", "-m", "work"]);
+    let commit = git(&checkout, &["rev-parse", "HEAD"]);
+
+    // The checks and the Reviewer.
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.step(), "reviewing");
+    let brief = board.prompts(REVIEWER).pop().expect("a brief");
+    assert!(brief.contains("merged into its Base Branch"), "{brief}");
+    let output = approve(&board, &config, false);
+    assert!(output.contains("it is accepted next"), "{output}");
+    assert!(
+        output.contains("S-1: accepting it from tab w8:t"),
+        "{output}"
+    );
+    assert_eq!((status(&board), board.step()), waiting());
+
+    // The Done gate and the Finalizer.
+    let transcript = succeeded(board.run_tab());
+    assert!(
+        transcript.contains(&format!("{FINALIZER} merges S-1")),
+        "{transcript}"
+    );
+    assert_eq!((status(&board), board.step()), ("review".into(), "".into()));
+    let ran = fs::read_to_string(ran).expect("ran");
+    assert_eq!(ran, "test\n", "it has passed on this commit");
+    let brief = board.prompts(FINALIZER).pop().expect("a brief");
+    let accepted = format!(
+        "without a human once a Reviewer had approved commit {}",
+        &commit[..7]
+    );
+    for part in [&accepted, "Commit nothing but the merge"] {
+        assert!(brief.contains(part), "{part} in {brief}");
+    }
+    assert_eq!(finalizer(&board)["reviewed_commit"], commit);
+
+    // Herdr kills it together with its workspace.
+    finalize(&board, "finish", "merged");
+    assert_eq!(status(&board), "done");
+    let main = git(&board.project, &["log", "--format=%H", "main"]);
+    assert!(main.contains(&commit), "{main}");
+    let grounds = format!("reviewer {REVIEWER} approved commit {}", &commit[..7]);
+    assert_eq!(board.show()["automatic_acceptance"]["note"], grounds);
+    let text = board.ok(&["item", "show", "S-1"]);
+    assert!(
+        text.contains(&format!("  accepted:    automatically ({grounds})\n")),
+        "{text}"
+    );
+    assert!(text.contains("auto_accepted"), "{text}");
+    everybody_syncs(&board);
+    assert_eq!(sent(&board), [""; 0]);
+}
+
+/// Codex does not let its commands reach the Herdr socket.
+#[test]
+fn after_a_reviewer_in_a_sandbox_the_next_sync_accepts_the_item() {
+    in_a_sandbox(BOTH);
+}
+
+#[test]
+fn a_reviewer_that_a_human_asked_for_may_be_in_a_sandbox_as_well() {
+    in_a_sandbox(ACCEPT);
+}
+
+fn in_a_sandbox(review: &str) {
+    for hook in [false, true] {
+        for finalizer in ["", FINALIZE] {
+            let config = format!("{review}{finalizer}{}", blocking("true"));
+            let board = under_review(&config);
+            let tabs = board.tab_commands().len();
+            let output = approve(&board, &config, true);
+            assert!(
+                output.contains("S-1: the next sync accepts it ("),
+                "{output}"
+            );
+            assert_eq!((status(&board), board.step()), waiting());
+            assert_eq!(board.tab_commands().len(), tabs);
+
+            let pane = board.review()["reviewer_pane"].clone();
+            let pane = pane.as_str().expect("a pane");
+            let agents = [("dev", PANE, "done"), (REVIEWER, pane, "done")];
+            list_agents(&board.log, &agents);
+            let output = if hook {
+                let event = serde_json::json!({
+                    "event": "pane_agent_status_changed",
+                    "data": { "pane_id": pane, "agent_status": "done" },
+                });
+                let mut command = board.command(&["agent-event"]);
+                command.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+                succeeded(command.output().expect("run the hook"))
+            } else {
+                board.ok(&["sync"])
+            };
+            assert!(output.contains("S-1: accepting it from tab"), "{output}");
+            succeeded(board.run_tab());
+            if !finalizer.is_empty() {
+                assert_eq!(status(&board), "review", "the Finalizer is not done");
+                succeeded(finalize(&board, "finish", "merged"));
+            }
+            assert_eq!(status(&board), "done", "{config}");
+            assert_eq!(board.events("auto_accepted"), 1);
+            assert_eq!(count(&board, FINALIZER), usize::from(!finalizer.is_empty()));
+            everybody_syncs(&board);
+            assert_eq!(sent(&board), [""; 0]);
+        }
+    }
+}
+
+#[test]
+fn many_processes_accept_an_item_once() {
+    for finalizer in ["", FINALIZE] {
+        let config = format!("{BOTH}{finalizer}");
+        let board = approved(&config);
+        let tabs = board.tab_commands().len();
+        everybody_syncs(&board);
+        everybody_syncs(&board);
+        assert_eq!(board.tab_commands().len(), tabs + 1);
+
+        // Even if its command ran more than once.
+        let start = || {
+            let mut tab = board.tab();
+            tab.stdout(Stdio::null()).stderr(Stdio::null());
+            tab.spawn().expect("run the tab's command")
+        };
+        let mut all = [start(), start(), start()];
+        for process in &mut all {
+            process.wait().expect("wait");
+        }
+        everybody_syncs(&board);
+        assert_eq!(count(&board, FINALIZER), usize::from(!finalizer.is_empty()));
+        assert_eq!(board.events("auto_accepted"), 1);
+        assert_eq!(board.events("auto_done_failed"), 0);
+        assert_eq!(status(&board) == "done", finalizer.is_empty());
+        assert_eq!(sent(&board), [""; 0]);
+    }
+}
+
+#[test]
+fn only_what_was_reviewed_is_accepted() {
+    changed_after_the_review(BOTH);
+}
+
+#[test]
+fn only_what_a_reviewer_of_the_human_saw_is_accepted() {
+    changed_after_the_review(ACCEPT);
+}
+
+fn changed_after_the_review(review: &str) {
+    let commit: fn(&Board) = |board| {
+        board.commit("more");
+    };
+    let change: fn(&Board) = |board| {
+        fs::write(board.project.join("work"), "changed").expect("write");
+    };
+    let add: fn(&Board) = |board| {
+        fs::write(board.project.join("left behind"), "").expect("write");
+    };
+    let changed = "its checkout is not at the reviewed commit ";
+    let uncommitted = "its checkout has uncommitted changes";
+    for (act, why) in [(commit, changed), (change, uncommitted), (add, uncommitted)] {
+        // Before the verdict, before the next sync, or before its tab does it.
+        for moment in 0..3 {
+            let config = format!("{review}{FINALIZE}");
+            let board = under_review(&config);
+            if moment == 0 {
+                act(&board);
+            }
+            approve(&board, &config, true);
+            if moment == 1 {
+                act(&board);
+            }
+            if moment == 2 {
+                board.ok(&["sync"]);
+                act(&board);
+                let transcript = succeeded(board.run_tab());
+                assert!(transcript.contains(why), "{transcript}");
+            }
+            everybody_syncs(&board);
+            board.ok(&["sync"]);
+            assert_eq!(
+                (status(&board), board.step()),
+                ("review".into(), "stopped".into())
+            );
+            assert_eq!(count(&board, FINALIZER), 0);
+            let sent = sent(&board);
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            let why = format!("{NOT_ACCEPTED}{why}");
+            assert!(sent[0].starts_with(&why), "{sent:?}");
+            let text = board.ok(&["item", "show", "S-1"]);
+            assert!(
+                text.contains("auto review: needs you (approved, but it could not be accepted: "),
+                "{text}"
+            );
+
+            // The human looks at it and accepts it all the same.
+            if board.run(&["item", "move", "S-1", "done"]).status.success() {
+                succeeded(finalize(&board, "finish", "merged"));
+            }
+            assert_eq!(status(&board), "done");
+            assert!(board.show()["automatic_acceptance"].is_null());
+        }
+    }
+}
+
+#[test]
+fn what_the_done_gate_leaves_behind_was_not_reviewed_either() {
+    let config = format!("{ACCEPT}{}", blocking("touch left"));
+    let board = under_review(&config);
+    approve(&board, &config, false);
+    succeeded(board.run_tab());
+    everybody_syncs(&board);
+    assert_eq!(status(&board), "review");
+    let why = format!("{NOT_ACCEPTED}its checkout has uncommitted changes");
+    assert_eq!(sent(&board), [why]);
+}
+
+#[test]
+fn without_git_there_is_nothing_to_compare() {
+    let board = Board::new(ACCEPT);
+    fs::remove_dir_all(board.project.join(".git")).expect("remove the repository");
+    review(&board, ACCEPT);
+    approve(&board, ACCEPT, false);
+    succeeded(board.run_tab());
+    assert_eq!(status(&board), "done");
+    let shown = board.show();
+    let grounds = format!("reviewer {REVIEWER} approved it");
+    assert_eq!(shown["automatic_acceptance"]["note"], grounds);
+}
+
+#[test]
+fn what_keeps_an_item_from_done_is_announced_once() {
+    let once = |board: &Board, why: &str| {
+        everybody_syncs(board);
+        board.ok(&["sync"]);
+        assert_eq!(status(board), "review", "{why}");
+        assert!(board.show()["automatic_acceptance"].is_null());
+        let sent = sent(board);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].starts_with(why), "{why} in {sent:?}");
+    };
+
+    // The Definition of Done.
+    let config = format!("{ACCEPT}{FINALIZE}{}", blocking("echo 'no' >&2; exit 3"));
+    let board = under_review(&config);
+    approve(&board, &config, false);
+    succeeded(board.run_tab());
+    let why = "it does not meet the Definition of Done: tests pass (`echo 'no' >&2; exit 3` exit 3";
+    once(&board, &format!("{NOT_ACCEPTED}{why}"));
+
+    // The Finalizer does not boot, or does not get its brief.
+    for failure in ["agents_broken", "prompt_blocked"] {
+        let config = format!("{BOTH}{FINALIZE}");
+        let board = under_review(&config);
+        approve(&board, &config, false);
+        let state = PathBuf::from(format!("{}.state", board.log.display()));
+        fs::write(state.join(failure), "").expect("break agents");
+        succeeded(board.run_tab());
+        once(&board, NOT_ACCEPTED);
+        assert_ne!(finalizer(&board)["state"], "pending");
+    }
+
+    // It gives up on the merge, or is gone.
+    let merging = || {
+        let config = format!("{BOTH}{FINALIZE}");
+        let board = under_review(&config);
+        approve(&board, &config, false);
+        succeeded(board.run_tab());
+        assert_eq!(finalizer(&board)["state"], "pending");
+        board
+    };
+    let board = merging();
+    succeeded(finalize(&board, "fail", "two conflicts"));
+    once(&board, "S-1 needs you: the merge failed · two conflicts");
+    let board = merging();
+    board.age("item_finalize", "requested_at", 600);
+    once(&board, "S-1 needs you: the merge failed · finalizer ");
+
+    // The tab was closed before it had begun.
+    let board = approved(BOTH);
+    board.ok(&["sync"]);
+    everybody_syncs(&board);
+    assert_eq!(board.step(), "accepting", "the shell is starting");
+    board.age("auto_review", "opened_at", 180);
+    once(
+        &board,
+        &format!("{NOT_ACCEPTED}accepting it was interrupted"),
+    );
+    succeeded(board.run_tab());
+    assert_eq!(status(&board), "review", "nobody waits for it any more");
+}
+
+#[test]
+fn a_finalizer_that_was_started_is_not_taken_for_an_interruption() {
+    let config = format!("{BOTH}{FINALIZE}");
+    let board = under_review(&config);
+    approve(&board, &config, false);
+    succeeded(board.run_tab());
+    // The process was killed right after that.
+    Connection::open(board.temp.path().join("state/scrum.db"))
+        .expect("open database")
+        .execute("UPDATE auto_review SET superseded_at = NULL", [])
+        .expect("bring it back");
+    assert_eq!(board.step(), "accepting");
+    board.age("auto_review", "opened_at", 180);
+    board.ok(&["sync"]);
+    assert_eq!(board.step(), "");
+    assert_eq!(board.events("auto_done_failed"), 0);
+    succeeded(finalize(&board, "finish", "merged"));
+    assert_eq!(status(&board), "done");
+}
+
+#[test]
+fn whoever_deals_with_an_approved_item_comes_before_its_acceptance() {
+    let done = ["item", "move", "S-1", "done"];
+    let cancel = ["item", "review", "cancel", "S-1"];
+    let rework = ["item", "rework", "S-1", "no tests"];
+    let review = ["item", "review", "start", "S-1"];
+    for (args, now) in [
+        (&done[..], "done"),
+        (&cancel, "review"),
+        (&rework, "in_progress"),
+        (&review, "review"),
+    ] {
+        // Before a tab was opened for it, and after that.
+        for opened in [false, true] {
+            let board = approved(BOTH);
+            if opened {
+                board.ok(&["sync"]);
+            }
+            board.ok(args);
+            assert_eq!(status(&board), now);
+            if opened {
+                board.run_tab();
+            }
+            everybody_syncs(&board);
+            assert_eq!(status(&board), now, "{args:?}");
+            assert_ne!(board.step(), "accepting", "{args:?}");
+            assert_eq!(board.events("auto_accepted"), 0, "{args:?}");
+            assert_eq!(sent(&board), [""; 0], "{args:?}");
+        }
+    }
+    let board = approved(BOTH);
+    let output = board.ok(&cancel);
+    assert!(output.contains("not accepted automatically"), "{output}");
+    let refused = board.fails(&cancel);
+    assert!(refused.contains("no pending review"), "{refused}");
+}
+
+#[test]
+fn a_new_report_comes_before_the_acceptance() {
+    // It is reviewed once more, if there is anything new.
+    let board = approved(BOTH);
+    board.report();
+    assert_eq!(board.step(), "accepting", "nothing has changed");
+    board.commit("more");
+    board.report();
+    assert_eq!(board.step(), "asking");
+    everybody_syncs(&board);
+    assert_eq!(status(&board), "review");
+    assert_eq!(board.events("auto_accepted"), 0);
+    assert_eq!(sent(&board), [""; 0]);
+
+    // Without Automatic Review, the human decides what it means.
+    let report = |board: &Board| {
+        let mut report = board.command(&["item", "move", "S-1", "review", "--summary", "more"]);
+        succeeded(report.env("HERDR_PANE_ID", PANE).output().expect("report"))
+    };
+    let board = approved(ACCEPT);
+    report(&board);
+    assert_eq!(board.step(), "accepting", "nothing has changed");
+    board.commit("more");
+    let why = "it was reported again after its review";
+    assert!(report(&board).contains(why));
+    everybody_syncs(&board);
+    assert_eq!(
+        (status(&board), board.step()),
+        ("review".into(), "stopped".into())
+    );
+    assert_eq!(sent(&board), [format!("{NOT_ACCEPTED}{why}")]);
+}
+
+#[test]
+fn the_settings_at_the_time_of_the_approval_count() {
+    let waits =
+        format!("S-1 needs you: approved and waiting to be accepted · reviewer {REVIEWER}: fine");
+    // The human was to accept it, and is not overtaken.
+    for review in ["[review]\nauto = true\n", ""] {
+        let board = under_review(review);
+        let output = approve(&board, review, false);
+        assert!(output.contains("item stays in Review"), "{output}");
+        board.configure(BOTH);
+        everybody_syncs(&board);
+        assert_eq!(status(&board), "review");
+        assert_ne!(board.step(), "accepting");
+        assert_eq!(board.events("auto_accepted"), 0);
+        assert_eq!(sent(&board), [waits.as_str()]);
+    }
+    // They have turned it off before anybody accepted it.
+    for (review, opened) in [("[review]\nauto = true\n", false), ("", false), ("", true)] {
+        let board = approved(BOTH);
+        if opened {
+            board.ok(&["sync"]);
+        }
+        board.configure(review);
+        if opened {
+            succeeded(board.run_tab());
+        }
+        everybody_syncs(&board);
+        assert_eq!(status(&board), "review");
+        assert_ne!(board.step(), "accepting");
+        assert_eq!(board.events("auto_accepted"), 0);
+        assert_eq!(sent(&board), [waits.as_str()]);
+    }
+}
+
+#[test]
+fn a_board_can_keep_the_acceptance_to_the_human() {
+    let config = format!("{BOTH}[boards.demo.review]\nauto_done = false\n");
+    let board = under_review(&config);
+    let brief = board.prompts(REVIEWER).pop().expect("a brief");
+    assert!(brief.contains("for a human to accept"), "{brief}");
+    approve(&board, &config, false);
+    everybody_syncs(&board);
+    assert_eq!(
+        (status(&board), board.step()),
+        ("review".into(), "approved".into())
+    );
+    assert_eq!(sent(&board).len(), 1);
+}
+
+#[test]
+fn a_rejected_item_is_returned_first_and_accepted_later() {
+    let config = format!("{BOTH}max_rework = 1\n{FINALIZE}");
+    let board = under_review(&config);
+    let reject = |note: &str| succeeded(board.verdict("rejected", note).output().expect("finish"));
+    reject("no tests");
+    succeeded(board.run_tab());
+    assert_eq!(status(&board), "in_progress");
+    board.commit("tests");
+    review(&board, &config);
+    approve(&board, &config, false);
+    succeeded(board.run_tab());
+    succeeded(finalize(&board, "finish", "merged"));
+    assert_eq!(status(&board), "done");
+    assert_eq!(sent(&board), [""; 0]);
+
+    // The limit holds.
+    let config = format!("{BOTH}max_rework = 0\n");
+    let board = under_review(&config);
+    succeeded(board.verdict("rejected", "no tests").output().unwrap());
+    everybody_syncs(&board);
+    assert_eq!(board.step(), "stopped");
+    let sent = sent(&board);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("no automatic Rework left"), "{sent:?}");
+}
+
+#[test]
+fn the_acceptance_waits_for_checks_that_a_human_runs() {
+    let config = format!(
+        "{ACCEPT}{}",
+        blocking("touch began; while [ -f ../hold ]; do sleep 0.05; done; rm began")
+    );
+    let board = under_review(&config);
+    let hold = board.temp.path().join("hold");
+    fs::write(&hold, "").expect("hold the check");
+    let mut check = board.command(&["item", "check", "S-1"]);
+    let mut check = check.stdout(Stdio::null()).spawn().expect("check");
+    board.wait_for_round("running");
+    approve(&board, &config, false);
+    everybody_syncs(&board);
+    assert_eq!((status(&board), board.step()), waiting());
+    assert!(board.tab_commands().is_empty(), "it would be refused");
+
+    fs::remove_file(&hold).expect("let it end");
+    assert!(check.wait().expect("wait").success());
+    assert_eq!(board.tab_commands().len(), 1, "it goes on after them");
+    succeeded(board.run_tab());
+    assert_eq!(status(&board), "done");
+    assert_eq!(sent(&board), [""; 0]);
+}

@@ -300,7 +300,7 @@ impl App {
             to,
             MoveOptions {
                 force,
-                skip_herdr: false,
+                ..MoveOptions::default()
             },
         )
     }

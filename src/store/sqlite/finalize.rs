@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::agents::{AgentStateUpdate, clear_link, on_this_server, this_server};
-use super::auto_review::end_without_verdict;
+use super::auto_review::{accepted_by, end_for_human};
 use super::error::StoreError;
 use super::items::query_item;
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
@@ -17,12 +17,13 @@ use crate::domain::{EventKind, FinalizeState, Item, ItemFinalize, Status};
 
 const FINALIZE_COLUMNS: &str = "id, item_id, agent, pane_id, workspace_id, tab_id, token, \
                                 base_ref, head_ref, worktree_path, source_checkout, requested_at, \
-                                state, note, finished_at, merge_commit";
+                                state, note, finished_at, reviewed_commit, merge_commit";
 
 const FINALIZE_COLUMNS_QUALIFIED: &str = "f.id, f.item_id, f.agent, f.pane_id, f.workspace_id, \
                                           f.tab_id, f.token, f.base_ref, f.head_ref, \
                                           f.worktree_path, f.source_checkout, f.requested_at, \
-                                          f.state, f.note, f.finished_at, f.merge_commit";
+                                          f.state, f.note, f.finished_at, f.reviewed_commit, \
+                                          f.merge_commit";
 
 /// The link data created when a finalizer agent is started for an item.
 #[derive(Debug, Clone)]
@@ -38,6 +39,8 @@ pub struct NewFinalize<'a> {
     pub head_ref: Option<&'a str>,
     pub worktree_path: Option<&'a str>,
     pub source_checkout: Option<&'a str>,
+    /// The Automatic Review that accepts the item; `None` for a human.
+    pub auto_review: Option<i64>,
 }
 
 /// The result of completing a finalize round.
@@ -97,6 +100,7 @@ fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
         state: FinalizeState::parse(&state).unwrap_or(FinalizeState::Cancelled),
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
+        reviewed_commit: row.get("reviewed_commit")?,
         merge_commit: row.get("merge_commit")?,
     })
 }
@@ -105,7 +109,9 @@ impl Store {
     /// Record a finalizer agent started for an item in Review.
     ///
     /// A pending agent review owns the acceptance decision, so it must be
-    /// finished or cancelled first; two finalize rounds cannot overlap.
+    /// finished or cancelled first; two finalize rounds cannot overlap. For an
+    /// Automatic Review, this is where the item is accepted, unless somebody else
+    /// has begun to deal with it.
     pub fn start_finalize(&mut self, request: NewFinalize<'_>) -> Result<ItemFinalize, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, request.board_id, request.key)?
@@ -123,12 +129,24 @@ impl Store {
             return Err(StoreError::FinalizeAlreadyPending(item.key.clone()));
         }
 
+        let (reviewed_commit, grounds) = match request.auto_review {
+            Some(id) => {
+                let (commit, grounds) = accepted_by(&tx, &item, id)?;
+                (commit, Some(grounds))
+            }
+            None => {
+                end_for_human(&tx, item.id)?;
+                (None, None)
+            }
+        };
+
         let now = now_rfc3339();
         tx.execute(
             "INSERT INTO item_finalize
                (item_id, agent, pane_id, workspace_id, tab_id, token, base_ref,
-                head_ref, worktree_path, source_checkout, requested_at, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending')",
+                head_ref, worktree_path, source_checkout, requested_at, state,
+                reviewed_commit)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12)",
             params![
                 item.id,
                 request.agent,
@@ -140,16 +158,24 @@ impl Store {
                 request.head_ref,
                 request.worktree_path,
                 request.source_checkout,
-                now
+                now,
+                reviewed_commit
             ],
         )?;
         let finalize_id = tx.last_insert_rowid();
-        end_without_verdict(&tx, item.id)?;
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'finalize_requested', 'review', 'review', ?3)",
             params![item.id, now, format!("finalizer {}", request.agent)],
         )?;
+        if let Some(grounds) = grounds {
+            // After the request, or that would look like the decision of a human.
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
+                params![item.id, now, EventKind::AutoAccepted.as_str(), grounds],
+            )?;
+        }
         tx.commit()?;
 
         self.finalize_by_id(finalize_id)?
@@ -591,6 +617,7 @@ mod tests {
                 head_ref: None,
                 worktree_path: None,
                 source_checkout: None,
+                auto_review: None,
             })
             .expect_err("review must finish first");
         assert!(
@@ -634,6 +661,7 @@ mod tests {
                 token: "t",
                 base_ref: None,
                 head_ref: None,
+                commit: None,
             })
             .expect_err("finalize must finish first");
         assert!(

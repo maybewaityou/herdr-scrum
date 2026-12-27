@@ -17,9 +17,10 @@
 - Agent 完工时附上总结报告;只是停下的工作项会被标明
 - Agent 状态一变就会回传到看板,看板关着也一样,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
-  `review.auto_done` 直接接受。
+  `review.auto_done` 自动接受。
 - 可选的自动审核(`[review] auto`):Agent 一报告完工,就运行完成定义的校验,再请独立的 Agent 审核;
-  没通过就退回给原来的 Agent,最多连续 `max_rework` 次。启动和接受始终由你决定
+  没通过就退回给原来的 Agent,最多连续 `max_rework` 次。启动和接受由你决定;同时开启 `auto_done` 时,审核通过的工作项
+  会自动接受并合并
 - 接受之前,用你自己选的 diff 工具查看工作项的改动
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
   随后由 CLI 合并、移除 worktree、把工作项移入 Done、删除已合并的分支,最后关闭实现 agent 的
@@ -492,7 +493,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](#完工报告completion-report)。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
-`item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步,可用 [`item rework`](#返工rework) 退回;[自动审核](#自动审核automatic-review)会自己请审核者,并自动退回被驳回的工作项。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
+`item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 [`[review] auto_done`](#自动接受automatic-acceptance) 才会自动接受。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步,可用 [`item rework`](#返工rework) 退回;[自动审核](#自动审核automatic-review)会自己请审核者,并自动退回被驳回的工作项。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
 审核者逐条判断验收标准。其中每个 Markdown 列表项(`- ...`、`1. ...`,嵌套的也算)是一条;没有列表时整段算一条。审核简报给它们编号,`--criteria-json` 按编号(`index`)或原文(`text`)给出每一条的结论。只要有一条不满足或没有结论,就不能给出 `approved`,命令会报错且什么都不记录;这与 `[dod] enforce` 无关。`item show`(`--json` 中的 `criteria`)、TUI 详情与 Done 确认框以 `[x]` 满足、`[!]` 不满足、`[ ]` 未判断显示每一条,并附上审核者的备注。[返工](#返工rework)的原因里会预先列出不满足的条目。审核之后改过的条目算作未判断。无论结论如何,是否接受仍由你决定。Done 确认框放不下时用 `j` / `k` 滚动。
 
@@ -648,9 +649,35 @@ enforce = "block"
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
 - 校验正在运行的工作项不能接受,除非加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
 - 你自己用 `item review start` 请的审核者驳回后,由你决定下一步。
-- 它不会和 `auto_done` 同时生效,否则工作项可能不经过你就进入 Done;遇到这种设置 `doctor` 会提示。
+- 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
 
 `item check S-1` 在你自己的终端里运行校验,`auto` 没开也能用,有校验失败时以错误退出。结果不会触发后续动作;只有自动审核还在等校验结果时,它才会用你这次的结果继续。
+
+#### 自动接受(Automatic Acceptance)
+
+在 `[review]` 里设置 `auto_done = true` 后,审核者通过的工作项会自动接受,和你按 `d` 一样:检查依赖和完成定义,配置了 `[finalize] agent` 时由收尾 Agent 测试并合并。再加上 `auto = true`,从 Agent 报告完工到 Done 都不需要你操作:
+
+```toml
+[review]
+auto = true
+auto_done = true
+
+[finalize]
+agent = "claude"
+
+[boards.my-repo.review]     # 这个看板仍由你接受
+auto_done = false
+```
+
+这意味着没有人看过的改动也会进入基础分支;理由和代价见 [ADR 0003](docs/adr/0003-an-approval-can-accept-and-merge.md)。推送和启动下一个工作项仍由你来做。`doctor` 会列出哪些看板开启了它。
+
+- 只接受审核过的内容。审核之后有新提交,或检出里有未提交的改动时,工作项留下来等你;收尾 Agent 也只能添加与基础分支的合并提交。`shared` 和 `per-item` 模式下工作项共用一个检出,其他工作项未提交的改动也算在内;`worktree` 模式没有这个问题。
+- 不能接受或合并失败时,工作项留在 Review,并[通知你一次](#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
+- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。`auto` 开启时,再次报告完工会重新审核。
+- 开启 `auto_done` 之前就已通过的工作项,仍由你接受。
+- `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
+- 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。
+- 历史(`auto_accepted`)、`item show` 和详情会写明工作项是自动接受的,以及审核通过的是哪个提交。
 
 ### 冲刺时间盒、范围与流动
 
@@ -719,12 +746,12 @@ standup_at = "off"
 
 | 通知什么 | 由哪个开关控制 |
 |---|---|
-| 工作项审核通过,等你接受 | `[notifications] enabled` |
+| 工作项审核通过,等你接受(由 `auto_done` 接受时不通知) | `[notifications] enabled` |
 | Agent 报告完工(接下来由自动审核处理时不通知) | `[notifications] enabled` |
 | Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
-| 接受后合并失败,或 `auto_done` 没能接受审核通过的工作项 | `[notifications] enabled` |
+| 接受后合并失败,或[自动接受](#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 
@@ -837,7 +864,7 @@ command = "my-notifier"
 agent = "codex"     # 默认审核 Agent;未设置时回退到 default_agent_kind,再回退到 claude
 auto = false        # true:工作项报告完工后自动校验、审核和退回(自动审核)
 max_rework = 2      # 自动审核最多连续退回同一个工作项几次
-auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
+auto_done = false   # true:审核通过后自动接受,不需要你操作(自动接受)
 
 [worktree]
 # base_branch = "main"    # 新 worktree 从这里切出并合并回来;默认:主检出的当前分支
@@ -962,7 +989,7 @@ Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 
 ## Agent 技能
 
-`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**;独立审核 Agent 只回写结论,除非看板启用 `review.auto_done`。
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**;除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。
 
 用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
 

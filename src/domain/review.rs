@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// A pending review belongs to a live reviewer agent. Finishing it records a
 /// verdict but does not, by itself, move the item: `approved` keeps the item
-/// in Review until a human accepts it (unless `review.auto_done` is enabled),
-/// and `rejected` leaves the item in Review with the reviewer's note so a
-/// human can decide whether to send it back.
+/// in Review until it is accepted, by a human or with `review.auto_done` by
+/// Automatic Review, and `rejected` leaves the item in Review with the
+/// reviewer's note until it is sent back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewState {
@@ -74,6 +74,10 @@ pub struct ItemReview {
     pub base_ref: Option<String>,
     #[serde(default)]
     pub head_ref: Option<String>,
+    /// The commit in the checkout when the Reviewer was started; `None` without
+    /// Git.
+    #[serde(default)]
+    pub commit: Option<String>,
     pub requested_at: String,
     pub state: ReviewState,
     #[serde(default)]

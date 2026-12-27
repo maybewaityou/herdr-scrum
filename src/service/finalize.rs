@@ -7,7 +7,7 @@ use anyhow::{Context, anyhow};
 use serde::Serialize;
 
 use crate::config::{AgentLanguage, FinalizeSettings};
-use crate::domain::{Board, Item, ItemFinalize, Status};
+use crate::domain::{AutoReview, Board, Item, ItemFinalize, Status, short_commit};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::start::{
@@ -25,6 +25,8 @@ pub struct FinalizeOptions {
     pub dry_run: bool,
     /// Language for the brief and the finalizer's replies.
     pub language: AgentLanguage,
+    /// The Automatic Review that accepts the item; `None` for a human.
+    pub auto_review: Option<i64>,
 }
 
 /// The worktree/source information collected before starting a finalizer.
@@ -135,7 +137,11 @@ pub fn request_finalize(
         ));
     }
     let herdr = Herdr::new();
-    let Some(target) = finalize_target(&herdr, board, item, settings)? else {
+    let target = finalize_target(&herdr, board, item, settings)?;
+    if options.auto_review.is_some() && target.as_ref().is_none_or(|it| it.branch.is_none()) {
+        guard_unmerged_branch(board, item)?;
+    }
+    let Some(target) = target else {
         return Ok(None);
     };
 
@@ -160,7 +166,18 @@ pub fn request_finalize(
     let label = format!("{} · finalize", item_label(item));
     let token = agent_token();
     let agent = unique_agent_name(&agent_name_base("finalize", board, item), &herdr)?;
-    let prompt = build_finalize_prompt(board, item, &target, &token, &options.language);
+    let approved = match options.auto_review {
+        Some(id) => store.current_auto_review(item.id)?.filter(|it| it.id == id),
+        None => None,
+    };
+    let prompt = build_finalize_prompt(
+        board,
+        item,
+        &target,
+        &token,
+        approved.as_ref(),
+        &options.language,
+    );
 
     if options.dry_run {
         return Ok(Some(StartOutcome {
@@ -184,7 +201,9 @@ pub fn request_finalize(
         }));
     }
 
-    store.take_over_review(item.id)?;
+    if options.auto_review.is_none() {
+        store.take_over_review(item.id)?;
+    }
 
     // A test command run without a path has to test the item's checkout.
     let worktree_path = target.worktree_path();
@@ -208,6 +227,7 @@ pub fn request_finalize(
         head_ref: target.branch.as_deref(),
         worktree_path: worktree_path.as_deref(),
         source_checkout: Some(source.as_str()),
+        auto_review: options.auto_review,
     }) {
         close_start_target(&herdr, &spawn);
         return Err(error.into());
@@ -255,6 +275,20 @@ pub fn request_finalize(
     }))
 }
 
+/// Without its Worktree, the work of an item is not merged and the item goes to
+/// Done all the same. A human sees that; nobody looks at what Automatic Review
+/// accepts.
+fn guard_unmerged_branch(board: &Board, item: &Item) -> anyhow::Result<()> {
+    let branch = worktree_branch(board, item);
+    let repo = board.repo_root.as_deref().map(Path::new);
+    match repo.and_then(|repo| rev_parse(repo, &format!("refs/heads/{branch}"))) {
+        Some(_) => Err(anyhow!(
+            "Herdr lists no Worktree on {branch}, so nothing would merge it"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Merge the tested work into the Base Branch, remove the worktree, move the
 /// item to Done, then delete its branch and close the implementation surfaces.
 ///
@@ -295,7 +329,8 @@ pub fn finish_finalize(
             .or_else(|| board.repo_root.as_deref().map(PathBuf::from))
             .ok_or_else(|| anyhow!("no source checkout recorded for this finalize"))?;
         let checkout = finalize.worktree_path.as_deref().map(Path::new);
-        match merge_into_base(&source, checkout, head, base, merge_args) {
+        let reviewed = finalize.reviewed_commit.as_deref();
+        match merge_into_base(&source, checkout, head, base, reviewed, merge_args) {
             Ok(merged) => merge = Some((source, head, merged)),
             Err(MergeError::Retry(error)) => return Err(error),
             Err(MergeError::Refused(error)) => {
@@ -371,11 +406,15 @@ struct Merged {
 /// The finalizer has merged `base` into `head` and tested the result in
 /// `checkout`. What `base` gets has to be exactly that, so nothing happens if it
 /// has moved on since, and it only moves once everything else is settled.
+///
+/// If no human accepted the item, `reviewed` is what a Reviewer approved, and
+/// `head` may not have any other work.
 fn merge_into_base(
     repo: &Path,
     checkout: Option<&Path>,
     head: &str,
     base: &str,
+    reviewed: Option<&str>,
     merge_args: &[String],
 ) -> Result<Merged, MergeError> {
     let tip = |branch: &str| {
@@ -411,6 +450,9 @@ fn merge_into_base(
              changed. Check it out there, run the tests again, then retry finish"
         )));
     }
+    if let Some(reviewed) = reviewed {
+        guard_reviewed(repo, head, &tested, reviewed, &old)?;
+    }
     let changes = git(checkout, &["status", "--porcelain"])?;
     if !changes.is_empty() {
         return Err(MergeError::Refused(anyhow!(
@@ -428,6 +470,42 @@ fn merge_into_base(
         }),
         Err(_) if tip(base)? != old => Err(untested()),
         Err(error) => Err(MergeError::Refused(error)),
+    }
+}
+
+/// Refuse work that nobody has looked at: `tested` may only add merges to what
+/// is in `reviewed` or already in the Base Branch, which is at `old`.
+fn guard_reviewed(
+    repo: &Path,
+    head: &str,
+    tested: &str,
+    reviewed: &str,
+    old: &str,
+) -> anyhow::Result<()> {
+    let short = short_commit(reviewed);
+    if !branch_is_merged(repo, reviewed, tested)? {
+        return Err(anyhow!(
+            "{head} no longer contains the reviewed commit {short}; nothing was merged"
+        ));
+    }
+    let (not_reviewed, not_old) = (format!("^{reviewed}"), format!("^{old}"));
+    let range = [
+        "rev-list",
+        "--no-merges",
+        "--max-count=1",
+        tested,
+        &not_reviewed,
+        &not_old,
+    ];
+    let unseen = git(repo, &range)?;
+    let unseen = String::from_utf8_lossy(&unseen);
+    match unseen.trim() {
+        "" => Ok(()),
+        commit => Err(anyhow!(
+            "{head} has commit {}, which is not in the reviewed commit {short}; \
+             nothing was merged. Look at it, then accept the item yourself",
+            short_commit(commit)
+        )),
     }
 }
 
@@ -727,6 +805,7 @@ fn build_finalize_prompt(
     item: &Item,
     target: &FinalizeTarget,
     token: &str,
+    approved: Option<&AutoReview>,
     language: &AgentLanguage,
 ) -> String {
     let none = if language.is_chinese() {
@@ -775,6 +854,39 @@ the finish command only closes the implementation workspace/tab/agent."
             .to_string(),
     };
 
+    let (accepted, only_merge) = match (language.is_chinese(), approved) {
+        (true, None) => ("人工已从 Review 接受了该工作项".to_string(), ""),
+        (false, None) => ("A human accepted this item from Review".to_string(), ""),
+        (true, Some(review)) => (
+            match &review.commit {
+                Some(commit) => format!(
+                    "Reviewer 通过了提交 {}，自动审核（Automatic Review）随即接受了该工作项，没有人看过",
+                    short_commit(commit)
+                ),
+                None => {
+                    "Reviewer 通过后，自动审核（Automatic Review）随即接受了该工作项，没有人看过"
+                        .to_string()
+                }
+            },
+            "- 除了合入基础分支的合并提交，不要提交任何改动：finish 会拒绝没有审核过的提交。\
+如果必须改代码测试才能通过，就记录失败。\n",
+        ),
+        (false, Some(review)) => (
+            match &review.commit {
+                Some(commit) => format!(
+                    "Automatic Review accepted this item without a human once a Reviewer had \
+approved commit {}",
+                    short_commit(commit)
+                ),
+                None => "Automatic Review accepted this item without a human once a Reviewer had \
+approved it"
+                    .to_string(),
+            },
+            "- Commit nothing but the merge of the Base Branch: finish refuses commits that no \
+Reviewer has seen. If the tests only pass with a change to the code, record the failure.\n",
+        ),
+    };
+
     let mut prompt = if language.is_chinese() {
         format!(
             "完成 Scrum 工作项 {key}：{title}\n\n\
@@ -785,12 +897,13 @@ the finish command only closes the implementation workspace/tab/agent."
 优先级：P{priority}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
-你是完成者（finalizer）。人工已从 Review 接受了该工作项，因此只有你的合并与清理成功，它才能进入 Done。\n\n\
+你是完成者（finalizer）。{accepted}，因此只有你的合并与清理成功，它才能进入 Done。\n\n\
 {merge}\n\n\
 规则：\n\
 - 只在本地合并。不要推送、不要改写历史、不要强制合并。\n\
 - 如果合并冲突，只在解决方式显然时解决并提交，否则用 `git merge --abort` 撤销并记录失败。\n\
 - 合并后运行相关测试或构建命令。没有通过就不要运行 finish。\n\
+{only_merge}\
 - 不要提交或删除不是你产生的未提交改动，应停止并记录失败。\n\
 - 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
 成功时，照抄以下命令记录完成：\n\
@@ -821,7 +934,7 @@ Type: {kind}\n\
 Priority: P{priority}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
-You are the finalizer. A human accepted this item from Review, so it must not move to Done \
+You are the finalizer. {accepted}, so it must not move to Done \
 until your merge and cleanup succeed.\n\n\
 {merge}\n\n\
 Rules:\n\
@@ -829,6 +942,7 @@ Rules:\n\
 - If the merge conflicts, resolve and commit it only when the resolution is obvious. Otherwise \
 undo it with `git merge --abort` and record the failure.\n\
 - Run the relevant tests or build commands after merging. Never run finish unless they pass.\n\
+{only_merge}\
 - Do not commit or delete uncommitted changes that are not yours. Stop and record the failure.\n\
 - Never print or share the token; use it only in the commands below.\n\n\
 On success, record completion with this exact command:\n\
@@ -988,8 +1102,57 @@ mod tests {
             Some(&checkout),
             branch,
             "main",
+            None,
             &["--no-ff".to_string()],
         )
+    }
+
+    #[test]
+    fn only_reviewed_work_is_merged_when_no_human_accepted_it() {
+        let finish = |repo: &Path, reviewed: &str| {
+            let checkout = repo.with_file_name("one");
+            let args = ["--no-ff".to_string()];
+            merge_into_base(repo, Some(&checkout), "one", "main", Some(reviewed), &args)
+        };
+        let refused = |result: Result<Merged, MergeError>| match result {
+            Err(MergeError::Refused(error)) => error.to_string(),
+            other => panic!("{other:?}"),
+        };
+
+        // The Base Branch has moved on, and the Finalizer has merged it.
+        let (dir, repo) = repository(&["one", "two"]);
+        let reviewed = rev_parse(&repo, "one").expect("one");
+        run(&repo, &["merge", "-q", "--no-ff", "two"]);
+        let one = dir.path().join("one");
+        run(&one, &["merge", "-q", "main"]);
+        finish(&repo, &reviewed).expect("merged");
+        assert!(branch_is_merged(&repo, "one", "main").expect("ancestry"));
+
+        // Somebody has committed since the review.
+        let (dir, repo) = repository(&["one", "two"]);
+        let reviewed = rev_parse(&repo, "one").expect("one");
+        let main = rev_parse(&repo, "main");
+        let one = dir.path().join("one");
+        run(&one, &["commit", "-q", "--allow-empty", "-m", "unseen"]);
+        let unseen = rev_parse(&one, "HEAD").expect("unseen");
+        let why = refused(finish(&repo, &reviewed));
+        assert!(why.contains(short_commit(&unseen)), "{why}");
+        // Also when it is behind a merge of the Base Branch.
+        run(&repo, &["merge", "-q", "--no-ff", "two"]);
+        run(&one, &["merge", "-q", "main"]);
+        let why = refused(finish(&repo, &reviewed));
+        assert!(why.contains(short_commit(&unseen)), "{why}");
+
+        // The reviewed commit was replaced.
+        run(&one, &["reset", "-q", "--hard", "main"]);
+        run(&one, &["commit", "-q", "--allow-empty", "-m", "other"]);
+        let why = refused(finish(&repo, &reviewed));
+        assert!(
+            why.contains("no longer contains the reviewed commit"),
+            "{why}"
+        );
+        assert_ne!(rev_parse(&repo, "main"), main, "only `two` was merged");
+        assert!(!branch_is_merged(&repo, "one", "main").expect("ancestry"));
     }
 
     #[test]

@@ -2,12 +2,13 @@
 //!
 //! It takes an item from its Completion Report to the point where a human is
 //! needed: the DoD checks, a Reviewer, and a limited number of Reworks
-//! (ADR 0002). Several processes carry it, one after the other, so everything
-//! the next one has to know is in here.
+//! (ADR 0002). With `review.auto_done` it also accepts what the Reviewer
+//! approved (ADR 0003). Several processes carry it, one after the other, so
+//! everything the next one has to know is in here.
 
 use serde::Serialize;
 
-use super::{CheckRound, ItemReview};
+use super::{CheckRound, EventKind, ItemEvent, ItemReview};
 
 /// What happens to the item now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -22,6 +23,9 @@ pub enum AutoReviewStep {
     /// The item has to go back for Rework. That ends its visit to Review, and
     /// this Automatic Review with it.
     Returning,
+    /// The Reviewer approved, and the item has to be accepted as if a human did.
+    /// That may take the checks and a Finalizer.
+    Accepting,
     /// Over: the Reviewer approved, and a human accepts.
     Approved,
     /// Over: a human has to decide what comes next. See [`StopCause`].
@@ -29,11 +33,12 @@ pub enum AutoReviewStep {
 }
 
 impl AutoReviewStep {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Checking,
         Self::Asking,
         Self::Reviewing,
         Self::Returning,
+        Self::Accepting,
         Self::Approved,
         Self::Stopped,
     ];
@@ -44,6 +49,7 @@ impl AutoReviewStep {
             Self::Asking => "asking",
             Self::Reviewing => "reviewing",
             Self::Returning => "returning",
+            Self::Accepting => "accepting",
             Self::Approved => "approved",
             Self::Stopped => "stopped",
         }
@@ -60,13 +66,14 @@ impl AutoReviewStep {
             Self::Asking => "starting a Reviewer",
             Self::Reviewing => "reviewing",
             Self::Returning => "returning for Rework",
+            Self::Accepting => "accepting",
             Self::Approved => "agent approved",
             Self::Stopped => "needs you",
         }
     }
 }
 
-/// Why Automatic Review stopped before a Reviewer approved the item.
+/// Why Automatic Review stopped before it was through with the item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopCause {
@@ -80,15 +87,18 @@ pub enum StopCause {
     NoCheckResult,
     /// A Reviewer could not be started, or the item could not be returned.
     Failed,
+    /// The Reviewer approved the item, and it could not be accepted.
+    NotAccepted,
 }
 
 impl StopCause {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::NoNewCommit,
         Self::ReworkLimit,
         Self::NoVerdict,
         Self::NoCheckResult,
         Self::Failed,
+        Self::NotAccepted,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -98,6 +108,7 @@ impl StopCause {
             Self::NoVerdict => "no_verdict",
             Self::NoCheckResult => "no_check_result",
             Self::Failed => "failed",
+            Self::NotAccepted => "not_accepted",
         }
     }
 
@@ -113,6 +124,7 @@ impl StopCause {
             Self::NoVerdict => "{} ended without a verdict",
             Self::NoCheckResult => "the DoD checks have no result: {}",
             Self::Failed => "{}",
+            Self::NotAccepted => "approved, but it could not be accepted: {}",
         }
     }
 }
@@ -126,9 +138,10 @@ pub struct AutoReview {
     pub item_id: i64,
     pub step: AutoReviewStep,
     pub requested_at: String,
-    /// The commit in the checkout when the step began; `None` without Git.
+    /// The commit in the checkout when the step began, or the approved one when
+    /// it is accepted; `None` without Git.
     pub commit: Option<String>,
-    /// The review round of the Reviewer it started.
+    /// The review round of the Reviewer it started, or whose approval it acts on.
     #[serde(skip)]
     pub review_id: Option<i64>,
     /// What the Developer Agent is told when the item goes back.
@@ -150,11 +163,23 @@ impl AutoReview {
     pub const REJECTED_SILENTLY: &str = "{} rejected it";
     pub const ASKING_INTERRUPTED: &str = "starting a Reviewer was interrupted";
     pub const RETURNING_INTERRUPTED: &str = "returning it for Rework was interrupted";
-    const NOTES: [&str; 8] = [
+    pub const ACCEPTING_INTERRUPTED: &str = "accepting it was interrupted";
+    pub const CHANGED: &str = "its checkout is not at the reviewed commit {} any more";
+    pub const UNCOMMITTED: &str = "its checkout has uncommitted changes";
+    pub const UNKNOWN_COMMIT: &str = "it is not known which commit was reviewed";
+    pub const DOD_UNMET: &str = "it does not meet the Definition of Done: {}";
+    pub const REPORTED_AGAIN: &str = "it was reported again after its review";
+    const NOTES: [&str; 14] = [
         Self::CHECKS_FAILED,
         Self::NOT_STARTED,
         Self::ASKING_INTERRUPTED,
         Self::RETURNING_INTERRUPTED,
+        Self::ACCEPTING_INTERRUPTED,
+        Self::CHANGED,
+        Self::UNCOMMITTED,
+        Self::UNKNOWN_COMMIT,
+        Self::DOD_UNMET,
+        Self::REPORTED_AGAIN,
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
         Self::REJECTED,
@@ -170,8 +195,14 @@ impl AutoReview {
     pub fn needs_process(&self) -> bool {
         matches!(
             self.step,
-            AutoReviewStep::Asking | AutoReviewStep::Returning
+            AutoReviewStep::Asking | AutoReviewStep::Returning | AutoReviewStep::Accepting
         )
+    }
+
+    /// Whether it is about accepting the item, which `review.auto_done` allows
+    /// even where Automatic Review is off.
+    pub fn is_acceptance(&self) -> bool {
+        self.step == AutoReviewStep::Accepting || self.stop_cause == Some(StopCause::NotAccepted)
     }
 
     /// Whether it waits for the verdict of `round` no longer: the Reviewer has
@@ -210,6 +241,25 @@ impl AutoReview {
     }
 }
 
+/// The event by which an item was accepted without a human, while that holds: its
+/// Finalizer is at work, or the item is Done.
+pub fn automatic_acceptance(events: &[ItemEvent]) -> Option<&ItemEvent> {
+    let last = events.iter().rev().find(|event| match event.event_kind() {
+        // It only carries out what was decided before.
+        Some(EventKind::Finalized) => false,
+        // For an automatic acceptance, `AutoAccepted` follows the request.
+        Some(
+            EventKind::AutoAccepted
+            | EventKind::FinalizeRequested
+            | EventKind::FinalizeCancelled
+            | EventKind::FinalizeAborted
+            | EventKind::FinalizeFailed,
+        ) => true,
+        _ => event.to_status.is_some() && event.to_status != event.from_status,
+    })?;
+    last.is(EventKind::AutoAccepted).then_some(last)
+}
+
 /// What stands for each `{}` when `text` was made of `template`.
 fn values_in(template: &str, text: &str) -> Option<Vec<String>> {
     let mut parts = template.split("{}");
@@ -246,6 +296,11 @@ mod tests {
                 Some(vec!["x rejected it: y"]),
             ),
             (CheckRound::NEVER_RAN, Some(vec![])),
+            (AutoReview::UNCOMMITTED, Some(vec![])),
+            (
+                "its checkout is not at the reviewed commit 1a2b3c4 any more",
+                Some(vec!["1a2b3c4"]),
+            ),
             ("dev is Waiting for Approval", None),
         ] {
             let review = AutoReview {
@@ -273,5 +328,48 @@ mod tests {
                 assert_eq!(text, note);
             }
         }
+    }
+
+    #[test]
+    fn an_acceptance_is_automatic_until_somebody_else_decides() {
+        use crate::domain::Status::{self, Done, InProgress, Review};
+        let accepted = |kinds: &[(EventKind, Status, Status)]| {
+            let events: Vec<ItemEvent> = kinds
+                .iter()
+                .zip(1..)
+                .map(|((kind, from, to), id)| ItemEvent {
+                    id,
+                    item_id: 1,
+                    at: String::new(),
+                    kind: kind.to_string(),
+                    from_status: Some(*from),
+                    to_status: Some(*to),
+                    note: None,
+                })
+                .collect();
+            automatic_acceptance(&events).map(|event| event.id)
+        };
+        let requested = (EventKind::FinalizeRequested, Review, Review);
+        let automatic = (EventKind::AutoAccepted, Review, Review);
+        let failed = (EventKind::FinalizeFailed, Review, Review);
+        let finalized = (EventKind::Finalized, Review, Done);
+        let edited = (EventKind::Edited, Done, Done);
+        assert_eq!(accepted(&[requested, automatic]), Some(2));
+        assert_eq!(accepted(&[requested, automatic, finalized]), Some(2));
+        assert_eq!(
+            accepted(&[(EventKind::AutoAccepted, Review, Done), edited]),
+            Some(1)
+        );
+
+        // The human tries again after a failed merge, or takes the item back.
+        assert_eq!(accepted(&[requested, automatic, failed]), None);
+        assert_eq!(
+            accepted(&[requested, automatic, failed, requested, finalized]),
+            None
+        );
+        let reopened = (EventKind::Moved, Done, InProgress);
+        assert_eq!(accepted(&[requested, automatic, finalized, reopened]), None);
+        assert_eq!(accepted(&[(EventKind::Moved, Review, Done)]), None);
+        assert_eq!(accepted(&[]), None);
     }
 }

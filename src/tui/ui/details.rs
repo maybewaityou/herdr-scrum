@@ -15,6 +15,7 @@ use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ReviewState, Status,
+    automatic_acceptance,
 };
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
@@ -92,6 +93,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let state = tr(review.state.label());
             let text = format!("{state} · {}{note}", review.reviewer_agent);
             lines.extend(panel_field("review:", &text, Style::default(), width));
+        }
+        if let Some(accepted) = accepted_text(view.events_for_selected()) {
+            lines.extend(panel_field("accepted:", &accepted, Style::default(), width));
         }
         if let Some(finalize) = view.finalizes.get(&item.id)
             && finalize.state != FinalizeState::Cancelled
@@ -442,6 +446,9 @@ pub(super) fn draw_item_detail(
     if let Some(base) = &item.base_branch {
         lines.push(detail_field("base branch", base));
     }
+    if let Some(accepted) = accepted_text(&detail.events) {
+        lines.push(detail_field("accepted", &accepted));
+    }
     if item.status == Status::Blocked {
         let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
         lines.push(Line::from(vec![
@@ -539,6 +546,17 @@ fn auto_review_text(review: &AutoReview) -> String {
         (template, note.unwrap_or(value))
     });
     with_detail(review.step.label(), detail)
+}
+
+/// For an item that was accepted without the human.
+fn accepted_text(events: &[ItemEvent]) -> Option<String> {
+    let event = automatic_acceptance(events)?;
+    let grounds = event.note.as_deref().map(|note| format!(" · {note}"));
+    Some(format!(
+        "{}{}",
+        tr("automatically"),
+        grounds.unwrap_or_default()
+    ))
 }
 
 fn with_detail(label: &'static str, detail: Option<(&'static str, String)>) -> String {
@@ -765,6 +783,38 @@ mod tests {
             overlay.contains("  needs you · no automatic Rework left; no tests"),
             "{overlay}"
         );
+    }
+
+    #[test]
+    fn an_acceptance_without_a_human_is_shown_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let events = vec![ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: "2026-12-10T00:01:00Z".to_string(),
+            kind: "auto_accepted".to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some("reviewer codex approved commit 0a1b2c3".to_string()),
+        }];
+        let accepted = "automatically · reviewer codex approved commit 0a1b2c3";
+        assert!(!panel(&view).concat().contains("accepted:"));
+        view.events.insert(1, events.clone());
+        assert!(
+            (panel(&view).iter()).any(|line| line.trim_end() == format!("accepted:    {accepted}")),
+            "{:#?}",
+            panel(&view)
+        );
+
+        let item = view.items[0].clone();
+        view.item_detail = Some(ItemDetailView {
+            item,
+            events,
+            scroll: 0,
+        });
+        let overlay = render(&view, 60);
+        assert!(overlay.contains(accepted), "{overlay}");
     }
 
     #[test]

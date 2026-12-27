@@ -6,12 +6,11 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
-use super::agents::{AgentStateUpdate, clear_link, on_this_server, this_server};
-use super::auto_review::{WITHOUT_VERDICT, end_without_verdict};
+use super::agents::{AgentStateUpdate, on_this_server, this_server};
+use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
-use super::transitions::apply_transition;
 use super::turns::mark_known;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
@@ -19,13 +18,13 @@ use crate::domain::{
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
-                              reviewer_tab, token, base_ref, head_ref, requested_at, state, note, \
-                              finished_at, dod_json, criteria_json";
+                              reviewer_tab, token, base_ref, head_ref, head_commit, \
+                              requested_at, state, note, finished_at, dod_json, criteria_json";
 
 const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.reviewer_pane, \
                                         r.reviewer_workspace, r.reviewer_tab, r.token, r.base_ref, \
-                                        r.head_ref, r.requested_at, r.state, r.note, r.finished_at, \
-                                        r.dod_json, r.criteria_json";
+                                        r.head_ref, r.head_commit, r.requested_at, r.state, \
+                                        r.note, r.finished_at, r.dod_json, r.criteria_json";
 
 /// The link data created when a reviewer agent is started for an item.
 #[derive(Debug, Clone)]
@@ -39,6 +38,8 @@ pub struct NewReview<'a> {
     pub token: &'a str,
     pub base_ref: Option<&'a str>,
     pub head_ref: Option<&'a str>,
+    /// What the checkout that the Reviewer gets is at.
+    pub commit: Option<&'a str>,
     /// The Automatic Review that starts the Reviewer; `None` for a human.
     pub auto_review: Option<i64>,
 }
@@ -185,6 +186,7 @@ fn map_review(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
         token: row.get("token")?,
         base_ref: row.get("base_ref")?,
         head_ref: row.get("head_ref")?,
+        commit: row.get("head_commit")?,
         requested_at: row.get("requested_at")?,
         state: ReviewState::parse(&state).unwrap_or(ReviewState::Cancelled),
         note: row.get("note")?,
@@ -238,8 +240,8 @@ impl Store {
         tx.execute(
             "INSERT INTO item_review
                (item_id, reviewer_agent, reviewer_pane, reviewer_workspace,
-                reviewer_tab, token, base_ref, head_ref, requested_at, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending')",
+                reviewer_tab, token, base_ref, head_ref, head_commit, requested_at, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending')",
             params![
                 item.id,
                 request.reviewer_agent,
@@ -249,6 +251,7 @@ impl Store {
                 request.token,
                 request.base_ref,
                 request.head_ref,
+                request.commit,
                 now
             ],
         )?;
@@ -265,7 +268,7 @@ impl Store {
                 return Err(StoreError::AutoReviewOver(item.key.clone()));
             }
         } else {
-            end_without_verdict(&tx, item.id)?;
+            end_for_human(&tx, item.id)?;
         }
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
@@ -280,10 +283,12 @@ impl Store {
 
     /// Record a reviewer verdict.
     ///
-    /// `auto_done` is the `review.auto_done` policy: when set, an approval
-    /// moves the item Review -> Done. Otherwise the item stays in Review and a
-    /// human accepts it with the existing `d` / `item move ... done` path.
-    /// A rejection never changes status; it leaves the note for a human.
+    /// The item stays in Review in any case. `auto_done` is the `review.auto_done`
+    /// policy: when set, an approval is followed by [`AutoReviewStep::Accepting`],
+    /// which some process that reaches Herdr carries out. Otherwise a human accepts
+    /// the item with the `d` / `item move ... done` path.
+    ///
+    /// [`AutoReviewStep::Accepting`]: crate::domain::AutoReviewStep::Accepting
     #[allow(clippy::too_many_arguments)]
     pub fn finish_review(
         &mut self,
@@ -334,18 +339,13 @@ impl Store {
             ReviewVerdict::Approved => EventKind::ReviewApproved,
             ReviewVerdict::Rejected => EventKind::ReviewRejected,
         };
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
+            params![item.id, now, kind.as_str(), event_note],
+        )?;
         if verdict == ReviewVerdict::Approved && auto_done {
-            apply_transition(&tx, &item, Status::Done, None, kind, Some(&event_note))?;
-            // Auto-done is the same terminal accept as a human move to Done:
-            // the implementation link ends with the Review visit.
-            clear_link(&tx, item.id)?;
-        } else {
-            tx.execute(
-                "INSERT INTO item_event
-                   (item_id, at, kind, from_status, to_status, note)
-                 VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
-                params![item.id, now, kind.as_str(), event_note],
-            )?;
+            accept_next(&tx, &review)?;
         }
         tx.commit()?;
 
@@ -592,7 +592,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{ReviewState, ReviewVerdict, Status};
+    use crate::domain::{AutoReviewStep, ReviewState, ReviewVerdict, Status};
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
 
@@ -676,11 +676,11 @@ mod tests {
     }
 
     #[test]
-    fn auto_done_accepts_an_approved_review() {
+    fn auto_done_has_an_approved_item_accepted_next() {
         let mut store = store();
         let board = board(&mut store);
         let item = item_in_review(&mut store, board.id, "auto done");
-        start_test_review(&mut store, board.id, &item.key);
+        let round = start_test_review(&mut store, board.id, &item.key);
 
         let outcome = store
             .finish_review(
@@ -694,8 +694,11 @@ mod tests {
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Approved);
-        assert_eq!(outcome.item.status, Status::Done);
-        assert!(outcome.item.completed_at.is_some());
+        assert_eq!(outcome.item.status, Status::Review);
+        let accepting = store.current_auto_review(item.id).unwrap().expect("one");
+        assert_eq!(accepting.step, AutoReviewStep::Accepting);
+        assert_eq!(accepting.review_id, Some(round.id));
+        assert!(accepting.is_waiting(), "for a process that reaches Herdr");
     }
 
     #[test]
@@ -775,6 +778,7 @@ mod tests {
                 token: "t1",
                 base_ref: None,
                 head_ref: None,
+                commit: None,
             })
             .expect_err("self review must fail");
         assert!(
@@ -795,6 +799,7 @@ mod tests {
                 token: "t2",
                 base_ref: None,
                 head_ref: None,
+                commit: None,
             })
             .expect_err("second pending review must fail");
         assert!(
@@ -919,6 +924,7 @@ mod tests {
                 token: "t",
                 base_ref: None,
                 head_ref: None,
+                commit: None,
             })
             .expect_err("backlog item must not be reviewable");
         assert!(

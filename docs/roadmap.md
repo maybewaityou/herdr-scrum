@@ -193,7 +193,7 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
 ### M14:Agent 闭环(二)——Automatic Review 与通知
 
 **目标**:退回的工作项自动返工,只在轮到人时通知。自动化的边界见
-[ADR 0002](adr/0002-automation-between-start-and-acceptance.md):启动和接受始终由人决定。
+[ADR 0002](adr/0002-automation-between-start-and-acceptance.md):启动始终由人决定,接受默认由人决定。
 
 - [x] **Rework**:一个操作完成状态变更、发送原因和记录历史,由 Automatic Review 或人触发。原 Agent 还在时
   发给它,不在时在同一个 worktree 里启动新 Agent。
@@ -203,6 +203,8 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   跳到它的 tab、工作区或 worktree。
 - [x] **Automatic Review**(默认关闭):明确移到 Review 后先跑 DoD 检查,再请 Reviewer;退回就自动 Rework,
   最多 2 轮,人手动退回后重新计数。Rework 后没有新提交,或 Reviewer 没给结论就退出时,停下并通知人。
+- [x] **自动接受**(默认关闭,2026-12-27 决定):`auto_done` 与 `auto` 同时打开时,审核通过后自动走完接受与合并,
+  见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。只接受审核过的提交,推送仍由人来做。
 - [x] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
   关闭正在工作的 Agent 的窗格不触发这个事件,由下一次同步处理。
 - [x] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
