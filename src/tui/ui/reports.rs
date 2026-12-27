@@ -1,5 +1,6 @@
 //! The standup, Sprint Review and Retrospective overlays.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use jiff::{Timestamp, tz::TimeZone};
@@ -76,12 +77,9 @@ fn mark_length(line: &str) -> usize {
     line.len() - text.len()
 }
 
-pub(super) fn draw_sprint_review(
-    frame: &mut Frame,
-    view: &SprintReviewView,
-    asks: bool,
-    area: Rect,
-) -> bool {
+/// The frame of a report that takes most of the screen, and in it the room for the text
+/// and a line for messages. `asks` whether to discard what was entered.
+pub(super) fn report_popup(frame: &mut Frame, title: String, asks: bool, area: Rect) -> [Rect; 2] {
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
@@ -91,24 +89,35 @@ pub(super) fn draw_sprint_review(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(
-            " {} · {} ",
-            tr("Sprint Review"),
-            view.review.sprint.name
-        ))
+        .title(title)
         .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(1)])
-        .split(inner);
+    Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(inner)
+}
+
+/// Scroll no further than it takes to have the `rows` of `lines` in view, or the first
+/// of them if there is no room for all.
+pub(super) fn show_rows(scroll: &Cell<u16>, lines: &[Line<'_>], rows: &Range<usize>, height: u16) {
+    let first = u16::try_from(rows.start).unwrap_or(u16::MAX);
+    let last_visible = max_scroll(&lines[..rows.end], height);
+    scroll.set(scroll.get().max(last_visible).min(first));
+}
+
+pub(super) fn draw_sprint_review(
+    frame: &mut Frame,
+    view: &SprintReviewView,
+    asks: bool,
+    area: Rect,
+) -> bool {
+    let title = format!(" {} · {} ", tr("Sprint Review"), view.review.sprint.name);
+    let [content, status] = report_popup(frame, title, asks, area);
 
     let document = render_sprint_review(&view.review, WORDING);
-    let lines = document_lines(&document, usize::from(chunks[0].width));
-    let max_scroll = max_scroll(&lines, chunks[0].height);
+    let lines = document_lines(&document, usize::from(content.width));
+    let max_scroll = max_scroll(&lines, content.height);
     let offset = keep_in_range(&view.scroll, max_scroll);
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), content);
 
     let footer = match (&view.feedback_input, &view.message) {
         _ if view.existing.is_some() => {
@@ -126,7 +135,7 @@ pub(super) fn draw_sprint_review(
             Style::default().fg(yellow()),
         )),
     };
-    frame.render_widget(Paragraph::new(footer), chunks[1]);
+    frame.render_widget(Paragraph::new(footer), status);
     max_scroll > 0
 }
 
@@ -173,39 +182,16 @@ fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Option<Ra
 }
 
 pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> bool {
-    let width = (area.width.saturating_mul(84) / 100)
-        .min(area.width.saturating_sub(2))
-        .max(1);
-    let height = (area.height.saturating_mul(85) / 100).max(8);
-    let popup = centered_rect_fixed(width, height, area);
-    clear_popup(frame, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(format!(
-            " {} · {} ",
-            tr("Retrospective"),
-            view.retro.sprint.name
-        ));
-    let inner = block.inner(popup);
-    frame.render_widget(block, popup);
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(1)])
-        .split(inner);
+    let title = format!(" {} · {} ", tr("Retrospective"), view.retro.sprint.name);
+    let [content, status_area] = report_popup(frame, title, false, area);
 
-    let (lines, selected) = retro_lines(view, usize::from(chunks[0].width));
-    let height = chunks[0].height;
-    let mut scroll = view.scroll.get();
+    let (lines, selected) = retro_lines(view, usize::from(content.width));
     if let Some(selected) = selected.filter(|_| view.show_action.take()) {
-        let first = u16::try_from(selected.start).unwrap_or(u16::MAX);
-        let last_visible = max_scroll(&lines[..selected.end], height);
-        scroll = scroll.max(last_visible).min(first);
+        show_rows(&view.scroll, &lines, &selected, content.height);
     }
-    view.scroll.set(scroll);
-    let max_scroll = max_scroll(&lines, height);
+    let max_scroll = max_scroll(&lines, content.height);
     let scroll = keep_in_range(&view.scroll, max_scroll);
-    frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), chunks[0]);
+    frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), content);
 
     let status = if let Some(path) = &view.existing {
         existing_question(path)
@@ -220,7 +206,7 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> boo
             Style::default().fg(yellow()),
         ))
     };
-    frame.render_widget(Paragraph::new(status), chunks[1]);
+    frame.render_widget(Paragraph::new(status), status_area);
     max_scroll > 0
 }
 

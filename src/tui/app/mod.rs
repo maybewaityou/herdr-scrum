@@ -29,6 +29,7 @@ mod agents;
 #[cfg(test)]
 mod another_session_tests;
 mod dependencies;
+mod follow_ups;
 mod form_keys;
 mod forms;
 mod input;
@@ -53,6 +54,7 @@ mod view;
 #[cfg(test)]
 pub(super) mod test_support;
 
+pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
     MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
@@ -515,6 +517,10 @@ impl App {
         match your_turns(&self.store, &self.board, &self.config) {
             Ok(keys) => self.view.your_turns = keys,
             Err(error) => problems.push(status_text!("your turn: {}", error)),
+        }
+        match self.store.follow_ups(self.board.id) {
+            Ok(follow_ups) => self.view.follow_ups = follow_ups,
+            Err(error) => problems.push(status_text!("follow-ups: {}", error)),
         }
         self.view.completions.clear();
         for item in &self.view.items {

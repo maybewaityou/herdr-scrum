@@ -127,6 +127,10 @@ from the folder name: a second repository called `api` has the board `api-2`.
     `retro write` or `sprint review` without `--print` only when the user asks.
     You may print a draft with `retro write --draft --json`, but the user edits
     it and chooses which actions enter the Product Backlog.
+15. **What becomes of a follow-up is up to the human.** Leave follow-ups with
+    `--follow-up` when you report or approve (see below), and read them with
+    `follow-up list`. Run `follow-up file` or `follow-up dismiss` only when the user
+    asks, and do not create an item for a follow-up yourself.
 
 ## Workflows
 
@@ -290,6 +294,19 @@ cargo test passes. Not covered: uploads over 1 GB.
 EOF
 ```
 
+Add `--follow-up "..."`, once for each, for what is worth handling later but does not
+stand in the way of accepting the item, such as a known limitation or an improvement you
+noticed:
+
+```bash
+herdr-scrum item move S-12 review --summary "Added a retry; cargo test passes" \
+  --follow-up "Uploads above 1 GB are slow because the whole file is read" --json
+```
+
+The human decides later from that text alone whether it becomes an item, so make it
+understandable by itself. Leave the option out if there is nothing. What the item itself
+asks for is not a follow-up: do it, or say in the summary that it is missing.
+
 This **Completion Report** is stored on the board and given to the reviewer. If
 your brief spells the command out, run it as written: it names the board and the
 right build. Do not move the item to `done`: the human accepts it from Review, or the
@@ -379,8 +396,10 @@ Rules for the reviewer role:
   depends on uncommitted changes. The same bar decides whether a criterion is met, and
   whether a limitation in the Completion Report matters.
 - Approve in spite of anything smaller, such as a rare combination of circumstances,
-  wording or style, and put it in the `--note` of the approval as a suggestion. A human
-  decides whether it becomes an item of its own. Leave suggestions out of a rejection.
+  wording or style. If it is worth handling later, add it to the approval with
+  `--follow-up "..."`, once for each. A human decides whether it becomes an item of its
+  own, so make each one understandable by itself. Do not repeat the follow-ups that your
+  brief lists. A rejection takes none, and no suggestions in its `--note` either.
 - If the brief lists why the item was returned before, check those reasons first. Reject if
   one that a human gave is not resolved. Then check whether the Rework broke anything else.
   Raise an older problem that the list does not name only if it reaches the bar.
@@ -530,7 +549,8 @@ machine-readable view.
 | Create sprint + items | `plan --from plan.json --doc doc.md --json` |
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
-| Finish | `item move S-12 review --summary "..." --json` |
+| Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
+| What agents left for later | `follow-up list --json` |
 | Run the DoD checks | `item check S-12 --json` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |

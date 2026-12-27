@@ -148,6 +148,7 @@ impl App {
             KeyAction::Burndown => self.open_burndown(),
             KeyAction::Cfd => self.open_cfd(),
             KeyAction::Swimlane => self.open_swimlane(),
+            KeyAction::FollowUps => self.open_follow_ups(),
             KeyAction::SprintReview => match self.sprint_for_event() {
                 Ok(sprint) => self.open_sprint_review(&sprint, false),
                 Err(error) => self
@@ -188,6 +189,7 @@ impl App {
             Some(Modal::Swimlane) => self.key_swimlane(code),
             Some(Modal::SprintReview) => self.key_sprint_review(code),
             Some(Modal::Retro) => self.key_retro(code),
+            Some(Modal::FollowUps) => self.key_follow_ups(code),
             Some(Modal::Standup) => self.key_standup(code),
             Some(Modal::ItemDetail) => self.key_item_detail(code, modifiers),
             Some(Modal::PendingDone) => self.key_pending_done(code),

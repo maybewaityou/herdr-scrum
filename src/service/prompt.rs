@@ -31,7 +31,7 @@ pub struct PromptNotRecorded {
     error: StoreError,
 }
 
-/// Send a follow-up message to the agent already linked to an item.
+/// Send a message to the agent already linked to an item.
 ///
 /// The prompt is delivered through Herdr first; the `prompted` event is
 /// recorded afterwards. If delivery succeeds but the event cannot be written,

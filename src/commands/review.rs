@@ -5,6 +5,7 @@ use crate::cli::{
     ReviewVerdictArg,
 };
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
+use crate::commands::follow_up::print_recorded;
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
@@ -104,6 +105,12 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ReviewVerdictArg::Approved => ReviewVerdict::Approved,
         ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
     };
+    if verdict == ReviewVerdict::Rejected && !args.follow_ups.is_empty() {
+        return Err(anyhow!(
+            "--follow-up goes with an approval; reject with what the Rework has to resolve \
+             in --note, and leave the rest to the next review. The verdict was not recorded"
+        ));
+    }
 
     let before = store
         .get_item(board.id, &args.key)?
@@ -169,6 +176,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             EntryVerdicts {
                 criteria: &criteria,
                 dod: &dod_verdicts,
+                follow_ups: &args.follow_ups,
             },
         )
         .context("record review verdict")?;
@@ -232,6 +240,9 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             if entry.met { "[x]" } else { "[!]" },
             hanging(&entry.text, 6),
         );
+    }
+    if !args.follow_ups.is_empty() {
+        print_recorded(key, &outcome.follow_ups);
     }
     print_notices(&progress.notices, None, false);
     Ok(())

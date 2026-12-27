@@ -428,7 +428,7 @@ fn commands_that_only_read_leave_no_board_behind() {
     let sprint = home.path("sprint.json");
     fs::write(&sprint, r#"{"goal":"g","items":[{"title":"one"}]}"#).expect("sprint");
     let (plan, sprint) = (plan.to_str().unwrap(), sprint.to_str().unwrap());
-    let commands: [&[&str]; 25] = [
+    let commands: [&[&str]; 27] = [
         &["item", "list"],
         &["item", "list", "--json"],
         &["item", "list", "--ready"],
@@ -445,6 +445,8 @@ fn commands_that_only_read_leave_no_board_behind() {
         &["report", "aging"],
         &["report", "impediments"],
         &["retro", "actions"],
+        &["follow-up", "list"],
+        &["follow-up", "list", "--json"],
         &["requirements", "list"],
         &["boards", "goal", "show"],
         &["export", "--format", "csv"],

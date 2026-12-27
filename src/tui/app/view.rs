@@ -8,6 +8,7 @@ use jiff::civil::Date;
 use ratatui::layout::Size;
 
 use super::PendingOperation;
+use super::follow_ups::FollowUpsView;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
     NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm, ReworkForm,
@@ -16,8 +17,8 @@ use super::forms::{
 use super::keymap::Keymap;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
-    DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState, ScrumEvent, Sprint,
-    SprintProgress, SprintSnapshot, Status,
+    DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState,
+    ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{KeptText, SprintPlan, StandupReport};
@@ -382,6 +383,8 @@ pub struct BoardView {
     pub your_turns: HashSet<String>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
+    /// What agents left for later on any item of the board, oldest first.
+    pub follow_ups: Vec<FollowUp>,
     /// What the human wrote about an item and is not saved, per item id.
     pub unsaved: HashMap<i64, KeptText>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
@@ -453,6 +456,8 @@ pub struct BoardView {
     pub sprint_review: Option<SprintReviewView>,
     /// Retrospective overlay; `None` when it is closed.
     pub retro: Option<RetroView>,
+    /// The list of Follow-ups; `None` when it is closed.
+    pub follow_up_list: Option<FollowUpsView>,
     /// What to hold now that a sprint has closed.
     pub event_prompt: Option<SprintEventPrompt>,
     /// Esc was the last key, and the next one discards what was entered in the
@@ -501,6 +506,7 @@ pub enum Modal {
     Swimlane,
     SprintReview,
     Retro,
+    FollowUps,
     Standup,
     ItemDetail,
     PendingDone,
@@ -545,6 +551,7 @@ impl BoardView {
             (self.swimlane.is_some(), Modal::Swimlane),
             (self.sprint_review.is_some(), Modal::SprintReview),
             (self.retro.is_some(), Modal::Retro),
+            (self.follow_up_list.is_some(), Modal::FollowUps),
             (self.standup.is_some(), Modal::Standup),
             (self.item_detail.is_some(), Modal::ItemDetail),
             (self.pending_done.is_some(), Modal::PendingDone),
