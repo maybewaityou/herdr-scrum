@@ -22,8 +22,8 @@ pub struct RepoBoard {
     pub moved_from: Option<String>,
 }
 
-impl RepoBoard {
-    fn in_place(board: Board) -> Self {
+impl From<Board> for RepoBoard {
+    fn from(board: Board) -> Self {
         Self {
             board,
             moved_from: None,
@@ -46,7 +46,7 @@ pub fn find_repo_board(store: &Store, root: &Path) -> Result<Option<RepoBoard>, 
     if let Some(board) = own
         && board.archived_at.is_none()
     {
-        return Ok(Some(RepoBoard::in_place(board.clone())));
+        return Ok(Some(board.clone().into()));
     }
 
     let repo = main_checkout(root).unwrap_or_else(|| root.to_path_buf());
@@ -54,15 +54,27 @@ pub fn find_repo_board(store: &Store, root: &Path) -> Result<Option<RepoBoard>, 
         .or_else(|| without_path(&boards, &repo))
         .or_else(|| of_a_worktree(&boards, &repo));
     if let Some(board) = known {
-        return Ok(Some(RepoBoard::in_place(board.clone())));
+        return Ok(Some(board.clone().into()));
     }
     if let Some(board) = moved_to(&boards, &repo) {
         return Ok(Some(board));
     }
     if let Some(board) = own {
-        return Ok(Some(RepoBoard::in_place(board.clone())));
+        return Ok(Some(board.clone().into()));
     }
     Ok(moved_to(&boards, root))
+}
+
+/// `board`, which the user has chosen wherever they are. If its repository is gone, and
+/// the one that they are in would get this very board without the choice, it is that one.
+pub fn chosen_board(store: &Store, board: Board, cwd: &Path) -> Result<RepoBoard, StoreError> {
+    if missing_repo(&board).is_some()
+        && let Some(here) = find_repo_board(store, &repo_root(cwd))?
+        && here.board.id == board.id
+    {
+        return Ok(here);
+    }
+    Ok(board.into())
 }
 
 /// Make the first board of the repository at `root`.
@@ -124,13 +136,15 @@ fn without_path<'a>(boards: &'a [Board], root: &Path) -> Option<&'a Board> {
         .find(|board| recorded_path(board).is_none() && board.slug == slug)
 }
 
-/// The board that was made in a worktree of `repo` with the same folder name. Tools
-/// that keep worktrees in directories of their own name them like that.
+/// The board that was made in a worktree of `repo` with the same folder name, or with
+/// the same slug by an earlier version. Tools that keep worktrees in directories of
+/// their own name them like that.
 fn of_a_worktree<'a>(boards: &'a [Board], repo: &Path) -> Option<&'a Board> {
     let root = canonical(repo);
+    let slug = slugify(&folder_name(repo));
     boards.iter().find(|board| {
         recorded_path(board).is_some_and(|path| {
-            same_name(path, repo)
+            (same_name(path, repo) || board.slug == slug)
                 && main_checkout(path).is_some_and(|main| canonical(&main) == root)
         })
     })
@@ -165,10 +179,10 @@ fn shared_tail(one: &Path, other: &Path) -> usize {
     pairs.take_while(|(one, other)| one == other).count()
 }
 
-/// The slug lacks whatever is not ASCII, so it says nothing about other names.
+/// Not by the slug: `foo.bar` and `foo-bar` have the same one, and so have all names
+/// without ASCII letters and digits.
 fn same_name(one: &Path, other: &Path) -> bool {
-    let (one, other) = (folder_name(one), folder_name(other));
-    one == other || (one.is_ascii() && other.is_ascii() && slugify(&one) == slugify(&other))
+    one.file_name().is_some() && one.file_name() == other.file_name()
 }
 
 /// One path for each directory: without symbolic links and, where the file system
@@ -232,16 +246,6 @@ mod tests {
         assert_eq!(slugify("MeePwn's Wiki"), "meepwn-s-wiki");
         assert_eq!(slugify("  "), "default");
         assert_eq!(slugify("记账本"), "default");
-    }
-
-    #[test]
-    fn only_names_that_a_slug_describes_can_differ() {
-        let same = |one, other| same_name(Path::new(one), Path::new(other));
-        assert!(same("/a/api", "/b/api"));
-        assert!(same("/a/My App", "/b/my-app"));
-        assert!(same("/a/记账本", "/b/记账本"));
-        assert!(!same("/a/记账本", "/b/日记"));
-        assert!(!same("/a/前台-api", "/b/后台-api"));
     }
 
     #[test]

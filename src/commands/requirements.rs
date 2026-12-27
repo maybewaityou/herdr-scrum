@@ -26,8 +26,7 @@ pub fn run(args: RequirementsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn open_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board, PathBuf)> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = look_up_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let root = board
         .repo_root
         .as_deref()

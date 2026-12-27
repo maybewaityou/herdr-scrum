@@ -306,6 +306,70 @@ fn a_board_follows_its_repository() {
     assert!(home.titles(&home.repo("new/api")).is_empty());
 }
 
+/// `--board` and `default_board` say which board to use, not where its repository is.
+#[test]
+fn a_board_that_was_chosen_follows_its_repository_too() {
+    for by_default in [true, false] {
+        let home = Home::new();
+        home.add(&home.repo("a/api"), "work");
+        home.add(&home.repo("web"), "other");
+        let was = real(&home.path("a/api"));
+        home.move_dir("a", "b");
+        let (repo, web) = (home.path("b/api"), home.path("web"));
+        let chosen: &[&str] = if by_default {
+            write_config(&home.config, "default_board = \"api\"\n");
+            &[]
+        } else {
+            &["--board", "api"]
+        };
+        let run = |cwd: &Path, args: &[&str]| home.run(cwd, &[chosen, args].concat());
+
+        // It is used everywhere, but its repository is not in any of these.
+        let namesake = home.repo("web/nested/API");
+        for elsewhere in [&web, home.root.path(), &namesake] {
+            let list = run(elsewhere, &["item", "list"]);
+            assert_eq!(stderr(&list), "", "{elsewhere:?}");
+            assert!(String::from_utf8_lossy(&list.stdout).contains("work"));
+        }
+        assert_eq!(home.places()[0], place("api", "api", &was));
+
+        let note = format!(
+            "note: board api follows its repository, which moved from {} to {}\n",
+            was.display(),
+            real(&repo).display()
+        );
+        let documents = ["requirements", "list"];
+        assert_eq!(stderr(&run(&repo, &documents)), note);
+        assert_eq!(stderr(&run(&repo, &documents)), "");
+        assert_eq!(home.places()[0], place("api", "api", &repo));
+        assert_eq!(home.boards()[0]["repo_missing"], false);
+        // The choice still goes first.
+        assert_eq!(stderr(&run(&web, &["item", "list"])), "");
+        assert_eq!(home.places()[1], place("web", "web", &web));
+    }
+}
+
+/// `foo.bar` and `foo-bar` have the same slug.
+#[test]
+fn a_repository_with_a_similar_name_has_not_moved() {
+    let home = Home::new();
+    home.add(&home.repo("a/foo.bar"), "old");
+    let was = real(&home.path("a/foo.bar"));
+    home.move_dir("a", "gone");
+    fs::remove_dir_all(home.path("gone")).expect("remove");
+
+    let new = home.repo("b/foo-bar");
+    let list = home.run(&new, &["item", "list"]);
+    assert_eq!(stderr(&list), "");
+    assert_eq!(list.stdout, b"no items\n");
+    assert_eq!(home.places(), [place("foo-bar", "foo.bar", &was)]);
+
+    home.add(&new, "new");
+    assert_eq!(home.places()[1], place("foo-bar-2", "foo-bar", &new));
+    // The one with the very same name still has.
+    assert_eq!(home.titles(&home.repo("c/foo.bar")), ["old"]);
+}
+
 /// The shortcut only opens the pane; nobody sees what it prints.
 #[test]
 fn the_board_says_that_it_followed_its_repository() {
@@ -352,6 +416,9 @@ fn commands_that_only_read_leave_no_board_behind() {
     let new = home.repo("new/web");
     // An empty board to compare with.
     home.add(&empty, "x");
+    let full = home.path("full.json");
+    let full = full.to_str().unwrap();
+    home.json(&empty, &["backup", "--out", full, "--json"]);
     home.json(&empty, &["item", "archive", "S-1", "--json"]);
     home.json(&empty, &["boards", "rename", "web", "--json"]);
     let before = home.boards();
@@ -361,7 +428,7 @@ fn commands_that_only_read_leave_no_board_behind() {
     let sprint = home.path("sprint.json");
     fs::write(&sprint, r#"{"goal":"g","items":[{"title":"one"}]}"#).expect("sprint");
     let (plan, sprint) = (plan.to_str().unwrap(), sprint.to_str().unwrap());
-    let commands: [&[&str]; 22] = [
+    let commands: [&[&str]; 25] = [
         &["item", "list"],
         &["item", "list", "--json"],
         &["item", "list", "--ready"],
@@ -381,13 +448,24 @@ fn commands_that_only_read_leave_no_board_behind() {
         &["requirements", "list"],
         &["boards", "goal", "show"],
         &["export", "--format", "csv"],
+        &["item", "start", "S-9", "--dry-run"],
+        &["item", "estimate", "S-9"],
+        &["retro", "write", "--draft"],
         &["badges"],
         &["import", "markdown", "--from", plan, "--dry-run"],
         &["plan", "--from", sprint, "--dry-run"],
     ];
+    let database = home.state.join("scrum.db");
+    let content = fs::read(&database).expect("database");
+    let first_use = home.path("first-use");
     for command in commands {
-        let [there, here] = [&empty, &new].map(|repo| {
-            let output = home.run(repo, command);
+        let places = [
+            (&empty, &home.state),
+            (&new, &home.state),
+            (&new, &first_use),
+        ];
+        let [there, here, at_first] = places.map(|(repo, state)| {
+            let output = scrum(state, &home.config, repo, command);
             let text = |bytes: &[u8]| {
                 let text = String::from_utf8(bytes.to_vec()).expect("utf-8");
                 // The board and its directory differ, of course.
@@ -403,10 +481,27 @@ fn commands_that_only_read_leave_no_board_behind() {
             )
         });
         assert_eq!(here, there, "{command:?}");
+        assert_eq!(at_first, there, "{command:?}");
+        assert!(!first_use.exists(), "{command:?} made a database");
     }
-    home.json(&new, &["export", "--format", "json"]);
-    home.json(&new, &["backup"]);
+    let backup = home.path("backup.json");
+    let backup = backup.to_str().unwrap();
+    for command in [
+        &["export", "--format", "json"][..],
+        &["backup", "--out", backup, "--json"],
+        &["boards"],
+        &["boards", "--json"],
+        &["doctor"],
+        &["restore", "--from", full, "--as-slug", "copy", "--dry-run"],
+    ] {
+        for state in [&home.state, &first_use] {
+            let output = scrum(state, &home.config, &new, command);
+            assert!(output.status.success(), "{command:?}: {output:?}");
+        }
+        assert!(!first_use.exists(), "{command:?} made a database");
+    }
     assert_eq!(home.boards(), before);
+    assert!(fs::read(&database).expect("database") == content, "written");
 
     // It says which board the repository would get.
     let same_name = home.repo("other/api");

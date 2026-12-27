@@ -24,9 +24,10 @@ unless a command is marked otherwise. All commands accept the global flag
    --show-toplevel`, falling back to the current directory) and looks for the
    board with that `repo_root`. In a linked worktree without a board of its own, or
    with an archived one, it takes the main checkout's board if that exists.
-4. A board whose `repo_root` no longer exists belongs to a repository with the same
-   folder name that has no board: the repository has moved. `repo_root` is updated,
-   and a `note:` on stderr says so once. Archived boards do not follow.
+4. A board whose `repo_root` no longer exists belongs to a repository with exactly the
+   same folder name that has no board: the repository has moved. `repo_root` is
+   updated, and a `note:` on stderr says so once. That also happens in that repository
+   when rule 1 or 2 has selected the board. Archived boards do not follow.
 5. Otherwise the repository gets a new board. Its name is the folder name; its slug
    is made from the ASCII letters and digits in that (`default` if there are none),
    with `-2`, `-3` and so on if another board has it.
@@ -36,8 +37,8 @@ A board without a `repo_root`, for example a restored one, is found by its slug.
 Consequences for agents:
 
 - Commands that only read (`item list`, `sprint current`, `standup`, `report`,
-  `export`, `backup`, ...) and dry runs create no board. Where there is none, they
-  print what they would for an empty one.
+  `export`, `backup`, ...) and dry runs create neither a board nor the database. Where
+  there is none, they print what they would for an empty one.
 - Do not derive the slug from the folder name: a second repository called `api` has
   the board `api-2`. Look it up with `boards --json`.
 - Changing something in a linked worktree creates a board named after the worktree

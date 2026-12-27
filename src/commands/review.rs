@@ -4,7 +4,7 @@ use crate::cli::{
     ReviewCancelArgs, ReviewCommand, ReviewFinishArgs, ReviewShowArgs, ReviewStartArgs,
     ReviewVerdictArg,
 };
-use crate::commands::context::{Ctx, look_up_board, resolve_board, resolve_board_or_dry_run};
+use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
@@ -32,8 +32,7 @@ pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()>
 }
 
 fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board_or_dry_run(&mut store, ctx, args.dry_run)?.board;
+    let (mut store, board) = open_board(ctx, args.dry_run)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -327,8 +326,7 @@ fn print_kept(key: &str, kept: &TakeOver, approved: &ItemReview, json: bool) -> 
 }
 
 fn show(args: ReviewShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = look_up_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;

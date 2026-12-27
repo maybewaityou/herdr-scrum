@@ -56,8 +56,8 @@ pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
 pub use repo_board::{
-    RepoBoard, create_repo_board, find_repo_board, follow_repo, missing_repo, repo_root,
-    unsaved_repo_board,
+    RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
+    repo_root, unsaved_repo_board,
 };
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;

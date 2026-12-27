@@ -2,7 +2,7 @@ use anyhow::Context;
 use serde::Serialize;
 
 use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs, GoalCommand};
-use crate::commands::context::{Ctx, look_up_board, resolve_board};
+use crate::commands::context::{Ctx, open_board, resolve_board};
 use crate::domain::{Board, ProductGoal, ProductGoalState};
 use crate::service::missing_repo;
 use crate::store::Store;
@@ -26,7 +26,7 @@ struct ListedBoard {
 }
 
 fn list(json: bool, archived: bool) -> anyhow::Result<()> {
-    let store = Store::open_default().context("open scrum database")?;
+    let store = Store::open_default_for_reading().context("open scrum database")?;
     let boards: Vec<ListedBoard> = store
         .list_boards()?
         .into_iter()
@@ -111,11 +111,8 @@ fn set_archived(args: BoardsTargetArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::
 }
 
 fn product_goal(command: GoalCommand, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = match command {
-        GoalCommand::Show(_) => look_up_board(&mut store, ctx)?.board,
-        _ => resolve_board(&mut store, ctx)?.board,
-    };
+    let only_reads = matches!(command, GoalCommand::Show(_));
+    let (mut store, board) = open_board(ctx, only_reads)?;
     match command {
         GoalCommand::Set(args) => {
             let goal = store.set_product_goal(board.id, &args.text)?;

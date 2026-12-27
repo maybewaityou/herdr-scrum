@@ -1,12 +1,13 @@
 use std::path::PathBuf;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 
 use crate::config::Config;
 use crate::domain::Board;
 use crate::herdr::PluginContext;
 use crate::service::{
-    RepoBoard, create_repo_board, find_repo_board, follow_repo, repo_root, unsaved_repo_board,
+    RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, repo_root,
+    unsaved_repo_board,
 };
 use crate::store::Store;
 
@@ -31,10 +32,12 @@ pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoar
     resolve(store, ctx, IfNone::Create).inspect(print_move)
 }
 
-/// The board for a command that only reads. It looks the same where there is none
-/// yet, and leaves no board behind there.
-pub fn look_up_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoard> {
-    resolve(store, ctx, IfNone::Pretend).inspect(print_move)
+/// The board for a command that only reads, and the store to read it from. It looks
+/// the same where there is none yet, and leaves neither a board nor a database behind.
+pub fn look_up_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
+    let mut store = Store::open_default_for_reading().context("open scrum database")?;
+    let found = resolve(&mut store, ctx, IfNone::Pretend).inspect(print_move)?;
+    Ok((store, found.board))
 }
 
 /// Like [`resolve_board`], but leaves it to the caller to tell the user of a move.
@@ -42,17 +45,14 @@ pub fn resolve_board_silently(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result
     resolve(store, ctx, IfNone::Create)
 }
 
-/// For a command that can be a dry run, which leaves no board behind either.
-pub fn resolve_board_or_dry_run(
-    store: &mut Store,
-    ctx: Ctx<'_>,
-    dry_run: bool,
-) -> anyhow::Result<RepoBoard> {
-    if dry_run {
-        look_up_board(store, ctx)
-    } else {
-        resolve_board(store, ctx)
+/// [`look_up_board`] if `only_reads`, as a dry run does, and else [`resolve_board`].
+pub fn open_board(ctx: Ctx<'_>, only_reads: bool) -> anyhow::Result<(Store, Board)> {
+    if only_reads {
+        return look_up_board(ctx);
     }
+    let mut store = Store::open_default().context("open scrum database")?;
+    let found = resolve_board(&mut store, ctx)?;
+    Ok((store, found.board))
 }
 
 /// Like [`resolve_board`], but if the repository has moved, it is left to the next
@@ -83,27 +83,23 @@ fn print_move(found: &RepoBoard) {
 }
 
 fn find_board(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Result<RepoBoard> {
-    let chosen = |board| RepoBoard {
-        board,
-        moved_from: None,
-    };
     if let Some(value) = ctx.board {
-        return store
+        let board = store
             .board_by_slug_or_id(value)?
-            .map(chosen)
-            .ok_or_else(|| anyhow!("board not found: {value}"));
+            .ok_or_else(|| anyhow!("board not found: {value}"))?;
+        return Ok(chosen_board(store, board, &current_cwd())?);
     }
     if let Some(value) = ctx.config.default_board.as_deref()
         && let Some(board) = store.board_by_slug_or_id(value)?
     {
-        return Ok(chosen(board));
+        return Ok(chosen_board(store, board, &current_cwd())?);
     }
 
     let root = repo_root(&current_cwd());
     let found = match find_repo_board(store, &root)? {
         Some(found) => found,
-        None if if_none == IfNone::Pretend => chosen(unsaved_repo_board(store, &root)?),
-        None => chosen(create_repo_board(store, &root)?),
+        None if if_none == IfNone::Pretend => unsaved_repo_board(store, &root)?.into(),
+        None => create_repo_board(store, &root)?.into(),
     };
     let slug = &found.board.slug;
     if found.board.archived_at.is_some() {

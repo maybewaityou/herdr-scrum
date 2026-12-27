@@ -72,7 +72,7 @@ pub fn run() -> anyhow::Result<()> {
         None => println!("plugin context: not set (run from a Herdr plugin action to populate it)"),
     }
 
-    match Store::open_default() {
+    match Store::open_default_for_reading() {
         Ok(store) => match store.list_boards() {
             Ok(boards) => {
                 println!("boards: {}", boards.len());
@@ -190,7 +190,7 @@ fn report_automatic_review(config: &config::Config) {
 /// Point out overrides that apply to no board, for example after a typo.
 fn report_unknown_boards(config: &config::Config) {
     // A database that cannot be read is reported on its own line.
-    let Ok(boards) = Store::open_default().and_then(|store| store.list_boards()) else {
+    let Ok(boards) = Store::open_default_for_reading().and_then(|store| store.list_boards()) else {
         return;
     };
     let mut unknown: Vec<&String> = config
@@ -306,7 +306,7 @@ fn report_idle_facilitator(config: &config::Config) {
         return;
     }
     // A database that cannot be read is reported on its own line.
-    let Ok((store, boards)) = Store::open_default().and_then(|store| {
+    let Ok((store, boards)) = Store::open_default_for_reading().and_then(|store| {
         let boards = store.list_boards()?;
         Ok((store, boards))
     }) else {

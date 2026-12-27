@@ -358,9 +358,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   own, `default-2` and so on, and the board shows the name of the folder.
 - The board of a repository that you moved follows it even if its slug is not the folder
   name, and its agents start in the new place. Before, the old path stayed on the board,
-  so no item could be started. One line says that the board has followed.
+  so no item could be started. One line says that the board has followed. That goes for
+  a board that you select with `--board` or `default_board` as well. Only a folder with
+  exactly the same name counts: `foo-bar` no longer gets the board of `foo.bar`.
 - `item list`, `sprint current`, `standup` and all other commands that only read no longer
-  create a board in a directory without one. Neither do dry runs.
+  create a board in a directory without one, nor the database before its first use.
+  Neither do dry runs.
 - Automatic backups of a board no longer delete those of another one whose slug starts
   the same, such as `api` and `api-client`, or take them for its own and skip a backup.
 - Text pasted into the TUI no longer acts as key presses. The first line break used to

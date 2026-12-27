@@ -176,15 +176,16 @@ unfinished. The shortcut alone only moves the old one.
 
 The global `--board <slug|id>` selects a board; without it you get the board of the
 repository you are in, which is created on first use. Commands that only read, such as
-`item list`, and dry runs do not create one.
+`item list`, and dry runs create neither a board nor the database.
 
 - Repositories are told apart by their path. Of two with the folder name `api`, the
   first gets the slug `api` and the next one `api-2`. A name without any ASCII letter
   or digit, such as a Chinese one, gives `default`, `default-2` and so on, while the
   board itself shows the name of the folder. `herdr-scrum boards` lists them all.
 - When you move a repository, its board follows, and the first command there says so
-  in one line. It goes by the folder name, so a renamed folder gets a new board. An
-  archived board does not follow.
+  in one line, also if you select the board with `--board` or `default_board`. It goes
+  by the exact folder name, so a renamed folder gets a new board. An archived board
+  does not follow.
 - `boards` and `doctor` mark the boards whose directory no longer exists.
 
 ```bash
