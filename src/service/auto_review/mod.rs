@@ -29,12 +29,14 @@ use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::refusal::Refusal;
+use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
-    AutoReview, AutoReviewStep, Board, CheckState, Enforce, FinalizeState, Item, ItemFinalize,
-    ItemReview, ReviewState, ReworkBy, Status, StopCause, automatic_reworks, short_commit,
+    AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
+    ItemFinalize, ItemReview, ReviewState, ReworkBy, Status, StopCause, automatic_reworks,
+    short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
@@ -414,7 +416,7 @@ pub fn awaits_verdict(
 /// Go on with an item whose review was cancelled. `caller_pane` is the Herdr pane
 /// the request comes from: the Reviewer may have given up, and otherwise it was
 /// the human, who takes over.
-pub fn after_cancelled_review(
+pub(super) fn after_cancelled_review(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
@@ -504,7 +506,7 @@ pub fn fail_merge(
 /// Leave an item to the human after all that a Reviewer has approved, and that was
 /// about to be accepted, or returned because it could not be merged. Says which of
 /// them it was, and is an error when it is too late.
-pub fn cancel_after_approval(store: &mut Store, item: &Item) -> anyhow::Result<TakeOver> {
+pub(super) fn cancel_after_approval(store: &mut Store, item: &Item) -> anyhow::Result<TakeOver> {
     match store.take_over_review(item.id)? {
         TakeOver::Merging { finalizer } => Err(anyhow!(
             "{key} is already accepted and being merged by {finalizer}; run \
@@ -1003,6 +1005,9 @@ impl<'a> Conductor<'a> {
                 for warning in &outcome.warnings {
                     let _ = writeln!(out, "warning: {warning}");
                 }
+                if let Some(started) = &outcome.started {
+                    self.say_left_open(key, &started.left_open, out)?;
+                }
                 Ok(false)
             }
             Err(error) => {
@@ -1069,7 +1074,25 @@ impl<'a> Conductor<'a> {
             }
             None => writeln!(out, "{key} is Done"),
         };
+        self.say_left_open(key, &outcome.left_open, out)?;
         Ok(false)
+    }
+
+    /// Say in which Herdr session the tab of an item stays open. The history has it
+    /// too: the tab with this transcript closes before the human may have seen it.
+    fn say_left_open(
+        &mut self,
+        key: &str,
+        left_open: &LeftOpen,
+        out: &mut dyn Write,
+    ) -> anyhow::Result<()> {
+        for message in left_open.messages() {
+            let _ = writeln!(out, "warning: {message}");
+            let (kind, note) = (EventKind::TabLeftOpen, message.to_string());
+            self.store
+                .record_item_event(self.board.id, key, kind, Some(&note))?;
+        }
+        Ok(())
     }
 }
 

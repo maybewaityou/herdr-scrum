@@ -1,5 +1,6 @@
 //! Fixtures shared by the store tests.
 
+use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -8,8 +9,9 @@ use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::{
-    AutoReview, AutoReviewStep, EntryVerdict, FinalizeState, Item, ItemFinalize, ItemReview,
-    NewItem, ReviewState, Sprint, SprintState, Status,
+    AutoReview, AutoReviewStep, CheckRound, CheckState, EntryVerdict, FinalizeState, FollowUp,
+    FollowUpSource, FollowUpState, Item, ItemFinalize, ItemReview, NewItem, ReviewState, Sprint,
+    SprintState, Status,
 };
 use crate::service::retro::build_retro;
 use crate::store::Store;
@@ -59,6 +61,13 @@ pub(super) fn sample_view() -> BoardView {
     }
 }
 
+/// Have every item be in its status for `minutes`.
+pub(super) fn let_pass(view: &mut BoardView, minutes: i64) {
+    view.now = "2026-12-26T12:00:00Z".parse().expect("a time");
+    let since: Timestamp = view.now - SignedDuration::from_mins(minutes);
+    view.status_since = view.items.iter().map(|item| (item.id, since)).collect();
+}
+
 pub(super) fn auto_review(item_id: i64, step: AutoReviewStep) -> AutoReview {
     AutoReview {
         id: 1,
@@ -103,6 +112,7 @@ pub(super) fn judged_review() -> ItemReview {
         text: text.to_string(),
         met,
         note: note.map(str::to_string),
+        checked_commit: None,
     };
     ItemReview {
         criteria: vec![
@@ -110,6 +120,21 @@ pub(super) fn judged_review() -> ItemReview {
             verdict("are logged", false, Some("no size")),
         ],
         ..finished_review(ReviewState::Rejected)
+    }
+}
+
+pub(super) fn check_round(state: CheckState, requested_at: &str) -> CheckRound {
+    CheckRound {
+        id: 1,
+        item_id: 1,
+        state,
+        requested_at: requested_at.to_string(),
+        opened_at: None,
+        workspace_id: None,
+        tab_id: None,
+        commit: None,
+        note: None,
+        finished_at: None,
     }
 }
 
@@ -197,6 +222,41 @@ pub(super) fn burndown_sprint() -> Sprint {
         review_held_at: None,
         retro_held_at: None,
     }
+}
+
+/// One from a Reviewer that nobody has decided about.
+pub(super) fn follow_up(id: i64, item: &str, text: &str) -> FollowUp {
+    FollowUp {
+        id,
+        item: item.to_string(),
+        item_title: "上传".to_string(),
+        text: text.to_string(),
+        source: FollowUpSource::Reviewer,
+        agent: Some("乙".to_string()),
+        created_at: "2026-12-10T08:00:00Z".to_string(),
+        state: FollowUpState::Open,
+        filed_as: None,
+        settled_at: None,
+    }
+}
+
+/// Those of S-1 in every state and from everyone who can leave one.
+pub(super) fn follow_ups() -> Vec<FollowUp> {
+    vec![
+        follow_up(1, "S-1", "重试没有上限"),
+        FollowUp {
+            source: FollowUpSource::Developer,
+            state: FollowUpState::Filed,
+            filed_as: Some("S-3".to_string()),
+            ..follow_up(2, "S-1", "没有记录大小")
+        },
+        FollowUp {
+            source: FollowUpSource::Developer,
+            agent: None,
+            state: FollowUpState::Dismissed,
+            ..follow_up(3, "S-1", "可以再快一点")
+        },
+    ]
 }
 
 /// The Retrospective of the closed `s1`, which S-1 left while blocked.

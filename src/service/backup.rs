@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::config::BackupConfig;
-use crate::domain::{Board, Item, ItemEvent, ProductGoal, Sprint};
+use crate::domain::{Board, FollowUp, Item, ItemEvent, ProductGoal, Sprint};
 use crate::store::{ItemDependency, ItemFilter, SprintFilter, Store};
 
 #[derive(Serialize)]
@@ -31,6 +31,8 @@ struct Backup<'a> {
     dependencies: Vec<ItemDependency>,
     /// Active and historical Product Goals, newest first.
     product_goals: Vec<ProductGoal>,
+    /// Those that the human has dealt with as well, oldest first.
+    follow_ups: Vec<FollowUp>,
 }
 
 /// Serialize a complete, self-describing board backup.
@@ -55,6 +57,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
     let events_by_human = store.events_by_human(board.id)?;
     let dependencies = store.list_dependencies(board.id)?;
     let product_goals = store.product_goals(board.id)?;
+    let follow_ups = store.follow_ups(board.id)?;
 
     let payload = Backup {
         backup_version: 1,
@@ -70,6 +73,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
         events_by_human,
         dependencies,
         product_goals,
+        follow_ups,
     };
     Ok(serde_json::to_string_pretty(&payload)?)
 }
@@ -115,6 +119,15 @@ pub fn auto_backup(
     Ok(Some(path))
 }
 
+/// Whether `name` is `prefix` and a time, as [`auto_backup`] writes it. More than that
+/// belongs to a board whose slug starts the same, such as `api-2` next to `api`.
+fn is_backup(name: &str, prefix: &str) -> bool {
+    let stamp = name
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(".json"));
+    stamp.is_some_and(|stamp| jiff::civil::DateTime::strptime("%Y%m%d-%H%M%S", stamp).is_ok())
+}
+
 fn matching_backups(dir: &Path, prefix: &str) -> std::io::Result<Vec<(PathBuf, SystemTime)>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir)? {
@@ -123,7 +136,7 @@ fn matching_backups(dir: &Path, prefix: &str) -> std::io::Result<Vec<(PathBuf, S
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !path.is_file() || !name.starts_with(prefix) || !name.ends_with(".json") {
+        if !path.is_file() || !is_backup(name, prefix) {
             continue;
         }
         let modified = entry
@@ -230,5 +243,28 @@ mod tests {
         prune_backups(dir.path(), "board-demo-", 2).expect("prune");
         let remaining = matching_backups(dir.path(), "board-demo-").expect("list");
         assert_eq!(remaining.len(), 2);
+    }
+
+    #[test]
+    fn a_board_leaves_the_backups_of_similar_slugs_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let others = [
+            "board-demo-2-20260101-000000.json",
+            "board-demo-20260101-20260101-000000.json",
+            "board-demo-notes.json",
+        ];
+        for name in others.iter().chain(&["board-demo-20260102-000000.json"]) {
+            std::fs::write(dir.path().join(name), "{}").expect("file");
+        }
+        assert_eq!(
+            matching_backups(dir.path(), "board-demo-")
+                .expect("list")
+                .len(),
+            1
+        );
+        prune_backups(dir.path(), "board-demo-", 0).expect("prune");
+        for name in others {
+            assert!(dir.path().join(name).exists(), "{name}");
+        }
     }
 }

@@ -41,6 +41,7 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Standup(args) => commands::standup::run(args, ctx),
         cli::Command::Report(args) => commands::report::run(args, ctx),
         cli::Command::Retro(args) => commands::retro::run(args, ctx),
+        cli::Command::FollowUp(args) => commands::follow_up::run(args, ctx),
         cli::Command::Sync(args) => commands::sync::run(args, ctx),
         cli::Command::Watch(args) => commands::watch::run(args),
         cli::Command::Badges => commands::badges::run(ctx),

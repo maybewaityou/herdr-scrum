@@ -14,10 +14,10 @@ use crate::process::output_within;
 
 /// Read-only calls answer quickly; a wedged server must not freeze the TUI.
 ///
-/// The program that the integration tests run, a debug build, is more patient: on a busy
-/// machine their fake `herdr` can take seconds to answer. Unit tests wait as a release does.
+/// Tests are more patient, and so is the debug build that the integration tests run: on
+/// a busy machine their fake `herdr` can take seconds to answer.
 const READ_TIMEOUT: Duration = {
-    let is_run_by_tests = cfg!(debug_assertions) && !cfg!(test);
+    let is_run_by_tests = cfg!(any(test, debug_assertions));
     Duration::from_secs(if is_run_by_tests { 30 } else { 3 })
 };
 /// Creating workspaces/tabs or starting an agent can legitimately take a
@@ -27,21 +27,39 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
 const SHELL_READY_TIMEOUT: Duration = Duration::from_secs(15);
 const SHELL_READY_POLL: Duration = Duration::from_millis(100);
 
-fn timeout_for(args: &[&str]) -> Duration {
+#[cfg(not(test))]
+fn read_timeout() -> Duration {
+    READ_TIMEOUT
+}
+
+#[cfg(test)]
+fn read_timeout() -> Duration {
+    TEST_READ_TIMEOUT.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test in which Herdr hangs sets a shorter one for its own thread.
+    pub static TEST_READ_TIMEOUT: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(READ_TIMEOUT) };
+}
+
+/// Whether the call may take as long as [`WRITE_TIMEOUT`].
+fn takes_long(args: &[&str]) -> bool {
     let action = args.get(1).copied();
-    let long = matches!(
+    matches!(
         (args.first().copied(), action),
         (Some("agent"), Some("start" | "prompt" | "wait"))
             | (Some("workspace" | "tab"), Some("create"))
             | (Some("worktree"), Some("create" | "open"))
             | (Some("plugin"), Some("pane"))
-    );
-    if long { WRITE_TIMEOUT } else { READ_TIMEOUT }
+    )
 }
 
 #[derive(Debug, Clone)]
 pub struct Herdr {
     bin: String,
+    read_timeout: Duration,
 }
 
 impl Default for Herdr {
@@ -54,11 +72,12 @@ impl Herdr {
     pub fn new() -> Self {
         Self {
             bin: config::herdr_bin_path(),
+            read_timeout: read_timeout(),
         }
     }
 
     pub fn version(&self) -> Result<String, HerdrError> {
-        let output = self.run_output(&["--version"], READ_TIMEOUT)?;
+        let output = self.run_output(&["--version"], self.read_timeout)?;
 
         if !output.status.success() {
             return Err(HerdrError::Command {
@@ -498,6 +517,14 @@ impl Herdr {
         Ok(())
     }
 
+    fn timeout_for(&self, args: &[&str]) -> Duration {
+        if takes_long(args) {
+            WRITE_TIMEOUT
+        } else {
+            self.read_timeout
+        }
+    }
+
     fn run_output(&self, args: &[&str], timeout: Duration) -> Result<Output, HerdrError> {
         let mut command = Command::new(&self.bin);
         output_within(command.args(args), timeout)?.ok_or_else(|| HerdrError::Timeout {
@@ -507,7 +534,7 @@ impl Herdr {
     }
 
     fn run_ok(&self, args: &[&str]) -> Result<(), HerdrError> {
-        let output = self.run_output(args, timeout_for(args))?;
+        let output = self.run_output(args, self.timeout_for(args))?;
 
         if !output.status.success() {
             return Err(HerdrError::Command {
@@ -533,7 +560,7 @@ impl Herdr {
     }
 
     fn run_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T, HerdrError> {
-        let output = self.run_output(args, timeout_for(args))?;
+        let output = self.run_output(args, self.timeout_for(args))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
 
@@ -669,6 +696,7 @@ mod tests {
         // the pipe of a test that runs next to it, which then waits just as long.
         let herdr = Herdr {
             bin: script(temp.path(), "#!/bin/sh\nsleep 6\n"),
+            ..Herdr::new()
         };
 
         let started = std::time::Instant::now();
@@ -687,6 +715,7 @@ mod tests {
                 temp.path(),
                 "#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' x\n",
             ),
+            ..Herdr::new()
         };
 
         let output = herdr
@@ -712,6 +741,7 @@ echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agen
         );
         Herdr {
             bin: script(dir, &body),
+            ..Herdr::new()
         }
     }
 
@@ -780,6 +810,7 @@ echo '{{"result":{{"plugin_pane":{{"entrypoint":"diff","pane":{{"pane_id":"w1:p2
                     args.display()
                 ),
             ),
+            ..Herdr::new()
         };
 
         let opened = herdr
@@ -797,6 +828,8 @@ echo '{{"result":{{"plugin_pane":{{"entrypoint":"diff","pane":{{"pane_id":"w1:p2
 
     #[test]
     fn timeout_for_classifies_write_commands() {
+        let herdr = Herdr::new();
+        let timeout_for = |args: &[&str]| herdr.timeout_for(args);
         assert_eq!(timeout_for(&["agent", "start"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["agent", "prompt"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["agent", "wait"]), WRITE_TIMEOUT);

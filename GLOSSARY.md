@@ -36,7 +36,7 @@ An agent, never the item's own **Developer Agent**, that judges an item in Revie
 _Avoid_: Review agent, checker
 
 **Finalizer**:
-The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change.
+The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change. It does not test a commit again that has passed the Definition of Done checks and already contains the **Base Branch**.
 _Avoid_: Merge agent
 
 ### Delivery
@@ -60,6 +60,10 @@ _Avoid_: Bootstrap, provisioning, init
 **Completion Report**:
 A **Developer Agent**'s statement that its work on an item is finished, with a summary of what it did.
 _Avoid_: Final summary, handoff
+
+**Follow-up**:
+A suggestion or limitation that a **Reviewer** or **Developer Agent** leaves on an item because it is worth handling later, but does not stand in the way of accepting the item. The human puts it into the Product Backlog as an item of its own or dismisses it. No work waits for that, so it is never **Your Turn**. In Chinese it is 遗留事项.
+_Avoid_: Suggestion, known issue, TODO
 
 **Automatic Review**:
 The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times. After an **Automatic Acceptance** it also returns an item that cannot be merged without a change. Acceptance is left to the human, unless the **Board** has **Automatic Acceptance**.
@@ -111,4 +115,4 @@ _Avoid_: Generated retro, AI summary
 
 **Action Item**:
 An improvement the human chose in a Retrospective and put into the Product Backlog. What a **Retro Draft** proposes is not one yet.
-_Avoid_: Suggestion, todo
+_Avoid_: Suggestion, todo, **Follow-up**

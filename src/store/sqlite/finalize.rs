@@ -128,6 +128,27 @@ fn record_failure(
     Ok(finalize.id)
 }
 
+/// Cancel the round `id`: `false` if it was over already.
+fn cancel_round(tx: &Transaction<'_>, id: i64, note: Option<&str>) -> Result<bool, StoreError> {
+    let now = now_rfc3339();
+    let note = clean_text(note);
+    let cancelled = tx.execute(
+        "UPDATE item_finalize SET state = 'cancelled', note = ?1, finished_at = ?2
+         WHERE id = ?3 AND state = 'pending'",
+        params![note, now, id],
+    )?;
+    if cancelled == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+         SELECT item_id, ?1, 'finalize_cancelled', 'review', 'review', ?2
+         FROM item_finalize WHERE id = ?3",
+        params![now, note.as_deref().unwrap_or("finalize cancelled"), id],
+    )?;
+    Ok(true)
+}
+
 fn latest_finalize(conn: &Connection, item_id: i64) -> Result<Option<ItemFinalize>, StoreError> {
     Ok(conn
         .query_row(
@@ -362,31 +383,48 @@ impl Store {
         key: &str,
         note: Option<&str>,
     ) -> Result<ItemFinalize, StoreError> {
-        let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
+        let item = self
+            .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let finalize = pending_finalize(&tx, item.id)?
-            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))?;
-        let now = now_rfc3339();
-        let note = clean_text(note);
-        tx.execute(
-            "UPDATE item_finalize SET state = 'cancelled', note = ?1, finished_at = ?2
-             WHERE id = ?3 AND state = 'pending'",
-            params![note, now, finalize.id],
-        )?;
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'finalize_cancelled', 'review', 'review', ?3)",
-            params![
-                item.id,
-                now,
-                note.unwrap_or_else(|| "finalize cancelled".to_string())
-            ],
-        )?;
-        tx.commit()?;
+        let not_found = || StoreError::FinalizeNotFound(key.to_string());
+        let finalize = pending_finalize(&self.conn, item.id)?.ok_or_else(not_found)?;
+        if !self.cancel_finalize_round(finalize.id, note)? {
+            return Err(not_found());
+        }
+        self.finalize_by_id(finalize.id)?.ok_or_else(not_found)
+    }
 
-        self.finalize_by_id(finalize.id)?
-            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))
+    /// The same for the round `id`, and for no other: `false` if it was over already.
+    ///
+    /// Until its Finalizer has started, the Automatic Review that accepted the item goes
+    /// on. It is over as well then, or it would tell the human that the item could not
+    /// be accepted.
+    pub fn cancel_finalize_round(
+        &mut self,
+        id: i64,
+        note: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let cancelled = cancel_round(&tx, id, note)?;
+        if cancelled {
+            tx.execute(
+                "UPDATE auto_review SET superseded_at = ?1
+                 WHERE item_id = (SELECT item_id FROM item_finalize WHERE id = ?2)
+                   AND step = 'accepting' AND superseded_at IS NULL",
+                params![now_rfc3339(), id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(cancelled)
+    }
+
+    /// Take back a round whose Finalizer did not start, unless it is over already. An
+    /// Automatic Review that accepted the item still has to say so.
+    pub fn abandon_finalize(&mut self, id: i64, note: &str) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        cancel_round(&tx, id, Some(note))?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Latest finalize round for an item, pending or finished.
@@ -664,7 +702,7 @@ impl Store {
         Ok(longest.map(|wait| wait.min(grace)))
     }
 
-    fn finalize_by_id(&self, id: i64) -> Result<Option<ItemFinalize>, StoreError> {
+    pub fn finalize_by_id(&self, id: i64) -> Result<Option<ItemFinalize>, StoreError> {
         Ok(self
             .conn
             .query_row(
@@ -736,6 +774,38 @@ mod tests {
             events.iter().any(|event| event.kind == "finalized"),
             "missing finalized event: {events:?}"
         );
+    }
+
+    #[test]
+    fn only_the_round_that_was_meant_is_cancelled() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "merge me");
+        let first = start_test_finalize(&mut store, board.id, &item.key);
+        assert!(
+            store
+                .cancel_finalize_round(first.id, Some(" stuck "))
+                .unwrap()
+        );
+        let cancelled = store.finalize_by_id(first.id).unwrap().unwrap();
+        assert_eq!(cancelled.state, FinalizeState::Cancelled);
+        assert_eq!(cancelled.note.as_deref(), Some("stuck"));
+        let events = store.events_for_item(item.id).unwrap().len();
+
+        let second = start_test_finalize(&mut store, board.id, &item.key);
+        assert!(!store.cancel_finalize_round(first.id, None).unwrap());
+        store.abandon_finalize(first.id, "it did not boot").unwrap();
+
+        let first = store.finalize_by_id(first.id).unwrap().unwrap();
+        assert_eq!(first.finished_at, cancelled.finished_at);
+        assert_eq!(first.note.as_deref(), Some("stuck"));
+        let second = store.finalize_by_id(second.id).unwrap().unwrap();
+        assert!(second.is_pending());
+        let now = store.events_for_item(item.id).unwrap();
+        let cancelled = now.iter().filter(|it| it.kind == "finalize_cancelled");
+        assert_eq!((now.len(), cancelled.count()), (events + 1, 1));
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
     }
 
     #[test]
@@ -858,6 +928,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("finalize must finish first");
         assert!(

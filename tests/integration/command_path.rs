@@ -11,8 +11,8 @@ use rustix::process::{Pid, setsid, test_kill_process};
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, in_terminal, open_terminal, scrum_json, walk_to_review, write_config,
-    write_script,
+    PATIENCE, fake_herdr, git_init, in_terminal, open_terminal, scrum_json, walk_to_review,
+    write_config, write_script,
 };
 
 /// The setup and the check run `probe`, which only the user's shell finds.
@@ -149,7 +149,7 @@ fn from_herdr(command: Command) -> Command {
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < deadline, "waited in vain: {what}");
         std::thread::sleep(Duration::from_millis(50));

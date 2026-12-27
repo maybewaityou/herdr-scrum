@@ -22,6 +22,7 @@
   没通过就退回给原来的 Agent,最多连续 `max_rework` 次。启动和接受由你决定;同时开启 `auto_done` 时,审核通过的工作项
   会自动接受并合并
 - 接受之前,用你自己选的 diff 工具查看工作项的改动
+- 审核者和 Agent 把建议和已知限制留作遗留事项,由你转为 Product Backlog 里的工作项或标记为不处理
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
   随后由 CLI 合并、移除 worktree、把工作项移入 Done、删除已合并的分支,最后关闭实现 agent 的
   workspace/tab/pane。
@@ -53,6 +54,8 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 ```
 
 每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。[后台定时任务](#后台定时任务)也会跟着更新。卸载插件之前,先用 `herdr-scrum watch uninstall` 移除定时任务。
+
+想确认更新是否生效,运行 `herdr-scrum --version`。它会显示构建时的提交,例如 `herdr-scrum 0.3.0 (6f2e672)`;`doctor` 的第一行也是它。Herdr 安装的是哪个提交,可以用 `herdr plugin list` 查看。源码不带 Git 信息时只显示版本号;调试版本显示 `(debug)`,不显示提交。
 
 ### 退回旧版本
 
@@ -133,7 +136,11 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ## 命令
 
-全局参数 `--board <slug|id>` 用于选择看板;省略时,看板由当前工作区所属仓库解析,并在首次使用时自动创建。
+全局参数 `--board <slug|id>` 用于选择看板;省略时使用当前仓库的看板,首次使用时自动创建。`item list` 这类只读命令和 dry run 既不创建看板,也不创建数据库。
+
+- 仓库按路径区分。两个文件夹都叫 `api` 时,先建的看板 slug 是 `api`,后一个是 `api-2`。名字里没有 ASCII 字母和数字(例如全是中文)时,slug 依次是 `default`、`default-2`……,看板名称仍显示文件夹名。`herdr-scrum boards` 会列出所有看板。
+- 仓库移动后,看板会跟过去,在新位置运行的第一个命令用一行提示说明;用 `--board` 或 `default_board` 选中该看板时也一样。它只认完全相同的文件夹名,所以改了名的文件夹会得到新看板。已归档的看板不会跟随。
+- `boards` 和 `doctor` 会标出目录已不存在的看板。
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
@@ -152,6 +159,7 @@ herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 review --summary "加了重试;测试通过"   # Completion Report
 herdr-scrum item move S-1 review --summary-file -   # 从标准输入读取总结
+herdr-scrum item move S-1 review --summary "..." --follow-up "超过 1 GB 的上传很慢"
 herdr-scrum item check S-1              # 在 Review 中运行完成定义的校验
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
@@ -164,6 +172,11 @@ herdr-scrum item review show S-1
 herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
   --criteria-json '[{"index":1,"met":true,"note":"手动测过"}]' --token <token>
 herdr-scrum item review cancel S-1
+
+# 遗留事项:Agent 留待以后处理的内容(见下文「遗留事项」)
+herdr-scrum follow-up list              # --all 包含已处理的
+herdr-scrum follow-up file 3            # 转为 Product Backlog 里的工作项
+herdr-scrum follow-up dismiss 4
 
 # Review → Done 收尾(配置 [finalize] 时)
 herdr-scrum item move S-1 done          # 启动收尾 Agent,工作项仍在 Review
@@ -358,16 +371,20 @@ herdr-scrum doctor
 - 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
+看板里还没有任何工作项时,中间会说明怎样开始:`n` 新建工作项,`G` 和[规划器](#冲刺规划器)一起规划冲刺,`?` 查看所有按键。显示的是你在 `[keys]` 里设置的按键;有了第一个工作项后就不再显示。
+
 看板打开时显示**当前工作**:所有未完成的工作项,加上活跃冲刺中已完成或已取消的工作项。冲刺关闭或启动后(包括通过 CLI 或另一个看板),这个视图会自动跟上。没有活跃冲刺时,只隐藏已结束的冲刺中已完成或已取消的工作项,所以从不使用冲刺的看板会显示全部工作项。标题栏写明当前是哪种视图。
 
 标题栏还显示冲刺完成了多少、还剩几天,例如 `12/40点 · 剩 3 天`。这里指活跃冲刺,或你正在查看的那个冲刺;历史冲刺显示它结束时的结果。点数和燃尽图、`sprint close` 一致:已取消的不算,已归档的只有完成了才算。冲刺没有任何点数时改为数工作项,例如 `3/5 项`。窗口太窄放不下时,先省略冲刺日期,再省略 Product Goal,然后是看板和冲刺的名称。
 
 Backlog 列放还没排进冲刺的工作项。已排进活跃冲刺、但还没有 Ready 的工作项也留在这一列,卡片上标有 `本次冲刺`。
 
+Done 列把最近完成的工作项放在最上面。它前面的各列按优先级排列,用 `[` / `]` 可以在同一优先级内调整顺序。
+
 卡片只显示浏览看板时需要的信息,其余的在详情里:
 
 ```
-S-5 ◎  5点 · P1       编号、标记、点数和优先级
+S-5 ◎ 5点·P1·12分钟   编号、标记、点数、优先级和时长
   重排卡片：标题缩    标题，最多两行
   进、最多两行，不…
   ⚠ 需要你处理        需要你处理的排在最前
@@ -375,7 +392,11 @@ S-5 ◎  5点 · P1       编号、标记、点数和优先级
   截止 2026-12-31     校验、审核、合并、截止日期
 ```
 
-标记有三种:`✓` 是已标记的工作项,`⛓` 是还在等其他工作项完成的,`◎` 是服务于冲刺目标的。列太窄时,第一行会缩短成 `5·P1`,或只留优先级;列标题则缩短状态名,保留完整的数量,例如 `进… (12)`。
+标记有三种:`✓` 是已标记的工作项,`⛓` 是还在等其他工作项完成的,`◎` 是服务于冲刺目标的。
+
+In Progress、Blocked 和 Review 的卡片还显示时长,例如 `12分钟`、`3小时`、`2天`。它表示当前这一步持续了多久,方便看出哪个 Agent 可能卡住了、哪一项已经等了一天。时长从最后一次状态变化算起;有校验、审核或合并在进行时,从它开始算起。不用操作,时长会自己更新。
+
+列太窄时,第一行会缩短成 `5·P1·12分钟`;还放不下就先省略时长,再省略点数。列标题则缩短状态名,保留完整的数量,例如 `进… (12)`。
 
 一列放不下时,下边框显示还有几项看不到:`↑ 2  ↓ 13` 表示上面还有两项,下面还有十三项。列按整张卡片滚动,选中的卡片要移出屏幕时才滚动。刷新后,屏幕上还是原来那些卡片,选中的也还是同一项;停在顶部的列仍在顶部,会显示新来的工作项。用 `h` / `l` 离开一列再回来,选中的还是原来那一项;它已经不在这一列时,选中位置相近的一项。
 
@@ -394,7 +415,8 @@ S-5 ◎  5点 · P1       编号、标记、点数和优先级
 - `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
 - `E` 编辑活跃冲刺,或正在查看的计划冲刺(名称、天数、目标)
 - `X` 请求确认后关闭冲刺(显示已完成点数、有多少未完成工作项返回 Backlog,以及多少项保持归档)
-- `P` 在活跃冲刺与 Backlog 之间切换所选工作项
+- `P` 在活跃冲刺与 Backlog 之间切换所选工作项;有标记的工作项时,[一起处理所有标记项](#marked-items)
+- `a` 选择所选工作项的[依赖](#dependencies)
 - `V` 选择看板显示什么:**当前工作**、**全部工作项**或某个冲刺(最新的在前);↑/↓ 选择,Enter 切换,Esc 关闭。看板会一直保持你选的视图,直到你重新选择,或在这个看板上启动冲刺。已关闭的冲刺是只读的
 - `G` 打开冲刺规划器(见下文)
 
@@ -405,7 +427,7 @@ S-5 ◎  5点 · P1       编号、标记、点数和优先级
 - `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中创建所有工作项,因此坏计划不会留下空冲刺
 - `n` / Esc 返回对话继续完善
 - `Ctrl+L` 清空整个对话并开始一个全新的无头会话
-- Esc 关闭规划器但保留对话;`G` 可重新打开
+- Esc 关闭规划器但保留对话;`G` 可重新打开。还没发送的消息会被放弃,所以 Esc 会[先提示](#esc-in-a-form)
 
 当已有活跃冲刺时,规划器会拒绝生成;请先用 `X` 关闭。它不会启动 Herdr Agent:每一轮都会用所选的无头规划器运行对话、看板元数据、未进入冲刺的 Backlog,以及(在已安装时)所选工作流技能的内容,并禁用具备写入能力的工具。若计划中的工作项设置了 `existing_key`,接受预览时会把对应 Backlog 项移入新冲刺,而不是重复创建。
 
@@ -507,13 +529,16 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。
 
+<a id="dependencies"></a>
 `item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护。这样的工作项你仍然可以接受,[自动接受](#自动接受automatic-acceptance)则会留给你决定。`item list --ready` 列出阻塞项都已完成、可以开始的 Ready 项。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
+
+在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
 
 `item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、标签、外部引用、截止日、估时与实际耗时。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`follow_ups`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 看板打开时不显示详情面板,整个高度都留给各列。按 `i` 在各列下方显示选中工作项的详情,再按一次隐藏。设置 `[ui] details = true` 后,打开看板就显示。按键只影响当前打开的看板,不会改动配置文件。
 
@@ -532,11 +557,12 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `[ui] locale = "zh"` 会本地化 TUI 界面:标题栏、卡片、详情(包括看板自己写进历史的备注)、页脚、帮助、表单、所有弹窗(包括站会、冲刺评审和回顾)、规划器自带的提示,以及看板自己的所有状态消息。你和 Agent 写的内容保持原样。消息里引用的来自 store、service 和 Git 的详细错误与警告仍为英文,和 CLI 一致;CLI 输出和写入 `docs/` 的文档也保持英文,便于 agent 解析。未知语言回退到英文。
 
-TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板还会向 SQLite 查询其他进程(例如 CLI)是否写入过,写入后约 250ms 内自动刷新;刷新期间写入的变化会在这次刷新之后立即显示。`[ui] refresh_secs` 仍控制 Agent 状态的周期轮询(1–300 秒)。
+TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销),并在工作项历史中记为 `move_undone` 事件。看板还会向 SQLite 查询其他进程(例如 CLI)是否写入过,写入后约 250ms 内自动刷新;刷新期间写入的变化会在这次刷新之后立即显示。`[ui] refresh_secs` 仍控制 Agent 状态的周期轮询(1–300 秒)。
 
-在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 先清除标记,再清除过滤,每次只清除一样;两者都没有时才退出。
+<a id="marked-items"></a>
+在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`P` 把所有标记项一起加入活跃冲刺;全部已在冲刺里时,一起移回 Backlog。已完成、已取消、已归档或已在冲刺里的项会跳过,提示会说明处理了几项、跳过了几项以及原因。和 `A` 一样,已进入流程的项要确认后才会移出冲刺。`Esc` 先清除标记,再清除过滤,每次只清除一样;两者都没有时才退出。
 
-`item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
+`item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事,但 Done 列除外:看板按完成时间排列它。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
 配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。升级 schema 之前的备份是另一种,见[退回旧版本](#退回旧版本)。
 
@@ -552,11 +578,14 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 - 缺少证据,无法确认以上几点;
 - `worktree` 模式下,实现依赖没有提交的改动。
 
-其他的(罕见的组合、措辞、风格等)不影响通过。审核者把它们作为建议写进通过结论的备注,由你决定要不要另开工作项;`item show` 和 TUI 详情会显示完整的备注。[完工报告](#完工报告completion-report)里写明的限制也用同一个门槛判断。[返工](#返工rework)之后的审核简报会列出上次接受以来历次退回的原因,包括你写的和自动审核给出的。审核者先核对这些原因是否已经解决;你提出的原因没有解决时,同样会驳回。
+其他的(罕见的组合、措辞、风格等)不影响通过。其中值得以后处理的,审核者记为[遗留事项](#遗留事项follow-up),由你决定要不要另开工作项;`item show` 和 TUI 详情会显示它们以及完整的备注。[完工报告](#完工报告completion-report)里写明的限制也用同一个门槛判断。[返工](#返工rework)之后的审核简报会列出上次接受以来历次退回的原因,包括你写的和自动审核给出的。审核者先核对这些原因是否已经解决;你提出的原因没有解决时,同样会驳回。
 
 审核者逐条判断验收标准。其中每个 Markdown 列表项(`- ...`、`1. ...`,嵌套的也算)是一条;没有列表时整段算一条。审核简报给它们编号,`--criteria-json` 按编号(`index`)或原文(`text`)给出每一条的结论。只要有一条不满足或没有结论,就不能给出 `approved`,命令会报错且什么都不记录;这与 `[dod] enforce` 无关。`item show`(`--json` 中的 `criteria`)、TUI 详情与 Done 确认框以 `[x]` 满足、`[!]` 不满足、`[ ]` 未判断显示每一条,并附上审核者的备注。[返工](#返工rework)的原因里会预先列出不满足的条目。审核之后改过的条目算作未判断。无论结论如何,是否接受仍由你决定。Done 确认框放不下时用 `j` / `k` 滚动。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
+<a id="cancel-on-the-board"></a>
+审核进行中时按 `v`,会显示审核者是谁、已经进行了多久;合并进行中时按 `d`,同样显示收尾 Agent 的情况。在弹窗里按 `f` 跳到那个 Agent,按 `c` 再按 `y` 确认后取消这次审核或合并,结果和 `item review cancel`、`item finalize cancel` 相同。工作项留在 Review,可以马上重新审核、接受或退回;自动审核不再处理它,由你决定下一步。弹窗打开期间已经结束的审核或合并不会被取消。
+
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。如果没有合入新提交,而且工作项的提交[已经通过](#passed-checks)完成定义的全部校验,就不再测试,因为要合并的正是这个提交。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
 
 基础分支只在这个命令里推进,而且是在测试之后:
 
@@ -634,6 +663,28 @@ herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试
 
 没有报告就停下的工作项仍会进入 Review,以免无人注意,但会被标明:卡片上显示 `⚠ no report`(中文界面为 `⚠ 未报告完工`),详情、Done 确认框、`item show`、审核简报和通知里也有说明。如果 Agent 只是有问题,答复它即可;它在 Review 中也能补交报告,标记随之消失。工作项回到 In Progress 后,旧报告只保留在历史里。
 
+### 遗留事项(Follow-up)
+
+审核者和实现 Agent 常会发现一些值得以后处理、但不妨碍这次验收的内容:一条建议,或者方案的某个限制。它们把每一条记为遗留事项:
+
+```bash
+# 随完工报告一起
+herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试通过" \
+  --follow-up "超过 1 GB 的上传很慢" --follow-up "重试次数没有上限"
+# 审核通过时;驳回时不能用
+herdr-scrum --board my-repo item review finish S-12 --verdict approved --token <token> \
+  --follow-up "README 里没有写 --retry"
+```
+
+内置的任务简报说明了什么时候该用。工作项上已有的内容不会重复记录,即使你已经处理过。
+
+`item show`、TUI 详情和 Sprint Review 会显示它们、来自谁、处理结果如何。怎么处理只由你决定,程序不会自动创建工作项:
+
+- TUI 中按 `O` 列出整个看板上未处理的遗留事项,最早的在最前。`n` 把选中的一条转为 Product Backlog 里的工作项,`x` 标记为不处理,`a` 连同已处理的一起显示。
+- 命令行中,`follow-up list` 列出它们和编号(`--all`、`--item S-12`),`follow-up file 3` 和 `follow-up dismiss 3` 分别相当于 `n` 和 `x`。
+
+新工作项的类型是 task,带有标签 `follow-up`,描述里写明来源。两个工作项会互相指向对方,一条遗留事项只能转一次。标记为不处理的以后仍然可以转为工作项。没有任何工作在等遗留事项,所以它不算轮到你,也不会通知你。
+
 ### 查看改动
 
 在 TUI 中按 `D` 查看工作项改了什么,接受之前先看一眼。看板不自带 diff 查看器,而是在盖住看板的 Herdr 窗格里运行你配置的命令,工作目录是工作项的 worktree。命令结束后回到看板。
@@ -708,10 +759,11 @@ enforce = "block"
 ```
 
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
-- 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
+- 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](#path-of-setup-and-checks)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
+- <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
 - `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
 - `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。
 
@@ -723,7 +775,7 @@ enforce = "block"
 
 1. 在 Herdr 里单独的标签页中运行完成定义的校验,你可以看着它们跑。没有校验命令或 `enforce = "off"` 时跳过这一步。
 2. 请审核者(`[review] agent`)审核,与 `item review start` 相同。有校验失败时,`enforce = "warn"` 把结果写进审核简报,由审核者判断;`block` 不经审核直接退回。
-3. 审核通过后,工作项留在 Review 等你接受,小问题作为建议写在备注里;开启 `auto_done` 时则[自动接受](#自动接受automatic-acceptance)。审核驳回时,工作项带着审核者的备注退回[返工](#返工rework),下次报告完工时从头再来。
+3. 审核通过后,工作项留在 Review 等你接受,值得以后处理的问题记为[遗留事项](#遗留事项follow-up);开启 `auto_done` 时则[自动接受](#自动接受automatic-acceptance)。审核驳回时,工作项带着审核者的备注退回[返工](#返工rework),下次报告完工时从头再来。
 
 需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时[通知你一次](#通知)。这些情况会停下:
 
@@ -917,6 +969,8 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。
 
+每个会话都从 1 开始给工作区、标签页和窗格编号,所以工作项在另一个会话里的东西不会被碰:在这里完成、取消、归档、转移工作项,取消它的关联,或关闭它所在的冲刺时,它的标签页保持打开,也不写徽章,并有一行提示(例如 `the tab of S-1 stays open in the Herdr session work`)说明要到哪个会话里关闭。自动审核接受或退回这样的工作项时,这行提示写在它的标签页里,也作为 `tab_left_open` 事件留在工作项的历史和详情里。`item prompt` 和 `item focus` 只说明在哪个会话。`item start` 和 `item rework` 会在当前会话里启动新的 Agent,工作项从此属于当前会话;原来的 Agent 会继续运行,直到你停止它。`shared` 模式下,看板在每个会话里各有一个工作区。
+
 在 Herdr 之外启动或关联的工作项,属于 `herdr` 命令在那里使用的会话:默认会话,或 `HERDR_SESSION` 指定的会话。
 
 设置 `notifications.enabled = true` 后,工作项轮到你处理时会发送桌面通知,见[通知](#通知)。
@@ -937,6 +991,7 @@ diff_command = "git diff {base}...{branch}"   # 见「查看改动」
 
 [keys]
 your_turn = "y"
+follow_ups = "O"
 new_item = "n"
 move = "m"
 start = "s"
@@ -974,21 +1029,29 @@ auto_done = false   # true:审核通过后自动接受,不需要你操作(自动
 # merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
 ```
 
-`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在另一个 Herdr 会话里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在另一个 Herdr 会话里。
 
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
-`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。在 TUI 中,`B` 会在看板上打开同一份燃尽图;Esc 或 `q` 关闭。它读取由 `sync`、TUI 刷新和 `sprint close` 写入的快照。
+`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。
 
-`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。快照按冲刺的真实日期绘图,缺天会留下可见的间隔。TUI 中的 `B` 打开同一份燃尽图,同时画出实际线与理想线。
+`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。
+
+TUI 中按 `B` 打开同一份燃尽图,Esc 或 `q` 关闭。图中有三条线,图例在图的右侧,窗口较窄时在图的上方,并写明最近一次快照当天的数值:
+
+- `●` 和实线:剩余点数。
+- `◇` 和虚线:范围,即剩余点数加已完成点数。
+- 点线:理想线,从第一天的容量降到冲刺最后一天的 0。
+
+每个 `●` 和 `◇` 是一次快照,画在它的真实日期上,所以没有标记的那天就没有快照。图下方的第一个和最后一个日期是冲刺的开始和结束,竖线标出今天。逾期的冲刺会继续画到结束日期的右边。
 
 `report cfd` 从工作项的事件历史重建冲刺内每天各状态的数量,输出 Markdown 表格 + 堆叠条形图(`B` 待办、`R` 就绪、`I` 进行中、`X` 阻塞、`V` 评审、`D` 完成),或用 `--format json` 输出 JSON。它统计当前仍属于该冲刺、未归档的工作项。历史冲刺若其工作项已移出,重建结果会偏少。
 
 TUI 中按 `F` 打开同样的累积流图。每天是一列,各状态从下往上堆叠:完成在最下面,待办在最上面,所以整列的高度就是当天的总数。图右侧的图例写明每个状态的颜色和图案,以及最近一天的数量。只要放得下,有工作项的状态至少占一行,因此工作项比行数多时,高度是近似值。
 
-TUI 中按 `W` 打开泳道图:行为泳道、列为六种状态,格子内是该状态下的工作项 key。放不下的 key 只计数:`S-20 S-21 +3` 表示共五个工作项,格子太窄时只显示数量,例如 `+5`。默认按工作项类型分组,按 `g` 可在类型、标签、Agent 之间循环;按标签分组时一个工作项会出现在它的每个标签泳道中。泳道图读取的是当前看板正在显示的工作项(受冲刺视图与过滤影响),归档项和已取消项不显示;`Esc` 或 `q` 关闭。
+TUI 中按 `W` 打开泳道图:行为泳道、列为六种状态,格子内是该状态下的工作项 key。放不下的 key 只计数:`S-20 S-21 +3` 表示共五个工作项,格子太窄时只显示数量,例如 `+5`。Done 与看板一样,最近完成的排在最前。默认按工作项类型分组,按 `g` 可在类型、标签、Agent 之间循环;按标签分组时一个工作项会出现在它的每个标签泳道中。泳道图读取的是当前看板正在显示的工作项(受冲刺视图与过滤影响),归档项和已取消项不显示;`Esc` 或 `q` 关闭。
 
 TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问是否现在整理 Sprint Review;写完后再询问是否接着整理回顾。两步都可以跳过,之后随时按 `I` 和 `T` 打开。它们针对正在查看的冲刺(`V`),否则针对活跃冲刺或最近关闭的冲刺。
 
@@ -1000,7 +1063,7 @@ TUI 中按 `T` 可以做同样的事:`d` 在后台起草,`e` 在编辑器中打�
 
 回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也可用于 `item new --kind`。
 
-`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。配置
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。配置
 
 ```toml
 [sprint_review]
@@ -1020,13 +1083,16 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 `sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
 
-`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 或 `Esc` 结束输入并保留过滤;之后按 `Esc` 或 `c` 清除过滤,选中的工作项保持选中。
+`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 或 `Esc` 结束输入并保留过滤;之后按 `Esc` 或 `c` 清除过滤,选中的工作项保持选中。当前视图里没有匹配的工作项时,看板会说明这一点,并给出清除过滤的按键。
 
 在编辑器里写好的内容,即使无法保存也不会丢失,无论是字段填错、标题为空、数据库拒绝保存,还是编辑器以错误状态退出。提示会写明哪个字段不对,以及内容保存在哪个文件(在状态目录的 `unsaved/` 中)。再次编辑同一个工作项(`item edit KEY` 或 `e`)会从这份内容继续,开头写明原因。在此之前,工作项的完整详情(`Enter`)会显示原因和这个文件的位置。要放弃这份内容,清空文件即可。保存成功后文件会被删除。在看板的表单中,编辑器出错时内容会留在表单里。`$VISUAL` 或 `$EDITOR` 为空等同于没有设置。
 
 TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
 
 Kind / Priority / Sprint 是下拉框:Enter 或 Space 打开列表,↑/↓ 选择,Enter 确认(←/→ 也可快速循环)。Description 和 Acceptance 会打开 `$EDITOR` 编辑多行文本,并在表单中显示预览。在 Create 上按 Enter 提交,Esc 取消。新工作项遵循 Sprint 字段:`auto` 加入活跃冲刺,`current` 要求存在活跃冲刺,`backlog` 则让工作项保持未分配。
+
+<a id="esc-in-a-form"></a>
+只有没改动过的表单,按一次 `Esc` 才会马上关闭。有改动时,第一次按 `Esc` 会保留表单并提示"再按一次放弃已输入的内容";再按一次才关闭,按其他键则继续编辑。所有带输入框的表单、冲刺评审里的反馈和冲刺规划器里正在输入的消息都是这样。打开时就带有内容的表单(例如冲刺天数、看板名称)只在内容改过时才提示。有内容可能丢失时,页脚显示 `Esc Esc 放弃`。
 
 粘贴的文字会整段进入当前的输入框:不会提交表单,也不会触发快捷键;没有输入框时什么都不会发生。给 Agent 的消息、阻塞原因和备注、返工原因、描述、验收标准和规划器的输入保留换行;标题、标签、过滤等单行输入把换行换成空格;数字字段只接受其中的数字。
 
@@ -1042,15 +1108,19 @@ TUI 的工作项操作与 CLI 对应:
 | `item move --to`(批量) | Space 标记后,`m` 一起移动 |
 | `item archive`(批量) | `A` 归档所有已标记项 |
 | `item unarchive` | `H` 显示 Archived 列,`A` 恢复已标记的归档项 |
-| `item rank` | `[` / `]`(同一优先级组内) |
+| `item depend` / `item undepend` | `a`(工作项清单;输入文字过滤,`Space` 添加或移除) |
+| — | `P`(加入活跃冲刺或移回 Backlog,也可处理所有标记项) |
+| `item rank` | `[` / `]`(同一优先级组内;Done 列除外) |
 | 撤销上一次移动 | `Ctrl-Z`(仅单项移动) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
 | `item start`(多个 key) | Space 标记后,`s` 一起启动 |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单);自动审核也会启动 |
+| `item review cancel` | 审核进行中时按 `v`,再按 `c` |
 | — | `D`(工作项的改动;见[查看改动](#查看改动)) |
 | `item check` | —(自动审核会运行校验,按 `d` 接受时也会) |
 | `item rework` | 在 Review 卡片上按 `w`(表单预填审核意见、未通过的校验或合并失败原因) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
+| `item finalize cancel` | 合并进行中时按 `d`,再按 `c` |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item focus` | `f`(跳到正在处理工作项的 Agent,或它的标签页、工作区、worktree) |
 | `item link` | `L` |
@@ -1063,6 +1133,8 @@ TUI 的工作项操作与 CLI 对应:
 | `item list --include-archived` | `H` 切换 Archived 列 |
 | `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
 | `sprint review` | `I`(`a` 添加反馈,`w` 写入文档) |
+| `follow-up list` | `O`(`a` 切换显示全部或只看未处理) |
+| `follow-up file` / `follow-up dismiss` | 按 `O`,再按 `n` / `x` |
 | `retro write` | `T`(`d` 由规划后端起草,`e` 编辑笔记,`w` 写入文档) |
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
 | `report cfd` | `F`(活跃冲刺或最近关闭冲刺的累积流图) |
@@ -1085,9 +1157,9 @@ Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 `export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。
 
 `import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
-`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
+`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件和遗留事项;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
 
-详情面板(`i`)显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)和 Home / End 可滚动;面板隐藏时这些键不起作用,再次显示时从头开始。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动;但异步评审或收尾从 pending 进入最终状态时,浮层会自动就地刷新一次(保留滚动位置),让 `finalized` / `finalize failed` 结果和备注直接出现。面板和浮层都保留描述、完工报告以及审核者和收尾 Agent 备注里的换行与缩进,长行折行后保持对齐。站会、Sprint Review、回顾和规划器里的长行也是如此。
+详情面板(`i`)显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注),时间为本地时间。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)和 Home / End 可滚动;面板隐藏时这些键不起作用,再次显示时从头开始。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动;但异步评审或收尾从 pending 进入最终状态时,浮层会自动就地刷新一次(保留滚动位置),让 `finalized` / `finalize failed` 结果和备注直接出现。面板和浮层都保留描述、完工报告以及审核者和收尾 Agent 备注里的换行与缩进,长行折行后保持对齐。站会、Sprint Review、回顾和规划器里的长行也是如此。
 
 在 `m` 选择器中移动时仍保持阻塞语义:选择 Blocked 会打开与 `b` 相同的原因为提示框,并记录 `blocked_by=human`;把被阻塞的工作项移回 In Progress 会打开与 `u` 相同的备注提示框。
 

@@ -1,4 +1,4 @@
-//! Modal forms and the dropdown picker.
+//! Modal forms and the dropdown picker. `asks` stands for `BoardView::asks_to_discard`.
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -12,7 +12,8 @@ use super::i18n::{fill, tr};
 use super::theme::{cyan, gray, muted_text};
 use super::wrap::wrapped;
 use super::{
-    active_style, active_text, centered_rect_fixed, clear_popup, keep_in_range, max_scroll,
+    active_style, active_text, centered_rect_fixed, clear_popup, discard_question, keep_in_range,
+    max_scroll,
 };
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -20,14 +21,15 @@ use crate::tui::app::{
     SprintMode, StartField, StartForm, StartMode,
 };
 
-pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
+pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, asks: bool, area: Rect) {
     let width = area.width.saturating_sub(8).min(100);
     let height = area.height.saturating_sub(4).min(13);
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {} ", tr("New item")));
+        .title(format!(" {} ", tr("New item")))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
@@ -252,13 +254,14 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     draw_button(frame, tr("[ Start ]"), button_style, chunks[1]);
 }
 
-pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
+pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, asks: bool, area: Rect) {
     let width = area.width.saturating_sub(30).min(76);
     let popup = centered_rect_fixed(width, 9, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {} {} ", tr("Link"), form.item_key));
+        .title(format!(" {} {} ", tr("Link"), form.item_key))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
@@ -303,18 +306,34 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     draw_button(frame, tr("[ Link ]"), button_style, chunks[1]);
 }
 
-pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
+pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, asks: bool, area: Rect) {
     let (title, label) = match form.action {
         NoteAction::Block => (tr("Block"), tr("Reason")),
         NoteAction::Unblock => (tr("Unblock"), tr("Note")),
     };
     let title = format!("{title} {}", form.item_key);
-    draw_text_form(frame, 60, &title, &format!("{label}:"), &form.text, area);
+    draw_text_form(
+        frame,
+        60,
+        &title,
+        &format!("{label}:"),
+        &form.text,
+        asks,
+        area,
+    );
 }
 
 /// A form with nothing but one text. It grows with the text, and once that is
 /// taller than the screen it shows the end, where typing goes on.
-fn draw_text_form(frame: &mut Frame, width: u16, title: &str, label: &str, text: &str, area: Rect) {
+fn draw_text_form(
+    frame: &mut Frame,
+    width: u16,
+    title: &str,
+    label: &str,
+    text: &str,
+    asks: bool,
+    area: Rect,
+) {
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
 
@@ -327,7 +346,8 @@ fn draw_text_form(frame: &mut Frame, width: u16, title: &str, label: &str, text:
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {title} "));
+        .title(format!(" {title} "))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
@@ -359,7 +379,12 @@ fn line_count(lines: &[Line<'_>]) -> u16 {
 
 /// The reason can be a whole review, so this form takes as much room as it
 /// needs and scrolls beyond that.
-pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect) -> bool {
+pub(super) fn draw_rework_form(
+    frame: &mut Frame,
+    form: &ReworkForm,
+    asks: bool,
+    area: Rect,
+) -> bool {
     /// Borders, the recipient with a blank line, a blank line and the button.
     const AROUND_THE_REASON: u16 = 6;
 
@@ -383,7 +408,8 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .padding(Padding::horizontal(1))
-        .title(format!(" {} {} ", tr("Rework"), form.item_key));
+        .title(format!(" {} {} ", tr("Rework"), form.item_key))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
@@ -416,12 +442,12 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     last > 0
 }
 
-pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect) {
+pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, asks: bool, area: Rect) {
     let title = format!("{} {}", tr("Prompt"), form.item_key);
-    draw_text_form(frame, 70, &title, tr("Message:"), &form.text, area);
+    draw_text_form(frame, 70, &title, tr("Message:"), &form.text, asks, area);
 }
 
-pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
+pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, asks: bool, area: Rect) {
     let popup = centered_rect_fixed(60, 4, area);
     clear_popup(frame, popup);
 
@@ -433,12 +459,13 @@ pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect)
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(format!(" {} ", tr("Rename board"))),
+            .title(format!(" {} ", tr("Rename board")))
+            .title_bottom(discard_question(asks)),
     );
     frame.render_widget(text, popup);
 }
 
-pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect) {
+pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, asks: bool, area: Rect) {
     let (title, button) = match form.mode {
         SprintMode::StartNow => (tr("Start sprint"), tr("[ Start sprint ]")),
         SprintMode::PlanOnly => (tr("Plan sprint"), tr("[ Schedule sprint ]")),
@@ -447,7 +474,8 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {title} "));
+        .title(format!(" {title} "))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
@@ -487,12 +515,18 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
     draw_button(frame, button, button_style, chunks[1]);
 }
 
-pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
+pub(super) fn draw_sprint_edit_form(
+    frame: &mut Frame,
+    form: &SprintEditForm,
+    asks: bool,
+    area: Rect,
+) {
     let popup = centered_rect_fixed(76, 8, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {} ", tr("Edit sprint")));
+        .title(format!(" {} ", tr("Edit sprint")))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
@@ -540,9 +574,9 @@ mod tests {
     use crate::tui::app::DropdownTarget;
 
     use crate::tui::app::{
-        BoardView, Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm,
-        PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm,
-        SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+        BoardView, Dropdown, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
+        RenameForm, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
+        SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -602,10 +636,10 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
-        view.prompt_form = Some(PromptForm {
-            item_key: "S-1".to_string(),
-            text: "please add tests".to_string(),
-        });
+        view.prompt_form = Some(PromptForm::new(
+            "S-1".to_string(),
+            "please add tests".to_string(),
+        ));
 
         terminal
             .draw(|frame| draw(frame, &view))
@@ -629,10 +663,7 @@ mod tests {
     fn forms_for_one_text_show_its_lines_and_grow_up_to_the_screen() {
         let prompt = |text: &str| {
             let mut view = sample_view();
-            view.prompt_form = Some(PromptForm {
-                item_key: "S-1".to_string(),
-                text: text.to_string(),
-            });
+            view.prompt_form = Some(PromptForm::new("S-1".to_string(), text.to_string()));
             view
         };
         let note = |text: &str| {
@@ -684,14 +715,12 @@ mod tests {
     fn the_rework_form_shows_the_recipient_and_follows_the_typing() {
         let lines: Vec<String> = (1..=60).map(|number| format!("point {number}.")).collect();
         let mut view = sample_view();
-        view.rework_form = Some(ReworkForm {
-            item_key: "S-1".to_string(),
-            suggestion: String::new(),
-            text: lines.join("\n"),
-            running_agent: Some("scrum-demo-s-1".to_string()),
-            field: ReworkField::Reason,
-            scroll: Default::default(),
-        });
+        view.rework_form = Some(ReworkForm::new(
+            "S-1".to_string(),
+            String::new(),
+            lines.join("\n"),
+            Some("scrum-demo-s-1".to_string()),
+        ));
         let screen = |view: &BoardView| -> String {
             let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("terminal");
             terminal.draw(|frame| draw(frame, view)).expect("draw");
@@ -733,9 +762,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
-        view.rename_form = Some(RenameForm {
-            text: "我的新项目".to_string(),
-        });
+        view.rename_form = Some(RenameForm::new("我的新项目"));
 
         terminal
             .draw(|frame| draw(frame, &view))
@@ -760,14 +787,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
-        view.link_form = Some(LinkForm {
-            item_key: "S-1".to_string(),
-            workspace: "w1".to_string(),
-            tab: "w1:t2".to_string(),
-            pane: "w1:p1".to_string(),
-            agent: "reviewer".to_string(),
-            field: LinkField::Workspace,
-        });
+        view.link_form = Some(LinkForm::new("S-1".to_string(), Default::default()));
 
         terminal
             .draw(|frame| draw(frame, &view))
@@ -846,10 +866,9 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         view.sprint_form = Some(SprintForm {
-            days: "14".to_string(),
             goal: "ship the sprint".to_string(),
-            mode: SprintMode::StartNow,
             field: SprintField::Goal,
+            ..SprintForm::new(14, SprintMode::StartNow)
         });
 
         terminal
@@ -873,10 +892,9 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         view.sprint_form = Some(SprintForm {
-            days: "14".to_string(),
             goal: "next time".to_string(),
-            mode: SprintMode::PlanOnly,
             field: SprintField::Mode,
+            ..SprintForm::new(14, SprintMode::PlanOnly)
         });
 
         terminal
@@ -900,11 +918,8 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         view.sprint_edit_form = Some(SprintEditForm {
-            sprint_id: 1,
-            name: "sprint-1".to_string(),
-            days: "14".to_string(),
-            goal: "ship it".to_string(),
             field: SprintEditField::Save,
+            ..SprintEditForm::new(&burndown_sprint())
         });
 
         terminal

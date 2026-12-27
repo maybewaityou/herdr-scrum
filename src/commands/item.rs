@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::slice;
 
 use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
@@ -9,7 +10,8 @@ use crate::cli::{
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
+use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::refusal::with_advice;
 use crate::commands::sync::print_notices;
 use crate::domain::{
@@ -22,12 +24,12 @@ use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
-    MoveOptions, StartOptions, StartOutcome, StartUpdate, Undelivered, announce, clear_item_badges,
+    LeftOpen, MoveOptions, StartOptions, StartOutcome, StartUpdate, Undelivered, announce,
     edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
-    refresh_item_badges, refresh_workspace_summary, release_managed_tab, report_completion,
-    rework_item, start_items, startable_items, unblock_item,
+    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
+    start_items, startable_items, unblock_item,
 };
-use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
+use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
 pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let result = match args.command {
@@ -176,8 +178,7 @@ fn indent(text: &str) -> String {
 }
 
 fn estimate_item(args: ItemEstimateArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -309,8 +310,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let mut items = if args.ready {
         store.list_ready_items(board.id)?
     } else {
@@ -408,8 +408,7 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -423,6 +422,8 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let finalize = store.current_finalize(item.id)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
+    let follow_ups = store.follow_ups_of_item(item.id)?;
+    let origin = store.origin_of_item(item.id)?;
     let verdicts = review.as_ref().map(|review| review.criteria.as_slice());
     let acceptance = Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default());
     let dor = if config.dor_for(&board.slug).is_active() {
@@ -444,6 +445,8 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "auto_review": auto_review,
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
+            "follow_ups": follow_ups,
+            "follow_up_of": origin,
             "dor": dor,
             "events": events,
             "dependencies": {
@@ -525,6 +528,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(parent) = &parent {
         println!("  parent:      {}", parent.key);
+    }
+    if let Some(origin) = &origin {
+        println!("  from:        follow-up #{} of {}", origin.id, origin.item);
     }
     if !children.is_empty() {
         println!(
@@ -614,6 +620,12 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("{}", indent(note));
         }
     }
+    if !follow_ups.is_empty() {
+        println!("  follow-ups:");
+        for follow_up in &follow_ups {
+            print_follow_up(follow_up, 4);
+        }
+    }
 
     println!("  events:");
     if events.is_empty() {
@@ -650,6 +662,12 @@ fn print_acceptance_part(part: &AcceptancePart) {
 /// The Completion Report that `item move` carries, if any.
 fn completion_summary(args: &ItemMoveArgs) -> anyhow::Result<Option<String>> {
     if args.summary.is_none() && args.summary_file.is_none() {
+        if !args.follow_ups.is_empty() {
+            return Err(anyhow!(
+                "--follow-up goes with a Completion Report; use \
+                 `item move KEY review --summary \"...\" --follow-up \"...\"`"
+            ));
+        }
         return Ok(None);
     }
     // Check this before reading: stdin may not even be piped.
@@ -681,7 +699,10 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 &board,
                 config,
                 key,
-                summary,
+                NewReport {
+                    summary,
+                    follow_ups: &args.follow_ups,
+                },
                 options,
                 own_pane_id().as_deref(),
             )?,
@@ -700,6 +721,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
+    warn_left_open(&outcome.left_open);
     if let Some(started) = &outcome.finalize_started {
         let key = &started.key;
         if args.json {
@@ -735,6 +757,9 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         for item in &outcome.items {
             if summary.is_some() {
                 println!("{} is in Review; Completion Report saved", item.key);
+                if !args.follow_ups.is_empty() {
+                    print_recorded(&item.key, &store.follow_ups_of_item(item.id)?);
+                }
             } else {
                 println!("{} moved to {}", item.key, item.status.label());
             }
@@ -742,6 +767,12 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     print_notices(&outcome.review_notices, None, args.json);
     Ok(())
+}
+
+pub(super) fn warn_left_open(left_open: &LeftOpen) {
+    for message in left_open.messages() {
+        eprintln!("warning: {message}");
+    }
 }
 
 fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -818,8 +849,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = open_board(ctx, args.dry_run)?;
     let items = startable_items(&store, &board, &args.keys, args.force)?;
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
     options.dry_run = args.dry_run;
@@ -844,6 +874,10 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             Some(Err(error)) => failed.push((&item.key, with_advice(error))),
             None => {}
         }
+    }
+
+    for outcome in &started {
+        warn_left_open(&outcome.left_open);
     }
 
     // One key keeps the error and the JSON of a single start.
@@ -979,6 +1013,9 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
+    if let Some(started) = &outcome.started {
+        warn_left_open(&started.left_open);
+    }
     Ok(())
 }
 
@@ -1042,8 +1079,7 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
 
     if args.json {
@@ -1104,10 +1140,9 @@ fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
-    clear_item_badges(&herdr, &store, &existing, mode);
 
     let item = store.unlink_item(board.id, &args.key)?;
-    release_managed_tab(&herdr, &store, &existing, mode);
+    warn_left_open(&release_items(&herdr, &store, &[existing], mode));
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
@@ -1290,8 +1325,7 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if !args.copy {
         let herdr = Herdr::new();
         let mode = ctx.config.workspace_mode_for(&source_board.slug);
-        clear_item_badges(&herdr, &store, &source_item, mode);
-        release_managed_tab(&herdr, &store, &source_item, mode);
+        warn_left_open(&release_items(&herdr, &store, &[source_item], mode));
         refresh_workspace_summary(&herdr, &store, &source_board, mode);
     }
 
@@ -1364,8 +1398,8 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         // managed tab/badges so an agent does not keep running unnoticed.
         let herdr = Herdr::new();
         let mode = ctx.config.workspace_mode_for(&board.slug);
-        clear_item_badges(&herdr, &store, &item, mode);
-        release_managed_tab(&herdr, &store, &item, mode);
+        let left_open = release_items(&herdr, &store, slice::from_ref(&item), mode);
+        warn_left_open(&left_open);
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()

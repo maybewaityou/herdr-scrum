@@ -5,6 +5,7 @@ use std::ops::Deref;
 
 use super::i18n::{fill, translate};
 use crate::domain::Message;
+use crate::service::LeftOpen;
 
 /// A status message, in the language of the TUI.
 ///
@@ -32,6 +33,13 @@ impl StatusText {
             self.0.push_str(" · ");
         }
         self.0.push_str(&part.0);
+    }
+
+    /// Add in which Herdr session the tabs of released items stay open.
+    pub fn push_left_open(&mut self, left_open: &LeftOpen) {
+        for message in left_open.messages() {
+            self.push(Self::from(&message));
+        }
     }
 
     pub fn joined(parts: &[Self], separator: &str) -> Self {

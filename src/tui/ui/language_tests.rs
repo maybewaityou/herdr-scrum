@@ -14,17 +14,17 @@ use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
-    DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState,
-    GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message,
-    ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState,
-    Status, StopCause,
+    DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
+    FollowUpState, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
+    Message, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot,
+    SprintState, Status, StopCause,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{KeptText, PreparationStep, StandupItem, parse_plan};
+use crate::service::{KeptText, PreparationStep, Round, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, Modal, NewItemField,
@@ -111,6 +111,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.auto_reviews = view.auto_reviews.clone();
     overlay.completions = view.completions.clone();
     overlay.dod = view.dod.clone();
+    overlay.follow_ups = view.follow_ups.clone();
     overlay.item_detail = Some(ItemDetailView {
         events: view.events.get(&item.id).cloned().unwrap_or_default(),
         item,
@@ -212,6 +213,7 @@ fn review(state: ReviewState) -> ItemReview {
         text: text.to_string(),
         met,
         note: note.map(str::to_string),
+        checked_commit: None,
     };
     ItemReview {
         reviewer_agent: "乙".to_string(),
@@ -235,16 +237,11 @@ fn finalize(state: FinalizeState) -> ItemFinalize {
 
 fn check_round(state: CheckState) -> CheckRound {
     CheckRound {
-        id: 1,
-        item_id: 1,
-        state,
-        requested_at: String::new(),
         opened_at: text("2026-12-10 08:00"),
-        workspace_id: None,
         tab_id: text("1:4"),
         commit: text("1234567"),
         note: text(CheckRound::STOPPED),
-        finished_at: None,
+        ..super::test_support::check_round(state, "")
     }
 }
 
@@ -257,6 +254,7 @@ fn dod() -> DodStatus {
         text: text.to_string(),
         met,
         note: None,
+        checked_commit: None,
     };
     let result = |text: &str, passed: bool, exit_code: Option<i32>| DodCheckResult {
         text: text.to_string(),
@@ -284,6 +282,25 @@ fn dod() -> DodStatus {
 fn boards(screens: &mut Screens) {
     screens.board("as it opens", |_| {});
     screens.board("nothing on it", |view| view.items.clear());
+    for closed in [false, true] {
+        screens.board(format!("a new board, sprint closed: {closed}"), |view| {
+            view.items.clear();
+            view.no_items = true;
+            if closed {
+                view.sprints[0].state = SprintState::Closed;
+                view.sprint_view = SprintView::Sprint(1);
+            }
+        });
+    }
+    for typing in [false, true] {
+        screens.board(
+            format!("a filter without a match, typing: {typing}"),
+            |view| {
+                view.filter = "没有".to_string();
+                view.filter_mode = typing;
+            },
+        );
+    }
     screens.board("details without an item", |view| {
         view.items.clear();
         view.show_details = true;
@@ -313,6 +330,12 @@ fn boards(screens: &mut Screens) {
             if clear_filter {
                 view.filter = "重试".to_string();
             }
+        });
+    }
+    for sprint_id in [None, Some(1)] {
+        screens.board(format!("marked items to plan, {sprint_id:?}"), |view| {
+            view.items[0].sprint_id = sprint_id;
+            view.marked = ["S-1".to_string()].into();
         });
     }
     screens.board("an archived item is marked", |view| {
@@ -355,6 +378,12 @@ fn items(screens: &mut Screens) {
         screens.item(format!("{status}"), |view| {
             view.show_cancelled = true;
             view.items[0].status = status;
+        });
+    }
+    for minutes in [12, 3 * 60, 2 * 24 * 60] {
+        screens.item(format!("in progress for {minutes} minutes"), |view| {
+            view.items[0].status = Status::InProgress;
+            let_pass(view, minutes);
         });
     }
     for by in [BlockedBy::Human, BlockedBy::Agent] {
@@ -558,6 +587,15 @@ fn histories(screens: &mut Screens) {
             view.events.insert(1, vec![event]);
         });
     }
+    screens.item("follow-ups", |view| {
+        view.follow_ups = follow_ups();
+        let origin = FollowUp {
+            state: FollowUpState::Filed,
+            filed_as: text("S-1"),
+            ..follow_up(4, "S-2", "重试上传")
+        };
+        view.follow_ups.push(origin);
+    });
 }
 
 fn overlays(screens: &mut Screens) {
@@ -666,6 +704,12 @@ fn forms(screens: &mut Screens) {
     screens.overlay(Modal::NoteForm, "unblock", |view| {
         view.note_form.as_mut().unwrap().action = NoteAction::Unblock;
     });
+    for asks in [false, true] {
+        screens.overlay(Modal::NoteForm, &format!("written, {asks}"), |view| {
+            view.note_form.as_mut().unwrap().text = "缺少账号".to_string();
+            view.asks_to_discard = asks;
+        });
+    }
 }
 
 fn dialogs(screens: &mut Screens) {
@@ -673,6 +717,17 @@ fn dialogs(screens: &mut Screens) {
         let active = Status::BOARD.map(|status| ("S-1".to_string(), status));
         view.pending_archive.as_mut().unwrap().active = active.into();
     });
+    for filter in ["", "重试", "没有"] {
+        screens.overlay(Modal::Dependencies, &format!("filter {filter}"), |view| {
+            let picker = view.dependency_picker.as_mut().unwrap();
+            picker.items = (2..)
+                .zip(Status::ALL)
+                .map(|(id, it)| item(id, it))
+                .collect();
+            picker.items[0].archived_at = text("2026-12-10 08:00");
+            picker.filter = filter.to_string();
+        });
+    }
     screens.overlay(Modal::MovePicker, "every status", |view| {
         let picker = view.move_picker.as_mut().unwrap();
         picker.options = [&Status::BOARD[..], &[Status::Cancelled]].concat();
@@ -709,6 +764,44 @@ fn dialogs(screens: &mut Screens) {
         let prompt = view.event_prompt.as_mut().unwrap();
         prompt.event = ScrumEvent::Retrospective;
         prompt.wrote = text("docs/review/1.md");
+    });
+    for confirms in [false, true] {
+        for (name, round) in [
+            ("a review", Round::Review(review(ReviewState::Pending))),
+            ("a merge", Round::Merge(finalize(FinalizeState::Pending))),
+        ] {
+            let name = format!("{name} that goes on, asks: {confirms}");
+            screens.overlay(Modal::Round, &name, |view| {
+                let mut reviewing = auto_review(1, AutoReviewStep::Reviewing);
+                reviewing.review_id = Some(1);
+                view.auto_reviews.insert(1, reviewing);
+                let dialog = view.round_dialog.as_mut().unwrap();
+                (dialog.round, dialog.confirms) = (round, confirms);
+            });
+        }
+    }
+    let reviews = [
+        ReviewState::Approved,
+        ReviewState::Rejected,
+        ReviewState::Cancelled,
+    ];
+    let merges = [
+        FinalizeState::Completed,
+        FinalizeState::Failed,
+        FinalizeState::Cancelled,
+    ];
+    let reviews = reviews.map(|state| Round::Review(review(state)));
+    let merges = merges.map(|state| Round::Merge(finalize(state)));
+    for round in reviews.into_iter().chain(merges) {
+        let name = format!("over: {}", round.state_label());
+        screens.overlay(Modal::Round, &name, |view| {
+            view.round_dialog.as_mut().unwrap().round = round;
+        });
+    }
+    screens.overlay(Modal::Round, "just started", |view| {
+        let mut review = review(ReviewState::Pending);
+        review.requested_at = jiff::Timestamp::now().to_string();
+        view.round_dialog.as_mut().unwrap().round = Round::Review(review);
     });
     let reported = Completion::Reported {
         event_id: 9,
@@ -774,6 +867,7 @@ fn charts(screens: &mut Screens) {
         screens.overlay(Modal::Burndown, &format!("{state}"), |view| {
             let burndown = view.burndown.as_mut().unwrap();
             burndown.sprint = sprint(1, state);
+            burndown.today = ZonedDateTime::now().date();
             burndown.snapshots = (0..3)
                 .map(|offset| SprintSnapshot {
                     sprint_id: 1,
@@ -916,6 +1010,7 @@ fn reports(screens: &mut Screens) {
                 title: "再快一点".to_string(),
                 status: Status::Backlog,
             }];
+            review.follow_ups = follow_ups();
             review.tag = text("1.0");
         });
     }
@@ -925,6 +1020,15 @@ fn reports(screens: &mut Screens) {
     screens.overlay(Modal::SprintReview, "a document", |view| {
         view.sprint_review.as_mut().unwrap().existing = text("docs/review/1.md");
     });
+
+    screens.overlay(Modal::FollowUps, "all", |view| {
+        view.follow_ups = follow_ups();
+        view.follow_up_list.as_mut().unwrap().all = true;
+    });
+    screens.overlay(Modal::FollowUps, "none open", |view| {
+        view.follow_ups = follow_ups().split_off(1);
+    });
+    screens.overlay(Modal::FollowUps, "none", |view| view.follow_ups.clear());
 
     for outcome in [None, Some(GoalOutcome::Partial)] {
         screens.overlay(Modal::Retro, &format!("{outcome:?}"), |view| {
@@ -1037,6 +1141,7 @@ const KEPT: &[&str] = &[
     "End",
     "Enter",
     "Esc",
+    "Herdr",
     "Home",
     "Markdown",
     "PgDn",

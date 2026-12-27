@@ -21,6 +21,7 @@ mod error;
 mod events;
 mod facilitator;
 mod finalize;
+mod follow_ups;
 mod goals;
 mod items;
 mod metrics;
@@ -41,6 +42,7 @@ mod test_support;
 
 pub use self::agents::{AgentStateUpdate, AgentSyncChange};
 pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
+pub use self::completion::NewReport;
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
@@ -51,6 +53,8 @@ pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
+#[cfg(test)]
+pub use self::test_support::link_in_session;
 
 /// How long to wait for another process that holds the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -116,7 +120,6 @@ impl Store {
         Ok(store)
     }
 
-    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
         Self::from_conn(conn, None)
@@ -128,6 +131,18 @@ impl Store {
     /// new one. A debug build therefore never opens the live board by default.
     pub fn open_default() -> Result<Self, StoreError> {
         Self::open(&Self::default_path()?)
+    }
+
+    /// Open the database in the plugin's state directory for a command that only
+    /// reads. If there is none yet, nothing is created: an empty one in memory takes
+    /// its place. An older one is upgraded, because it cannot be read otherwise.
+    pub fn open_default_for_reading() -> Result<Self, StoreError> {
+        let path = Self::default_path()?;
+        if path.exists() {
+            Self::open(&path)
+        } else {
+            Self::open_in_memory()
+        }
     }
 
     /// Open the database in the plugin's state directory only to look
@@ -219,6 +234,7 @@ mod tests {
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),
+            include_str!("follow_ups.rs"),
             include_str!("goals.rs"),
             include_str!("items.rs"),
             include_str!("metrics.rs"),
@@ -460,6 +476,32 @@ mod tests {
             .expect("parked");
         assert_eq!(parked.sprint_id, Some(sprint.id));
         assert_eq!(parked.status, Status::Ready);
+    }
+
+    #[test]
+    fn migration_v30_keeps_the_shared_workspaces() {
+        let mut store = store();
+        let board = board(&mut store);
+        store.get_or_create_board("other", "Other", None).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "UPDATE board SET workspace_id = 'w9' WHERE slug = 'demo';
+                 DROP TABLE board_workspace;
+                 PRAGMA user_version = 29;",
+            )
+            .expect("downgrade");
+
+        migrations::migrate(&store.conn).expect("migrate");
+
+        let workspaces: Vec<Option<String>> = store
+            .list_boards()
+            .unwrap()
+            .into_iter()
+            .map(|board| board.workspace_id)
+            .collect();
+        assert_eq!(workspaces, [Some("w9".to_string()), None]);
+        assert!(store.claim_board_workspace(board.id, "w9").unwrap());
     }
 
     #[test]

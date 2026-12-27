@@ -36,7 +36,7 @@ pub fn refresh_board_badges(
     let mut count = 0;
 
     for item in &items {
-        if item.workspace_id.is_none() && item.pane_id.is_none() {
+        if item.workspace_id.is_none() && item.pane_id.is_none() || !is_here(store, item) {
             continue;
         }
         let item_mode = mode_for_workspace(shared_workspace, item, mode);
@@ -91,6 +91,12 @@ pub fn refresh_all_badges(store: &Store, config: &Config) -> anyhow::Result<usiz
     Ok(count)
 }
 
+/// Whether the ids of an item are those of this Herdr session. In another one,
+/// badges would end up on somebody else's pane or workspace.
+fn is_here(store: &Store, item: &Item) -> bool {
+    store.is_in_this_session(item.id).unwrap_or(false)
+}
+
 /// Workspace mode an item actually runs in.
 ///
 /// A worktree start on a non-Git board falls back to the board's shared
@@ -98,7 +104,7 @@ pub fn refresh_all_badges(store: &Store, config: &Config) -> anyhow::Result<usiz
 /// so the configured mode alone is not enough: an item linked to the board's
 /// shared workspace is a shared item.
 pub fn item_workspace_mode(store: &Store, item: &Item, configured: WorkspaceMode) -> WorkspaceMode {
-    if configured == WorkspaceMode::Shared || item.workspace_id.is_none() {
+    if configured == WorkspaceMode::Shared || item.workspace_id.is_none() || !is_here(store, item) {
         return configured;
     }
     let shared = store
@@ -130,6 +136,9 @@ pub fn refresh_after_link_change(
     after: &Item,
     configured: WorkspaceMode,
 ) {
+    if !is_here(store, before) {
+        return;
+    }
     let mode = item_workspace_mode(store, before, configured);
 
     if before.pane_id != after.pane_id {
@@ -142,11 +151,15 @@ pub fn refresh_after_link_change(
 }
 
 pub fn refresh_item_badges(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
+    if !is_here(store, item) {
+        return;
+    }
     let mode = item_workspace_mode(store, item, configured);
     refresh_item_badges_in_mode(herdr, item, mode);
 }
 
-pub(crate) fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) {
+/// For an item that is known to be in this Herdr session.
+pub(super) fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: WorkspaceMode) {
     let tokens = badge_tokens(item);
 
     if let Some(pane_id) = item.pane_id.as_deref() {
@@ -161,7 +174,15 @@ pub(crate) fn refresh_item_badges_in_mode(herdr: &Herdr, item: &Item, mode: Work
     }
 }
 
-pub fn clear_item_badges(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
+pub(super) fn clear_item_badges(
+    herdr: &Herdr,
+    store: &Store,
+    item: &Item,
+    configured: WorkspaceMode,
+) {
+    if !is_here(store, item) {
+        return;
+    }
     let mode = item_workspace_mode(store, item, configured);
     clear_pane_badges(herdr, item);
     if mode.is_dedicated() {

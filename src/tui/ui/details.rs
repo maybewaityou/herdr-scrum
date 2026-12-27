@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
+use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
@@ -94,6 +95,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let text = with_note(outcome);
             lines.extend(field("review", &text, plain));
         }
+        if let Some(follow_ups) = item_follow_ups(view, &item.key) {
+            lines.extend(field("follow-ups", &follow_ups, plain));
+        }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
             lines.extend(field("accepted", &accepted, plain));
         }
@@ -174,6 +178,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .find(|candidate| candidate.id == parent_id)
         {
             lines.extend(field("parent", &parent.key, plain));
+        }
+        if let Some(origin) = item_origin(view, &item.key) {
+            lines.extend(field("from", &origin, plain));
         }
         let children: Vec<&str> = view
             .items
@@ -342,6 +349,11 @@ pub(super) fn draw_item_detail(
         }
     }
 
+    if let Some(follow_ups) = item_follow_ups(view, &item.key) {
+        detail_section(&mut lines, "Follow-ups");
+        lines.extend(section_text(&follow_ups, Style::default(), text_width));
+    }
+
     let round = view.checks.get(&item.id);
     let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
     if round.is_some() || dod.is_some() {
@@ -368,6 +380,9 @@ pub(super) fn draw_item_detail(
         None => tr("backlog").to_string(),
     };
     lines.extend(field("sprint", &sprint_label));
+    if let Some(origin) = item_origin(view, &item.key) {
+        lines.extend(field("from", &origin));
+    }
     if !item.labels.is_empty() {
         lines.extend(field("labels", &item.labels.join(", ")));
     }
@@ -629,7 +644,8 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
     };
 
     let kind = padded(event_label(event), 14);
-    Line::from(format!("  {}  {kind} {transition}", event.at))
+    let at = format_timestamp(&event.at);
+    Line::from(format!("  {at}  {kind} {transition}"))
 }
 
 #[cfg(test)]
@@ -637,7 +653,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::{auto_review_text, draw_details, draw_item_detail, panel_label};
+    use super::{auto_review_text, draw_details, draw_item_detail, format_timestamp, panel_label};
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
         DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
@@ -703,6 +719,42 @@ mod tests {
         assert!(contents.contains("M1 read-only board"));
         assert!(contents.contains("need API key"));
         assert!(contents.contains("created"));
+    }
+
+    #[test]
+    fn the_history_has_the_same_local_time_as_the_item() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let at = "2026-12-27T12:20:11Z".to_string();
+        view.items[0].created_at = at.clone();
+        let events = vec![ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: at.clone(),
+            kind: "move_undone".to_string(),
+            from_status: Some(Status::Backlog),
+            to_status: Some(Status::Ready),
+            note: None,
+        }];
+        view.events.insert(1, events.clone());
+        let local = format_timestamp(&at);
+        assert_ne!(local, at);
+        let entry = format!("  {local}  move_undone    backlog -> ready");
+        let text = panel(&view).join("\n");
+        assert!(text.contains(&entry), "{text}");
+
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events,
+            scroll: Default::default(),
+        });
+        let overlay = render(&view, 60);
+        assert!(overlay.contains(&entry), "{overlay}");
+        assert!(
+            overlay.contains(&format!("created      {local}")),
+            "{overlay}"
+        );
+        assert!(!overlay.contains(&at), "{overlay}");
     }
 
     #[test]

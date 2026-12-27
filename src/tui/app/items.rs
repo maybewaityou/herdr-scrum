@@ -1,8 +1,8 @@
 //! Item actions: creating, editing, renaming, linking and notes.
 
 use super::forms::{
-    LinkField, LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
-    TextEditRequest, TextTarget,
+    LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice, TextEditRequest,
+    TextTarget,
 };
 use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
@@ -85,9 +85,7 @@ impl App {
     }
 
     pub(super) fn open_rename_form(&mut self) {
-        self.view.rename_form = Some(RenameForm {
-            text: self.board.name.clone(),
-        });
+        self.view.rename_form = Some(RenameForm::new(&self.board.name));
         self.view.info(status_text!("rename board: type a name"));
     }
 
@@ -282,14 +280,16 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
-        self.view.link_form = Some(LinkForm {
-            item_key: item.key.clone(),
-            workspace: item.workspace_id.clone().unwrap_or_default(),
-            tab: item.tab_id.clone().unwrap_or_default(),
-            pane: item.pane_id.clone().unwrap_or_default(),
-            agent: item.agent_name.clone().unwrap_or_default(),
-            field: LinkField::Workspace,
-        });
+        // The ids of another Herdr session are of no use here, where this links to.
+        let is_here = self.store.is_in_this_session(item.id).unwrap_or(true);
+        let link = [
+            &item.workspace_id,
+            &item.tab_id,
+            &item.pane_id,
+            &item.agent_name,
+        ];
+        let known = link.map(|id| id.clone().filter(|_| is_here));
+        self.view.link_form = Some(LinkForm::new(item.key.clone(), known));
     }
 
     pub(super) fn open_unlink(&mut self) {
@@ -444,8 +444,13 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
+        let key = item.key.clone();
+        self.focus_item(&key);
+    }
 
-        match focus_item(&self.store, &Herdr::new(), &self.board, &item.key) {
+    /// Go to whoever works on an item, and say where that was or why it did not work.
+    pub(super) fn focus_item(&mut self, key: &str) {
+        match focus_item(&self.store, &Herdr::new(), &self.board, key) {
             Ok(focused) => self.view.info(StatusText::from(&focused.message())),
             Err(FocusError::Nowhere(reason)) => {
                 self.view.error(StatusText::from(&reason.message()));
@@ -535,9 +540,7 @@ mod tests {
     #[test]
     fn renaming_rejects_blank_names() {
         let mut app = test_app();
-        app.view.rename_form = Some(RenameForm {
-            text: "   ".to_string(),
-        });
+        app.view.rename_form = Some(RenameForm::new("   "));
 
         app.submit_rename();
 

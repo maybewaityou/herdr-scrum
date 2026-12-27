@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
+    EventKind, FollowUp, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -19,12 +19,13 @@ use crate::store::{NewAgentLink, NewReview, NewRework, Store};
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
 use super::boot::{Boot, close_waiting, is_waiting};
-use super::completion::{report_instructions, review_section};
-use super::dod::head;
+use super::completion::{follow_up_section, report_instructions, review_section};
+use super::dod::{PassedChecks, head};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
 use super::refusal::NotStartable;
+use super::release::LeftOpen;
 use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
@@ -126,6 +127,9 @@ pub struct StartOutcome {
     /// Non-fatal notice, for example a worktree start falling back to the
     /// default mode because the board is not a Git working tree.
     pub warning: Option<String>,
+    /// What an earlier agent of the item has in another Herdr session.
+    #[serde(skip)]
+    pub left_open: LeftOpen,
 }
 
 /// An agent may start on an item that is Ready and, unless `force`, waits for
@@ -323,6 +327,7 @@ fn launch(
             dry_run: true,
             prompt_error: None,
             warning,
+            left_open: LeftOpen::default(),
         });
     }
 
@@ -330,20 +335,26 @@ fn launch(
     // that was closed (or an agent that exited) leaves a stale link behind;
     // clear it so the item can be restarted instead of dead-ending here.
     let mut item = item.clone();
+    let mut left_open = LeftOpen::default();
     if item.agent_name.is_some() || item.pane_id.is_some() || item.tab_id.is_some() {
-        if linked_agent_alive(&herdr, &item) {
-            return Err(anyhow!(
-                "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
-                item.key,
-                item.agent_name.as_deref().unwrap_or("-"),
-                item.pane_id.as_deref().unwrap_or("-"),
-                item.key
-            ));
-        }
-        clear_item_badges(&herdr, store, &item, options.workspace_mode);
-        if let Some(tab_id) = item.tab_id.as_deref() {
-            // Shared mode leaves the tab behind when its agent exits.
-            let _ = close_tab(&herdr, tab_id);
+        if let Some(session) = store.other_session_of_item(item.id)? {
+            // Over there it may even be alive. It is not asked, and its tab stays.
+            left_open.add(&item, &session);
+        } else {
+            if linked_agent_alive(&herdr, &item) {
+                return Err(anyhow!(
+                    "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
+                    item.key,
+                    item.agent_name.as_deref().unwrap_or("-"),
+                    item.pane_id.as_deref().unwrap_or("-"),
+                    item.key
+                ));
+            }
+            clear_item_badges(&herdr, store, &item, options.workspace_mode);
+            if let Some(tab_id) = item.tab_id.as_deref() {
+                // Shared mode leaves the tab behind when its agent exits.
+                let _ = close_tab(&herdr, tab_id);
+            }
         }
         item = store.unlink_item(board.id, &item.key)?;
     }
@@ -499,6 +510,7 @@ fn launch(
         dry_run: false,
         prompt_error,
         warning: warning.or(prepared.warning.take()),
+        left_open,
     })
 }
 
@@ -664,7 +676,14 @@ pub fn request_review(
         .and_then(|_| started_base_branch(repo, item, options.base_branch.as_deref()).ok());
     let herdr = Herdr::new();
     let token = agent_token();
-    let record = ReviewRecord::load(store, item)?;
+    let mut record = ReviewRecord::load(store, item)?;
+    // Only in the item's own checkout. One that items share may hold another item's
+    // work, and its agent goes on while the Reviewer looks.
+    if branch.is_some()
+        && let Some(checkout) = item_worktree_path(board, item)
+    {
+        record.passed = PassedChecks::find(store, &options.dod, item, &checkout)?;
+    }
 
     if options.dry_run {
         let prompt = build_review_prompt(
@@ -695,6 +714,7 @@ pub fn request_review(
             dry_run: true,
             prompt_error: None,
             warning,
+            left_open: LeftOpen::default(),
         });
     }
 
@@ -704,20 +724,7 @@ pub fn request_review(
             item.key
         ));
     }
-    if let Some(review) = store.blocking_review(item.id)? {
-        return Err(anyhow!(
-            "{} already has a pending review by {}; cancel it first",
-            item.key,
-            review.reviewer_agent
-        ));
-    }
-    if let Some(finalize) = store.blocking_finalize(item.id)? {
-        return Err(anyhow!(
-            "{} has a pending finalize by {}; wait for it or cancel it before reviewing",
-            item.key,
-            finalize.agent
-        ));
-    }
+    store.guard_unattended(item)?;
 
     close_waiting(&herdr, board, item);
     let reviewer_agent = unique_agent_name(&agent_name_base("review", board, item), &herdr)?;
@@ -747,6 +754,13 @@ pub fn request_review(
         .worktree_path
         .clone()
         .unwrap_or_else(|| repo_root.to_string());
+    // Read before the Reviewer looks at anything: if its verdict is about more than
+    // this, the item is not accepted without a human.
+    let commit = head(Path::new(&prompt_repo));
+    // Somebody may have committed while the tab opened.
+    record.passed = record
+        .passed
+        .filter(|passed| commit.as_ref() == Some(&passed.commit));
     let prompt = build_review_prompt(
         item,
         &record,
@@ -757,10 +771,7 @@ pub fn request_review(
         base_branch.as_deref(),
         options,
     );
-
-    // Read before the Reviewer looks at anything: if its verdict is about more than
-    // this, the item is not accepted without a human.
-    let commit = head(Path::new(&prompt_repo));
+    let settled = record.passed.as_ref().map(PassedChecks::verdicts);
 
     // Record the pending round before booting the reviewer so the TUI can show
     // "reviewing…" immediately; roll it back if herdr cannot start the agent.
@@ -776,6 +787,7 @@ pub fn request_review(
         head_ref: branch.as_deref(),
         commit: commit.as_deref(),
         auto_review: options.auto_review,
+        settled: settled.as_deref().unwrap_or_default(),
     });
     let round = match round {
         Ok(round) => round,
@@ -836,6 +848,7 @@ pub fn request_review(
         dry_run: false,
         prompt_error: None,
         warning,
+        left_open: LeftOpen::default(),
     })
 }
 
@@ -862,8 +875,11 @@ struct ReviewRecord {
     completion: Option<Completion>,
     /// The checks of this visit to Review, if they are through.
     checks: Option<(CheckRound, Vec<DodCheckResult>)>,
+    /// Set if nobody has to run the checks on this work again, whoever ran them.
+    passed: Option<PassedChecks>,
     /// What the item was returned for in the rounds before this one.
     reworks: Vec<Rework>,
+    follow_ups: Vec<FollowUp>,
 }
 
 impl ReviewRecord {
@@ -871,7 +887,9 @@ impl ReviewRecord {
         Ok(Self {
             completion: store.completion(item)?,
             checks: finished_checks(store, item)?,
+            passed: None,
             reworks: reworks_since_acceptance(&store.events_for_item(item.id)?),
+            follow_ups: store.follow_ups_of_item(item.id)?,
         })
     }
 }
@@ -901,9 +919,24 @@ fn build_review_prompt(
     };
     let description = item.description.as_deref().unwrap_or(none);
     let report = review_section(record.completion.as_ref(), language);
-    let checks = match &record.checks {
-        Some((round, results)) => check_section(round, results, language),
-        None => String::new(),
+    let follow_ups = follow_up_section(&record.follow_ups, language);
+    let checks = match (&record.passed, &record.checks) {
+        (Some(passed), _) => passed_section(passed, language),
+        (None, Some((round, results))) => {
+            check_section(round.commit.as_deref(), results, language) + "\n"
+        }
+        (None, None) => String::new(),
+    };
+    let run_tests = match (language.is_chinese(), record.passed.is_some()) {
+        (true, false) => "运行相关的测试或构建命令，并说明你运行了什么。",
+        (true, true) => {
+            "把时间用在读代码、运行与验收标准有关的测试和实际试用这次改动上，并说明你运行了什么。"
+        }
+        (false, false) => "Run the relevant tests or build commands, and note what you ran.",
+        (false, true) => {
+            "Spend your time on reading the code, on running the tests that belong to the \
+             acceptance criteria and on trying the change out, and note what you ran."
+        }
     };
     let reworks = review_brief_section(&record.reworks, language);
     let bar = rejection_bar(branch.is_some(), &record.reworks, language);
@@ -929,26 +962,26 @@ fn build_review_prompt(
         (true, false, _) => "审核通过后，工作项仍停留在 Review 等待人工接受。",
         (true, true, true) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，并直接合并到它的基础分支。\
-             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然写成建议。只有你审核的那个提交会被接受，\
+             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然不是驳回的理由。只有你审核的那个提交会被接受，\
              所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
         }
         (true, true, false) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，直接进入 Done。\
-             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然写成建议。只有你审核的那个提交会被接受，\
+             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然不是驳回的理由。只有你审核的那个提交会被接受，\
              所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
         }
         (false, false, _) => "An approval keeps the item in Review for a human to accept.",
         (false, true, true) => {
             "Nobody looks at the item again: once you approve it, it is accepted automatically and \
              merged into its Base Branch. The bar for a rejection stays the same: missing evidence \
-             is still a reason to reject, and what is below the bar is still a suggestion. Only the \
+             is still a reason to reject, and what is below the bar still is not. Only the \
              commit you review is accepted, so leave no changed or new files in the checkout, or a \
              human has to step in."
         }
         (false, true, false) => {
             "Nobody looks at the item again: once you approve it, it is accepted automatically and \
              goes to Done. The bar for a rejection stays the same: missing evidence is still a \
-             reason to reject, and what is below the bar is still a suggestion. Only the commit you \
+             reason to reject, and what is below the bar still is not. Only the commit you \
              review is accepted, so leave no changed or new files in the checkout, or a human has \
              to step in."
         }
@@ -989,7 +1022,12 @@ fn build_review_prompt(
     if !criteria.is_empty() {
         verdicts.push_str(" --criteria-json '[...]'");
     }
-    if !dod.is_empty() {
+    let left_to_judge: Vec<DodItem> = dod
+        .iter()
+        .filter(|entry| record.passed.is_none() || entry.check().is_none())
+        .cloned()
+        .collect();
+    if !left_to_judge.is_empty() {
         verdicts.push_str(" --dod-json '[...]'");
     }
 
@@ -1003,13 +1041,14 @@ fn build_review_prompt(
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
 {report}\n\n\
+{follow_ups}\
 {checks}\
 {reworks}\
 你是一名独立审核者。工作项当前处于 Review 状态。\n\n\
 规则：\n\
 - 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
 - 对照每条验收标准检查实现。\n\
-- 运行相关的测试或构建命令，并说明你运行了什么。\n\
+- {run_tests}\n\
 - {diff_hint}\n\
 - 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\n\
 {bar}\n\n\
@@ -1042,13 +1081,14 @@ Priority: P{priority}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
 {report}\n\n\
+{follow_ups}\
 {checks}\
 {reworks}\
 You are the independent reviewer. The item is in Review.\n\n\
 Rules:\n\
 - Review only. Do not modify code, commit, push, or move the item.\n\
 - Check the implementation against every acceptance criterion.\n\
-- Run the relevant tests or build commands, and note what you ran.\n\
+- {run_tests}\n\
 - {diff_hint}\n\
 - Never print or share the token; use it only in the finish/cancel commands below.\n\n\
 {bar}\n\n\
@@ -1079,7 +1119,10 @@ Your final message must summarize the verdict and the evidence.",
     }
     if !dod.is_empty() {
         prompt.push_str("\n\n");
-        prompt.push_str(&review_dod_section(dod, language));
+        prompt.push_str(&match &record.passed {
+            Some(passed) => settled_dod_section(&left_to_judge, passed, language),
+            None => review_dod_section(dod, language),
+        });
     }
     if let Some(directive) = language.reply_directive() {
         prompt.push_str("\n\n");
@@ -1102,14 +1145,14 @@ fn finished_checks(
     Ok(results.map(|(_, results)| (round, results)))
 }
 
-/// The results of the Definition of Done checks, for the Reviewer to judge.
+/// The results of the Definition of Done checks on `commit`, for the Reviewer to judge.
 fn check_section(
-    round: &CheckRound,
+    commit: Option<&str>,
     results: &[DodCheckResult],
     language: &AgentLanguage,
 ) -> String {
     let zh = language.is_chinese();
-    let commit = round.commit.as_deref().map(short_commit);
+    let commit = commit.map(short_commit);
     let mut section = match (zh, commit) {
         (true, Some(commit)) => format!("herdr-scrum 在提交 {commit} 上运行校验命令的结果：\n"),
         (true, None) => "herdr-scrum 在当前工作区运行校验命令的结果：\n".to_string(),
@@ -1132,8 +1175,21 @@ fn check_section(
              accordingly.\n"
         });
     }
-    section.push('\n');
     section
+}
+
+/// The same when every check has passed on exactly what the Reviewer gets.
+fn passed_section(passed: &PassedChecks, language: &AgentLanguage) -> String {
+    let results = check_section(Some(&passed.commit), &passed.results, language);
+    let rule = if language.is_chinese() {
+        "你审核的就是这个提交，所以不要再运行这些命令。只有怀疑结果与运行环境有关时才重跑。\
+         测试通过不等于覆盖了这次改动：没有覆盖时，仍然可以判为不满足。"
+    } else {
+        "This is the commit that you review, so do not run these commands again, unless you suspect \
+         that a result depends on the environment. Tests that pass may still not cover this change: \
+         if they do not, you can judge the entry unmet all the same."
+    };
+    format!("{results}{rule}\n\n")
 }
 
 /// What is worth another round of work, and what is only a suggestion.
@@ -1164,10 +1220,11 @@ fn rejection_bar(on_branch: bool, reworks: &[Rework], language: &AgentLanguage) 
 {uncommitted}\
 {unresolved}\
 其他的都达不到门槛：只在罕见的组合下才会出现的问题、措辞、风格、可以更好的写法。\
-不要因为它们驳回：请通过，并把它们作为建议写进通过结论的 `--note`，由人决定要不要另开工作项。\
+不要因为它们驳回，请通过。其中值得以后处理的，在通过的命令后面用 `--follow-up \"...\"` 记下来，每条一个，可以重复使用；\
+由人决定它要不要成为新的工作项，所以每条都要单独能看懂，含有反引号或 `$` 时用单引号。没有值得处理的就不写。\
 一条验收标准或完成定义是否满足，也按这个门槛判断。\n\
 完工报告里写明的限制用同一个门槛判断：写明了不是驳回的理由，达到门槛的也不因为写明了就可以放过。\n\
-驳回时，`--note` 里只写要在返工中解决的问题，不写建议。"
+驳回时，`--note` 里只写要在返工中解决的问题，不写建议，也不能用 `--follow-up`。"
         )
     } else {
         format!(
@@ -1180,12 +1237,15 @@ Every rejection costs another round of Rework, checks and review, so reject only
 {uncommitted}\
 {unresolved}\
 Everything else is below the bar: a problem that only a rare combination of circumstances brings out, \
-wording, style, a better way to write it. Do not reject for those: approve, and put them as \
-suggestions in the `--note` of the approval. A human decides whether they become items of their own. \
+wording, style, a better way to write it. Do not reject for those, approve. Add each one that is worth \
+handling later to the command for the approval with `--follow-up \"...\"`, once for each. A human decides whether it \
+becomes an item of its own, so make each one understandable by itself; use single quotes if it has \
+backticks or `$`. Leave the option out if nothing is worth it. \
 Whether a criterion or a Definition of Done entry is met is judged by the same bar.\n\
 So is a limitation that the Completion Report states: stating it is no reason to reject, and no \
 excuse for what reaches the bar.\n\
-When you reject, put only what the Rework has to resolve in the `--note`, no suggestions."
+When you reject, put only what the Rework has to resolve in the `--note`: no \
+suggestions, and no `--follow-up`."
         )
     }
 }
@@ -1213,17 +1273,18 @@ An approval is not recorded while any criterion is unmet or has no verdict; reje
     }
 }
 
+/// How the verdict on a Definition of Done entry is reported.
+fn dod_example(text: &str, met: bool) -> String {
+    let text = serde_json::to_string(text.trim()).unwrap_or_default();
+    format!("{{\"text\":{text},\"met\":{met},\"note\":\"...\"}}")
+}
+
 /// The reviewer's Definition of Done duty: judge every entry and report it.
 fn review_dod_section(dod: &[DodItem], language: &AgentLanguage) -> String {
     let checklist = crate::domain::dod::checklist(dod, language.is_chinese());
     let example = dod
         .iter()
-        .map(|item| {
-            format!(
-                "{{\"text\":{},\"met\":true,\"note\":\"...\"}}",
-                serde_json::to_string(item.text.trim()).unwrap_or_default()
-            )
-        })
+        .map(|item| dod_example(&item.text, true))
         .collect::<Vec<_>>()
         .join(",");
     if language.is_chinese() {
@@ -1238,6 +1299,63 @@ fn review_dod_section(dod: &[DodItem], language: &AgentLanguage) -> String {
             "Definition of Done:\n{checklist}\n\
 Judge every entry above (run the check commands yourself) and report it with `--dod-json` in the finish command:\n\
   --dod-json '[{example}]'\n\
+Do not approve while any entry is unmet; reject and explain which entry fails."
+        )
+    }
+}
+
+/// The same once every check has passed: only the entries without one are left to judge.
+fn settled_dod_section(
+    left: &[DodItem],
+    passed: &PassedChecks,
+    language: &AgentLanguage,
+) -> String {
+    let zh = language.is_chinese();
+    let judge = if left.is_empty() {
+        let all = if zh {
+            "完成定义（Definition of Done）：\n每一项都有校验命令，并且都已经通过（见上面的结果）。"
+        } else {
+            "Definition of Done:\nEvery entry has a check, and all of them have passed (see the \
+             results above). "
+        };
+        all.to_string()
+    } else {
+        let checklist = crate::domain::dod::checklist(left, zh);
+        let example = left
+            .iter()
+            .map(|entry| dod_example(&entry.text, true))
+            .collect::<Vec<_>>()
+            .join(",");
+        if zh {
+            format!(
+                "完成定义（Definition of Done）中没有校验命令的条目：\n{checklist}\n\
+逐条判断上面的每一项是否满足，并在 finish 命令中用 `--dod-json` 给出结论：\n\
+  --dod-json '[{example}]'\n\
+其他条目都有校验命令，并且都已经通过（见上面的结果）。"
+            )
+        } else {
+            format!(
+                "Definition of Done, the entries without a check:\n{checklist}\n\
+Judge every entry above and report it with `--dod-json` in the finish command:\n\
+  --dod-json '[{example}]'\n\
+All other entries have a check that has passed (see the results above). "
+            )
+        }
+    };
+    let checked = passed.results.last().map(|result| result.text.as_str());
+    let unmet = dod_example(checked.unwrap_or_default(), false);
+    if zh {
+        format!(
+            "{judge}通过的条目不用写，herdr-scrum 会按校验结果补上。\
+如果你认为其中某一项仍然不满足，就在 `--dod-json` 里写明，以你的结论为准：\n\
+  {unmet}\n\
+任何一项不满足时不得通过审核；请驳回并说明原因。"
+        )
+    } else {
+        format!(
+            "{judge}Leave those out: herdr-scrum fills them in from the results. If you find one of \
+them unmet all the same, report it with `--dod-json`, and your verdict counts:\n\
+  {unmet}\n\
 Do not approve while any entry is unmet; reject and explain which entry fails."
         )
     }
@@ -1422,6 +1540,8 @@ fn ensure_shared_workspace(
             .iter()
             .find(|workspace| workspace.workspace_id == workspace_id)
         {
+            // An older version did not record which session it is in.
+            store.claim_board_workspace(board.id, workspace_id)?;
             // Keep the label in sync if the board was renamed.
             if workspace.label.as_deref() != Some(label.as_str()) {
                 let _ = herdr.workspace_rename(workspace_id, &label);
@@ -1435,11 +1555,19 @@ fn ensure_shared_workspace(
         store.set_board_workspace(board.id, None)?;
     }
 
-    // Reuse a workspace left by an earlier start whose DB write was lost.
+    // Reuse a workspace left by an earlier start whose DB write was lost. The one of
+    // another board with the same name has the same label.
+    let boards = store.list_boards()?;
+    let is_free = |id: &str| {
+        let mut bound = boards.iter().filter_map(|it| it.workspace_id.as_deref());
+        bound.all(|other| other != id)
+    };
     if let Some(workspace_id) = workspaces
         .workspaces
         .iter()
-        .find(|workspace| workspace.label.as_deref() == Some(label.as_str()))
+        .find(|workspace| {
+            workspace.label.as_deref() == Some(label.as_str()) && is_free(&workspace.workspace_id)
+        })
         .map(|workspace| workspace.workspace_id.clone())
     {
         if store.claim_board_workspace(board.id, &workspace_id)? {
@@ -1537,6 +1665,7 @@ pub(crate) fn create_side_tab(
 ) -> anyhow::Result<StartTarget> {
     if let Some(workspace_id) = item.workspace_id.as_deref()
         && Some(workspace_id) != board.workspace_id.as_deref()
+        && store.is_in_this_session(item.id)?
         && let Ok(workspaces) = herdr.workspaces()
         && workspaces
             .workspaces
@@ -1721,18 +1850,6 @@ fn target_from_worktree(
         worktree_path,
         cleanup: StartCleanup::Workspace,
     })
-}
-
-/// Close the tab scrum created for an item when the shared workspace owns it.
-/// Dedicated modes (per-item and worktree) never close on unlink: the
-/// workspace or checkout may still hold work the user wants to keep.
-pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
-    if super::badges::item_workspace_mode(store, item, configured) != WorkspaceMode::Shared {
-        return;
-    }
-    if let Some(tab_id) = item.tab_id.as_deref() {
-        let _ = close_tab(herdr, tab_id);
-    }
 }
 
 /// Herdr accepts names of up to 32 characters, and `unique_agent_name` may add
@@ -2377,13 +2494,14 @@ mod tests {
 
     #[test]
     fn the_review_brief_says_what_is_worth_a_rejection() {
-        for (language, bar, evidence, uncommitted, suggestion, same_bar) in [
+        for (language, bar, evidence, uncommitted, suggestion, not_then, same_bar) in [
             (
                 AgentLanguage::English,
                 "\n\nThe bar for a rejection:\n",
                 "- Evidence for the points above is missing.",
                 "- The implementation depends on uncommitted changes.\n",
-                "suggestions in the `--note` of the approval",
+                "with `--follow-up \"...\"`, once for each",
+                "no suggestions, and no `--follow-up`.",
                 "The bar for a rejection stays the same: missing evidence is still a reason",
             ),
             (
@@ -2391,7 +2509,8 @@ mod tests {
                 "\n\n驳回的门槛：\n",
                 "- 缺少证据，",
                 "- 实现依赖没有提交的改动。\n",
-                "作为建议写进通过结论的 `--note`",
+                "用 `--follow-up \"...\"` 记下来，每条一个",
+                "不写建议，也不能用 `--follow-up`。",
                 "驳回的门槛不变：缺少证据仍然要驳回",
             ),
         ] {
@@ -2419,6 +2538,8 @@ mod tests {
                 for part in [bar, evidence, uncommitted, suggestion] {
                     assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
                 }
+                // Only an approval can leave them.
+                assert!(prompt.contains(not_then), "{prompt}");
                 assert_eq!(prompt.contains(same_bar), auto_done, "{prompt}");
                 assert!(!prompt.contains("any doubt"), "{prompt}");
                 assert!(!prompt.contains("还有疑问"), "{prompt}");
@@ -2553,6 +2674,78 @@ mod tests {
             let neither = brief(None, &[]);
             assert!(!neither.contains("-json"), "{neither}");
             assert_eq!(neither.matches("\"...\" --token token").count(), 2);
+        }
+    }
+
+    #[test]
+    fn the_review_brief_leaves_out_what_the_checks_have_settled() {
+        let entry = |text: &str, check: Option<&str>| DodItem {
+            text: text.to_string(),
+            check: check.map(str::to_string),
+        };
+        let tests = entry("Tests", Some("cargo test"));
+        let docs = entry("Docs", None);
+        for (language, once, again) in [
+            (
+                AgentLanguage::English,
+                "What the checks found on commit 0123456:\n- Tests: passed (`cargo test`)\n\
+                 This is the commit that you review, so do not run these commands again",
+                "Run the relevant tests or build commands",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "herdr-scrum 在提交 0123456 上运行校验命令的结果：\n- Tests：通过（`cargo test`）\n\
+                 你审核的就是这个提交，所以不要再运行这些命令。",
+                "运行相关的测试或构建命令",
+            ),
+        ] {
+            let brief = |dod: &[DodItem]| {
+                let result = DodCheckResult {
+                    text: "Tests".to_string(),
+                    command: "cargo test".to_string(),
+                    passed: true,
+                    exit_code: Some(0),
+                    output: String::new(),
+                    commit: None,
+                };
+                let record = ReviewRecord {
+                    passed: Some(PassedChecks {
+                        commit: "0123456789".to_string(),
+                        results: vec![result],
+                    }),
+                    ..ReviewRecord::default()
+                };
+                let options = ReviewOptions {
+                    language: language.clone(),
+                    dod: dod.to_vec(),
+                    ..ReviewOptions::default()
+                };
+                let base = Some("main");
+                build_review_prompt(
+                    &item(),
+                    &record,
+                    "/repo",
+                    "demo",
+                    "token",
+                    base,
+                    base,
+                    &options,
+                )
+            };
+            let flag = " --dod-json '[...]'";
+            let unmet = r#"{"text":"Tests","met":false,"note":"..."}"#;
+            let both = brief(&[tests.clone(), docs.clone()]);
+            assert!(both.contains(once), "{both}");
+            assert!(both.contains(unmet), "{both}");
+            assert!(!both.contains(again), "{both}");
+            assert_eq!(both.matches(flag).count(), 2, "{both}");
+            assert!(both.contains("\n- [ ] Docs\n"), "{both}");
+            assert!(!both.contains("- [ ] Tests"), "{both}");
+
+            let alone = brief(std::slice::from_ref(&tests));
+            assert!(alone.contains(unmet), "{alone}");
+            assert!(!alone.contains(flag), "{alone}");
+            assert!(!alone.contains("- [ ] "), "{alone}");
         }
     }
 

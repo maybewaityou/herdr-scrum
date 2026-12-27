@@ -72,6 +72,10 @@ pub fn rework_recipient(
     if item.pane_id.is_none() && item.agent_name.is_none() {
         return Ok(Recipient::New);
     }
+    // Here, its pane is somebody else's. The human takes the item to this session.
+    if !store.is_in_this_session(item.id)? {
+        return Ok(Recipient::New);
+    }
 
     let running = Herdr::new().agents().with_context(|| {
         format!(
@@ -643,6 +647,7 @@ mod tests {
                     base_ref: None,
                     head_ref: None,
                     commit: None,
+                    settled: &[],
                 })
                 .expect("start review");
             self.store
@@ -683,6 +688,7 @@ mod tests {
             text: text.to_string(),
             met,
             note: note.map(str::to_string),
+            checked_commit: None,
         }
     }
 
@@ -703,6 +709,7 @@ mod tests {
         let entries = EntryVerdicts {
             criteria: &criteria,
             dod: &dod,
+            follow_ups: &[],
         };
         demo.review(ReviewVerdict::Rejected, "The retry has no test.", entries);
 

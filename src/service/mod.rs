@@ -3,6 +3,7 @@ pub mod backup;
 pub mod badges;
 pub mod board_pane;
 mod boot;
+pub mod cancel;
 pub mod cleanup;
 mod command_path;
 mod completion;
@@ -14,6 +15,7 @@ mod file_lock;
 pub mod finalize;
 pub mod flow;
 pub mod focus;
+mod follow_up;
 pub mod increment;
 pub mod moves;
 pub mod notify;
@@ -22,9 +24,12 @@ mod prepare;
 pub mod prompt;
 pub mod refine;
 mod refusal;
+pub mod release;
+mod repo_board;
 pub mod retro;
 pub mod rework;
 mod running_build;
+mod scope;
 mod shell;
 pub mod skills;
 pub mod sprint_events;
@@ -37,15 +42,16 @@ pub mod worktree;
 
 pub use backup::{auto_backup, build_backup};
 pub use badges::{
-    clear_item_badges, refresh_all_badges, refresh_board_badges, refresh_item_badges,
-    refresh_workspace_summary,
+    refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
 pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
+pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round};
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use focus::{FocusError, focus_item};
+pub use follow_up::file_follow_up;
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion, unblock_item};
 pub use notify::{Undelivered, announce, your_turns};
 pub use planner::{
@@ -55,17 +61,23 @@ pub use planner::{
 pub use prepare::PreparationStep;
 pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
+pub use release::{LeftOpen, release_items};
+pub use repo_board::{
+    RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
+    repo_root, unsaved_repo_board,
+};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]
 pub use running_build::test_support::install as install_plugin;
+pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
 };
 pub use start::{
-    ReviewOptions, StartOptions, StartOutcome, StartUpdate, release_managed_tab, request_review,
-    start_item, start_items, startable_items, unknown_prompt_placeholders,
+    ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,
+    start_items, startable_items, unknown_prompt_placeholders,
 };
 pub use sync::{
     AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,

@@ -9,13 +9,14 @@ use serde::Serialize;
 use super::agents::{AgentStateUpdate, round_on_this_server, this_server};
 use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
 use super::error::StoreError;
-use super::finalize::pending_finalize;
+use super::finalize::{blocking_finalize, pending_finalize};
+use super::follow_ups::record_follow_ups;
 use super::items::query_item;
 use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    EntryVerdict, EventKind, Item, ItemReview, Message, ReviewState, ReviewVerdict, Status,
-    event_note,
+    EntryVerdict, EventKind, FollowUp, FollowUpSource, Item, ItemReview, Message, ReviewState,
+    ReviewVerdict, Status, event_note,
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
@@ -43,15 +44,20 @@ pub struct NewReview<'a> {
     pub commit: Option<&'a str>,
     /// The Automatic Review that starts the Reviewer; `None` for a human.
     pub auto_review: Option<i64>,
+    /// What the checks have settled about the Definition of Done, so that the Reviewer
+    /// need not report it.
+    pub settled: &'a [EntryVerdict],
 }
 
-/// The verdicts on single entries that come with the verdict on the item.
+/// What comes with the verdict on the item: those on single entries, and Follow-ups.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EntryVerdicts<'a> {
     /// The acceptance criteria.
     pub criteria: &'a [EntryVerdict],
     /// The Definition of Done.
     pub dod: &'a [EntryVerdict],
+    /// What is worth handling later, one text for each Follow-up.
+    pub follow_ups: &'a [String],
 }
 
 impl EntryVerdicts<'_> {
@@ -68,6 +74,8 @@ impl EntryVerdicts<'_> {
 pub struct ReviewOutcome {
     pub review: ItemReview,
     pub item: Item,
+    /// All that there are on the item.
+    pub follow_ups: Vec<FollowUp>,
 }
 
 /// A reviewer that has not checked in yet is protected from the stale-review
@@ -150,6 +158,21 @@ pub(super) fn blocking_review(
         |row| row.get(0),
     )?;
     Ok((!given_up).then_some(review))
+}
+
+/// Refuse to return, accept or review `item` while a Reviewer or a Finalizer is at
+/// work on it.
+pub(super) fn guard_unattended(conn: &Connection, item: &Item) -> Result<(), StoreError> {
+    let key = item.key.clone();
+    if let Some(review) = blocking_review(conn, item.id)? {
+        let agent = review.reviewer_agent;
+        return Err(StoreError::UnderReview { key, agent });
+    }
+    if let Some(finalize) = blocking_finalize(conn, item.id)? {
+        let agent = finalize.agent;
+        return Err(StoreError::BeingMerged { key, agent });
+    }
+    Ok(())
 }
 
 /// Latest round that still describes the item's current state.
@@ -242,8 +265,8 @@ impl Store {
             "INSERT INTO item_review
                (item_id, reviewer_agent, reviewer_pane, reviewer_workspace,
                 reviewer_tab, token, base_ref, head_ref, head_commit, requested_at, state,
-                herdr_socket)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11)",
+                herdr_socket, dod_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11, ?12)",
             params![
                 item.id,
                 request.reviewer_agent,
@@ -255,7 +278,8 @@ impl Store {
                 request.head_ref,
                 request.commit,
                 now,
-                this_server()
+                this_server(),
+                EntryVerdicts::to_json(request.settled)?
             ],
         )?;
         let review_id = tx.last_insert_rowid();
@@ -290,6 +314,9 @@ impl Store {
     /// policy: when set, an approval is followed by [`AutoReviewStep::Accepting`],
     /// which some process that reaches Herdr carries out. Otherwise a human accepts
     /// the item with the `d` / `item move ... done` path.
+    ///
+    /// `entries` replaces what [`NewReview::settled`] had, see
+    /// [`complete_verdicts`](crate::domain::complete_verdicts).
     ///
     /// [`AutoReviewStep::Accepting`]: crate::domain::AutoReviewStep::Accepting
     #[allow(clippy::too_many_arguments)]
@@ -351,6 +378,13 @@ impl Store {
              VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
             params![item.id, now, kind.as_str(), event_note],
         )?;
+        record_follow_ups(
+            &tx,
+            item.id,
+            FollowUpSource::Reviewer,
+            Some(&review.reviewer_agent),
+            entries.follow_ups,
+        )?;
         if verdict == ReviewVerdict::Approved && auto_done {
             accept_next(&tx, &review)?;
         }
@@ -362,7 +396,12 @@ impl Store {
         let item = self
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        Ok(ReviewOutcome { review, item })
+        let follow_ups = self.follow_ups_of_item(item.id)?;
+        Ok(ReviewOutcome {
+            review,
+            item,
+            follow_ups,
+        })
     }
 
     /// Cancel a pending review without a verdict. `caller_pane` is the Herdr pane
@@ -375,56 +414,63 @@ impl Store {
         note: Option<&str>,
         caller_pane: Option<&str>,
     ) -> Result<ItemReview, StoreError> {
-        let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
+        let item = self
+            .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let review = pending_review(&tx, item.id)?
-            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))?;
-
-        let now = now_rfc3339();
-        tx.execute(
-            "UPDATE item_review SET state = 'cancelled', note = ?1, finished_at = ?2
-             WHERE id = ?3 AND state = 'pending'",
-            params![clean_text(note), now, review.id],
-        )?;
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'review_cancelled', 'review', 'review', ?3)",
-            params![
-                item.id,
-                now,
-                clean_text(note).unwrap_or_else(|| event_note::REVIEW_CANCELLED.to_string())
-            ],
-        )?;
-        if caller_pane.is_none() || caller_pane != review.reviewer_pane.as_deref() {
-            mark_own(&tx, tx.last_insert_rowid())?;
+        let not_found = || StoreError::ReviewNotFound(key.to_string());
+        let review = pending_review(&self.conn, item.id)?.ok_or_else(not_found)?;
+        if !self.cancel_review_round(review.id, note, caller_pane)? {
+            return Err(not_found());
         }
-        tx.commit()?;
-
-        self.review_by_id(review.id)?
-            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))
+        self.review_by_id(review.id)?.ok_or_else(not_found)
     }
 
-    /// Take back a round whose Reviewer did not start, unless it is over already.
-    pub fn abandon_review(&mut self, id: i64, note: &str) -> Result<(), StoreError> {
+    /// The same for the round `id`, and for no other: `false` if it was over already.
+    pub fn cancel_review_round(
+        &mut self,
+        id: i64,
+        note: Option<&str>,
+        caller_pane: Option<&str>,
+    ) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
+        let note = clean_text(note);
         let cancelled = tx.execute(
             "UPDATE item_review SET state = 'cancelled', note = ?1, finished_at = ?2
              WHERE id = ?3 AND state = 'pending'",
             params![note, now, id],
         )?;
-        if cancelled == 1 {
-            tx.execute(
-                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-                 SELECT item_id, ?1, 'review_cancelled', 'review', 'review', ?2
-                 FROM item_review WHERE id = ?3",
-                params![now, note, id],
-            )?;
-            // Whoever wanted it gets the error, and the item is where it was before.
-            mark_own(&tx, tx.last_insert_rowid())?;
+        if cancelled == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             SELECT item_id, ?1, 'review_cancelled', 'review', 'review', ?2
+             FROM item_review WHERE id = ?3",
+            params![
+                now,
+                note.as_deref().unwrap_or(event_note::REVIEW_CANCELLED),
+                id
+            ],
+        )?;
+        let event = tx.last_insert_rowid();
+        let reviewer_pane: Option<String> = tx.query_row(
+            "SELECT reviewer_pane FROM item_review WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        if caller_pane.is_none() || caller_pane != reviewer_pane.as_deref() {
+            mark_own(&tx, event)?;
         }
         tx.commit()?;
+        Ok(true)
+    }
+
+    /// Take back a round whose Reviewer did not start, unless it is over already.
+    pub fn abandon_review(&mut self, id: i64, note: &str) -> Result<(), StoreError> {
+        // Whoever wanted it gets the error, and the item is where it was before. So
+        // the human need not be told.
+        self.cancel_review_round(id, Some(note), None)?;
         Ok(())
     }
 
@@ -442,6 +488,12 @@ impl Store {
     /// accept or review the item.
     pub fn blocking_review(&self, item_id: i64) -> Result<Option<ItemReview>, StoreError> {
         blocking_review(&self.conn, item_id)
+    }
+
+    /// Refuse to review or accept `item` while a Reviewer or a Finalizer is at work on
+    /// it, as [`Store::ensure_reworkable`] does for a Rework.
+    pub fn guard_unattended(&self, item: &Item) -> Result<(), StoreError> {
+        guard_unattended(&self.conn, item)
     }
 
     /// Every review round for an item, oldest first.
@@ -654,6 +706,56 @@ mod tests {
     }
 
     #[test]
+    fn only_the_round_that_was_meant_is_cancelled() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "review me");
+        let first = start_test_review(&mut store, board.id, &item.key);
+        assert!(
+            store
+                .cancel_review_round(first.id, Some(" stuck "), None)
+                .unwrap()
+        );
+        let cancelled = store.review_by_id(first.id).unwrap().unwrap();
+        assert_eq!(cancelled.state, ReviewState::Cancelled);
+        assert_eq!(cancelled.note.as_deref(), Some("stuck"));
+
+        let second = start_test_review(&mut store, board.id, &item.key);
+        let events = store.events_for_item(item.id).unwrap().len();
+        assert!(!store.cancel_review_round(first.id, None, None).unwrap());
+
+        let first = store.review_by_id(first.id).unwrap().unwrap();
+        assert_eq!(first.finished_at, cancelled.finished_at);
+        assert_eq!(first.note.as_deref(), Some("stuck"));
+        assert!(store.review_by_id(second.id).unwrap().unwrap().is_pending());
+        assert_eq!(store.events_for_item(item.id).unwrap().len(), events);
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+    }
+
+    #[test]
+    fn whoever_is_at_work_on_an_item_is_in_the_way() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "busy");
+        store.guard_unattended(&item).expect("nobody");
+
+        start_test_review(&mut store, board.id, &item.key);
+        let error = store.guard_unattended(&item).expect_err("a Reviewer");
+        assert!(matches!(error, StoreError::UnderReview { .. }), "{error}");
+        store
+            .cancel_review(board.id, &item.key, None, None)
+            .unwrap();
+        store.guard_unattended(&item).expect("nobody any more");
+
+        start_test_finalize(&mut store, board.id, &item.key);
+        let error = store.guard_unattended(&item).expect_err("a Finalizer");
+        assert!(matches!(error, StoreError::BeingMerged { .. }), "{error}");
+        store.cancel_finalize(board.id, &item.key, None).unwrap();
+        store.guard_unattended(&item).expect("nobody any more");
+    }
+
+    #[test]
     fn finished_reviews_expose_their_tab_until_cleared() {
         let mut store = store();
         let board = board(&mut store);
@@ -783,6 +885,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("self review must fail");
         assert!(
@@ -804,6 +907,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("second pending review must fail");
         assert!(
@@ -959,6 +1063,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("backlog item must not be reviewable");
         assert!(

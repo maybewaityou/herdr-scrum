@@ -10,7 +10,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 > the Facilitator, standup/burndown/velocity/cycle reports, badges, `$EDITOR`
 > editing, dependencies, hierarchy, archiving, bulk moves, due dates,
 > cross-board transfer, import/export, themes, keybindings, localisation,
-> follow-up prompts, background sync and automatic backups are working.
+> prompts to running agents, background sync and automatic backups are working.
 
 ## What it does
 
@@ -32,6 +32,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   accept them. With `auto_done` as well, an approved item is accepted and merged
   without you
 - See what an item changed, with the diff tool of your choice, before you accept it
+- Reviewers and agents leave suggestions and known limitations as follow-ups; you put them
+  into the Product Backlog or dismiss them
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
   the worktree, moves the item to Done, deletes the merged branch, and closes the
@@ -71,6 +73,12 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 Every `herdr plugin update` installs into a new directory and then moves this
 link along. The [background timer](#background-timer) follows an update as well.
 Before you uninstall the plugin, remove that timer with `herdr-scrum watch uninstall`.
+
+To see whether an update has arrived, run `herdr-scrum --version`. It shows the commit
+that the build was made from, such as `herdr-scrum 0.3.0 (6f2e672)`, and `doctor` starts
+with the same line. `herdr plugin list` shows the commit that Herdr installed. A build
+from sources without Git information shows only the number, and a debug build shows
+`(debug)` instead of the commit.
 
 ### Going back to an older version
 
@@ -174,8 +182,19 @@ unfinished. The shortcut alone only moves the old one.
 
 ## Commands
 
-The global `--board <slug|id>` selects a board; without it the board is
-resolved from the current workspace's repo, then created on first use.
+The global `--board <slug|id>` selects a board; without it you get the board of the
+repository you are in, which is created on first use. Commands that only read, such as
+`item list`, and dry runs create neither a board nor the database.
+
+- Repositories are told apart by their path. Of two with the folder name `api`, the
+  first gets the slug `api` and the next one `api-2`. A name without any ASCII letter
+  or digit, such as a Chinese one, gives `default`, `default-2` and so on, while the
+  board itself shows the name of the folder. `herdr-scrum boards` lists them all.
+- When you move a repository, its board follows, and the first command there says so
+  in one line, also if you select the board with `--board` or `default_board`. It goes
+  by the exact folder name, so a renamed folder gets a new board. An archived board
+  does not follow.
+- `boards` and `doctor` mark the boards whose directory no longer exists.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
@@ -195,6 +214,7 @@ herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 review --summary "Added a retry; tests pass"   # Completion Report
 herdr-scrum item move S-1 review --summary-file -   # read the summary from stdin
+herdr-scrum item move S-1 review --summary "..." --follow-up "Uploads above 1 GB are slow"
 herdr-scrum item check S-1              # run the Definition of Done checks in Review
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
@@ -207,6 +227,11 @@ herdr-scrum item review show S-1
 herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
   --criteria-json '[{"index":1,"met":true,"note":"tested by hand"}]' --token <token>
 herdr-scrum item review cancel S-1
+
+# Follow-ups: what agents left for later (see "Follow-ups" below)
+herdr-scrum follow-up list              # --all includes those you have dealt with
+herdr-scrum follow-up file 3            # put it into the Product Backlog
+herdr-scrum follow-up dismiss 4
 
 # Review -> Done finalization (when [finalize] is configured)
 herdr-scrum item move S-1 done          # starts the finalizer agent, item stays Review
@@ -264,7 +289,7 @@ herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permiss
 herdr-scrum item rework S-1 "The retry has no test."
 herdr-scrum item rework S-1 --from-file -   # read the reason from stdin
 
-# Send a follow-up prompt to the item's linked agent
+# Send a prompt to the item's linked agent
 herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
 herdr-scrum item prompt S-1 --from-file review-notes.md
 # Also record the agent's recent terminal output as an event
@@ -417,6 +442,10 @@ file instead of a chat:
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
   `days`.
 
+A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+sprint with the [planner](#sprint-planner) and `?` shows all keys. It names the keys that
+you have set under `[keys]`, and is gone once the board has its first item.
+
 The board opens with the **Current work**: every unfinished item, and the done
 and cancelled items of the active sprint. It follows when a sprint closes or
 starts, also from the CLI or another board. Between sprints it leaves out only
@@ -434,10 +463,13 @@ Goal, and then the names of the board and the sprint.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
+The Done column has the items completed last on top. The columns before it go by
+priority, and `[` / `]` move an item within its priority.
+
 A card shows what you need to scan the board; the details have the rest:
 
 ```
-S-5 ◎  5pt · P1       key, marks, points and priority
+S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   Sync as soon as     title, on at most two lines
   an agent change…
   ⚠ needs you         what needs you comes first
@@ -446,9 +478,17 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 ```
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
-`◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority. In its title it shortens the status and keeps the number of
-items: `In Pr… (12)`.
+`◎` for one that serves the Sprint Goal.
+
+The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
+It says for how long the current step has gone on, so that an agent that may be stuck and
+an item that has waited for a day stand out. It counts from the last change of the status,
+or from the start of the checks, the review or the merge while one of them is under way.
+It goes on by itself.
+
+A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
+time is left out, and then the points. In its title a narrow column shortens the status and
+keeps the number of items: `In Pr… (12)`.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
@@ -484,7 +524,9 @@ The board can run the whole sprint loop without the CLI:
   goal)
 - `X` asks for confirmation, then closes the sprint (shows done points, how
   many unfinished items return to the backlog, and how many stay archived)
-- `P` toggles the selected item between the active sprint and the backlog
+- `P` toggles the selected item between the active sprint and the backlog. With
+  marked items it moves [all of them](#marked-items)
+- `a` chooses what the selected item [depends on](#dependencies)
 - `V` chooses what the board shows: **Current work**, **All items** or one
   sprint (newest first). ↑/↓ selects, Enter switches, Esc closes. The board stays
   with your choice until you choose again or start a sprint on it. Closed sprints
@@ -502,7 +544,8 @@ preview opens with the goal, timebox and work items.
   transaction**, so a bad plan cannot leave an empty sprint behind
 - `n` / Esc returns to the conversation to refine it
 - `Ctrl+L` clears the whole conversation and starts a fresh headless session
-- Esc closes the planner but keeps the conversation; `G` reopens it
+- Esc closes the planner but keeps the conversation; `G` reopens it. A message
+  that you have not sent yet is discarded, so Esc [asks first](#esc-in-a-form)
 
 The planner refuses to generate while a sprint is already active; close it
 with `X` first. It does not start Herdr agents: each turn runs the selected
@@ -860,6 +903,38 @@ it only had a question, answer it; the agent can report from Review as well,
 which removes the mark. When an item goes back to In Progress, its report stays
 in the history only.
 
+### Follow-ups
+
+A Reviewer or a Developer Agent often finds something that is worth handling later but does
+not stand in the way of accepting the item: a suggestion, or a limitation of the solution.
+It records each one as a follow-up:
+
+```bash
+# With the Completion Report
+herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; tests pass" \
+  --follow-up "Uploads above 1 GB are slow" --follow-up "The retries have no limit"
+# With an approval, not with a rejection
+herdr-scrum --board my-repo item review finish S-12 --verdict approved --token <token> \
+  --follow-up "The flag --retry is not in the README"
+```
+
+The built-in briefs say when to do that. What the item has already is not recorded again,
+even if you have dealt with it.
+
+`item show`, the details in the TUI and the Sprint Review show them, with who left them and
+what became of them. You decide about each one; nothing is created by itself:
+
+- `O` in the TUI lists the open ones of the whole board, oldest first. `n` puts the selected
+  one into the Product Backlog, `x` dismisses it, and `a` shows those too that you have dealt
+  with.
+- In the CLI, `follow-up list` shows them with their numbers (`--all`, `--item S-12`), and
+  `follow-up file 3` and `follow-up dismiss 3` do the same as `n` and `x`.
+
+The new item is a task with the label `follow-up`, whose description says where it is from.
+Both items refer to each other, and a follow-up becomes an item only once. One that you
+dismissed can still be filed. No work waits for a follow-up, so it does not count as your
+turn, and you are not notified.
+
 ### Looking at the changes
 
 `D` in the TUI shows what an item has changed, so that you can judge it before you
@@ -974,6 +1049,7 @@ enforce = "block"
   (entries are matched by `text` or 1-based `index`). With `enforce` other
   than `off`, an approval must cover every entry and may not approve an unmet
   one (`block` rejects such a verdict, `warn` records it with a warning).
+  Entries whose checks [have passed](#passed-checks) may be left out.
 - Accepting Review → Done (CLI `item move`, bulk moves, the TUI `d` dialog,
   and `review.auto_done`) runs every entry that has a `check` in the item's
   checkout (its worktree in `worktree` mode, otherwise the board repository).
@@ -986,6 +1062,13 @@ enforce = "block"
 - A check that has passed on the commit in the checkout is not run on it again.
   That needs a checkout without uncommitted changes, untracked files included;
   a changed command counts as another check.
+- <a id="passed-checks"></a>In `worktree` mode the reviewer and the finalizer do not
+  repeat them either, once every check has passed on the item's commit. The review brief
+  lists the results and asks the reviewer to read the code, run the tests that belong to
+  the acceptance criteria and try the change out instead. Entries that the reviewer does
+  not report are filled in from the results; in `--json` they have a `checked_commit`. If
+  it reports one as unmet, that counts. The finalizer still tests if the merge brings in
+  new commits.
 - `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
   show each entry as `[x]` met, `[!]` failing or `[ ]` unverified. `item show` and
   the details also show the command of a failed check and the end of its output.
@@ -1007,9 +1090,9 @@ starts this:
 2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
    check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
    results; with `block` the item goes straight back.
-3. If the Reviewer approves, the item waits in Review for you, with smaller problems as
-   suggestions in the note. If it rejects, the item goes back for [Rework](#rework) with
-   the Reviewer's note, and starts over with the next report. With `auto_done` on, an
+3. If the Reviewer approves, the item waits in Review for you, with what is worth
+   handling later as [follow-ups](#follow-ups). If it rejects, the item goes back for
+   [Rework](#rework) with the Reviewer's note, and starts over with the next report. With `auto_done` on, an
    approved item is [accepted without you](#automatic-acceptance) instead.
 
 It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
@@ -1340,6 +1423,7 @@ excluded from `item list --ready`. Boards archive the same way: an archived
 board is skipped by repository auto-resolution (use `--board <slug>` or
 `boards unarchive` to reach it).
 
+<a id="dependencies"></a>
 `item depend` records a static blocker relationship between two items. Moving
 an item to In Progress or starting it is refused while any blocker is not Done or
 Cancelled; `--force` overrides the guard in the CLI. You can still accept such an
@@ -1350,6 +1434,13 @@ status: a dependency is a planning relationship, not an agent or human block. `i
 show` reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
 directions in the details panel, and refuses the `m` move to In Progress while
 a blocker is open.
+
+In the TUI, `a` does the same for the selected item. It lists the other items of the
+board with key, status and title: first what the item depends on already, then the
+unfinished ones. Type to filter by key or title, choose with ↑/↓ and press `Space` to
+add or remove the dependency; it is saved at once. A choice that would close a cycle is
+refused, and the list names the item that already waits for this one. `Ctrl-U` clears the
+filter, Enter or `Esc` closes the list.
 
 `item transfer` copies or moves an item to another board. The new item starts
 in the target board's product backlog and keeps kind, title, description,
@@ -1374,7 +1465,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `toggle_details`, `burndown`, `cfd`,
-`swimlane`, `your_turn`. A character already used by another action is ignored; arrows, Enter,
+`swimlane`, `your_turn`, `depend`, `follow_ups`. A character already used by another action is ignored; arrows, Enter,
 Esc, Ctrl-* and the detail scroll keys stay fixed.
 
 The board opens without the Details panel, so that the columns have the whole
@@ -1420,11 +1511,12 @@ Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set
 `[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
 last single-item move while its state has not changed (batch moves are not
-undone). The board also asks SQLite whether another process (for example the
-CLI) has written, and then reloads within about 250 ms. What is written while it
-reloads is shown right after that.
+undone); the item's history records that as a `move_undone` event. The board also asks
+SQLite whether another process (for example the CLI) has written, and then reloads
+within about 250 ms. What is written while it reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
 
+<a id="marked-items"></a>
 In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows
 how many are marked, and the footer the keys for them. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
@@ -1433,13 +1525,18 @@ item, while `m` to In Progress only changes the status. `A` archives all marked 
 releases their managed tabs/badges; on an archived card it restores instead.
 Archiving a card that already entered the flow (Ready, In Progress, Blocked or
 Review) asks for confirmation, because it removes the item from sprint
-accounting. `Esc` clears the marks first, then the filter, one at a time, and only
+accounting. `P` moves all marked items into the active sprint, or back to the backlog if
+they are all in it already. Items that are Done, Cancelled, archived or already in the
+sprint are skipped; the message says how many were moved, and how many were skipped and
+why. As with `A`, items that already entered the flow only leave the sprint after a
+confirmation. `Esc` clears the marks first, then the filter, one at a time, and only
 quits when there is neither.
 
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
 reorders inside the same status + priority group (`--top` or `--after KEY`),
-and the TUI `[` / `]` keys do the same. `item list` can filter by `--kind`,
+and the TUI `[` / `]` keys do the same, except in Done, which the board sorts by
+completion time. `item list` can filter by `--kind`,
 `--label` (repeatable, all must match), `--priority`, `--text` (key, title,
 description, acceptance, external ref, labels) and `--limit`.
 
@@ -1479,9 +1576,9 @@ The brief says what is worth sending the item back for. The reviewer rejects it 
 - in `worktree` mode, the implementation depends on uncommitted changes.
 
 Everything else, such as a rare combination of circumstances, wording or style, does not
-stop an approval. The reviewer puts it into the note of the approval as a suggestion, and
-you decide whether it becomes an item of its own. `item show` and the TUI details show the
-whole note. A limitation that the agent admits in its [Completion
+stop an approval. What of it is worth handling later the reviewer records as a
+[follow-up](#follow-ups), and you decide whether it becomes an item of its own. `item show`
+and the TUI details show it, and the whole note. A limitation that the agent admits in its [Completion
 Report](#completion-report) is judged by the same bar. After a [Rework](#rework) the brief
 lists why the item was returned since it was last accepted, by you or by Automatic Review.
 The reviewer checks these reasons first, and rejects the item if one of yours is not
@@ -1508,10 +1605,20 @@ remain in `item review show` history. The TUI uses `v` on a Review card for the 
 `default_agent_kind`, then `claude`), and the dropdown can still change it per
 review.
 
+<a id="cancel-on-the-board"></a>
+While a review goes on, `v` shows the Reviewer and for how long it has been at work;
+while a merge goes on, `d` does the same for the finalizer. From there `f` goes to the
+agent, and `c` cancels the review or merge once you have confirmed it with `y`, as
+`item review cancel` and `item finalize cancel` do. The item stays in Review, where you
+can have it reviewed again, accept it or return it right away; Automatic Review leaves
+it to you. If the review or merge ends while the dialog is open, nothing is cancelled.
+
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. In the item's worktree, the agent merges
 the item's Base Branch into its branch and runs the tests, then calls `item
-finalize finish`. An item that an older version started has no recorded Base
+finalize finish`. It does not test if the merge brings in nothing new and every
+Definition of Done check [has passed](#passed-checks) on the item's commit: that is
+exactly what gets merged. An item that an older version started has no recorded Base
 Branch and gets the one a start would use now. The finish command merges the
 tested work into the Base Branch with `merge_args` (default `--no-ff`), removes
 the Git worktree, clears the item link, moves Review → Done, deletes the item's
@@ -1586,6 +1693,17 @@ does their Automatic Review. The same goes for a Reviewer or Finalizer, which ca
 another session than the item's agent: it belongs to the session that you started it
 from. The board shows the state of all of them.
 
+Every session numbers its workspaces, tabs and panes from 1. What an item has in another
+session is therefore left alone: when you finish, cancel, archive, unlink or transfer the
+item, or close its sprint, its tab stays open and gets no badges, and a line such as
+`the tab of S-1 stays open in the Herdr session work` says where to close it. When
+Automatic Review accepts or returns such an item, the line is in its tab and, as a
+`tab_left_open` event, in the item's history and details.
+`item prompt` and `item focus` name the session and do nothing else. `item start` and
+`item rework` begin with a new agent in this session, to which the item belongs from then
+on; the old agent goes on until you stop it. In `shared` mode the board has a workspace
+in each session.
+
 What you start or link outside Herdr belongs to the session that the `herdr` command
 uses there: the default one, or the one that `HERDR_SESSION` names.
 
@@ -1608,6 +1726,7 @@ diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
 your_turn = "y"
+follow_ups = "O"
 new_item = "n"
 move = "m"
 start = "s"
@@ -1629,10 +1748,11 @@ enabled = true
 command = "my-notifier"
 ```
 
-`item prompt` sends a follow-up message to the agent already linked to an item
+`item prompt` sends a message to the agent already linked to an item
 and records a `prompted` event. `--from-file -` reads stdin. It fails when the
-item has no linked agent, and it does **not** retry `agent_blocked` or
-`agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
+item has no linked agent or its agent is in another Herdr session, and it does
+**not** retry `agent_blocked` or `agent_prompt_stalled`; inspect the pane before
+resending. The TUI `p` key
 opens a form for the message and sends it in the background. If it does not arrive,
 the board says why, and `p` brings the text back until a message for that item has
 arrived or you quit the board.
@@ -1644,8 +1764,8 @@ otherwise to the Developer Agent. An agent that
 before all of them. If the agent is not running, it goes to the tab the agent was
 in, then to its workspace. If the workspace is closed as well but the item's
 worktree still exists, the worktree is opened again. When there is nowhere to go,
-the message says why: the item has not been started, for example, or its worktree
-was removed after the merge.
+the message says why: the item has not been started, for example, its worktree
+was removed after the merge, or it is worked on in another Herdr session.
 
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,
@@ -1659,9 +1779,22 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars whose `|`
 marks the ideal burndown position, or JSON with `--format json`. `--out` writes
-to a file. In the TUI, `B` opens the same burndown as a chart (actual and ideal
-lines) over the board; Esc or `q` closes it. Snapshots are plotted against the
-sprint's real dates, so a day without a snapshot leaves a visible gap.
+to a file.
+
+`B` opens the same burndown as a chart in the TUI; Esc or `q` closes it. It has
+three lines, and the legend beside the chart, or above it in a narrow window,
+shows their values on the day of the latest snapshot:
+
+- `●` and a solid line: the remaining points.
+- `◇` and a dashed line: the scope, which is the remaining and the done points
+  together.
+- a dotted line: the ideal, from the capacity on the first day to 0 on the last
+  day of the sprint.
+
+Each `●` and `◇` is a snapshot, at its real date, so a day without a mark has no
+snapshot. The first and the last date under the chart are the start and the end
+of the sprint, and a vertical line marks today. An overdue sprint goes on to the
+right of its end.
 
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
@@ -1679,11 +1812,11 @@ items than rows the heights are approximate.
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
 fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
-shows only the number, such as `+5`. Lanes are grouped by item kind by default;
-`g` cycles kind, label and agent. Grouping by label lists an item in each of its
-label lanes. The overlay reads the items currently shown on the board (respecting
-the view and filter), skips archived and cancelled items, and closes with Esc or
-`q`.
+shows only the number, such as `+5`. Done begins with what was completed last, as on
+the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
+agent. Grouping by label lists an item in each of its label lanes. The overlay
+reads the items currently shown on the board (respecting the view and filter),
+skips archived and cancelled items, and closes with Esc or `q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
 Sprint Review now, and once that is written, whether to go on with the
@@ -1730,7 +1863,8 @@ forced past the gate, are listed separately under *Not in the Increment*.
 Each entry shows the merged branch and the base-branch commit recorded by the
 finalize gate. `--feedback "..."` (repeatable) turns each piece of stakeholder
 feedback into a Product Backlog story (`external_ref = review:<sprint>`,
-label `feedback`). The TUI `I` key opens the same review; `a` adds feedback
+label `feedback`). *Follow-ups* lists what agents left for later on the items of the
+sprint and you have not [decided about](#follow-ups). The TUI `I` key opens the same review; `a` adds feedback
 and `w` writes the document, asking first if there is one already. With
 
 ```toml
@@ -1777,7 +1911,8 @@ The `startup` hook reapplies badges to every board after a server restart.
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
 Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
-clears it, and the selected item stays selected.
+clears it, and the selected item stays selected. If no item in the view matches, the board
+says so, with the key that clears the filter.
 
 What you write in the editor is not lost if it cannot be saved: a field is wrong, the
 title is empty, the database refuses it or the editor exits with an error. The message
@@ -1799,6 +1934,15 @@ form. Enter on Create submits and Esc cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned.
 
+<a id="esc-in-a-form"></a>
+`Esc` closes a form right away only if you have not changed anything in it.
+Otherwise the first `Esc` keeps the form and says
+`Press again to discard what you entered`; a second one closes it, and any other key
+goes on with the form. This holds for every form with a text input, the feedback in the
+Sprint Review and the message in the sprint planner. A form that opens with values, such
+as the length of a sprint or the name of the board, only asks if they differ from those.
+While there is something to lose, the footer shows `Esc Esc Discard`.
+
 Pasted text goes into the current input as a whole: it never submits a form or
 triggers a shortcut, and without an input nothing happens. Messages to an agent,
 block reasons and notes, rework reasons, the description, the acceptance criteria
@@ -1819,15 +1963,19 @@ TUI item actions mirror the CLI:
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
-| `item rank` | `[` / `]` (within the same priority group) |
+| `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
+| — | `P` (into the active sprint or back to the backlog, also for all marked items) |
+| `item rank` | `[` / `]` (within the same priority group; not in Done) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
+| `item review cancel` | `v` while the review goes on, then `c` |
 | — | `D` (the item's changes; see [Looking at the changes](#looking-at-the-changes)) |
 | `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
+| `item finalize cancel` | `d` while the merge goes on, then `c` |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |
@@ -1840,6 +1988,8 @@ TUI item actions mirror the CLI:
 | `item list --include-archived` | `H` toggles the Archived column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
 | `sprint review` | `I` (`a` add feedback, `w` write the document) |
+| `follow-up list` | `O` (`a` shows all or only the open ones) |
+| `follow-up file` / `follow-up dismiss` | `O`, then `n` / `x` |
 | `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
@@ -1882,17 +2032,17 @@ they are stored in the description with a warning header and truncated at
 8000 characters. Both importers support `--dry-run`, `--json`,
 `--sprint auto|current|backlog` and report imported keys, skipped refs and
 truncated bodies.
-`backup` writes the versioned JSON backup format, including every sprint and
-its item events; `--out` writes a file. `restore` inserts a backup into a
+`backup` writes the versioned JSON backup format, including every sprint, its item
+events and the follow-ups; `--out` writes a file. `restore` inserts a backup into a
 fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`
 overrides the saved repository path, and `--dry-run` validates and prints counts
 without writing. Herdr workspace/pane/tab/agent links are **not** restored — run
 `item start` again after restoring.
 
 The Details panel (`i`) shows the last ten events and any event notes (block
-reasons, unblock notes). `J` / `K` (or PageDown / PageUp) and Home / End scroll it
-when the content is taller than the panel; they do nothing while it is hidden, and
-it always appears from the top. Press Enter on a card to open the same information as a
+reasons, unblock notes), with times in your local time zone. `J` / `K` (or PageDown /
+PageUp) and Home / End scroll it when the content is taller than the panel; they do
+nothing while it is hidden, and it always appears from the top. Press Enter on a card to open the same information as a
 read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 `r` reloads the snapshot in place (keeping the scroll position), and Esc /

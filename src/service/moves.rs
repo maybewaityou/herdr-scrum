@@ -14,7 +14,7 @@ use anyhow::anyhow;
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, Message, Status};
 use crate::herdr::Herdr;
-use crate::store::{Store, StoreError};
+use crate::store::{NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
@@ -22,7 +22,8 @@ use super::dod::Checks;
 use super::finalize::{FinalizeOptions, request_finalize};
 use super::notify::{Undelivered, announce};
 use super::refusal::Refusal;
-use super::start::{StartOutcome, release_managed_tab};
+use super::release::{LeftOpen, release_managed_tab};
+use super::start::StartOutcome;
 use super::sync::HandBack;
 use super::worktree::uncommitted_review_warning;
 
@@ -30,6 +31,9 @@ use super::worktree::uncommitted_review_warning;
 pub struct MoveOptions {
     /// Skip the dependency guard, the DoD gate and the finalize gate.
     pub force: bool,
+    /// Take back the last move. The item only goes back to where it was, so the
+    /// dependency guard and the DoR gate do not apply, and nothing is bypassed.
+    pub undo: bool,
     /// Leave Herdr alone (badges, tabs). Used by tests and dry contexts.
     pub skip_herdr: bool,
     /// For a move to Done: the Automatic Review that accepts the item. Without
@@ -52,6 +56,8 @@ pub struct MoveOutcome {
     pub dod_checks: Vec<(String, Vec<DodCheckResult>)>,
     /// What Automatic Review did about items that entered Review.
     pub review_notices: Vec<Notice>,
+    /// What the items had in another Herdr session.
+    pub left_open: LeftOpen,
 }
 
 /// Move one item, running every guard and side effect.
@@ -66,10 +72,11 @@ pub fn move_one(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    guard_blockers(store, board, &before.key, target, options.force)?;
+    let unguarded = options.force || options.undo;
+    guard_blockers(store, board, &before.key, target, unguarded)?;
 
     let mut outcome = MoveOutcome::default();
-    if enters_ready(&before, target) {
+    if enters_ready(&before, target) && !options.undo {
         dor_gate(store, board, config, &before, options.force, &mut outcome)?;
     }
     if accepts_done(&before, target) {
@@ -99,11 +106,14 @@ pub fn move_one(
                     language: config.agent_language(),
                     auto_review: options.accepting,
                     returns_unmerged: auto_review::is_on(config, board),
+                    dod: config.dod_for(&board.slug).items.clone(),
                 },
             )?;
             if let Some(mut started) = started {
                 // Never hand the finalizer's token back to a front end.
                 started.prompt.clear();
+                // The human hears it now, and not only the Finalizer after the merge.
+                outcome.left_open.append(started.left_open.clone());
                 outcome.finalize_started = Some(started);
                 return Ok(outcome);
             }
@@ -113,6 +123,7 @@ pub fn move_one(
     let hand_back = begin_hand_back(store, slice::from_ref(&before), target, options);
     let mut after = match options.accepting {
         Some(id) => store.accept_reviewed(board.id, key, id)?,
+        None if options.undo => store.undo_move(board.id, key, target)?,
         None => store.move_item(board.id, key, target)?,
     };
     if let Some(hand_back) = hand_back {
@@ -182,18 +193,21 @@ pub fn report_completion(
     board: &Board,
     config: &Config,
     key: &str,
-    summary: &str,
+    report: NewReport<'_>,
     options: MoveOptions,
     caller_pane: Option<&str>,
 ) -> anyhow::Result<MoveOutcome> {
-    let summary = summary.trim();
-    if summary.is_empty() {
+    let report = NewReport {
+        summary: report.summary.trim(),
+        ..report
+    };
+    if report.summary.is_empty() {
         return Err(anyhow!("a Completion Report needs a summary"));
     }
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let after = store.report_completion(board.id, key, summary, caller_pane)?;
+    let after = store.report_completion(board.id, key, report, caller_pane)?;
     let mut outcome = MoveOutcome::default();
     // Also when it already is in Review: the agent went on and reports again.
     request_auto_review(store, board, config, &after, &mut outcome);
@@ -256,7 +270,8 @@ pub(super) fn settle_move(
     if !options.skip_herdr {
         let herdr = Herdr::new();
         let mode = config.workspace_mode_for(&board.slug);
-        apply_link_side_effects(&herdr, store, Some(&before), &after, mode);
+        let left_open = &mut outcome.left_open;
+        apply_link_side_effects(&herdr, store, Some(&before), &after, mode, left_open);
         refresh_workspace_summary(&herdr, store, board, mode);
     }
     push_flow_warnings(store, board, config, &[before], after.status, outcome);
@@ -325,7 +340,8 @@ pub fn move_many(
         let mode = config.workspace_mode_for(&board.slug);
         for item in &moved {
             let previous = before.iter().find(|candidate| candidate.key == item.key);
-            apply_link_side_effects(&herdr, store, previous, item, mode);
+            let left_open = &mut outcome.left_open;
+            apply_link_side_effects(&herdr, store, previous, item, mode, left_open);
         }
         refresh_workspace_summary(&herdr, store, board, mode);
     }
@@ -555,19 +571,27 @@ fn describe_failure(result: &DodCheckResult) -> Message {
     }
 }
 
+/// Whether a move has dropped the link of an item.
+fn is_unlinked(before: &Item, after: &Item) -> bool {
+    before.workspace_id != after.workspace_id
+        || before.tab_id != after.tab_id
+        || before.pane_id != after.pane_id
+}
+
 /// Refresh badges for a moved item and close a shared tab the move released.
-pub fn apply_link_side_effects(
+fn apply_link_side_effects(
     herdr: &Herdr,
     store: &Store,
     before: Option<&Item>,
     after: &Item,
     configured: WorkspaceMode,
+    left_open: &mut LeftOpen,
 ) {
     match before {
         Some(before) => {
             refresh_after_link_change(herdr, store, before, after, configured);
-            if before.tab_id != after.tab_id {
-                release_managed_tab(herdr, store, before, configured);
+            if is_unlinked(before, after) {
+                release_managed_tab(herdr, store, before, configured, left_open);
             }
         }
         None => refresh_item_badges(herdr, store, after, configured),
@@ -663,6 +687,7 @@ pub(super) mod tests {
 
     const OFFLINE: MoveOptions = MoveOptions {
         force: false,
+        undo: false,
         skip_herdr: true,
         accepting: None,
     };
@@ -704,8 +729,7 @@ pub(super) mod tests {
             Status::Done,
             MoveOptions {
                 force: true,
-                skip_herdr: true,
-                accepting: None,
+                ..OFFLINE
             },
         )
         .expect("forced");
@@ -834,8 +858,7 @@ pub(super) mod tests {
             Status::Ready,
             MoveOptions {
                 force: true,
-                skip_herdr: true,
-                accepting: None,
+                ..OFFLINE
             },
         )
         .expect("forced");

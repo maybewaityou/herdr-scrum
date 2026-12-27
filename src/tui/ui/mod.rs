@@ -21,7 +21,9 @@ mod board;
 mod charts;
 mod details;
 mod dialogs;
+mod follow_ups;
 mod forms;
+mod guide;
 mod help;
 mod i18n;
 mod modal_hints;
@@ -33,6 +35,8 @@ mod theme;
 mod wrap;
 
 #[cfg(test)]
+mod discard_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod language_tests;
@@ -42,7 +46,7 @@ mod test_support;
 pub use self::board::{hit_test, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
-pub use self::i18n::{fill, is_translated, set_locale, status_label, tr};
+pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
 pub use self::refusal::explain;
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
@@ -53,17 +57,19 @@ use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
-    draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview, draw_sprint_history,
-    draw_unlink_modal,
+    draw_dependencies, draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview,
+    draw_round_dialog, draw_sprint_history, draw_unlink_modal, draw_unplan_modal,
 };
+use self::follow_ups::draw_follow_ups;
 use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
+use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
-use self::theme::{accent, on_accent, text};
+use self::theme::{accent, on_accent, text, yellow};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     // For all that is drawn without a colour of its own.
@@ -78,7 +84,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
         }
+        // The keys that these name do nothing while an overlay is open.
         if top.is_none() {
+            draw_guide(frame, view, &layout.columns);
             draw_footer(frame, view, layout.footer);
         }
     }
@@ -99,8 +107,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
 /// Whether there is more text than fits into the overlay, so that it scrolls.
 fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> bool {
+    let asks = view.asks_to_discard && view.active_modal() == Some(modal);
     match modal {
-        Modal::Planner => return draw_planner(frame, view, area),
+        Modal::Planner => return draw_planner(frame, view, asks, area),
         Modal::PlannerPreview => {
             if let Some(preview) = &view.planner_preview {
                 return draw_planner_preview(frame, view, preview, area);
@@ -126,6 +135,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 draw_move_picker(frame, picker, area);
             }
         }
+        Modal::Dependencies => {
+            if let Some(picker) = &view.dependency_picker {
+                draw_dependencies(frame, view, picker, area);
+            }
+        }
         Modal::BatchMove => {
             if let Some(picker) = &view.batch_move {
                 draw_batch_move_picker(frame, picker, area);
@@ -138,37 +152,37 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::LinkForm => {
             if let Some(form) = &view.link_form {
-                draw_link_form(frame, form, area);
+                draw_link_form(frame, form, asks, area);
             }
         }
         Modal::NoteForm => {
             if let Some(form) = &view.note_form {
-                draw_note_form(frame, form, area);
+                draw_note_form(frame, form, asks, area);
             }
         }
         Modal::ReworkForm => {
             if let Some(form) = &view.rework_form {
-                return draw_rework_form(frame, form, area);
+                return draw_rework_form(frame, form, asks, area);
             }
         }
         Modal::PromptForm => {
             if let Some(form) = &view.prompt_form {
-                draw_prompt_form(frame, form, area);
+                draw_prompt_form(frame, form, asks, area);
             }
         }
         Modal::RenameForm => {
             if let Some(form) = &view.rename_form {
-                draw_rename_form(frame, form, area);
+                draw_rename_form(frame, form, asks, area);
             }
         }
         Modal::SprintForm => {
             if let Some(form) = &view.sprint_form {
-                draw_sprint_form(frame, form, area);
+                draw_sprint_form(frame, form, asks, area);
             }
         }
         Modal::SprintEditForm => {
             if let Some(form) = &view.sprint_edit_form {
-                draw_sprint_edit_form(frame, form, area);
+                draw_sprint_edit_form(frame, form, asks, area);
             }
         }
         Modal::PendingCloseSprint => {
@@ -183,7 +197,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::NewItem => {
             if let Some(form) = &view.new_item {
-                draw_new_item_modal(frame, form, area);
+                draw_new_item_modal(frame, form, asks, area);
             }
         }
         Modal::Dropdown => {
@@ -198,12 +212,17 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::SprintReview => {
             if let Some(review) = &view.sprint_review {
-                return draw_sprint_review(frame, review, area);
+                return draw_sprint_review(frame, review, asks, area);
             }
         }
         Modal::Retro => {
             if let Some(retro) = &view.retro {
                 return draw_retro(frame, retro, area);
+            }
+        }
+        Modal::FollowUps => {
+            if let Some(list) = &view.follow_up_list {
+                return draw_follow_ups(frame, view, list, area);
             }
         }
         Modal::EventPrompt => {
@@ -243,9 +262,19 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
             }
         }
+        Modal::Round => {
+            if let Some(dialog) = &view.round_dialog {
+                draw_round_dialog(frame, view, dialog, area);
+            }
+        }
         Modal::PendingArchive => {
             if let Some(pending) = &view.pending_archive {
                 draw_archive_modal(frame, pending, area);
+            }
+        }
+        Modal::PendingUnplan => {
+            if let Some(pending) = &view.pending_unplan {
+                draw_unplan_modal(frame, pending, area);
             }
         }
         Modal::Help => return draw_help(frame, &view.help_scroll, area),
@@ -332,6 +361,17 @@ fn keep_in_range(scroll: &Cell<u16>, max_scroll: u16) -> u16 {
     let offset = scroll.get().min(max_scroll);
     scroll.set(offset);
     offset
+}
+
+/// On the lower side of a form while the next Esc discards what was entered in it.
+/// Which key that is stands in the footer.
+fn discard_question(asks: bool) -> Line<'static> {
+    if !asks {
+        return Line::default();
+    }
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
+    let question = tr("Press again to discard what you entered");
+    Line::styled(format!(" {question} "), style)
 }
 
 fn active_style() -> Style {
@@ -481,6 +521,7 @@ mod tests {
                     view.burndown = Some(BurndownView {
                         sprint: burndown_sprint(),
                         snapshots: Vec::new(),
+                        today: "2026-12-02".parse().expect("date"),
                     });
                 }),
             ),

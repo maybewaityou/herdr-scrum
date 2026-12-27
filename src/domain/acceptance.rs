@@ -255,6 +255,7 @@ mod tests {
             text: text.to_string(),
             met,
             note: note.map(str::to_string),
+            checked_commit: None,
         }
     }
 

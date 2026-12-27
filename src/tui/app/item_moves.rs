@@ -1,13 +1,15 @@
 //! Moving items: status moves, ranking, marks, batch moves, archiving and undo.
 
+use std::slice;
+
 use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use crate::domain::{Item, Status, allowed_transitions};
 use crate::herdr::Herdr;
 use crate::service::moves;
 use crate::service::{
-    MoveOptions, MoveOutcome, clear_item_badges, move_many, move_one, refresh_workspace_summary,
-    release_managed_tab,
+    LeftOpen, MoveOptions, MoveOutcome, move_many, move_one, refresh_workspace_summary,
+    release_items,
 };
 use crate::store::ReorderTarget;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -29,6 +31,13 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
+        // The rank would change, but nothing on the board.
+        if item.status == Status::Done {
+            self.view.error(status_text!(
+                "Done is sorted by completion time; its items cannot be reordered"
+            ));
+            return;
+        }
 
         let neighbor_key = {
             let column = self.view.items_in_column(self.view.selected_col);
@@ -182,6 +191,7 @@ impl App {
                 if !outcome.warnings.is_empty() {
                     message.push(StatusText::verbatim(outcome.warnings.join("; ")));
                 }
+                message.push_left_open(&outcome.left_open);
                 for notice in &outcome.review_notices {
                     message.push(StatusText::verbatim(notice.to_string()));
                 }
@@ -231,6 +241,7 @@ impl App {
         let mut archived = 0;
         let mut restored = 0;
         let mut restored_from_closed = 0;
+        let mut left_open = LeftOpen::default();
         for key in &keys {
             let Ok(Some(before)) = self.store.get_item(self.board.id, key) else {
                 continue;
@@ -255,8 +266,9 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    clear_item_badges(&herdr, &self.store, &before, self.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, &before, self.workspace_mode());
+                    let released = slice::from_ref(&before);
+                    let mode = self.workspace_mode();
+                    left_open.append(release_items(&herdr, &self.store, released, mode));
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()
                         || item.pane_id.is_some()
@@ -287,6 +299,7 @@ impl App {
                 restored_from_closed
             ));
         }
+        message.push_left_open(&left_open);
         self.view.info(message);
         self.reload_requested = true;
     }
@@ -297,20 +310,10 @@ impl App {
         &mut self,
         key: &str,
         to: Status,
-        force: bool,
+        options: MoveOptions,
     ) -> anyhow::Result<MoveOutcome> {
         let config = self.config.clone();
-        move_one(
-            &mut self.store,
-            &self.board,
-            &config,
-            key,
-            to,
-            MoveOptions {
-                force,
-                ..MoveOptions::default()
-            },
-        )
+        move_one(&mut self.store, &self.board, &config, key, to, options)
     }
 
     pub(super) fn undo_last_move(&mut self) {
@@ -321,23 +324,26 @@ impl App {
         if self.guard_read_only() {
             return;
         }
+        let options = MoveOptions {
+            undo: true,
+            ..MoveOptions::default()
+        };
         match self.store.get_item(self.board.id, &undo.key) {
             Ok(Some(item)) if item.status == undo.to => {
                 match self
-                    .move_with_side_effects(&undo.key, undo.from, true)
-                    .map(|outcome| outcome.items.into_iter().next())
+                    .move_with_side_effects(&undo.key, undo.from, options)
+                    .map(|outcome| (outcome.items.into_iter().next(), outcome.left_open))
                 {
-                    Ok(Some(item)) => {
+                    Ok((Some(item), left_open)) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
-                        self.view.info(status_text!(
-                            "undid {} -> {}",
-                            item.key,
-                            ui::status_label(item.status)
-                        ));
+                        let mut message =
+                            status_text!("undid {} -> {}", item.key, ui::status_label(item.status));
+                        message.push_left_open(&left_open);
+                        self.view.info(message);
                         self.reload_requested = true;
                     }
-                    Ok(None) => self.reload_requested = true,
+                    Ok((None, _)) => self.reload_requested = true,
                     Err(error) => self.view.error(status_text!("undo: {}", error)),
                 }
             }
@@ -387,24 +393,19 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some((key, status)) = self
-            .view
-            .selected_item()
-            .map(|item| (item.key.clone(), item.status))
-        else {
+        let Some(item) = self.view.selected_item().cloned() else {
             self.view.error(status_text!("no item selected"));
             return;
         };
-
-        if status == Status::Review {
-            self.view.pending_done = Some(key);
-            self.view.done_scroll.set(0);
-        } else {
+        if item.status != Status::Review {
             self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
-                key,
-                ui::status_label(status)
+                item.key,
+                ui::status_label(item.status)
             ));
+        } else if !self.show_merge(&item) {
+            self.view.pending_done = Some(item.key);
+            self.view.done_scroll.set(0);
         }
     }
 }
@@ -415,6 +416,7 @@ mod tests {
 
     use crate::domain::Status;
     use crate::store::{ItemFilter, SprintFilter};
+    use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardColumn, SprintView};
 
@@ -451,6 +453,42 @@ mod tests {
             .map(|item| item.key)
             .collect();
         assert_eq!(keys, vec!["S-2", "S-1", "S-3"]);
+    }
+
+    /// `item list` still goes by the rank, so it must not change unnoticed.
+    #[test]
+    fn bracket_keys_leave_done_alone() {
+        let mut app = test_app();
+        for key in ["S-1", "S-2"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(key), None)
+                .expect("item");
+            for status in [
+                Status::Ready,
+                Status::InProgress,
+                Status::Review,
+                Status::Done,
+            ] {
+                app.store
+                    .move_item(app.board.id, key, status)
+                    .expect("move");
+            }
+        }
+        for (key, code) in [("S-1", ']'), ("S-2", '['), ("S-1", '[')] {
+            load_all_items(&mut app);
+            app.select_item(key);
+            app.view.clear_status();
+
+            app.handle_key(KeyCode::Char(code), KeyModifiers::NONE);
+
+            assert_eq!(
+                app.view.status,
+                "Done is sorted by completion time; its items cannot be reordered"
+            );
+            assert!(!app.reload_requested);
+            load_all_items(&mut app);
+            assert!(app.view.items.iter().all(|item| item.rank == 0));
+        }
     }
 
     #[test]
@@ -502,6 +540,51 @@ mod tests {
             .collect();
         assert!(statuses.iter().all(|status| *status == Status::InProgress));
         assert!(app.view.marked.is_empty());
+    }
+
+    /// An undo skips the same rules as `--force`, but nobody has overridden them.
+    #[test]
+    fn ctrl_z_is_an_undo_in_the_history_and_not_forced() {
+        use Status::{Backlog, InProgress, Ready};
+
+        for (from, to) in [(Ready, Backlog), (InProgress, Ready)] {
+            let mut app = test_app();
+            app.config = toml::from_str("[dor]\nrequire_acceptance = true\nenforce = \"block\"")
+                .expect("config");
+            let board = app.board.id;
+            for title in ["work", "blocker"] {
+                app.store
+                    .create_item(board, &sample_new_item(title), None)
+                    .expect("item");
+            }
+            app.store.add_dependency(board, "S-1", "S-2").unwrap();
+            for status in [Ready, InProgress] {
+                app.store.move_item(board, "S-1", status).expect("move");
+                if status == from {
+                    break;
+                }
+            }
+            app.store.move_item(board, "S-1", to).expect("move back");
+            app.last_move = Some(UndoMove {
+                key: "S-1".to_string(),
+                from,
+                to,
+            });
+            let item = app.store.get_item(board, "S-1").unwrap().unwrap();
+            let before = app.store.events_for_item(item.id).unwrap().len();
+
+            app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+
+            assert!(!app.view.status_is_error, "{}", app.view.status);
+            let events = app.store.events_for_item(item.id).unwrap();
+            let [undone] = &events[before..] else {
+                panic!("one event: {:?}", &events[before..]);
+            };
+            assert_eq!(undone.kind, "move_undone");
+            assert_eq!(undone.from_status, Some(to));
+            assert_eq!(undone.to_status, Some(from));
+            assert_eq!(undone.note, None);
+        }
     }
 
     #[test]

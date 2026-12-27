@@ -130,17 +130,19 @@ pub enum StoreError {
     #[error("{key} is {}; only an item in Review can be returned for Rework", .status.label())]
     ReworkOutsideReview { key: String, status: Status },
 
-    #[error(
-        "{key} is being reviewed by {agent}; wait for the verdict, or run \
-         `item review cancel {key}` first"
-    )]
-    PendingReviewBlocksRework { key: String, agent: String },
+    /// The CLI and the board each add how to cancel that.
+    #[error("{key} is being reviewed by {agent}")]
+    UnderReview { key: String, agent: String },
 
-    #[error(
-        "{key} is being merged by {agent}; wait for the result, or run \
-         `item finalize cancel {key}` first"
-    )]
-    PendingFinalizeBlocksRework { key: String, agent: String },
+    /// Likewise.
+    #[error("{key} is being merged by {agent}")]
+    BeingMerged { key: String, agent: String },
+
+    #[error("follow-up not found: #{0}")]
+    FollowUpNotFound(i64),
+
+    #[error("follow-up #{id} is already filed as {key}")]
+    FollowUpFiled { id: i64, key: String },
 
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),
@@ -192,6 +194,12 @@ pub enum StoreError {
 
     #[error("backup dependency references an unknown item: {0}")]
     UnknownDependencyItem(String),
+
+    #[error("backup follow-up references an unknown item: {0}")]
+    UnknownFollowUpItem(String),
+
+    #[error("backup follow-up #{0} does not say which item was made of it, or should not")]
+    InconsistentFollowUp(i64),
 
     #[error("duplicate dependency in backup: {0} -> {1}")]
     DuplicateDependency(String, String),

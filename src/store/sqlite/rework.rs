@@ -5,9 +5,8 @@ use rusqlite::{Connection, params};
 use super::agents::link_payload;
 use super::auto_review::guard_returning;
 use super::error::StoreError;
-use super::finalize::blocking_finalize;
 use super::items::query_item;
-use super::reviews::blocking_review;
+use super::reviews::guard_unattended;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
 use crate::domain::{EventKind, Item, Rework, ReworkBy, Status};
@@ -46,15 +45,7 @@ fn ensure_reworkable(conn: &Connection, item: &Item) -> Result<(), StoreError> {
         let status = item.status;
         return Err(StoreError::ReworkOutsideReview { key, status });
     }
-    if let Some(review) = blocking_review(conn, item.id)? {
-        let agent = review.reviewer_agent;
-        return Err(StoreError::PendingReviewBlocksRework { key, agent });
-    }
-    if let Some(finalize) = blocking_finalize(conn, item.id)? {
-        let agent = finalize.agent;
-        return Err(StoreError::PendingFinalizeBlocksRework { key, agent });
-    }
-    Ok(())
+    guard_unattended(conn, item)
 }
 
 impl Store {

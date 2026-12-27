@@ -56,17 +56,12 @@ impl App {
             _ => suggestion.clone(),
         };
 
-        self.view.rework_form = Some(ReworkForm {
-            item_key: item.key,
-            suggestion,
-            text,
-            running_agent: match recipient {
-                Recipient::Linked(agent) => Some(agent),
-                Recipient::New => None,
-            },
-            field: ReworkField::Reason,
-            scroll: Default::default(),
-        });
+        let running_agent = match recipient {
+            Recipient::Linked(agent) => Some(agent),
+            Recipient::New => None,
+        };
+        let form = ReworkForm::new(item.key, suggestion, text, running_agent);
+        self.view.rework_form = Some(form);
         self.long_text_request = None;
         self.view
             .info(status_text!("rework: check the reason, then send it"));
@@ -178,6 +173,9 @@ impl App {
                 for warning in &outcome.warnings {
                     status.push(StatusText::verbatim(shortened(warning)));
                 }
+                if let Some(started) = &outcome.started {
+                    status.push_left_open(&started.left_open);
+                }
                 self.report(status, false);
                 self.pending_select = Some(key);
             }
@@ -229,6 +227,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         let verdict = ReviewVerdict::Rejected;
@@ -277,6 +276,8 @@ mod tests {
         assert_eq!(text(&app), "line one\nline two");
 
         press(&mut app, KeyCode::Esc);
+        assert_eq!(text(&app), "line one\nline two");
+        press(&mut app, KeyCode::Esc);
         assert!(app.view.rework_form.is_none());
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
         assert_eq!(item.status, Status::Review);
@@ -303,13 +304,19 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
-        for key in ['w', 'v'] {
-            press(&mut app, KeyCode::Char(key));
-            assert!(app.view.rework_form.is_none() && app.view.start_form.is_none());
-            assert!(app.view.status.contains("review-demo-s-1"), "{key}");
-        }
+        press(&mut app, KeyCode::Char('w'));
+        assert!(app.view.rework_form.is_none());
+        assert_eq!(
+            app.view.status,
+            "S-1 is being reviewed by review-demo-s-1; wait for the verdict, \
+             or press v to cancel the review"
+        );
+        press(&mut app, KeyCode::Char('v'));
+        assert!(app.view.start_form.is_none() && app.view.round_dialog.is_some());
+        press(&mut app, KeyCode::Esc);
 
         let next = NextStep::Stopped {
             cause: StopCause::NoVerdict,

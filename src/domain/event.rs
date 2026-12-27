@@ -35,6 +35,8 @@ pub enum EventKind {
     Created,
     Edited,
     Moved,
+    /// The human took back their last move.
+    MoveUndone,
     /// Legacy sprint membership change (before `added_to_sprint`).
     Planned,
     AddedToSprint,
@@ -92,6 +94,9 @@ pub enum EventKind {
     DodCheckInterrupted,
     /// Automatic Review needs the human; the note says why.
     AutoReviewStopped,
+    /// Automatic Review went on with the item in this Herdr session and left its tab
+    /// in another one open; the note says in which.
+    TabLeftOpen,
     DodBypassed,
     DorBypassed,
     Refined,
@@ -107,6 +112,7 @@ impl EventKind {
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
+        EventKind::MoveUndone,
         EventKind::Planned,
         EventKind::AddedToSprint,
         EventKind::RemovedFromSprint,
@@ -148,6 +154,7 @@ impl EventKind {
         EventKind::DodChecked,
         EventKind::DodCheckInterrupted,
         EventKind::AutoReviewStopped,
+        EventKind::TabLeftOpen,
         EventKind::DodBypassed,
         EventKind::DorBypassed,
         EventKind::Refined,
@@ -159,6 +166,7 @@ impl EventKind {
             EventKind::Created => "created",
             EventKind::Edited => "edited",
             EventKind::Moved => "moved",
+            EventKind::MoveUndone => "move_undone",
             EventKind::Planned => "planned",
             EventKind::AddedToSprint => "added_to_sprint",
             EventKind::RemovedFromSprint => "removed_from_sprint",
@@ -200,6 +208,7 @@ impl EventKind {
             EventKind::DodChecked => "dod_checked",
             EventKind::DodCheckInterrupted => "dod_check_interrupted",
             EventKind::AutoReviewStopped => "auto_review_stopped",
+            EventKind::TabLeftOpen => "tab_left_open",
             EventKind::DodBypassed => "dod_bypassed",
             EventKind::DorBypassed => "dor_bypassed",
             EventKind::Refined => "refined",

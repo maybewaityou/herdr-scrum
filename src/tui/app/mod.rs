@@ -19,14 +19,17 @@ use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
-    agent_status_by_pane, announce, cleanup_finished_rounds, clear_item_badges,
-    refresh_changed_badges, refresh_workspace_summary, release_managed_tab, sync_agents,
-    unsaved_items, your_turns,
+    agent_status_by_pane, announce, cleanup_finished_rounds, refresh_changed_badges,
+    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
 mod agents;
+#[cfg(test)]
+mod another_session_tests;
+mod dependencies;
+mod follow_ups;
 mod form_keys;
 mod forms;
 mod input;
@@ -40,6 +43,9 @@ mod refusal_tests;
 mod reports;
 mod retro;
 mod rework;
+mod rounds;
+#[cfg(test)]
+mod rounds_tests;
 mod sprints;
 #[cfg(test)]
 mod status_tests;
@@ -48,20 +54,21 @@ mod view;
 #[cfg(test)]
 pub(super) mod test_support;
 
+pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
-    BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
-    NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, ReworkField,
-    ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
-    StartForm, StartMode,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
+    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
+    PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm,
+    SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::view::{
-    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Modal,
-    PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView,
-    SprintView, StandupView, SwimlaneGroup, SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Lasted,
+    Modal, NoCards, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory,
+    SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -256,13 +263,17 @@ impl App {
     }
 
     /// Reload once if the database changed or an action asked for it; a finished
-    /// start does both. Called before each draw.
-    pub fn reload_if_changed(&mut self) {
+    /// start does both. Returns whether there may be anything new to show. Called
+    /// before each draw.
+    pub fn reload_if_changed(&mut self) -> bool {
         let changed = self.db_changed();
-        if std::mem::take(&mut self.reload_requested) || changed {
+        let reloads = std::mem::take(&mut self.reload_requested) || changed;
+        if reloads {
             self.reload();
         }
+        let waited = self.waiting_reports.len();
         self.show_waiting_reports();
+        reloads || self.waiting_reports.len() != waited
     }
 
     /// True when another connection has written since the last reload began.
@@ -291,6 +302,8 @@ impl App {
                     .list_items_for_sprint(self.board.id, id, self.view.show_archived)?
             }
         };
+        // The view may lack items that the board has.
+        self.view.no_items = items.is_empty() && !self.store.has_items(self.board.id)?;
         self.view.refresh_items(items);
         self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         let sprint = self.view.viewed_sprint();
@@ -441,14 +454,14 @@ impl App {
             ZonedDateTime::now().date(),
         ) {
             Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
+                let mut message = StatusText::verbatim(outcome.message());
                 if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
-                    for item in &summary.carryover {
-                        clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                        release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
-                    }
+                    let mode = self.workspace_mode();
+                    let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
+                    message.push_left_open(&left_open);
                     self.ask_about_events(&summary.sprint);
                 }
-                self.report(StatusText::verbatim(outcome.message()), false);
+                self.report(message, false);
             }
             // The header shows the overdue state on every frame.
             Ok(_) => {}
@@ -479,6 +492,10 @@ impl App {
         if let Err(error) = self.load_items() {
             problems.push(status_text!("items: {}", error));
         }
+        match self.store.status_since(self.board.id) {
+            Ok(since) => self.view.status_since = since,
+            Err(error) => problems.push(status_text!("items: {}", error)),
+        }
         match self.store.current_reviews(self.board.id) {
             Ok(reviews) => self.view.reviews = reviews,
             Err(error) => problems.push(status_text!("reviews: {}", error)),
@@ -487,6 +504,7 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
+        problems.extend(self.refresh_round_dialog());
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
             Err(error) => problems.push(status_text!("check rounds: {}", error)),
@@ -501,6 +519,10 @@ impl App {
         match your_turns(&self.store, &self.board, &self.config) {
             Ok(keys) => self.view.your_turns = keys,
             Err(error) => problems.push(status_text!("your turn: {}", error)),
+        }
+        match self.store.follow_ups(self.board.id) {
+            Ok(follow_ups) => self.view.follow_ups = follow_ups,
+            Err(error) => problems.push(status_text!("follow-ups: {}", error)),
         }
         self.view.completions.clear();
         for item in &self.view.items {
@@ -609,7 +631,8 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::{Completion, Status};
-    use crate::service::install_plugin;
+    use crate::herdr::client::TEST_READ_TIMEOUT;
+    use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
     use crate::test_script::write_script;
     use crate::tui::app::keymap::KeyAction;
@@ -839,6 +862,70 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_item_is_on_top_of_done_and_stays_selected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let board_id = app.board.id;
+        for key in ["S-1", "S-2", "S-3", "S-4"] {
+            app.store
+                .create_item(board_id, &sample_new_item(key), None)
+                .expect("item");
+        }
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store.move_item(board_id, "S-3", status).expect("move");
+        }
+        for key in ["S-1", "S-2", "S-4"] {
+            finish(&mut app.store, board_id, key);
+        }
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE item SET completed_at = '2020-01-0' || id || 'T08:00:00Z'
+                 WHERE status = 'done'",
+                [],
+            )
+            .unwrap();
+        let done = |app: &App| {
+            let items = app.view.items_in_column(5).into_iter();
+            items.map(|item| item.key.clone()).collect::<Vec<_>>()
+        };
+        app.reload();
+        assert_eq!(done(&app), ["S-4", "S-2", "S-1"]);
+
+        app.select_item("S-3");
+        // As the worker behind `d` does, which has a connection of its own.
+        let moved = move_one(
+            &mut Store::open(&path).expect("second store"),
+            &app.board,
+            &app.config,
+            "S-3",
+            Status::Done,
+            MoveOptions {
+                skip_herdr: true,
+                ..MoveOptions::default()
+            },
+        );
+        let update = agents::accepted("S-3".to_string(), moved, &app.view.keymap);
+        app.start_tx.send(update).expect("send");
+        app.poll_start_results();
+        app.reload();
+
+        assert_eq!(
+            done(&app),
+            ["S-3", "S-4", "S-2", "S-1"],
+            "{}",
+            app.view.status
+        );
+        assert_eq!((app.view.selected_col, app.view.selected_row), (5, 0));
+    }
+
+    #[test]
     fn the_backlog_column_also_has_items_of_the_active_sprint() {
         let mut app = test_app();
         let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
@@ -869,6 +956,72 @@ mod tests {
             .unwrap();
         app.reload();
         assert!(!app.view.marks_sprint(app.view.items_in_column(1)[0]));
+    }
+
+    #[test]
+    fn only_a_board_without_any_item_is_new() {
+        let mut app = test_app();
+        app.reload();
+        assert_eq!(app.view.no_cards(), Some(NoCards::NoItems));
+        app.view.filter = "work".to_string();
+        assert_eq!(app.view.no_cards(), Some(NoCards::NoItems));
+        app.view.filter.clear();
+
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.reload();
+        assert_eq!(app.view.no_cards(), Some(NoCards::NoItems));
+        for title in ["work", "more"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), Some(sprint.id))
+                .expect("item");
+        }
+        app.reload();
+        assert_eq!(app.view.no_cards(), None);
+
+        // The view has none of them any more, but the board does.
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        app.store.archive_item(app.board.id, "S-2").unwrap();
+        app.store
+            .close_sprint_with_goal(app.board.id, None, None)
+            .unwrap();
+        app.reload();
+        assert!(app.view.items.is_empty());
+        assert_eq!(app.view.no_cards(), None);
+        app.view.filter = "nomatch".to_string();
+        assert_eq!(app.view.no_cards(), None, "there is nothing to hide");
+    }
+
+    #[test]
+    fn a_filter_without_a_match_is_told_from_a_new_board() {
+        let mut app = test_app();
+        for title in ["first", "second"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        app.reload();
+        for (filter, expected) in [
+            ("first", None),
+            ("nomatch", Some(NoCards::Filtered)),
+            (" ", None),
+        ] {
+            app.view.filter = filter.to_string();
+            assert_eq!(app.view.no_cards(), expected, "{filter:?}");
+            app.reload();
+            assert_eq!(app.view.no_cards(), expected, "{filter:?}");
+        }
+
+        // The filter hides nothing that these columns would show.
+        app.view.filter = "nomatch".to_string();
+        app.view.columns = vec![Status::Review, Status::Done];
+        assert_eq!(app.view.no_cards(), None);
     }
 
     #[test]
@@ -980,6 +1133,9 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         app.reload_if_changed();
+        assert_eq!(app.view.status, "", "it still asks about the title");
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        app.reload_if_changed();
         assert_eq!(
             app.view.status,
             "new item cancelled · start S-3: herdr timed out · started S-4 as claude"
@@ -1083,6 +1239,10 @@ mod tests {
         assert!(!app.db_changed(), "one more reload is enough");
     }
 
+    /// How long the board waits for a call that hangs. A call next to it that does not
+    /// has to be answered in that time as well, which takes seconds on a busy machine.
+    const WHILE_HERDR_HANGS: Duration = Duration::from_secs(10);
+
     /// An app that runs an installed plugin, and a Herdr without agents that lists
     /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
     fn app_with_a_plugin(dir: &Path) -> App {
@@ -1172,6 +1332,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().expect("tempdir");
             let mut app = app_with_a_plugin(dir.path());
+            TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
             mark(dir.path(), how);
             install(dir.path(), "8-0", "two");
             app.reload();
@@ -1197,11 +1358,12 @@ mod tests {
         for file in ["agents-hang", "plugin-hangs"] {
             mark(dir.path(), file);
         }
+        TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
         let started = Instant::now();
         app.reload();
         let waited = started.elapsed();
         assert!(app.view.new_version);
         assert!(app.view.notice.contains("timed out"), "{}", app.view.notice);
-        assert!(waited < Duration::from_secs(6), "twice 3 s: {waited:?}");
+        assert!(waited < 2 * WHILE_HERDR_HANGS, "one by one: {waited:?}");
     }
 }

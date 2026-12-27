@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
+use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -43,6 +44,20 @@ pub(super) fn agent_status_label(status: &str) -> &str {
     }
 }
 
+/// How long something has lasted, such as `12m`. For cards, which are narrow: the
+/// Chinese has no blank before the unit, as in `3点`.
+pub(super) fn lasted_label(lasted: Lasted) -> String {
+    let (count, english, chinese) = match lasted {
+        Lasted::Minutes(minutes) => (minutes, "m", "分钟"),
+        Lasted::Hours(hours) => (hours, "h", "小时"),
+        Lasted::Days(days) => (days, "d", "天"),
+    };
+    match locale() {
+        Locale::En => format!("{count}{english}"),
+        Locale::Zh => format!("{count}{chinese}"),
+    }
+}
+
 /// A status in the history, where the English is that of the CLI.
 pub(super) fn history_status(status: Status) -> &'static str {
     match locale() {
@@ -62,6 +77,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::Created => "创建",
         EventKind::Edited => "编辑",
         EventKind::Moved => "移动",
+        EventKind::MoveUndone => "撤销移动",
         EventKind::Planned => "调整冲刺",
         EventKind::AddedToSprint => "加入冲刺",
         EventKind::RemovedFromSprint => "移出冲刺",
@@ -103,6 +119,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DodChecked => "完成定义校验",
         EventKind::DodCheckInterrupted => "校验被中断",
         EventKind::AutoReviewStopped => "自动审核停下",
+        EventKind::TabLeftOpen => "标签页未关",
         EventKind::DodBypassed => "跳过完成定义",
         EventKind::DorBypassed => "跳过就绪定义",
         EventKind::Refined => "细化",
@@ -226,6 +243,10 @@ translations! {
         // Footer
         "Navigate" => "导航",
         "Your turn" => "轮到你",
+        "New item from it" => "转为工作项",
+        "Dismiss" => "不处理",
+        "Show all" => "显示全部",
+        "Open only" => "只看未处理",
         "Details" => "详情",
         "Full details" => "完整详情",
         "New" => "新建",
@@ -243,6 +264,9 @@ translations! {
         "Accept" => "接受",
         "Archive" => "归档",
         "Restore" => "恢复",
+        "To sprint" => "加入冲刺",
+        "To backlog" => "移回 Backlog",
+        "Dependencies" => "依赖",
         "Clear" => "清除标记",
         "Clear filter" => "清除过滤",
         "Clear marks, filter" => "先清除标记，再清除过滤",
@@ -252,12 +276,15 @@ translations! {
         "Select" => "确定",
         "Close" => "关闭",
         "Cancel" => "取消",
+        "Discard" => "放弃",
+        "Press again to discard what you entered" => "再按一次放弃已输入的内容",
         "Back" => "返回",
         "Later" => "以后再说",
         "Refresh" => "刷新",
         "Send" => "发送",
         "Save" => "保存",
         "Add" => "添加",
+        "Add / remove" => "添加/移除",
         "View" => "查看",
         "Change" => "切换",
         "Write" => "写入",
@@ -281,6 +308,8 @@ translations! {
         "Edit in $EDITOR" => "在 $EDITOR 中编辑",
         "Create item" => "新建工作项",
         "Return for rework" => "退回返工",
+        "Cancel the review" => "取消审核",
+        "Cancel the merge" => "取消合并",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -289,6 +318,7 @@ translations! {
         "Planner preview" => "规划预览",
         "Standup (t)" => "站会 (t)",
         "Details (Enter)" => "详情 (Enter)",
+        "Dependencies (a)" => "依赖 (a)",
         "Forms & pickers" => "表单与选择器",
         "Filter mode (/)" => "过滤模式 (/)",
         // Help descriptions
@@ -321,7 +351,15 @@ translations! {
         "rename item" => "重命名工作项",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
         "jump to the item's agent, tab or worktree" => "跳到工作项的 Agent、标签页或 worktree",
-        "plan selected item" => "把选中项加入冲刺",
+        "choose what the item depends on" => "选择工作项的依赖",
+        "into sprint / back to backlog (or marked items)" => {
+            "加入冲刺/移回 Backlog(或已标记项)"
+        }
+        "filter by key, title" => "按编号、标题过滤",
+        "choose item" => "选择工作项",
+        "add / remove the dependency, saved at once" => "添加/移除依赖,立即保存",
+        "Dependencies of {}" => "{} 的依赖",
+        "no item matches the filter" => "没有匹配的工作项",
         "start or plan a sprint" => "开始或计划冲刺",
         "edit the active sprint, or the viewed one" => "编辑活跃冲刺,或正在查看的冲刺",
         "close sprint" => "关闭冲刺",
@@ -334,9 +372,16 @@ translations! {
         "Cancel and set a final status (Done / Cancelled) instead." => {
             "请取消并先设置终态(完成 / 已取消)。"
         }
+        "Confirm return to the backlog" => "确认移回 Backlog",
+        "Take {} item(s) out of {}?" => "把 {} 个工作项移出 {}？",
+        "They keep their status and agent, but no longer count for the sprint." => {
+            "它们的状态和 Agent 不变，但不再计入这个冲刺。"
+        }
+        "return to the backlog cancelled · marks kept" => "已取消移回 Backlog · 标记保留",
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
         "request an independent agent review" => "请求独立的 Agent 审核",
+        "while a review / merge goes on: see or cancel it" => "审核 / 合并进行中时：查看或取消它",
         "show the item's changes in a pane" => "在窗格中查看工作项的改动",
         "starting" => "启动中",
         "copying ignored files ({})" => "正在复制被忽略的文件（{}）",
@@ -503,6 +548,12 @@ translations! {
         "retrospective: what happened + your notes" => "回顾:冲刺数据与你的笔记",
         "Sprint Review (I)" => "冲刺评审 (I)",
         "Retrospective (T)" => "回顾 (T)",
+        "follow-ups: what agents left for later" => "遗留事项:Agent 留待以后处理的内容",
+        "Follow-ups (O)" => "遗留事项 (O)",
+        "choose" => "选择",
+        "make it an item in the Product Backlog" => "转为 Product Backlog 中的工作项",
+        "dismiss it" => "标记为不处理",
+        "show all / only the open ones" => "显示全部 / 只看未处理",
         "add feedback to the Product Backlog" => "把反馈加入 Product Backlog",
         "write docs/review, counts as held" => "写入 docs/review,记为已召开",
         "draft the notes with the planner" => "让规划器起草笔记",
@@ -520,7 +571,7 @@ translations! {
         "generate sprint plan" => "生成冲刺计划",
         "clear conversation" => "清空对话",
         "scroll transcript" => "滚动对话记录",
-        "close planner" => "关闭规划器",
+        "close planner; twice to discard an unsent message" => "关闭规划器；按两次放弃未发送的消息",
         "accept plan and create sprint" => "接受计划并创建冲刺",
         "close preview" => "关闭预览",
         "scroll" => "滚动",
@@ -533,7 +584,7 @@ translations! {
         "choose option" => "选择选项",
         "open / select / confirm" => "打开 / 选择 / 确认",
         "cycle option" => "循环选项",
-        "cancel" => "取消",
+        "cancel; twice to discard what you entered" => "取消；按两次放弃已输入的内容",
         "type" => "输入文字",
         "filter by key, title, agent, label, description, ref" => {
             "按键、标题、Agent、标签、描述、外部引用过滤"
@@ -597,6 +648,7 @@ translations! {
         "blocked by" => "依赖",
         "blocks" => "被依赖",
         "parent" => "父项",
+        "from" => "来源",
         "children" => "子项",
         "due" => "截止日",
         " (overdue)" => "（已超期）",
@@ -680,6 +732,7 @@ translations! {
         }
         "Not done" => "未完成",
         "Feedback" => "反馈",
+        "{} open, {} dealt with." => "{} 条未处理，{} 条已处理。",
         "None recorded. Add it with `sprint review --feedback \"...\"`; \
          each entry becomes a Product Backlog item." => {
             "还没有记录。用 `sprint review --feedback \"...\"` 添加；每条反馈会成为一个 Product Backlog 项。"
@@ -714,6 +767,16 @@ translations! {
         " · escalated {}×" => " · 已升级 {} 次",
         "What went well" => "做得好的地方",
         "What to improve" => "需要改进的地方",
+        // Follow-ups
+        "Follow-ups" | "follow-ups" => "遗留事项",
+        "{} open" => "{} 条未处理",
+        "Developer Agent" => "实现 Agent",
+        "open" => "未处理",
+        "filed as {}" => "已转为 {}",
+        "dismissed" => "不处理",
+        "follow-up #{} of {}" => "遗留事项 #{}，来自 {}",
+        "Agents have not left anything for later." => "Agent 还没有留下要以后处理的内容。",
+        "No follow-up is open." => "没有未处理的遗留事项。",
         // Burndown
         "Burndown" => "燃尽图",
         "Cumulative flow" => "累积流图",
@@ -730,8 +793,8 @@ translations! {
         }
         "capacity" => "容量",
         "remaining" => "剩余",
-        "Remaining" => "剩余",
         "ideal" => "理想",
+        "today" => "今天",
         "done" => "已完成",
         "… +{} lanes" => "… 还有 {} 个泳道",
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
@@ -753,6 +816,23 @@ translations! {
         "Start sprint" => "开始冲刺",
         "Plan sprint" => "计划冲刺",
         "Confirm Done" => "确认完成",
+        "Review in progress" => "审核进行中",
+        "Merge in progress" => "合并进行中",
+        "Review is over" => "审核已结束",
+        "Merge is over" => "合并已结束",
+        "Reviewer" => "审核者",
+        "Running for" => "已进行",
+        "less than a minute" => "不到 1 分钟",
+        "Outcome" => "结果",
+        "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it." => {
+            "取消后，工作项留在“评审”。你可以重新请人审核、接受或退回它。"
+        }
+        "Automatic Review leaves the item to you then." => {
+            "自动审核随后不再处理它，由你决定下一步。"
+        }
+        "There is nothing to cancel any more." => "已经没有需要取消的操作。",
+        "Cancel the review?" => "确定取消审核？",
+        "Cancel the merge?" => "确定取消合并？",
         "Rename board" => "重命名看板",
         "Edit sprint" => "编辑冲刺",
         "Close sprint" => "关闭冲刺",
@@ -825,6 +905,11 @@ translations! {
         "{} has no agent, workspace or worktree" => "{} 没有 Agent、工作区或 worktree",
         "{}: its agent, tab and workspace are closed" => {
             "{} 的 Agent 已退出，标签页和工作区也已关闭"
+        }
+        "{} is worked on in the Herdr session {}" => "{} 的 Agent 在 Herdr 会话 {} 里",
+        "the tab of {} stays open in the Herdr session {}"
+        | "the tabs of {} stay open in the Herdr session {}" => {
+            "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
         }
         "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",
@@ -905,6 +990,14 @@ translations! {
         // Status messages: closed and cancelled overlays
         "standup closed" => "已关闭站会",
         "details closed" => "已关闭详情",
+        "dependencies closed" => "已关闭依赖清单",
+        "the board has no other item to depend on" => "看板里没有其他可以依赖的工作项",
+        "{} now depends on {}" => "{} 现在依赖 {}",
+        "{} no longer depends on {}" => "{} 不再依赖 {}",
+        "not added: {} already depends on {}, directly or through other items, \
+         so each would wait for the other" => {
+            "没有添加：{} 已经直接或间接依赖 {}，再加上就会互相等待"
+        }
         "dry run preview closed" => "已关闭试运行预览",
         "sprint review closed" => "已关闭冲刺评审",
         "sprint planner closed · G to reopen" => "已关闭冲刺规划器 · 按 G 重新打开",
@@ -929,6 +1022,8 @@ translations! {
         "rename board: type a name" => "重命名看板：请输入名称",
         "rename: name is required" => "重命名：必须填写名称",
         "board renamed to {}" => "看板已重命名为 {}",
+        "this board has followed its repository here from {}"
+            => "看板已随仓库移到这里，原位置：{}",
         "rename: {}" => "重命名：{}",
         "{} has no link to clear" => "{} 没有可解除的关联",
         "link: provide at least one field" => "关联：请至少填写一个字段",
@@ -962,6 +1057,9 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "Done is sorted by completion time; its items cannot be reordered" => {
+            "“完成”列按完成时间排序，不能调整其中工作项的顺序"
+        }
         "{} moved (rank {})" => "已移动 {}（排序值 {}）",
         "rank: {}" => "排序：{}",
         "{} has no available transitions" => "{} 没有合法的流转",
@@ -992,12 +1090,17 @@ translations! {
         "{} (prompt warning: {})" => "{}（简报可能没有送达：{}）",
         "dry run: prompt preview" => "试运行：简报预览",
         "{} is {}; only Review items can be reviewed" => "{} 处于“{}”状态；只有“评审”状态的工作项可以审核",
-        "{} already has a pending review by {}; run `herdr-scrum item review cancel {}` first" => {
-            "{} 已有审核者 {} 在审核；请先运行 `herdr-scrum item review cancel {}`"
+        "{}: the review goes on" => "{} 的审核继续进行",
+        "{}: the merge goes on" => "{} 的合并继续进行",
+        "{}: review cancelled; it stays in Review" => "已取消 {} 的审核；它留在“评审”",
+        "{}: merge cancelled; it stays in Review" => "已取消 {} 的合并；它留在“评审”",
+        "{}: nothing was cancelled, the review was over already ({})" => {
+            "{} 的审核已经结束（{}），没有取消任何操作"
         }
-        "{} has a pending finalize by {}; wait for it or cancel it first" => {
-            "{} 正由收尾 Agent {} 收尾；请等它结束，或先取消收尾"
+        "{}: nothing was cancelled, the merge was over already ({})" => {
+            "{} 的合并已经结束（{}），没有取消任何操作"
         }
+        "cancel: {}" => "取消：{}",
         "review: {}" => "审核：{}",
         "review: agent kind is required" => "审核：必须选择 Agent 类型",
         "starting review for {} as {} (waiting for agent)…" => "正在为 {} 启动审核者 {}（等待它就绪）…",
@@ -1038,6 +1141,13 @@ translations! {
         "tag: {}" => "打 tag：{}",
         "{} is {}; cannot plan it" => "{} 处于“{}”状态，不能加入冲刺",
         "{} planned into {}" => "已把 {} 加入 {}",
+        "{} item(s) planned into {}" => "已把 {} 个工作项加入 {}",
+        "{} item(s) returned to the backlog" => "已把 {} 个工作项移回 Backlog",
+        "{} skipped: {}" => "跳过 {} 个：{}",
+        "already in the sprint ({})" => "已在冲刺里（{}）",
+        "{} ({})" => "{}（{}）",
+        "archived ({})" => "已归档（{}）",
+        "none of the marked items can be planned: {}" => "标记的工作项都不能加入或移出冲刺：{}",
         "{} returned to backlog" => "{} 已返回 Backlog",
         "plan: {}" => "加入冲刺：{}",
         "sprint history: {}" => "冲刺历史：{}",
@@ -1050,6 +1160,9 @@ translations! {
         "{} added to the Product Backlog" => "已把 {} 加入 Product Backlog",
         "feedback: {}" => "反馈：{}",
         "retro: {}" => "回顾：{}",
+        "follow-ups: {}" => "遗留事项：{}",
+        "#{} dismissed" => "#{} 已标记为不处理",
+        "#{} is already filed as {}" => "#{} 已经转为 {}",
         "draft failed: {}" => "起草失败：{}",
         "write: {}" => "写入：{}",
         "sprint planner: describe requirements" => "冲刺规划器：请描述需求",
@@ -1095,6 +1208,15 @@ translations! {
         "the DoD checks of {} are running; accept it once they are done" => {
             "{} 的完成定义校验正在运行；请等它们结束后再接受"
         }
+        "the agent of {} is in the Herdr session {}; go on there" => {
+            "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"
+        }
+        "{} is being reviewed by {}; wait for the verdict, or press {} to cancel the review" => {
+            "{} 正由审核者 {} 审核；请等待结论，或按 {} 取消审核"
+        }
+        "{} is being merged by {}; wait for the result, or press {} to cancel the merge" => {
+            "{} 正由收尾 Agent {} 合并；请等待结果，或按 {} 取消合并"
+        }
         "bulk Done is disabled while [finalize] is enabled; \
          accept the items one at a time ({})" => {
             "启用 [finalize] 时不能批量移到完成；请逐个接受（按 {}）"
@@ -1116,6 +1238,14 @@ translations! {
         "yes" => "是",
         "no" => "否",
         "empty" => "空",
+        // The guide in place of the cards
+        " No items yet " => " 还没有工作项 ",
+        "Press {} to create an item" => "按 {} 新建工作项",
+        "Press {} to plan a sprint with the planner" => "按 {} 和规划器一起规划冲刺",
+        "Press {} to see all keys" => "按 {} 查看所有按键",
+        " Filter " => " 过滤 ",
+        "No item in this view matches the filter" => "当前视图里没有匹配过滤条件的工作项",
+        "Press {} to clear the filter" => "按 {} 清除过滤",
         "◀ start now ▶" => "◀ 立即开始 ▶",
         "◀ plan only ▶" => "◀ 仅计划 ▶",
     }

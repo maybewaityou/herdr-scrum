@@ -2,31 +2,34 @@
 
 use jiff::ZonedDateTime;
 
-use super::forms::{CloseSprintPreview, SprintEditField, SprintEditForm, SprintForm, SprintMode};
+use super::forms::{CloseSprintPreview, PendingUnplan, SprintEditForm, SprintForm, SprintMode};
 use super::view::{SprintHistory, SprintView};
 use super::{App, clean_option};
-use crate::domain::{GoalProgress, Status};
+use crate::domain::{GoalProgress, Sprint, Status};
 use crate::herdr::Herdr;
-use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
+use crate::service::{
+    ScopeChange, ScopeSkip, apply_scope_change, refresh_workspace_summary, release_items,
+    scope_change,
+};
 use crate::store::SprintEdit;
-use crate::tui::ui::{self, status_text};
+use crate::tui::ui::{self, StatusText, status_text};
 
 impl App {
     pub(super) fn open_sprint_form(&mut self) {
         let days = self.config.sprint_days();
-        let mut form = SprintForm::new(days);
         // Scheduling is always allowed; starting is guarded by the store.
-        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
-            form.mode = SprintMode::PlanOnly;
+        let mode = if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
             self.view.info(status_text!(
                 "{} is active; this form will plan the next sprint",
                 active.name
             ));
+            SprintMode::PlanOnly
         } else {
             self.view
                 .info(status_text!("start sprint: set days, goal and mode"));
-        }
-        self.view.sprint_form = Some(form);
+            SprintMode::StartNow
+        };
+        self.view.sprint_form = Some(SprintForm::new(days, mode));
     }
 
     pub(super) fn submit_sprint_form(&mut self) {
@@ -94,14 +97,7 @@ impl App {
             return;
         }
 
-        let days = sprint.total_days().unwrap_or(0);
-        self.view.sprint_edit_form = Some(SprintEditForm {
-            sprint_id: sprint.id,
-            name: sprint.name.clone(),
-            days: days.to_string(),
-            goal: sprint.goal.clone().unwrap_or_default(),
-            field: SprintEditField::Name,
-        });
+        self.view.sprint_edit_form = Some(SprintEditForm::new(sprint));
     }
 
     pub(super) fn submit_sprint_edit_form(&mut self) {
@@ -217,10 +213,8 @@ impl App {
         {
             Ok(summary) => {
                 let herdr = Herdr::new();
-                for item in &summary.carryover {
-                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
-                }
+                let mode = self.workspace_mode();
+                let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
                 refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
                 self.view.pending_close_sprint = None;
@@ -232,6 +226,7 @@ impl App {
                     summary.carryover_count,
                     summary.archived_count
                 );
+                message.push_left_open(&left_open);
                 match crate::service::increment::tag_increment(
                     &self.config,
                     &self.board,
@@ -297,6 +292,64 @@ impl App {
         }
     }
 
+    /// Move the marked items into the active sprint, or back to the backlog if all of
+    /// them are in it.
+    pub(super) fn plan_marked_items(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
+            self.view.error(status_text!("no active sprint"));
+            return;
+        };
+        let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
+        keys.sort_by_key(|key| (key.len(), key.clone()));
+        let change = match scope_change(&self.store, &self.board, &sprint, &keys) {
+            Ok(change) => change,
+            Err(error) => {
+                self.view.error(status_text!("plan: {}", error));
+                return;
+            }
+        };
+        if change.items.is_empty() {
+            self.view.error(status_text!(
+                "none of the marked items can be planned: {}",
+                skip_reasons(&change)
+            ));
+        } else if change.in_flight_leaving().is_empty() {
+            self.apply_scope_change(&sprint, &change);
+        } else {
+            self.view.pending_unplan = Some(PendingUnplan { sprint, change });
+        }
+    }
+
+    pub(super) fn apply_scope_change(&mut self, sprint: &Sprint, change: &ScopeChange) {
+        if let Err(error) = apply_scope_change(&mut self.store, &self.board, sprint, change) {
+            self.view
+                .error(status_text!("plan: {}", format_args!("{error:#}")));
+            return;
+        }
+        self.view.marked.clear();
+        let mut message = if change.to_sprint {
+            status_text!(
+                "{} item(s) planned into {}",
+                change.items.len(),
+                sprint.name
+            )
+        } else {
+            status_text!("{} item(s) returned to the backlog", change.items.len())
+        };
+        if !change.skipped.is_empty() {
+            message.push(status_text!(
+                "{} skipped: {}",
+                change.skipped.len(),
+                skip_reasons(change)
+            ));
+        }
+        self.view.info(message);
+        self.reload_requested = true;
+    }
+
     pub(super) fn open_sprint_history(&mut self) {
         match self.store.list_sprints(self.board.id) {
             Ok(sprints) => {
@@ -335,6 +388,26 @@ impl App {
     }
 }
 
+/// Why items were left out, each reason with their keys.
+fn skip_reasons(change: &ScopeChange) -> StatusText {
+    let mut reasons: Vec<(ScopeSkip, Vec<&str>)> = Vec::new();
+    for (key, why) in &change.skipped {
+        match reasons.iter_mut().find(|(reason, _)| reason == why) {
+            Some((_, keys)) => keys.push(key),
+            None => reasons.push((*why, vec![key])),
+        }
+    }
+    let reasons = reasons.into_iter().map(|(why, keys)| {
+        let keys = keys.join(", ");
+        match why {
+            ScopeSkip::AlreadyInSprint => status_text!("already in the sprint ({})", keys),
+            ScopeSkip::Finished(status) => status_text!("{} ({})", ui::status_label(status), keys),
+            ScopeSkip::Archived => status_text!("archived ({})", keys),
+        }
+    });
+    StatusText::joined(&reasons.collect::<Vec<_>>(), "; ")
+}
+
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -347,6 +420,7 @@ mod tests {
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::SprintView;
+    use crate::tui::ui;
 
     #[test]
     fn sprint_form_starts_a_sprint() {
@@ -354,10 +428,9 @@ mod tests {
         assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
 
         app.view.sprint_form = Some(SprintForm {
-            days: "7".to_string(),
             goal: "ship it".to_string(),
-            mode: SprintMode::StartNow,
             field: SprintField::Start,
+            ..SprintForm::new(7, SprintMode::StartNow)
         });
         app.view.sprint_view = SprintView::All;
         app.submit_sprint_form();
@@ -373,10 +446,8 @@ mod tests {
     fn sprint_form_rejects_out_of_range_days() {
         let mut app = test_app();
         app.view.sprint_form = Some(SprintForm {
-            days: "0".to_string(),
-            goal: String::new(),
-            mode: SprintMode::StartNow,
             field: SprintField::Start,
+            ..SprintForm::new(0, SprintMode::StartNow)
         });
         app.submit_sprint_form();
 
@@ -388,10 +459,9 @@ mod tests {
     fn sprint_form_can_plan_without_starting() {
         let mut app = test_app();
         app.view.sprint_form = Some(SprintForm {
-            days: "7".to_string(),
             goal: "later".to_string(),
-            mode: SprintMode::PlanOnly,
             field: SprintField::Start,
+            ..SprintForm::new(7, SprintMode::PlanOnly)
         });
         app.submit_sprint_form();
 
@@ -419,11 +489,11 @@ mod tests {
         assert!(app.view.sprint_edit_form.is_some());
 
         app.view.sprint_edit_form = Some(SprintEditForm {
-            sprint_id: sprint.id,
             name: "renamed".to_string(),
             days: "4".to_string(),
             goal: "new".to_string(),
             field: SprintEditField::Save,
+            ..SprintEditForm::new(&sprint)
         });
         app.submit_sprint_edit_form();
 
@@ -574,6 +644,136 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(unplanned.sprint_id, None);
+    }
+
+    /// S-1 to S-5 with S-1 and S-5 in the active sprint, and S-4 and S-5 Done.
+    fn board_to_plan() -> (App, i64) {
+        let mut app = test_app();
+        let board = app.board.id;
+        let sprint = app.store.start_sprint(board, "s1", 7, None).unwrap();
+        for sprint_id in [Some(sprint.id), None, None, None, Some(sprint.id)] {
+            let new = sample_new_item("work");
+            app.store.create_item(board, &new, sprint_id).unwrap();
+        }
+        for key in ["S-4", "S-5"] {
+            for status in [
+                Status::Ready,
+                Status::InProgress,
+                Status::Review,
+                Status::Done,
+            ] {
+                app.store.move_item(board, key, status).unwrap();
+            }
+        }
+        app.reload();
+        (app, sprint.id)
+    }
+
+    fn mark(app: &mut App, keys: &[&str]) {
+        app.view.marked = keys.iter().map(|key| key.to_string()).collect();
+    }
+
+    fn press(app: &mut App, key: char) {
+        app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+        app.reload_if_changed();
+    }
+
+    /// The items in the sprint.
+    fn planned(app: &App, sprint: i64) -> Vec<String> {
+        let items = app.store.list_items_for_sprint(app.board.id, sprint, true);
+        let mut keys: Vec<_> = items.unwrap().into_iter().map(|item| item.key).collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn marked_items_are_planned_together() {
+        let (mut app, sprint) = board_to_plan();
+        // The selected one is not marked, so it stays as it is.
+        app.select_item("S-3");
+        mark(&mut app, &["S-1", "S-2", "S-4", "S-5"]);
+        press(&mut app, 'P');
+        assert_eq!(planned(&app, sprint), ["S-1", "S-2", "S-5"]);
+        assert_eq!(
+            app.view.status,
+            "1 item(s) planned into s1 · 3 skipped: Done (S-4, S-5); already in the sprint (S-1)"
+        );
+        assert!(!app.view.status_is_error);
+        assert!(app.view.marked.is_empty());
+        assert_eq!(app.view.selected_item().unwrap().key, "S-3");
+
+        mark(&mut app, &["S-1", "S-2", "S-5"]);
+        ui::in_chinese(|| press(&mut app, 'P'));
+        assert_eq!(planned(&app, sprint), ["S-5"], "all were in the sprint");
+        assert_eq!(
+            app.view.status,
+            "已把 2 个工作项移回 Backlog · 跳过 1 个：完成（S-5）"
+        );
+
+        mark(&mut app, &["S-1", "S-2", "S-3"]);
+        press(&mut app, 'P');
+        assert_eq!(planned(&app, sprint), ["S-1", "S-2", "S-3", "S-5"]);
+        assert_eq!(app.view.status, "3 item(s) planned into s1");
+    }
+
+    #[test]
+    fn marks_that_cannot_be_planned_stay_and_say_why() {
+        let (mut app, sprint) = board_to_plan();
+        app.store.archive_item(app.board.id, "S-3").unwrap();
+        app.view.show_archived = true;
+        app.reload();
+        // Whatever is selected, even an archived item.
+        app.select_item("S-3");
+        mark(&mut app, &["S-3", "S-4"]);
+        press(&mut app, 'P');
+        assert_eq!(
+            app.view.status,
+            "none of the marked items can be planned: archived (S-3); Done (S-4)"
+        );
+        assert!(app.view.status_is_error);
+        assert_eq!(app.view.marked.len(), 2);
+
+        app.store.close_sprint(app.board.id).unwrap();
+        app.reload();
+        app.view.event_prompt = None;
+        mark(&mut app, &["S-2"]);
+        press(&mut app, 'P');
+        assert_eq!(app.view.status, "no active sprint");
+        assert_eq!(app.view.marked.len(), 1);
+        assert_eq!(planned(&app, sprint), ["S-5"]);
+    }
+
+    #[test]
+    fn work_in_the_flow_only_leaves_the_sprint_after_a_confirmation() {
+        let (mut app, sprint) = board_to_plan();
+        for key in ["S-1", "S-2"] {
+            let ready = Status::Ready;
+            app.store.move_item(app.board.id, key, ready).unwrap();
+        }
+        app.reload();
+        // On the way in there is nothing to confirm.
+        mark(&mut app, &["S-1", "S-2"]);
+        press(&mut app, 'P');
+        assert!(app.view.pending_unplan.is_none());
+        assert_eq!(planned(&app, sprint), ["S-1", "S-2", "S-5"]);
+
+        mark(&mut app, &["S-1", "S-2"]);
+        press(&mut app, 'P');
+        let pending = app.view.pending_unplan.as_ref().expect("a question");
+        assert_eq!(pending.change.in_flight_leaving().len(), 2);
+        press(&mut app, 'n');
+        assert!(app.view.pending_unplan.is_none());
+        assert_eq!(app.view.marked.len(), 2);
+        assert_eq!(planned(&app, sprint), ["S-1", "S-2", "S-5"]);
+
+        press(&mut app, 'P');
+        press(&mut app, 'y');
+        assert!(app.view.pending_unplan.is_none());
+        assert!(app.view.marked.is_empty());
+        assert_eq!(app.view.status, "2 item(s) returned to the backlog");
+        assert_eq!(planned(&app, sprint), ["S-5"]);
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert_eq!(item.status, Status::Ready);
     }
 
     #[test]

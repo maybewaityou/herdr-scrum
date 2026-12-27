@@ -8,6 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus, Output, Stdio};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use rustix::process::{ioctl_tiocsctty, setsid};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -731,6 +732,10 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
     );
     script
 }
+
+/// How long a test waits for something that has to happen. On a busy machine it can take
+/// many times as long as it usually does.
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// A terminal: the end of the user, who presses keys and reads the screen, and the
 /// end of the program in it.

@@ -14,10 +14,14 @@ use crate::store::{ItemFilter, SprintFilter};
 use crate::tui::ui::status_text;
 
 impl App {
-    /// Drain planner turns and fold each reply into the conversation.
-    pub fn poll_planner_results(&mut self) {
+    /// Drain planner turns and fold each reply into the conversation. Returns whether
+    /// there were any.
+    pub fn poll_planner_results(&mut self) -> bool {
+        let mut any = false;
         loop {
-            match self.planner_rx.try_recv() {
+            let result = self.planner_rx.try_recv();
+            any |= result.is_ok();
+            match result {
                 Ok(result) => {
                     // A cleared conversation starts a new session; late replies
                     // from the old one must not leak into it.
@@ -92,8 +96,7 @@ impl App {
                         },
                     }
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
             }
         }
     }
@@ -105,8 +108,11 @@ impl App {
             .info(status_text!("sprint planner: describe requirements"));
     }
 
+    /// The conversation is kept, but a message that was not sent is discarded, as in
+    /// a form.
     pub(super) fn close_planner(&mut self) {
         self.view.planner_open = false;
+        self.view.planner.input.clear();
         self.view.planner_preview = None;
         self.view
             .info(status_text!("sprint planner closed · G to reopen"));
@@ -410,6 +416,44 @@ mod tests {
                 .iter()
                 .any(|message| message.text.contains("cleared"))
         );
+    }
+
+    #[test]
+    fn closing_the_planner_discards_only_the_message_that_was_not_sent() {
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('G'), KeyModifiers::NONE);
+        app.view.planner.say(ChatRole::User, "hello");
+        app.view.planner.busy = true;
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.planner_open);
+        assert_eq!(app.view.planner.input, "x");
+        // The plan arrives and covers the question. Its Esc is about the plan.
+        let session = app.view.planner.session.clone();
+        app.planner_tx
+            .send(PlannerResult {
+                session,
+                turn: PlannerTurn::Plan,
+                result: Ok(r#"{"days":7,"items":[{"title":"Do it"}]}"#.to_string()),
+                requirements_expected: false,
+            })
+            .unwrap();
+        app.poll_planner_results();
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.planner_preview.is_none());
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.planner.input, "x");
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.view.planner_open);
+        app.handle_key(KeyCode::Char('G'), KeyModifiers::NONE);
+        assert!(app.view.planner.input.is_empty());
+        let messages = &app.view.planner.messages;
+        assert!(messages.iter().any(|message| message.text == "hello"));
+        // Nothing is left to ask about.
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.view.planner_open);
     }
 
     #[test]

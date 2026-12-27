@@ -10,9 +10,9 @@ use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome, ReviewOptions,
-    StartOptions, StartOutcome, StartUpdate, move_one, prompt_item, refresh_item_badges,
-    request_review, start_item, start_items, startable_items,
+    LeftOpen, MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome,
+    ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one, prompt_item,
+    refresh_item_badges, request_review, start_item, start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -26,6 +26,7 @@ pub(super) struct StartReport {
     /// Item key and agent name.
     started: Vec<(String, String)>,
     notes: Vec<StatusText>,
+    left_open: LeftOpen,
     errors: Vec<StatusText>,
 }
 
@@ -42,6 +43,7 @@ impl StartReport {
                 {
                     self.notes.push(warning);
                 }
+                self.left_open.append(outcome.left_open);
                 self.started.push((key, outcome.agent_name));
             }
             Ok(None) => {}
@@ -64,7 +66,9 @@ impl StartReport {
             }
         }
         parts.extend(self.notes.iter().cloned());
-        StatusText::joined(&parts, " · ")
+        let mut message = StatusText::joined(&parts, " · ");
+        message.push_left_open(&self.left_open);
+        message
     }
 }
 
@@ -91,7 +95,12 @@ pub(super) fn accepted(
 ) -> WorkerUpdate {
     let (outcome, warnings) = match moved {
         // Without a Finalizer, the item is Done by now.
-        Ok(moved) => (Ok(moved.finalize_started), moved.warnings),
+        Ok(moved) => {
+            let left_open = moved.left_open.messages();
+            let left_open = left_open.iter().map(ui::translate);
+            let warnings = moved.warnings.into_iter().chain(left_open).collect();
+            (Ok(moved.finalize_started), warnings)
+        }
         Err(error) => (Err(ui::explain(&error, keymap)), Vec::new()),
     };
     WorkerUpdate::Finished(Box::new(StartResult {
@@ -140,10 +149,14 @@ impl App {
         true
     }
 
-    /// Drain results from background starts and fold them into the board.
-    pub fn poll_start_results(&mut self) {
+    /// Drain results from background starts and fold them into the board. Returns
+    /// whether there were any.
+    pub fn poll_start_results(&mut self) -> bool {
+        let mut any = false;
         loop {
-            match self.start_rx.try_recv() {
+            let update = self.start_rx.try_recv();
+            any |= update.is_ok();
+            match update {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
                 Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
@@ -209,8 +222,7 @@ impl App {
                         }
                     }
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
             }
         }
     }
@@ -274,12 +286,12 @@ impl App {
     }
 
     /// Open the same agent form for an independent review. The item must be in
-    /// Review, and a reviewer at work already owns the next finish call.
+    /// Review. If it is being reviewed already, show that instead.
     pub(super) fn open_review_form(&mut self) {
         if self.guard_read_only() {
             return;
         }
-        let Some(item) = self.view.selected_item() else {
+        let Some(item) = self.view.selected_item().cloned() else {
             self.view.error(status_text!("no item selected"));
             return;
         };
@@ -292,37 +304,13 @@ impl App {
             ));
             return;
         }
-        match self.store.blocking_review(item.id) {
-            Ok(Some(review)) => {
-                self.view.error(status_text!(
-                    "{} already has a pending review by {}; \
-                     run `herdr-scrum item review cancel {}` first",
-                    key,
-                    review.reviewer_agent,
-                    key
-                ));
-                return;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.view.error(status_text!("review: {}", error));
-                return;
-            }
+        if self.show_review(&item) {
+            return;
         }
-        match self.store.blocking_finalize(item.id) {
-            Ok(Some(finalize)) => {
-                self.view.error(status_text!(
-                    "{} has a pending finalize by {}; wait for it or cancel it first",
-                    key,
-                    finalize.agent
-                ));
-                return;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.view.error(status_text!("review: {}", error));
-                return;
-            }
+        if let Err(error) = self.store.guard_unattended(&item) {
+            let why = self.explain(&error.into());
+            self.view.error(StatusText::verbatim(why));
+            return;
         }
 
         let config = self.config.clone();
@@ -604,10 +592,7 @@ impl App {
         }
 
         let text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
-        self.view.prompt_form = Some(PromptForm {
-            item_key: key,
-            text,
-        });
+        self.view.prompt_form = Some(PromptForm::new(key, text));
         self.view.info(status_text!("prompt: type a message"));
     }
 
@@ -854,6 +839,8 @@ mod tests {
         assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.prompt_form.is_none());
         assert!(!app.should_quit);
     }
@@ -912,6 +899,14 @@ mod tests {
         assert!(app.view.status_is_error);
         assert_eq!(draft(&mut app), "hello");
         assert_eq!(draft(&mut app), "hello", "cancelling the form keeps it");
+
+        // What was changed in it since then is asked about, and only that is lost.
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('!'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hello!");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(draft(&mut app), "hello");
 
         let outcome = PromptOutcome {
             key: "S-1".to_string(),
@@ -983,6 +978,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.view.status, "S-1: messaging…");
         assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "!");
+        press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Esc);
 
         press(&mut app, KeyCode::Char('p'));

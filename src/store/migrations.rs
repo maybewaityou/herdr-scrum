@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 29;
+pub const SCHEMA_VERSION: i64 = 31;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -180,6 +180,16 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             &format!("UPDATE item_event AS e SET by_human = 1 WHERE {BY_HUMAN_BEFORE_V29}"),
             [],
         )?;
+        conn.pragma_update(None, "user_version", 29)?;
+    }
+
+    if version < 30 {
+        conn.execute_batch(SCHEMA_V30)?;
+        conn.pragma_update(None, "user_version", 30)?;
+    }
+
+    if version < 31 {
+        conn.execute_batch(SCHEMA_V31)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -790,3 +800,45 @@ pub const BY_HUMAN_BEFORE_V29: &str = "e.announced_at = e.at AND (
            AND (link.kind IN ('started', 'linked', 'unlinked', 'moved_to_board')
                 OR link.to_status IN ('backlog', 'ready', 'done', 'cancelled'))
          ORDER BY link.id DESC LIMIT 1), 0)))";
+
+/// v30 (M15) records the shared workspace of a board for each Herdr session, by the
+/// socket of the session. Every session numbers its workspaces from 1, so an id says
+/// nothing in another one. This takes over from `board.workspace_id`, which is not
+/// used any more.
+///
+/// What was recorded before the upgrade does not say in which session it is. It has an
+/// empty `herdr_socket` and belongs to any, until one of them claims a workspace. Like
+/// the column before it, none of this is backed up or restored.
+const SCHEMA_V30: &str = r#"
+CREATE TABLE IF NOT EXISTS board_workspace (
+  board_id INTEGER NOT NULL REFERENCES board(id),
+  herdr_socket TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  PRIMARY KEY (board_id, herdr_socket)
+);
+INSERT OR IGNORE INTO board_workspace (board_id, herdr_socket, workspace_id)
+  SELECT id, '', workspace_id FROM board WHERE workspace_id IS NOT NULL;
+"#;
+
+/// v31 (M15) adds Follow-ups: what a Reviewer or a Developer Agent left on the item
+/// `item_id` for later, and what the human decided about it. `filed_id` is the item that
+/// was made of it, so that this happens only once.
+///
+/// They are about the product and not about a running Herdr session, so unlike the rounds
+/// they come from, they are backed up and restored.
+const SCHEMA_V31: &str = r#"
+CREATE TABLE IF NOT EXISTS follow_up (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  text TEXT NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('developer','reviewer')),
+  agent TEXT,
+  created_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','filed','dismissed')),
+  filed_id INTEGER REFERENCES item(id),
+  settled_at TEXT,
+  CHECK((state = 'filed') = (filed_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_follow_up_item ON follow_up(item_id, id);
+CREATE INDEX IF NOT EXISTS idx_follow_up_filed ON follow_up(filed_id);
+"#;

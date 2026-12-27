@@ -4,16 +4,20 @@ use crate::cli::{
     ReviewCancelArgs, ReviewCommand, ReviewFinishArgs, ReviewShowArgs, ReviewStartArgs,
     ReviewVerdictArg,
 };
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
+use crate::commands::follow_up::print_recorded;
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewState, ReviewVerdict, hanging,
-    parse_dod_verdicts,
+    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewVerdict, complete_verdicts, hanging,
+    parse_dod_verdicts, short_commit,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
-use crate::service::{ReviewOptions, Undelivered, announce, refresh_item_badges, request_review};
+use crate::service::{
+    CancelledReview, ReviewOptions, Undelivered, announce, cancel_review, refresh_item_badges,
+    request_review,
+};
 use crate::store::{EntryVerdicts, Store, TakeOver};
 
 pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -32,8 +36,7 @@ pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()>
 }
 
 fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (mut store, board) = open_board(ctx, args.dry_run)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -102,6 +105,12 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ReviewVerdictArg::Approved => ReviewVerdict::Approved,
         ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
     };
+    if verdict == ReviewVerdict::Rejected && !args.follow_ups.is_empty() {
+        return Err(anyhow!(
+            "--follow-up goes with an approval; reject with what the Rework has to resolve \
+             in --note, and leave the rest to the next review. The verdict was not recorded"
+        ));
+    }
 
     let before = store
         .get_item(board.id, &args.key)?
@@ -141,6 +150,12 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         Some(raw) => parse_dod_verdicts(raw, &dod.items).map_err(|error| anyhow!(error))?,
         None => Vec::new(),
     };
+    // The brief says that the Reviewer may leave these out.
+    let pending = store
+        .current_review(before.id)?
+        .filter(ItemReview::is_pending);
+    let settled = pending.map(|review| review.dod).unwrap_or_default();
+    let dod_verdicts = complete_verdicts(dod_verdicts, settled);
     if let Some(problem) = dod_coverage_problem(dod, verdict, &dod_verdicts) {
         if dod.enforce == Enforce::Block {
             return Err(anyhow!("{problem}; the verdict was not recorded"));
@@ -161,6 +176,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             EntryVerdicts {
                 criteria: &criteria,
                 dod: &dod_verdicts,
+                follow_ups: &args.follow_ups,
             },
         )
         .context("record review verdict")?;
@@ -211,13 +227,22 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("note: {note}");
     }
     for entry in outcome.review.criteria.iter().chain(&outcome.review.dod) {
-        let note = entry.note.as_deref();
+        let note = match (&entry.checked_commit, &entry.note) {
+            (Some(commit), _) => format!(
+                " — filled in: its check passed on commit {}",
+                short_commit(commit)
+            ),
+            (None, Some(note)) => format!(" — {note}"),
+            (None, None) => String::new(),
+        };
         println!(
-            "  {} {}{}",
+            "  {} {}{note}",
             if entry.met { "[x]" } else { "[!]" },
             hanging(&entry.text, 6),
-            note.map(|note| format!(" — {note}")).unwrap_or_default()
         );
+    }
+    if !args.follow_ups.is_empty() {
+        print_recorded(key, &outcome.follow_ups);
     }
     print_notices(&progress.notices, None, false);
     Ok(())
@@ -264,36 +289,23 @@ fn dod_coverage_problem(
 fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    if let Some(item) = store.get_item(board.id, &args.key)?
-        && let Some(approved) = store.current_review(item.id)?
-        && approved.state == ReviewState::Approved
-    {
-        let kept = auto_review::cancel_after_approval(&mut store, &item)?;
-        if kept != TakeOver::Nothing {
-            print_kept(&item.key, &kept, &approved, args.json)?;
-            return Ok(());
-        }
-    }
-    let caller_pane = own_pane_id();
-    let review = store.cancel_review(
-        board.id,
-        &args.key,
-        args.note.as_deref(),
-        caller_pane.as_deref(),
-    )?;
-    let progress = auto_review::after_cancelled_review(
+    let (cancelled, progress) = cancel_review(
         &mut store,
-        &Herdr::new(),
         &board,
         ctx.config,
         &args.key,
-        &review,
-        caller_pane.as_deref(),
+        args.note.as_deref(),
+        own_pane_id().as_deref(),
     )?;
-    let undelivered = announce(&store, &board, ctx.config, Undelivered::LeaveToSync);
-    for warning in progress.warnings.iter().chain(&undelivered) {
+    for warning in &progress.warnings {
         eprintln!("warning: {warning}");
     }
+    let review = match cancelled {
+        CancelledReview::Round(review) => review,
+        CancelledReview::Kept { kept, approved } => {
+            return print_kept(&args.key, &kept, &approved, args.json);
+        }
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&review)?);
@@ -327,8 +339,7 @@ fn print_kept(key: &str, kept: &TakeOver, approved: &ItemReview, json: bool) -> 
 }
 
 fn show(args: ReviewShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;

@@ -50,9 +50,10 @@ herdr-scrum item show S-12 --json
 
 ## Choose the board
 
-Without `--board`, the CLI resolves the board from the current git repository
-root and creates a board the first time it sees that repo. Use `boards --json`
-to see each board's `slug` and `repo_root`.
+Without `--board`, the CLI uses the board of the current git repository, by its
+path, and creates one the first time something is changed there; reading does not.
+Use `boards --json` to see each board's `slug` and `repo_root`. The slug can differ
+from the folder name: a second repository called `api` has the board `api-2`.
 
 - `--board` is a **global** flag and must come before the subcommand:
   `herdr-scrum --board demo item list --json`.
@@ -126,6 +127,10 @@ to see each board's `slug` and `repo_root`.
     `retro write` or `sprint review` without `--print` only when the user asks.
     You may print a draft with `retro write --draft --json`, but the user edits
     it and chooses which actions enter the Product Backlog.
+15. **What becomes of a follow-up is up to the human.** Leave follow-ups with
+    `--follow-up` when you report or approve (see below), and read them with
+    `follow-up list`. Run `follow-up file` or `follow-up dismiss` only when the user
+    asks, and do not create an item for a follow-up yourself.
 
 ## Workflows
 
@@ -289,6 +294,19 @@ cargo test passes. Not covered: uploads over 1 GB.
 EOF
 ```
 
+Add `--follow-up "..."`, once for each, for what is worth handling later but does not
+stand in the way of accepting the item, such as a known limitation or an improvement you
+noticed:
+
+```bash
+herdr-scrum item move S-12 review --summary "Added a retry; cargo test passes" \
+  --follow-up "Uploads above 1 GB are slow because the whole file is read" --json
+```
+
+The human decides later from that text alone whether it becomes an item, so make it
+understandable by itself. Leave the option out if there is nothing. What the item itself
+asks for is not a follow-up: do it, or say in the summary that it is missing.
+
 This **Completion Report** is stored on the board and given to the reviewer. If
 your brief spells the command out, run it as written: it names the board and the
 right build. Do not move the item to `done`: the human accepts it from Review, or the
@@ -338,9 +356,20 @@ that `index` (or by its `text`) in `--criteria-json`, and put your evidence, or 
 is missing, in `note`. An approval is refused while a criterion is unmet or has no
 verdict: reject instead. Leave the option out if the item has no criteria.
 
-When the brief lists a **Definition of Done**, judge every entry (run its check
-command yourself) and pass the results with `--dod-json`. An approval must
-cover every entry, and you must not approve while any entry is unmet:
+When the brief lists a **Definition of Done**, judge every entry and pass the results
+with `--dod-json`. An approval must cover every entry, and you must not approve while
+any entry is unmet. Run the check commands yourself, unless your brief says that they
+have passed on the commit you review:
+
+- Then do not run them again. Read the code, run the tests that belong to the acceptance
+  criteria and try the change out instead. Run one again only if you suspect that its
+  result depends on the environment.
+- Leave the passed entries out of `--dod-json`; the board fills them in. Report only the
+  entries without a check, which are still yours to judge.
+- If a passed entry is unmet all the same, for example because no test covers the change,
+  report it with `"met":false`. Your verdict counts.
+
+Without such a result, report them all:
 
 ```bash
 herdr-scrum --board <board> item review finish S-12 --verdict approved \
@@ -357,7 +386,8 @@ Rules for the reviewer role:
 - **Read-only.** Do not modify code, commit, push, or move the item.
 - Inspect the actual change with the commands in your brief. In `worktree` mode
   that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
-  Then run the relevant tests or build commands.
+  Then run the relevant tests or build commands, except those that your brief says have
+  passed on this commit.
 - Check every acceptance criterion.
 - Reject only for what is worth another round of work: a criterion or Definition of Done
   entry that is not met in situations that really occur; a defect that causes wrong
@@ -366,8 +396,10 @@ Rules for the reviewer role:
   depends on uncommitted changes. The same bar decides whether a criterion is met, and
   whether a limitation in the Completion Report matters.
 - Approve in spite of anything smaller, such as a rare combination of circumstances,
-  wording or style, and put it in the `--note` of the approval as a suggestion. A human
-  decides whether it becomes an item of its own. Leave suggestions out of a rejection.
+  wording or style. If it is worth handling later, add it to the approval with
+  `--follow-up "..."`, once for each. A human decides whether it becomes an item of its
+  own, so make each one understandable by itself. Do not repeat the follow-ups that your
+  brief lists. A rejection takes none, and no suggestions in its `--note` either.
 - If the brief lists why the item was returned before, check those reasons first. Reject if
   one that a human gave is not resolved. Then check whether the Rework broke anything else.
   Raise an older problem that the list does not name only if it reaches the bar.
@@ -432,7 +464,9 @@ Base Branch, and the exact commands to call. Use that Base Branch even if the
 configuration names another one by now: the work was cut from it.
 
 Work only in the item's worktree: merge the Base Branch into the item's branch
-(never push, never force) and run the relevant checks there. Do not check out,
+(never push, never force) and run the relevant checks there. If your brief names a
+commit that has passed every check and `HEAD` is still that commit after the merge, do
+not test it again: run `finish` right away. Do not check out,
 merge into or move the Base Branch, and leave the main checkout alone; `finish`
 does that part. Then record the outcome with the command from your brief, because
 another `herdr-scrum` on the machine may be an older build:
@@ -453,7 +487,7 @@ Conclude or undo an unfinished merge first, and make the command your last step.
 the flag out for everything that no change to this item would solve, such as a problem
 with the environment or tests that also fail on the Base Branch alone.
 
-Never run `finish` unless the checks passed: it merges the item's branch into the
+Never run `finish` unless the checks passed, now or earlier on this very commit: it merges the item's branch into the
 Base Branch, removes the worktree, moves the item to Done, deletes the merged
 branch, and closes the implementation workspace/tab/agent last. If you run in that
 workspace, you are closed with it: make `finish` your last step and put everything
@@ -515,7 +549,8 @@ machine-readable view.
 | Create sprint + items | `plan --from plan.json --doc doc.md --json` |
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
-| Finish | `item move S-12 review --summary "..." --json` |
+| Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
+| What agents left for later | `follow-up list --json` |
 | Run the DoD checks | `item check S-12 --json` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |
@@ -527,6 +562,7 @@ machine-readable view.
 | Draft a Retrospective (writes nothing) | `retro write --draft --json` |
 | Does the background timer work? | `watch status --json` |
 | Diagnostics | `doctor` |
+| Which commit is this build from? | `--version` |
 
 ## More detail
 

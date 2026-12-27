@@ -53,6 +53,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- Follow-ups: a Reviewer or a Developer Agent can leave what is worth handling later but
+  does not stand in the way of accepting the item, such as a suggestion or a known
+  limitation, with `--follow-up "..."` (repeatable) on `item review finish` with an
+  approval and on `item move KEY review --summary`. The task and review briefs say when to
+  use it. Until now this was only in notes, which nobody reads once items are accepted
+  automatically.
+- `item show` (`follow_ups` and `follow_up_of` in `--json`) and the TUI details show the
+  follow-ups of an item with who left them and what became of them. The Sprint Review
+  lists those of the sprint that nobody has decided about.
+- `O` in the TUI, and `follow-up list`, list the open follow-ups of the board. `n` or
+  `follow-up file ID` puts one into the Product Backlog as an item that says where it is
+  from, once at most; `x` or `follow-up dismiss ID` marks it as not to be done. Only you
+  do that: nothing is created by itself, and a follow-up never counts as your turn.
+- The database moves to schema v31 for the follow-ups. Backups carry them, and older
+  backups can still be restored.
 - The TUI header shows how many items wait for you, such as `⚠ your turn: 3 (y)`, at any
   width and whatever is on screen. `y` selects the next one, in another column if
   necessary, and clears a filter that hides it. It goes by the same rules as the
@@ -66,6 +81,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
   points as the burndown and `sprint close`. A sprint without any points counts its items:
   `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
+- Cards in In Progress, Blocked and Review show for how long the current step has gone on,
+  such as `12m`, `3h` or `2d`: since the last change of the status, or since the start of
+  the checks, the review or the merge that is under way. It goes on by itself. A column
+  that is too narrow leaves it out, and keeps the key, the points and the priority.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -189,9 +208,42 @@ intends to follow [Semantic Versioning](https://semver.org/).
   with the old version until then, and never quits by itself. A narrow pane shows a
   shorter text. Builds that Herdr did not install do not show it, and installing the same
   commit again does not count as an update.
+- `a` in the TUI chooses what the selected item depends on, which used to need `item
+  depend` and `item undepend`. It lists the other items of the board with key, status and
+  title. Type to filter them, also in Chinese, and press `Space` to add or remove a
+  dependency; it is saved at once. One that would close a cycle is refused with the
+  reason. The key can be changed as `depend` under `[keys]`.
+- `P` in the TUI moves all marked items into the active sprint, or back to the backlog if
+  they are all in it. It says how many were moved, and how many were skipped and why. As
+  before archiving, items that already entered the flow only leave the sprint after a
+  confirmation. Without marks `P` works as before.
+- A review or a merge that goes on can be cancelled in the TUI. While an item is being
+  reviewed, `v` shows who the Reviewer is and for how long it has been at work; while it
+  is being merged, `d` does the same for the finalizer. `c` cancels it once you have
+  confirmed that with `y`, and `f` goes to the agent. The result is the same as with
+  `item review cancel` and `item finalize cancel`: the item stays in Review, and you can
+  have it reviewed again, accept it or return it right away. If the review or merge ends
+  while the dialog is open, nothing is cancelled. The TUI used to send you to the command
+  line for this.
+- `--version` and `doctor` show the commit that the build was made from, such as
+  `herdr-scrum 0.3.0 (6f2e672)`, so you can tell whether an update of the plugin has
+  arrived. The number is still the second word. Without Git information only the number
+  is shown, and a debug build shows `(debug)`.
+
+- A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+  sprint with the planner and `?` shows all keys. If you have changed these keys under
+  `[keys]`, it names yours. It is gone once the board has its first item. If the filter hides
+  every item in the view, the board says that instead, with the key that clears the filter.
+  Until now the columns only said `empty`.
+- `boards` marks a board whose directory no longer exists with `(missing)`
+  (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
 
 ### Changed
 
+- The review brief has the Reviewer record a problem below the bar for a rejection as a
+  follow-up, if it is worth handling later, and no longer as a suggestion in the note.
+- `[keys]` has a new action `follow_ups` on `O`. If you have another action on `O`, that
+  entry is ignored now; choose another character, or give `follow_ups` one.
 - The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
   Herdr needs about 2 ms, and one operation often makes several. The board now goes on as
   soon as `herdr` has answered. The same goes for checks, the setup of a worktree and the
@@ -226,12 +278,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the sprint. The days left are translated into Chinese now.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
+- The board is only drawn when something on it changes, no longer four times a second. With
+  many items that took some CPU time even while nothing happened.
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
   the marks, the points and the priority, in a shorter form if the column is narrow. The
   title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles
   fill a line before they go on to the next. The agent has a line with its status, such
   as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
   below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
+- The Done column of the TUI has the items completed last on top, and so has Done in the
+  swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
+  and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
@@ -239,6 +296,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `T` on the board is now taken by the new `retro` action. If you had bound
   another action to `T` under `[keys]`, that binding is ignored until you also
   bind `retro` to a free key.
+- `a` on the board is now taken by the new `depend` action. If you had bound
+  another action to `a` under `[keys]`, that binding is ignored until you also
+  bind `depend` to a free key.
 
 - A `sync` without `--watch` runs the Facilitator as well, once.
 - `sync --watch` remembers in the database when it last said that a sprint is
@@ -255,6 +315,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before.
+- In `worktree` mode the Reviewer and the Finalizer do not repeat them either, which saves
+  up to two full runs per item. Once every check has passed on the commit under review,
+  the brief lists the results and asks the Reviewer to spend its time on the code, the
+  acceptance criteria and trying the change out. It may leave those entries out of
+  `--dod-json`: they are filled in from the results, marked with `checked_commit`. An entry
+  that it reports as unmet stays unmet. The Finalizer goes straight to `item finalize
+  finish` if the Base Branch has no new commits, and tests as before if it has.
 - The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in
@@ -286,6 +353,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   of the latest day. It used to cover the latest days, or was missing in a small window.
   Each status has a pattern as well as a colour, and a sprint with a single day fills the
   chart instead of showing a few dots.
+- The burndown (`B`) has its legend beside the chart, or above it in a narrow window,
+  instead of over the lines, with the values on the day of the latest snapshot. The axis
+  has whole, round numbers between 0 and the top. The dates start and end with those of
+  the sprint and are no longer cut off, and a vertical line marks today. What was recorded
+  after the end of an overdue sprint is now shown as well. The lines differ in their marks
+  and dashes, not only in colour. What remains is no longer blue, which is Done in the
+  cumulative flow.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -347,6 +421,28 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Product Backlog item for feedback of several lines from a Sprint Review has the
+  first line as its title. It could take the first 97 characters with their line breaks.
+- Repositories with the same folder name no longer share a board. Boards were only told
+  apart by that name, so the items of `client-a/api` and `client-b/api` were mixed, and
+  agents started in the repository that had come first. Now the path counts: the second
+  repository gets the board `api-2`. Existing boards keep their slugs, so `--board`,
+  `default_board` and `[boards.<slug>]` work as before. If two of your repositories
+  shared a board, it stays with the one whose path it has (`herdr-scrum boards`); in the
+  other, create an item to get its new board and move its items there with
+  `herdr-scrum --board api item transfer S-1 --to-board api-2`.
+- Folders whose names are all Chinese no longer share the board `default`. Each has its
+  own, `default-2` and so on, and the board shows the name of the folder.
+- The board of a repository that you moved follows it even if its slug is not the folder
+  name, and its agents start in the new place. Before, the old path stayed on the board,
+  so no item could be started. One line says that the board has followed. That goes for
+  a board that you select with `--board` or `default_board` as well. Only a folder with
+  exactly the same name counts: `foo-bar` no longer gets the board of `foo.bar`.
+- `item list`, `sprint current`, `standup` and all other commands that only read no longer
+  create a board in a directory without one, nor the database before its first use.
+  Neither do dry runs.
+- Automatic backups of a board no longer delete those of another one whose slug starts
+  the same, such as `api` and `api-client`, or take them for its own and skip a backup.
 - What you write in your editor is no longer lost when it cannot be saved. If a field is
   wrong, the title is empty, the database refuses the item or the editor exits with an
   error, `item edit` and `e` in the TUI keep the text. They say which fields are wrong
@@ -412,6 +508,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
   no longer takes the place of the keys.
 - The form to link an item (`L`) shows the field for the agent, which was cut off.
+- `Esc` in a form no longer discards what you entered without asking. If you changed
+  something, the first `Esc` keeps the form and says so, the second one closes it, and
+  any other key goes on with the form. That also holds for the feedback in the Sprint
+  Review and for the message in the sprint planner, which is discarded then; the
+  conversation is kept as before. The footer shows `Esc Esc Discard` while there is
+  something to lose. A form without changes still closes right away.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.
@@ -481,6 +583,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item. Now each records the session that it was started in, and only a sync there says
   that it has exited or closes its tab. The database moves to schema v28. What was
   started before the upgrade is treated as before.
+- What you do with an item no longer closes or marks what belongs to somebody else in this
+  Herdr session. Every session numbers its workspaces, tabs and panes from 1, so the tab
+  of an item that was started in another session has the number of some other tab here.
+  Done, Cancelled, a merge, `item unlink`, archiving, a transfer and the end of a sprint
+  closed that one, and badges were written to its pane. Now the tab of the item stays
+  open, and a line such as `the tab of S-1 stays open in the Herdr session work` says
+  where; on the command line it is a warning on stderr. When Automatic Review accepts or
+  returns such an item, the history (`tab_left_open`) and the details keep the line. Within
+  one session, and for items that were started before sessions were recorded, nothing
+  changes.
+- From another session, `item prompt` and `p` refuse to send a message, which could reach
+  somebody else's agent, and `item focus` and `f` say in which session the item is. Start
+  and Rework begin with a new agent, as before, and no longer ask or close what has the
+  same numbers here. A Finalizer or a tab for checks is not opened in somebody else's
+  workspace. `item link` drops what the item had in the other session.
+- In `shared` mode a board has one workspace in each Herdr session. It used to take a
+  workspace of another session with the same number for its own, renamed it, opened tabs
+  in it and wrote its summary there. The database moves to schema v30, which records the
+  workspace for each session.
 - Outside Herdr, `HERDR_SESSION` selects the session for `watch install` and `doctor` as
   it does for the `herdr` command. They always took the default session.
 - The TUI no longer misses what another process writes while it reloads. Such a
@@ -561,6 +682,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   a light variant of Tokyo Night if that suits it. Without a quick answer it is dark, as
   before, and nothing changes in dark terminals. `[ui] theme = "light"` or `"dark"`
   decides it for good; `"default"` and `"mono"` still work.
+- The history in the details of an item shows local times in the same format as when the
+  item was created and updated. They were in UTC. The output of the CLI, with `--json` as
+  well, keeps UTC.
+- The history calls a move that you take back with `Ctrl-Z` an undo, as a new `move_undone`
+  event. It used to be an ordinary move, and one back to Ready could add a `dor_bypassed`
+  event that said `--force`, as if somebody had overridden the Definition of Ready.
+- `item finalize cancel` works while the finalizer is still starting. The finalizer got
+  its brief all the same, and an item that was accepted automatically could be announced
+  as one that could not be accepted.
 
 ## [0.3.0] - 2026-12-26
 

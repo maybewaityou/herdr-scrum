@@ -40,7 +40,11 @@ impl App {
 
         match self.store.list_snapshots(sprint.id) {
             Ok(snapshots) => {
-                self.view.burndown = Some(BurndownView { sprint, snapshots });
+                self.view.burndown = Some(BurndownView {
+                    sprint,
+                    snapshots,
+                    today: ZonedDateTime::now().date(),
+                });
             }
             Err(error) => self.view.error(status_text!("burndown: {}", error)),
         }

@@ -79,10 +79,16 @@ impl App {
 
         // The rest is what a typed character does, too.
         self.view.clear_status();
+        self.view.asks_to_discard = false;
         match self.view.active_modal() {
             Some(Modal::ReworkForm) => {
                 if let Some(form) = &self.view.rework_form {
                     form.show_end();
+                }
+            }
+            Some(Modal::Dependencies) => {
+                if let Some(picker) = &mut self.view.dependency_picker {
+                    picker.filter_changed();
                 }
             }
             None => self.view.filter_changed(),
@@ -107,6 +113,9 @@ impl App {
             Some(Modal::NewItem) => view.new_item.as_mut()?.input(),
             Some(Modal::SprintForm) => view.sprint_form.as_mut()?.input(),
             Some(Modal::SprintEditForm) => view.sprint_edit_form.as_mut()?.input(),
+            Some(Modal::Dependencies) => {
+                Some(Input::line(&mut view.dependency_picker.as_mut()?.filter))
+            }
             None if view.filter_mode => Some(Input::line(&mut view.filter)),
             None => None,
             // Named one by one, so that a new overlay has to decide.
@@ -117,10 +126,13 @@ impl App {
                 | Modal::Cfd
                 | Modal::Swimlane
                 | Modal::Retro
+                | Modal::FollowUps
                 | Modal::Standup
                 | Modal::ItemDetail
                 | Modal::PendingDone
+                | Modal::Round
                 | Modal::PendingArchive
+                | Modal::PendingUnplan
                 | Modal::PromptPreview
                 | Modal::PendingUnlink
                 | Modal::BatchMove
@@ -143,9 +155,9 @@ mod tests {
     use crate::domain::{ScrumEvent, Status};
     use crate::service::parse_plan;
     use crate::tui::app::forms::{
-        LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm,
-        PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm,
-        SprintField, SprintForm, StartField, StartForm, StartMode,
+        DependencyPicker, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
+        NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm,
+        SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardView, PlannerPreview};
@@ -202,17 +214,14 @@ mod tests {
             pane: String::new(),
             agent: String::new(),
             field,
+            opened_with: Default::default(),
         }
     }
 
     fn rework(field: ReworkField) -> ReworkForm {
         ReworkForm {
-            item_key: "S-1".to_string(),
-            suggestion: String::new(),
-            text: String::new(),
-            running_agent: None,
             field,
-            scroll: Default::default(),
+            ..ReworkForm::new("S-1".to_string(), String::new(), String::new(), None)
         }
     }
 
@@ -220,7 +229,7 @@ mod tests {
         SprintForm {
             days: String::new(),
             field,
-            ..SprintForm::new(7)
+            ..SprintForm::new(7, SprintMode::StartNow)
         }
     }
 
@@ -231,6 +240,7 @@ mod tests {
             days: String::new(),
             goal: String::new(),
             field,
+            opened_with: Default::default(),
         }
     }
 
@@ -274,10 +284,7 @@ mod tests {
         );
         check(
             |view| {
-                view.prompt_form = Some(PromptForm {
-                    item_key: "S-1".to_string(),
-                    text: String::new(),
-                });
+                view.prompt_form = Some(PromptForm::new("S-1".to_string(), String::new()));
             },
             |view| &mut view.prompt_form.as_mut().unwrap().text,
             LINES,
@@ -319,11 +326,7 @@ mod tests {
             LINE,
         );
         check(
-            |view| {
-                view.rename_form = Some(RenameForm {
-                    text: String::new(),
-                });
-            },
+            |view| view.rename_form = Some(RenameForm::new("")),
             |view| &mut view.rename_form.as_mut().unwrap().text,
             LINE,
         );
@@ -340,6 +343,14 @@ mod tests {
         check(
             |view| view.sprint_edit_form = Some(sprint_edit(SprintEditField::Goal)),
             |view| &mut view.sprint_edit_form.as_mut().unwrap().goal,
+            LINE,
+        );
+        check(
+            |view| {
+                let item = view.items[0].clone();
+                view.dependency_picker = Some(DependencyPicker::new(&item, vec![item.clone()]));
+            },
+            |view| &mut view.dependency_picker.as_mut().unwrap().filter,
             LINE,
         );
         check(
@@ -521,10 +532,7 @@ mod tests {
     #[test]
     fn a_paste_brings_no_control_characters_along() {
         let mut app = app();
-        app.view.prompt_form = Some(PromptForm {
-            item_key: "S-1".to_string(),
-            text: String::new(),
-        });
+        app.view.prompt_form = Some(PromptForm::new("S-1".to_string(), String::new()));
         app.handle_paste("\x1b[31m红\x1b[0m\x07\n\x7f好");
         assert_eq!(app.view.prompt_form.unwrap().text, "[31m红[0m\n好");
     }
@@ -532,9 +540,7 @@ mod tests {
     #[test]
     fn enter_still_submits_after_a_paste() {
         let mut app = app();
-        app.view.rename_form = Some(RenameForm {
-            text: String::new(),
-        });
+        app.view.rename_form = Some(RenameForm::new(""));
         app.handle_paste("new\nname\n");
         assert!(app.view.rename_form.is_some());
         app.handle_key(KeyCode::Enter, KeyModifiers::NONE);

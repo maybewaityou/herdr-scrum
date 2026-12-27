@@ -3,6 +3,7 @@
 
 use super::help::{Hint, key_label};
 use crate::domain::ScrumEvent;
+use crate::service::Round;
 use crate::tui::app::{
     BoardView, KeyAction, LinkField, Modal, NewItemField, NoteAction, ReworkField, SprintEditField,
     SprintField, SprintMode, StartField,
@@ -14,6 +15,10 @@ const SCROLL: Key = ("↑/↓", "Scroll");
 const CHOOSE: Key = ("↑/↓", "Choose");
 const CLOSE: Key = ("Esc", "Close");
 const CANCEL: Key = ("Esc", "Cancel");
+/// Something was entered in the form, so the first Esc only asks.
+const DISCARD: Key = ("Esc Esc", "Discard");
+/// It has asked.
+const DISCARD_NOW: Key = ("Esc", "Discard");
 /// In a question that `y` answers.
 const NO: Key = ("n/Esc", "Cancel");
 
@@ -36,16 +41,27 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::Swimlane => (vec![("g", "Change grouping")], CLOSE),
         Modal::SprintReview => sprint_review_keys(view),
         Modal::Retro => retro_keys(view),
+        Modal::FollowUps => follow_up_keys(view),
         Modal::Standup => (
             vec![("w", "Write Markdown"), SCROLL, ("r", "Refresh")],
             CLOSE,
         ),
         Modal::ItemDetail => (vec![SCROLL, (&reload, "Refresh")], CLOSE),
         Modal::PendingDone => (vec![("y", "Accept"), SCROLL], NO),
+        Modal::Round => round_keys(view),
         Modal::PendingArchive => (vec![("y", "Archive")], NO),
+        Modal::PendingUnplan => (vec![("y", "To backlog")], NO),
         Modal::PromptPreview => (vec![SCROLL], CLOSE),
         Modal::PendingUnlink => (vec![("y", "Unlink")], NO),
         Modal::BatchMove | Modal::MovePicker => (vec![CHOOSE, ("⏎", "Move")], CANCEL),
+        Modal::Dependencies => {
+            let mut keys = vec![("Space", "Add / remove"), CHOOSE];
+            let picker = view.dependency_picker.as_ref();
+            if picker.is_some_and(|picker| !picker.filter.is_empty()) {
+                keys.push(("Ctrl-U", "Clear filter"));
+            }
+            (keys, ("⏎/Esc", "Close"))
+        }
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
         Modal::StartForm => {
             let field = view.start_form.as_ref().map(|form| form.field);
@@ -125,6 +141,13 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             (keys, ("n/Esc", "Later"))
         }
     };
+    // Without an input on top, Esc does the same as always, even if a plan has arrived
+    // and covers the question.
+    let close = match (view.has_unsaved_input(), view.asks_to_discard) {
+        (false, _) => close,
+        (true, false) => DISCARD,
+        (true, true) => DISCARD_NOW,
+    };
     let hint = |(key, description): Key| (key.to_string(), description);
     let keys = keys.into_iter().filter(|key| scrolls || *key != SCROLL);
     (keys.map(hint).collect(), hint(close))
@@ -138,6 +161,21 @@ fn form_keys(enter: Option<&'static str>) -> Vec<Key<'static>> {
         Some(enter) => vec![("⏎", enter), ("Tab", "Next field"), previous],
         None => vec![("Tab/⏎", "Next field"), previous],
     }
+}
+
+fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+    let dialog = view.round_dialog.as_ref();
+    let Some(dialog) = dialog.filter(|dialog| dialog.round.is_pending()) else {
+        return (Vec::new(), CLOSE);
+    };
+    let cancel = match dialog.round {
+        Round::Review(_) => "Cancel the review",
+        Round::Merge(_) => "Cancel the merge",
+    };
+    if dialog.confirms {
+        return (vec![("y", cancel)], ("n/Esc", "Back"));
+    }
+    (vec![("c", cancel), ("f", "Focus")], CLOSE)
 }
 
 /// While the human decides about a document that exists already.
@@ -180,26 +218,40 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     (keys, CLOSE)
 }
 
+fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+    let mut keys = Vec::new();
+    if view.selected_follow_up().is_some() {
+        keys = vec![("n", "New item from it"), ("x", "Dismiss"), CHOOSE];
+    }
+    let all = view.follow_up_list.as_ref().is_some_and(|list| list.all);
+    let show = if all { "Open only" } else { "Show all" };
+    keys.push(("a", show));
+    (keys, CLOSE)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::domain::{CfdPoint, GoalProgress, Sprint, Status};
-    use crate::service::StandupReport;
+    use crate::domain::{
+        CfdPoint, GoalProgress, ItemReview, ReviewState, Sprint, SprintSnapshot, Status,
+    };
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
+    use crate::service::{ScopeChange, StandupReport};
     use crate::tui::app::{
-        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, ItemDetailView,
-        Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive, PlannerPreview,
-        PromptForm, PromptPreview, RenameForm, ReworkForm, SprintEditForm, SprintEventPrompt,
-        SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView, StartForm, StartMode,
-        SwimlaneGroup, SwimlaneView,
+        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, DependencyPicker,
+        FollowUpsView, ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm, NoteForm,
+        PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview, RenameForm,
+        ReworkForm, RoundDialog, SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory,
+        SprintReviewView, SprintView, StandupView, StartForm, StartMode, SwimlaneGroup,
+        SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 29] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 33] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -208,14 +260,18 @@ pub(super) mod tests {
         Modal::Swimlane,
         Modal::SprintReview,
         Modal::Retro,
+        Modal::FollowUps,
         Modal::Standup,
         Modal::ItemDetail,
         Modal::PendingDone,
+        Modal::Round,
         Modal::PendingArchive,
+        Modal::PendingUnplan,
         Modal::PromptPreview,
         Modal::PendingUnlink,
         Modal::BatchMove,
         Modal::MovePicker,
+        Modal::Dependencies,
         Modal::Dropdown,
         Modal::StartForm,
         Modal::LinkForm,
@@ -261,8 +317,19 @@ pub(super) mod tests {
                 "↑/↓ Scroll  • ?/Esc Close"
             }
             Modal::Burndown => {
-                let snapshots = Vec::new();
-                view.burndown = Some(BurndownView { sprint, snapshots });
+                let snapshot = |(day, remaining, done): (&str, _, _)| SprintSnapshot {
+                    sprint_id: 1,
+                    day: day.to_string(),
+                    remaining_points: remaining,
+                    done_points: done,
+                };
+                view.burndown = Some(BurndownView {
+                    sprint,
+                    snapshots: [("2026-12-01", 18, 0), ("2026-12-03", 12, 8)]
+                        .map(snapshot)
+                        .into(),
+                    today: "2026-12-03".parse().expect("date"),
+                });
                 "Esc Close"
             }
             Modal::Cfd => {
@@ -291,6 +358,7 @@ pub(super) mod tests {
                         excluded: Vec::new(),
                         unfinished: Vec::new(),
                         feedback: Vec::new(),
+                        follow_ups: Vec::new(),
                         tag: None,
                     },
                     scroll: Default::default(),
@@ -304,6 +372,11 @@ pub(super) mod tests {
             Modal::Retro => {
                 view.retro = Some(retro_view());
                 "d Draft  • e Edit  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close"
+            }
+            Modal::FollowUps => {
+                view.follow_ups = vec![follow_up(1, "S-1", "重试没有上限")];
+                view.follow_up_list = Some(FollowUpsView::default());
+                "n New item from it  • x Dismiss  • ↑/↓ Choose  • a Show all  • Esc Close"
             }
             Modal::Standup => {
                 view.standup = Some(StandupView {
@@ -333,12 +406,30 @@ pub(super) mod tests {
                 view.pending_done = Some(key());
                 "y Accept  • n/Esc Cancel"
             }
+            Modal::Round => {
+                view.round_dialog = Some(RoundDialog {
+                    item_key: key(),
+                    round: Round::Review(ItemReview {
+                        reviewer_agent: "甲".to_string(),
+                        ..finished_review(ReviewState::Pending)
+                    }),
+                    confirms: false,
+                });
+                "c Cancel the review  • f Focus  • Esc Close"
+            }
             Modal::PendingArchive => {
                 view.pending_archive = Some(PendingArchive {
                     keys: vec![key()],
                     active: vec![(key(), Status::Review)],
                 });
                 "y Archive  • n/Esc Cancel"
+            }
+            Modal::PendingUnplan => {
+                let mut item = view.items[0].clone();
+                item.sprint_id = Some(sprint.id);
+                let change = ScopeChange::of([&item], &sprint);
+                view.pending_unplan = Some(PendingUnplan { sprint, change });
+                "y To backlog  • n/Esc Cancel"
             }
             Modal::PromptPreview => {
                 let text = "简报\n".repeat(60);
@@ -369,6 +460,17 @@ pub(super) mod tests {
                 });
                 "↑/↓ Choose  • ⏎ Move  • Esc Cancel"
             }
+            Modal::Dependencies => {
+                let other = |id: i64| crate::domain::Item {
+                    id,
+                    key: format!("S-{id}"),
+                    title: "记录日志".to_string(),
+                    ..view.items[0].clone()
+                };
+                let picker = DependencyPicker::new(&view.items[0], vec![other(8), other(9)]);
+                view.dependency_picker = Some(picker);
+                "Space Add / remove  • ↑/↓ Choose  • ⏎/Esc Close"
+            }
             Modal::Dropdown => {
                 // Over the form that it belongs to.
                 open(view, Modal::NewItem);
@@ -390,32 +492,18 @@ pub(super) mod tests {
                 "⏎ Open list  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::LinkForm => {
-                view.link_form = Some(LinkForm {
-                    item_key: key(),
-                    workspace: "w1".to_string(),
-                    tab: "w1:t2".to_string(),
-                    pane: "w1:p1".to_string(),
-                    agent: "claude".to_string(),
-                    field: LinkField::Workspace,
-                });
+                let some = |text: &str| Some(text.to_string());
+                let link = [some("w1"), some("w1:t2"), some("w1:p1"), some("claude")];
+                view.link_form = Some(LinkForm::new(key(), link));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::ReworkForm => {
-                view.rework_form = Some(ReworkForm {
-                    item_key: key(),
-                    suggestion: String::new(),
-                    text: String::new(),
-                    running_agent: None,
-                    field: ReworkField::Reason,
-                    scroll: Default::default(),
-                });
+                let form = ReworkForm::new(key(), String::new(), String::new(), None);
+                view.rework_form = Some(form);
                 "⏎ Edit in $EDITOR  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::PromptForm => {
-                view.prompt_form = Some(PromptForm {
-                    item_key: key(),
-                    text: String::new(),
-                });
+                view.prompt_form = Some(PromptForm::new(key(), String::new()));
                 "⏎ Send  • Esc Cancel"
             }
             Modal::NoteForm => {
@@ -427,8 +515,7 @@ pub(super) mod tests {
                 "⏎ Block  • Esc Cancel"
             }
             Modal::RenameForm => {
-                let text = "演示".to_string();
-                view.rename_form = Some(RenameForm { text });
+                view.rename_form = Some(RenameForm::new("演示"));
                 "⏎ Save  • Esc Cancel"
             }
             Modal::NewItem => {
@@ -436,17 +523,11 @@ pub(super) mod tests {
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::SprintForm => {
-                view.sprint_form = Some(SprintForm::new(14));
+                view.sprint_form = Some(SprintForm::new(14, SprintMode::StartNow));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::SprintEditForm => {
-                view.sprint_edit_form = Some(SprintEditForm {
-                    sprint_id: 1,
-                    name: "第1期".to_string(),
-                    days: "14".to_string(),
-                    goal: String::new(),
-                    field: SprintEditField::Name,
-                });
+                view.sprint_edit_form = Some(SprintEditForm::new(&sprint));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::PendingCloseSprint => {
@@ -609,6 +690,7 @@ pub(super) mod tests {
             let change = |view: &mut BoardView| {
                 let form = view.sprint_form.as_mut().unwrap();
                 (form.field, form.mode) = (field, mode);
+                form.proposed.1 = mode;
             };
             check(Modal::SprintForm, &change, &format!("{enter}  • {fields}"));
         }
@@ -644,6 +726,14 @@ pub(super) mod tests {
             "Ctrl-L Clear chat  • Esc Close",
         );
         check(
+            Modal::PlannerPreview,
+            &|view| {
+                view.planner.input = "x".to_string();
+                view.asks_to_discard = true;
+            },
+            "y/⏎ Create sprint  • n/Esc Back",
+        );
+        check(
             Modal::SprintReview,
             &|view| view.sprint_review.as_mut().unwrap().feedback_input = Some(String::new()),
             "⏎ Add  • Esc Cancel",
@@ -670,6 +760,34 @@ pub(super) mod tests {
         let expected =
             "e Edit  • Tab/Space Actions  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close";
         check(Modal::Retro, &change, expected);
+
+        check(
+            Modal::Dependencies,
+            &|view| view.dependency_picker.as_mut().unwrap().filter = "x".to_string(),
+            "Space Add / remove  • ↑/↓ Choose  • Ctrl-U Clear filter  • ⏎/Esc Close",
+        );
+        let round = |round: Round, confirms| {
+            move |view: &mut BoardView| {
+                let dialog = view.round_dialog.as_mut().unwrap();
+                (dialog.round, dialog.confirms) = (round.clone(), confirms);
+            }
+        };
+        let review = |state| Round::Review(finished_review(state));
+        let merge = || Round::Merge(pending_finalize(1));
+        for (round, expected) in [
+            (
+                round(review(ReviewState::Pending), true),
+                "y Cancel the review  • n/Esc Back",
+            ),
+            (
+                round(merge(), false),
+                "c Cancel the merge  • f Focus  • Esc Close",
+            ),
+            (round(merge(), true), "y Cancel the merge  • n/Esc Back"),
+            (round(review(ReviewState::Approved), false), "Esc Close"),
+        ] {
+            check(Modal::Round, &round, expected);
+        }
 
         // The only key in an overlay that `[keys]` changes.
         let reload = [("reload".to_string(), "o".to_string())];

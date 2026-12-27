@@ -21,19 +21,32 @@ unless a command is marked otherwise. All commands accept the global flag
    `board not found: <value>`.
 2. Otherwise `default_board` from `config.toml` wins when it exists.
 3. Otherwise the CLI takes the current git root (`git rev-parse
-   --show-toplevel`, falling back to the current directory), uses its folder
-   name as the board name, slugifies it, and creates the board on first use. In a
-   linked worktree without a board of its own, or with an archived one, it takes
-   the main checkout's board if that exists.
+   --show-toplevel`, falling back to the current directory) and looks for the
+   board with that `repo_root`. In a linked worktree without a board of its own, or
+   with an archived one, it takes the main checkout's board if that exists.
+4. A board whose `repo_root` no longer exists belongs to a repository with exactly the
+   same folder name that has no board: the repository has moved. `repo_root` is
+   updated, and a `note:` on stderr says so once. That also happens in that repository
+   when rule 1 or 2 has selected the board. Archived boards do not follow.
+5. Otherwise the repository gets a new board. Its name is the folder name; its slug
+   is made from the ASCII letters and digits in that (`default` if there are none),
+   with `-2`, `-3` and so on if another board has it.
+
+A board without a `repo_root`, for example a restored one, is found by its slug.
 
 Consequences for agents:
 
-- Running in a linked worktree creates a board named after the worktree only if
-  the repository has none yet. Use the main checkout or pin `--board`.
-- Running outside a repository creates or uses a board named after the current
-  directory.
+- Commands that only read (`item list`, `sprint current`, `standup`, `report`,
+  `export`, `backup`, ...) and dry runs create neither a board nor the database. Where
+  there is none, they print what they would for an empty one.
+- Do not derive the slug from the folder name: a second repository called `api` has
+  the board `api-2`. Look it up with `boards --json`.
+- Changing something in a linked worktree creates a board named after the worktree
+  only if the repository has none yet. Use the main checkout or pin `--board`.
+- Outside a repository, the board belongs to the current directory.
 - `boards --json` lists `id`, `slug`, `name`, `repo_root`, `workspace_id`,
-  `created_at`, `archived_at`.
+  `created_at`, `archived_at` and `repo_missing` (there is no directory at
+  `repo_root`; the table says `(missing)`).
 
 ## Item commands
 
@@ -43,7 +56,7 @@ Consequences for agents:
 | `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
-| `item move <key> review (--summary TEXT\|--summary-file FILE) [--json]` | Move to Review with a Completion Report |
+| `item move <key> review (--summary TEXT\|--summary-file FILE) [--follow-up TEXT ...] [--json]` | Move to Review with a Completion Report, and leave [follow-ups](#follow-ups) |
 | `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
 | `item rank <key> (--top\|--after KEY) [--json]` | Reorder inside the same status + priority group |
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
@@ -55,7 +68,7 @@ Consequences for agents:
 | `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
 | `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
-| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry |
+| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
@@ -64,7 +77,7 @@ Consequences for agents:
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
 | `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
 | `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
-| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
+| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
@@ -171,6 +184,7 @@ reads stdin; passing both a message and `--from-file` is an error.
 
 - The item must have an `agent_name`; otherwise the command fails and writes
   nothing. Run `item start` or `item link --agent` first.
+- It also fails if the agent is in another Herdr session, and names that session.
 - `agent_blocked` and `agent_prompt_stalled` are returned as errors and are
   **not** retried. Inspect the pane before sending again.
 - `--capture` (optional line count, default 40) also records the agent's
@@ -192,7 +206,8 @@ if needed.
 - `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
   and `target` (the agent name, the Herdr id or the worktree path).
 - With nowhere to go it exits with status 1 and says why: the item has not been
-  started, its worktree is gone after the merge, or everything is closed.
+  started, its worktree is gone after the merge, everything is closed, or it is worked on
+  in another Herdr session.
 - It changes nothing on the board.
 
 ### Cross-board transfer
@@ -246,6 +261,50 @@ file, `-` from stdin; the two flags exclude each other.
   still in `events`.
 - The review brief contains the current report, or says that there is none.
 
+### Follow-ups
+
+A follow-up is something that is worth handling later but does not stand in the way of
+accepting the item it was found on. Agents leave them; the human decides about them.
+
+| Command | Purpose |
+|---|---|
+| `follow-up list [--all] [--item KEY] [--json]` | The open follow-ups of the board or of one item, oldest first; `--all` includes those that are dealt with (read-only) |
+| `follow-up file <id> [--json]` | **Human-only**: put one into the Product Backlog as an item of its own |
+| `follow-up dismiss <id> [--json]` | **Human-only**: mark one as not to be done |
+
+- `--follow-up TEXT` (repeatable) goes with a Completion Report
+  (`item move <key> review --summary ...`) or with
+  `item review finish --verdict approved`. Without a report, or with a rejection, the
+  command fails and records nothing. `TEXT` may start with `-`.
+- An empty text is ignored, and so is one that the item has already, whatever became of it.
+- `file` returns the new item: a `task` with priority 3 and the label `follow-up`, in the
+  Product Backlog without a sprint. Its title is the first line of the text, and its
+  description says where it is from. It works once; then the command fails and names the
+  item. One that was dismissed can still be filed.
+- The JSON of a follow-up, in `follow-up list` and `follow-up dismiss`:
+
+  ```json
+  {
+    "id": 3,
+    "item": "S-12",
+    "item_title": "Retry uploads",
+    "text": "Uploads above 1 GB are slow",
+    "source": "reviewer",
+    "agent": "review-demo-s-12",
+    "created_at": "2026-12-27T10:00:00Z",
+    "state": "filed",
+    "filed_as": "S-80",
+    "settled_at": "2026-12-28T09:00:00Z"
+  }
+  ```
+
+  `source` is `developer` or `reviewer`, and `state` is `open`, `filed` or `dismissed`.
+  `agent` is `null` if the report did not come from the item's own agent.
+- `item show --json` has those of the item in `follow_ups`, and in `follow_up_of` the one
+  that the item was made of, or `null`. `item review finish --json` has `follow_ups` too.
+- `sprint review --json` has those of the sprint's items in `follow_ups`; the document
+  lists the open ones. Backups carry all of them.
+
 ### Bulk moves and ordering
 
 - `item move --to STATUS --key S-1 --key S-2` moves all keys in one SQLite
@@ -256,7 +315,8 @@ file, `-` from stdin; the two flags exclude each other.
   `item rank KEY --after OTHER` places it right after `OTHER`; both must have
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
-  the same status + priority group.
+  the same status + priority group, except in Done: the board shows that column
+  with the items completed last on top. `item list` keeps the rank order there.
 
 ### Dependencies: `item depend`
 
@@ -488,7 +548,7 @@ in one SQLite transaction.
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
-| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
+| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer; a human decides that |
@@ -499,7 +559,8 @@ in one SQLite transaction.
 | `boards rename <name> [--json]` | Rename a board's display name |
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
-| `doctor` | Print Herdr/plugin diagnostics (read-only) |
+| `doctor` | Print Herdr/plugin diagnostics (read-only); the first line is that of `--version` |
+| `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |
@@ -576,8 +637,8 @@ Facilitator's reminders. `retro write --draft` without a terminal and
 Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
-bypassing the DoD, with `reason`), `unfinished`, `feedback`, `goal_progress`
-and `tag`.
+bypassing the DoD, with `reason`), `unfinished`, `feedback`,
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
 
 ### Capacity and WIP warnings
 
@@ -673,7 +734,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.
 - A check that has passed on a commit is not run on it again, neither here nor by the
-  Done gate, unless its command has changed.
+  Done gate, unless its command has changed. In `worktree` mode, once every check has
+  passed on the item's commit, the briefs tell the Reviewer and, if the Base Branch has
+  no new commits, the finalizer not to run them again either.
 - While the checks run, `item move <key> done` fails without `--force`.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off.
@@ -732,13 +795,20 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   `text` instead of `index`. `note` is optional.
 - `approved` fails, and records nothing, while a criterion is unmet or missing from
   `--criteria-json`. `rejected` may leave criteria out.
+- `--dod-json` has the same kind of object per Definition of Done entry. If the brief says
+  that the checks have passed on the commit under review, their entries may be left out,
+  and the verdict is completed from the results: `item review show --json` has them in
+  `dod` with `checked_commit` instead of a `note`, also while the review is pending. What
+  the reviewer reports about such an entry replaces that. In `item show` they count as
+  `check_passed`, not as `review`.
 - `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
   `null` until a reviewer has judged that text. `item review show --json` has the
   verdicts of every round in `criteria`.
 - The brief says what is worth a rejection: a criterion or Definition of Done entry that is
   not met in situations that really occur, a defect with real consequences, broken existing
   behaviour, missing evidence or, in `worktree` mode, a dependency on uncommitted changes.
-  Smaller problems go into the `--note` of an approval as suggestions.
+  Smaller problems that are worth handling later go with an approval as
+  [follow-ups](#follow-ups). The brief lists those that the item has already.
 - After a Rework the brief lists every reason since the item was last accepted
   (`rework_requested` and `auto_rework_requested` events), for the reviewer to check first.
 - `item show` prints the state of the last review with its whole note; with `--json`,
@@ -789,7 +859,8 @@ not affect it, and a restart keeps it while the item's branch exists. The start
 fails if that branch does not exist locally.
 
 In the item's worktree, the agent merges the recorded Base Branch into the item's
-branch, runs the tests and then calls one of these:
+branch, runs the tests and then calls one of these. It skips the tests if its brief names
+a commit that has passed every Definition of Done check and the merge leaves `HEAD` there:
 
 ```bash
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>
@@ -827,7 +898,8 @@ and its workspace open. `item move <key> done --force` skips the gate and keeps 
 item's worktree and branch; bulk Done is rejected while it is enabled.
 [Automatic Acceptance](#automatic-acceptance) also goes through the finalizer, which may
 then only add merges with the Base Branch to the reviewed commit. `sync` / TUI reload
-cancels a pending finalize whose agent exited.
+cancels a pending finalize whose agent exited. `item finalize cancel` clears it
+explicitly, also while its agent is still starting; the item stays in Review.
 
 If the agent is still there but has ended its turn without `finish` or `fail`, the item
 needs the human:
@@ -861,6 +933,16 @@ A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are. A Reviewer or Finalizer belongs to the
 session it was started from, which can be another one than that of the item. Outside
 Herdr that is the default session, or the one that `HERDR_SESSION` names.
+
+The same goes for everything else that acts on Herdr: ids of another session are those of
+somebody else here. Moves, `item finalize finish`, `item unlink`, `item archive`,
+`item transfer`, `sprint close` and `sprint cancel` succeed, but leave the tab of such an
+item open and write no badges. A warning on stderr says where it is, also with `--json`:
+`the tab of S-1 stays open in the Herdr session work`. With a Finalizer, the move to Done
+gives it right away and `item finalize finish --json` has it in `warnings`. `item start`
+and `item rework` begin with a new agent in this session and give the same warning. When
+Automatic Review accepts or returns such an item, nobody may see what it prints, so the
+history has the warning too, as a `tab_left_open` event (`item show --json` → `.events`).
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
@@ -962,4 +1044,5 @@ TUI.
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
+| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive the board. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |
