@@ -16,7 +16,7 @@ use super::items::query_item;
 use super::relations::guard_dependencies;
 use super::reviews::{blocking_review, pending_review};
 use super::transitions::move_reviewed;
-use super::turns::mark_known;
+use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
 use crate::domain::{
     AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemReview, ReworkBy, StopCause,
@@ -331,7 +331,7 @@ fn cancel_its_review(tx: &Transaction<'_>, item_id: i64, note: &str) -> Result<(
              VALUES (?1, ?2, 'review_cancelled', 'review', 'review', ?3)",
             params![item_id, now, note],
         )?;
-        mark_known(tx, tx.last_insert_rowid())?;
+        mark_own(tx, tx.last_insert_rowid())?;
     }
     Ok(())
 }

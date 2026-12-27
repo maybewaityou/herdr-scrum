@@ -11,6 +11,7 @@ use crate::domain::{
     BlockedBy, Board, GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint,
     SprintState, Status,
 };
+use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
@@ -25,6 +26,9 @@ pub struct RestorePayload {
     pub items: Vec<Item>,
     /// Events keyed by item key.
     pub events: BTreeMap<String, Vec<ItemEvent>>,
+    /// The ids of the events that are what the human did. `None` if the backup is
+    /// from a version that did not record it.
+    pub events_by_human: Option<HashSet<i64>>,
     /// Dependencies use item keys so a backup stays self-describing.
     pub dependencies: Vec<ItemDependency>,
     /// Product Goals, in any order; at most one may be active.
@@ -247,25 +251,40 @@ impl Store {
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());
         }
 
+        let by_human = |event: &ItemEvent| {
+            let own = payload.events_by_human.as_ref();
+            own.is_some_and(|own| own.contains(&event.id))
+        };
         for item in &payload.items {
             let item_id = item_ids[&item.key];
             if let Some(events) = payload.events.get(&item.key) {
                 for event in events {
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
-                                                 announced_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2)",
+                                                 announced_at, by_human)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?7)",
                         params![
                             item_id,
                             event.at,
                             event.kind,
                             event.from_status.map(Status::as_str),
                             event.to_status.map(Status::as_str),
-                            event.note
+                            event.note,
+                            by_human(event)
                         ],
                     )?;
                 }
             }
+        }
+        if payload.events_by_human.is_none() {
+            tx.execute(
+                &format!(
+                    "UPDATE item_event AS e SET by_human = 1
+                     WHERE e.item_id IN (SELECT id FROM item WHERE board_id = ?1)
+                       AND {BY_HUMAN_BEFORE_V29}"
+                ),
+                [board_id],
+            )?;
         }
 
         for item in &payload.items {

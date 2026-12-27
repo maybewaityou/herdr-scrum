@@ -6,7 +6,7 @@ use super::agents::is_own_agent;
 use super::error::StoreError;
 use super::items::query_item;
 use super::transitions::move_in_tx;
-use super::turns::mark_known;
+use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
 use crate::domain::{Completion, EventKind, Item, Status};
 
@@ -66,7 +66,9 @@ impl Store {
                 summary
             ],
         )?;
-        if corrects || !is_own_agent(&item, caller_pane) {
+        if !is_own_agent(&item, caller_pane) {
+            mark_own(&tx, tx.last_insert_rowid())?;
+        } else if corrects {
             mark_known(&tx, tx.last_insert_rowid())?;
         }
         tx.commit()?;
