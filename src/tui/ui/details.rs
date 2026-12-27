@@ -126,7 +126,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 SpawnKind::Review => view
                     .review(item.id)
                     .is_some_and(|review| review.state == ReviewState::Pending),
-                SpawnKind::Start | SpawnKind::Rework => false,
+                SpawnKind::Start | SpawnKind::Rework | SpawnKind::Prompt => false,
             };
             if !already_shown {
                 lines.extend(field("pending", &pending_label(pending), warning));

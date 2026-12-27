@@ -503,7 +503,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
                 finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
             }
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start | SpawnKind::Rework => false,
+            SpawnKind::Start | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
         if !already_shown {
             states.push(("", pending_label(pending), yellow()));

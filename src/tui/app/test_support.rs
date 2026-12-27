@@ -48,6 +48,7 @@ pub(in crate::tui) fn test_app() -> App {
         waiting_reports: Vec::new(),
         start_report: Default::default(),
         rework_drafts: HashMap::new(),
+        prompt_drafts: HashMap::new(),
         retro_work: HashMap::new(),
         detail_stamp: None,
         last_refresh: Instant::now(),

@@ -343,6 +343,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sending a message with `p` in the TUI no longer stops the board until Herdr answers,
+  which can take up to 90 seconds. The form closes at once and the card says
+  `messaging…`; until the message has arrived, other actions such as a second message, a
+  review or accepting the item are refused. If it does not arrive, the board says why, and
+  `p` brings the text back to change it and send it again.
+- When `item prompt` or `p` cannot deliver a message, the error gives Herdr's reason. The
+  CLI put the whole message in front of it, and the TUI left it out.
 - Text pasted into the TUI no longer acts as key presses. The first line break used to
   submit the form, for example sending half a message to the agent, and the rest ran as
   shortcuts. Now the whole text goes into the current input, and without one nothing
@@ -433,6 +440,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the
   background no longer waits for it either.
+- A Definition of Done check or `[worktree] setup` no longer fails with `File exists`
+  because of a temporary file that an earlier herdr-scrum left behind when it was
+  killed. That happened when the system gave its process id to a new one, and kept the
+  item in Review or Ready. Such files are now passed over and stay as they are.
 - The TUI shows the result or error of every action. It came last in the header, so
   a long sprint name or Product Goal left no room for it, and a key that did not
   apply seemed to do nothing. Now it has the whole line, and ends in `…` if it is

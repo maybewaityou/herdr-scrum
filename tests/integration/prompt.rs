@@ -116,6 +116,34 @@ fn m7_prompt_reaches_the_linked_agent_and_records_an_event() {
     );
 }
 
+/// The message can be long, and what went wrong must not get lost behind it.
+#[test]
+fn a_message_that_did_not_arrive_is_not_repeated_in_the_error() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let run = |args: &[&str]| scrum_with_fake(&state, &config, &project, &herdr, &log, None, args);
+    for args in [
+        &["item", "new", "prompt me"][..],
+        &["item", "link", "S-1", "--pane", "w1:p1", "--agent", "dev"],
+    ] {
+        assert!(run(args).status.success(), "{args:?}");
+    }
+    let herdr_state = format!("{}.state", log.display());
+    fs::write(format!("{herdr_state}/prompt_blocked"), "").expect("block the agent");
+
+    let output = run(&["item", "prompt", "S-1", "please add tests"]);
+
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reason = "cannot send the prompt to dev: agent_blocked: agent is waiting for input";
+    assert!(stderr.contains(reason), "stderr: {stderr}");
+    assert!(!stderr.contains("please add tests"), "stderr: {stderr}");
+}
+
 #[test]
 fn m7_prompt_reads_stdin_and_rejects_two_message_sources() {
     let temp = tempfile::tempdir().expect("tempdir");
