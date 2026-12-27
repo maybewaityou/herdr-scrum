@@ -143,10 +143,6 @@ impl App {
             options,
             selected: 0,
         });
-        self.view.info(format!(
-            "batch move {} item(s): ↑/↓ select · Enter apply · Esc cancel",
-            self.view.marked.len()
-        ));
     }
 
     pub(super) fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {

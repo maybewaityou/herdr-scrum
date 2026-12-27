@@ -557,8 +557,7 @@ impl App {
             item_key: key,
             text: String::new(),
         });
-        self.view
-            .info("prompt: type a message (Enter to send, Esc to cancel)".to_string());
+        self.view.info("prompt: type a message".to_string());
     }
 
     pub(super) fn submit_prompt(&mut self) {

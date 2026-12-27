@@ -236,7 +236,7 @@ impl App {
             view.work.changed = true;
             view.work.unedited_draft = false;
             view.selected_action = 0;
-            view.message = Some(ui::tr("notes updated · w writes the document").to_string());
+            view.message = Some(ui::tr("notes updated, not written yet").to_string());
         }
     }
 
@@ -287,7 +287,7 @@ impl App {
                 work.changed = true;
                 work.unedited_draft = true;
                 ui::tr(if is_open {
-                    "draft added · Tab/Space choose actions · e edit · w write"
+                    "draft added · edit it before you write the document"
                 } else {
                     "the draft of the retrospective is ready · T to open it"
                 })
@@ -319,7 +319,7 @@ impl App {
             return;
         };
         if view.work.unedited_draft {
-            view.message = Some(ui::tr("edit the draft first, then press w again").to_string());
+            view.message = Some(ui::tr("edit the draft first, then write it").to_string());
             self.edit_retro();
             return;
         }

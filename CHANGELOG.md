@@ -245,6 +245,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
   while there are any. It shows the keys set under `[keys]`. In a narrow window the
   hints that help least go first; `?` and `q` always stay.
+- While a form, a dialog or another overlay of the TUI is open, the footer shows its keys
+  in place of those of the board, which do nothing then or something else. The burndown,
+  the cumulative flow, the swimlanes (`g` changes the grouping), the lists in forms and
+  the lists to move an item did not say how to close them. The footer is now the only
+  place for these keys, so the overlays no longer have a line of their own for them and
+  never cover the footer. It names what Enter does in the field you are in, and the keys
+  to scroll only when there is more to see. In a narrow window the key that closes the
+  overlay always stays.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -333,6 +341,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- In a window of 80 columns, the form to start an agent and the Retrospective say again
+  how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
+  no longer takes the place of the keys.
+- The form to link an item (`L`) shows the field for the agent, which was cut off.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.

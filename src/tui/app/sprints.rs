@@ -24,7 +24,7 @@ impl App {
             ));
         } else {
             self.view
-                .info("start sprint: set days, goal and mode · Enter on [ Start ]".to_string());
+                .info("start sprint: set days, goal and mode".to_string());
         }
         self.view.sprint_form = Some(form);
     }
@@ -102,8 +102,6 @@ impl App {
             goal: sprint.goal.clone().unwrap_or_default(),
             field: SprintEditField::Name,
         });
-        self.view
-            .info("edit sprint: Tab field · Enter on [ Save ] · Esc cancel".to_string());
     }
 
     pub(super) fn submit_sprint_edit_form(&mut self) {
@@ -305,8 +303,6 @@ impl App {
                 self.view.sprint_history = Some(SprintHistory {
                     selected: self.view.sprint_view,
                 });
-                self.view
-                    .info("sprint history: ↑/↓ select · Enter view · Esc close".to_string());
             }
             Err(error) => self.view.error(format!("sprint history: {error}")),
         }
