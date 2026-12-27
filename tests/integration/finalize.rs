@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::common::{
     add_pane, close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
-    item_in_review_with_fake, make_executable, review_token_from_log, scrum_json,
-    scrum_json_with_fake, scrum_with_fake, write_config,
+    item_in_review_with_fake, review_token_from_log, scrum_json, scrum_json_with_fake,
+    scrum_with_fake, write_config, write_script,
 };
 
 #[test]
@@ -417,8 +417,7 @@ fn a_branch_that_cannot_be_deleted_is_only_a_warning() {
             branch = WorktreeItem::BRANCH
         );
         fs::create_dir_all(hook.parent().unwrap()).expect("hooks");
-        fs::write(&hook, script).expect("hook");
-        make_executable(&hook);
+        write_script(&hook, script);
     };
     let second_checkout = |item: &WorktreeItem| {
         let path = item.project.with_file_name("second");
@@ -874,8 +873,7 @@ fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     let item = WorktreeItem::in_review();
     let [notifier, sent] = ["notify.sh", "sent"].map(|name| item.temp.path().join(name));
     let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
-    fs::write(&notifier, script).expect("write notifier");
-    make_executable(&notifier);
+    write_script(&notifier, script);
     let notifications = format!(
         "[notifications]\nenabled = true\ncommand = \"{}\"\n",
         notifier.display()

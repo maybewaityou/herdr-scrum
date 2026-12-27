@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, list_agent, list_agents, make_executable, scrum_json, scrum_json_with_fake,
-    write_config,
+    fake_herdr, list_agent, list_agents, scrum_json, scrum_json_with_fake, write_config,
+    write_script,
 };
 
 const AGENT: &str = "dev";
@@ -142,7 +142,7 @@ impl Board {
     fn pause_at(&self, call: &str, args: &[&str]) -> PausedCommand {
         let [script, answered, go] =
             ["pausing-herdr", "answered", "go"].map(|name| self.temp.path().join(name));
-        fs::write(
+        write_script(
             &script,
             format!(
                 "#!/bin/sh\nreply=$('{}' \"$@\") || exit 1\n\
@@ -153,9 +153,7 @@ impl Board {
                 answered.display(),
                 go.display()
             ),
-        )
-        .expect("write pausing herdr");
-        make_executable(&script);
+        );
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
         let child = self
             .command(&args)
@@ -230,15 +228,13 @@ impl Board {
     fn log_notifications(&self, enabled: bool) -> PathBuf {
         let calls = self.temp.path().join("notifications");
         let script = self.temp.path().join("notify.sh");
-        fs::write(
+        write_script(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
                 calls.display()
             ),
-        )
-        .expect("write notifier");
-        make_executable(&script);
+        );
         write_config(
             &self.config,
             &format!(
@@ -475,15 +471,13 @@ fn simultaneous_events_apply_a_change_once() {
 fn a_slow_hook_does_not_bring_back_an_outdated_status() {
     let board = Board::new();
     let slow = board.temp.path().join("slow-herdr");
-    fs::write(
+    write_script(
         &slow,
         format!(
             "#!/bin/sh\nreply=$('{}' \"$@\")\n[ \"$2\" = list ] && sleep 1\nprintf '%s\\n' \"$reply\"\n",
             board.herdr.display()
         ),
-    )
-    .expect("write slow herdr");
-    make_executable(&slow);
+    );
 
     list_agent(&board.log, AGENT, PANE, "blocked");
     let first = board

@@ -2,12 +2,11 @@
 //! archiving, ranking, due dates and transfers.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 use serde_json::Value;
 
-use crate::common::{scrum, scrum_json};
+use crate::common::{scrum, scrum_json, write_script};
 
 #[test]
 fn boards_rename_updates_only_the_display_name() {
@@ -163,7 +162,7 @@ fn m4_item_edit_flags_and_editor() {
     assert_eq!(edited["labels"][1], "b");
 
     let editor = temp.path().join("editor.sh");
-    fs::write(
+    write_script(
         &editor,
         r#"#!/bin/sh
 cat > "$1" <<'EOF'
@@ -180,11 +179,7 @@ Edited description.
 Edited acceptance.
 EOF
 "#,
-    )
-    .expect("write editor");
-    let mut permissions = fs::metadata(&editor).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&editor, permissions).expect("chmod");
+    );
 
     let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
         .args(["item", "edit", "S-1", "--json"])

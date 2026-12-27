@@ -138,16 +138,13 @@ fn platform_notify(_title: &str, _body: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::domain::{ItemKind, NewItem, Status};
+    use crate::test_script::write_script;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     fn script(dir: &Path, body: &str) -> String {
         let path = dir.join("notify");
-        fs::write(&path, body).expect("write script");
-        let mut permissions = fs::metadata(&path).expect("stat").permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&path, permissions).expect("chmod");
+        write_script(&path, body);
         path.to_string_lossy().into_owned()
     }
 
