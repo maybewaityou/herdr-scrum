@@ -255,6 +255,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
   while there are any. It shows the keys set under `[keys]`. In a narrow window the
   hints that help least go first; `?` and `q` always stay.
+- While a form, a dialog or another overlay of the TUI is open, the footer shows its keys
+  in place of those of the board, which do nothing then or something else. The burndown,
+  the cumulative flow, the swimlanes (`g` changes the grouping), the lists in forms and
+  the lists to move an item did not say how to close them. The footer is now the only
+  place for these keys, so the overlays no longer have a line of their own for them and
+  never cover the footer. It names what Enter does in the field you are in, and the keys
+  to scroll only when there is more to see. In a narrow window the key that closes the
+  overlay always stays.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -316,6 +324,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Text pasted into the TUI no longer acts as key presses. The first line break used to
+  submit the form, for example sending half a message to the agent, and the rest ran as
+  shortcuts. Now the whole text goes into the current input, and without one nothing
+  happens. Inputs that can hold several lines keep the line breaks, one-line inputs turn
+  them into blanks, and number fields only take the digits.
+- The forms for a message to an agent, a block reason and an unblock note grow with their
+  text and wrap it, and so does the input of the sprint planner. They used to cut off what
+  did not fit into one line. The planner's conversation shows line breaks.
+- The TUI filter ignores blanks at its start and end.
 - An agent that has a question of its own at its start, as Codex does the first time it
   runs in a repository, no longer gets its brief typed into that question, where the
   Enter after it could have answered for you. Whether Herdr notices the question at once
@@ -334,9 +351,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `item new` and `item edit` take values for `--desc` and `--accept` that start with
   `-`, such as a list. They used to fail with `unexpected argument`.
 - The details panel of the TUI scrolls to its last line, even when long text wraps.
+- The details panel of the TUI keeps the line breaks and the indentation of the
+  description, which used to run together into one paragraph. There and in the full
+  details (`Enter`), long lines of the description, the Completion Report and the
+  finalizer's note are aligned when they wrap, in Chinese too.
+- The full details (`Enter`) show how the merge of an item stands, with the finalizer's
+  note. The note of a successful merge was only in the panel. The note of a failed one is
+  no longer repeated in the history below it.
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- In a window of 80 columns, the form to start an agent and the Retrospective say again
+  how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
+  no longer takes the place of the keys.
+- The form to link an item (`L`) shows the field for the agent, which was cut off.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.
@@ -443,6 +471,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   gray, which Tokyo Night makes almost as dark as its background. The key hints now have
   the colour of those in the footer. `theme = "mono"` still uses only the colours of the
   terminal, with gray instead of dark gray for the text.
+- The columns of the TUI show their number of items in a narrow window too, also with the
+  Cancelled and Archived columns. It was cut off first, for example at 80 columns. Now the
+  status is shortened instead, as in `In Pr… (12)`.
+- An overlay of the TUI keeps its left border over Chinese titles. Where the border
+  covered the right half of a character, it was missing from that row. A character that
+  is covered by half is now a space.
 
 ## [0.3.0] - 2026-12-26
 

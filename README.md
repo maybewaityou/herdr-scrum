@@ -439,7 +439,8 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
 `◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority.
+`5·P1` or only the priority. In its title it shortens the status and keeps the number of
+items: `In Pr… (12)`.
 
 <a id="your-turn"></a>
 While items wait for you, the header starts with their number, such as
@@ -1369,7 +1370,9 @@ board that is open, never the config file.
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
-most useful ones stay, and `?` and `q` are always there; `?` lists every key with its default. The line above the columns
+most useful ones stay, and `?` and `q` are always there; `?` lists every key with
+its default. While a form or another overlay is open, the footer shows the keys of
+that instead, and the one that closes it is always there. The line above the columns
 shows what an action came to, or why a key did nothing, until you press the next
 key. What a background start or merge reports while a form or another overlay is
 open appears once that is closed.
@@ -1744,6 +1747,13 @@ form. Enter on Create submits and Esc cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned.
 
+Pasted text goes into the current input as a whole: it never submits a form or
+triggers a shortcut, and without an input nothing happens. Messages to an agent,
+block reasons and notes, rework reasons, the description, the acceptance criteria
+and the planner keep the line breaks. Inputs of one line, such as the title, the
+labels and the filter, turn them into blanks, and number fields only take the
+digits.
+
 The modal uses a ratatui `Table` for field alignment, a `List` for each
 dropdown, rounded `Block` borders and a centered `Create` button.
 
@@ -1831,6 +1841,9 @@ description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 Enter closes it. Background refreshes leave the popup untouched so the text
 does not shift while it is being read, except that an async review or finalize
 round changing state refreshes it once in place (scroll position kept).
+The panel and the popup keep the line breaks and the indentation of the
+description, the Completion Report and the notes of the Reviewer and the
+Finalizer, and align long lines when they wrap.
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a

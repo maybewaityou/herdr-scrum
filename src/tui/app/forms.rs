@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use super::input::Input;
 use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +230,7 @@ pub struct NoteForm {
     pub text: String,
 }
 
-/// One-line follow-up prompt sent to the agent linked to an item.
+/// Follow-up prompt sent to the agent linked to an item.
 #[derive(Debug, Clone)]
 pub struct PromptForm {
     pub item_key: String,
@@ -258,14 +259,26 @@ pub struct ReworkForm {
 }
 
 impl ReworkForm {
-    /// Typing changes the end of the text, so that part has to be visible.
+    /// The input that has the keyboard.
+    pub(super) fn input(&mut self) -> Option<Input<'_>> {
+        match self.field {
+            ReworkField::Reason => Some(Input::lines(&mut self.text)),
+            ReworkField::Send => None,
+        }
+    }
+
     pub fn input_char(&mut self, character: char) {
         self.text.push(character);
-        self.scroll.set(u16::MAX);
+        self.show_end();
     }
 
     pub fn backspace(&mut self) {
         self.text.pop();
+        self.show_end();
+    }
+
+    /// Typing changes the end of the text, so that part has to be visible.
+    pub(super) fn show_end(&self) {
         self.scroll.set(u16::MAX);
     }
 
@@ -346,27 +359,24 @@ impl SprintForm {
         };
     }
 
-    pub(super) fn input_char(&mut self, character: char) {
+    /// The input that has the keyboard.
+    pub(super) fn input(&mut self) -> Option<Input<'_>> {
         match self.field {
-            SprintField::Days => {
-                if character.is_ascii_digit() {
-                    self.days.push(character);
-                }
-            }
-            SprintField::Goal => self.goal.push(character),
-            SprintField::Mode | SprintField::Start => {}
+            SprintField::Days => Some(Input::digits(&mut self.days, usize::MAX)),
+            SprintField::Goal => Some(Input::line(&mut self.goal)),
+            SprintField::Mode | SprintField::Start => None,
+        }
+    }
+
+    pub(super) fn input_char(&mut self, character: char) {
+        if let Some(mut input) = self.input() {
+            input.push(character);
         }
     }
 
     pub(super) fn backspace(&mut self) {
-        match self.field {
-            SprintField::Days => {
-                self.days.pop();
-            }
-            SprintField::Goal => {
-                self.goal.pop();
-            }
-            SprintField::Mode | SprintField::Start => {}
+        if let Some(mut input) = self.input() {
+            input.pop();
         }
     }
 }
@@ -408,31 +418,25 @@ impl SprintEditForm {
         };
     }
 
-    pub(super) fn input_char(&mut self, character: char) {
+    /// The input that has the keyboard.
+    pub(super) fn input(&mut self) -> Option<Input<'_>> {
         match self.field {
-            SprintEditField::Name => self.name.push(character),
-            SprintEditField::Days => {
-                if character.is_ascii_digit() {
-                    self.days.push(character);
-                }
-            }
-            SprintEditField::Goal => self.goal.push(character),
-            SprintEditField::Save => {}
+            SprintEditField::Name => Some(Input::line(&mut self.name)),
+            SprintEditField::Days => Some(Input::digits(&mut self.days, usize::MAX)),
+            SprintEditField::Goal => Some(Input::line(&mut self.goal)),
+            SprintEditField::Save => None,
+        }
+    }
+
+    pub(super) fn input_char(&mut self, character: char) {
+        if let Some(mut input) = self.input() {
+            input.push(character);
         }
     }
 
     pub(super) fn backspace(&mut self) {
-        match self.field {
-            SprintEditField::Name => {
-                self.name.pop();
-            }
-            SprintEditField::Days => {
-                self.days.pop();
-            }
-            SprintEditField::Goal => {
-                self.goal.pop();
-            }
-            SprintEditField::Save => {}
+        if let Some(mut input) = self.input() {
+            input.pop();
         }
     }
 }
@@ -517,31 +521,26 @@ impl LinkForm {
         };
     }
 
-    pub(super) fn input_char(&mut self, character: char) {
+    /// The input that has the keyboard.
+    pub(super) fn input(&mut self) -> Option<Input<'_>> {
         match self.field {
-            LinkField::Workspace => self.workspace.push(character),
-            LinkField::Tab => self.tab.push(character),
-            LinkField::Pane => self.pane.push(character),
-            LinkField::Agent => self.agent.push(character),
-            LinkField::Link => {}
+            LinkField::Workspace => Some(Input::line(&mut self.workspace)),
+            LinkField::Tab => Some(Input::line(&mut self.tab)),
+            LinkField::Pane => Some(Input::line(&mut self.pane)),
+            LinkField::Agent => Some(Input::line(&mut self.agent)),
+            LinkField::Link => None,
+        }
+    }
+
+    pub(super) fn input_char(&mut self, character: char) {
+        if let Some(mut input) = self.input() {
+            input.push(character);
         }
     }
 
     pub(super) fn backspace(&mut self) {
-        match self.field {
-            LinkField::Workspace => {
-                self.workspace.pop();
-            }
-            LinkField::Tab => {
-                self.tab.pop();
-            }
-            LinkField::Pane => {
-                self.pane.pop();
-            }
-            LinkField::Agent => {
-                self.agent.pop();
-            }
-            LinkField::Link => {}
+        if let Some(mut input) = self.input() {
+            input.pop();
         }
     }
 }
@@ -584,45 +583,30 @@ impl NewItemForm {
         self.field = self.field.prev();
     }
 
-    pub fn input_char(&mut self, character: char) {
+    /// The input that has the keyboard.
+    pub(super) fn input(&mut self) -> Option<Input<'_>> {
         match self.field {
-            NewItemField::Title => self.title.push(character),
-            NewItemField::Points => {
-                if character.is_ascii_digit() && self.points.len() < 3 {
-                    self.points.push(character);
-                }
-            }
-            NewItemField::Labels => self.labels.push(character),
-            NewItemField::Description => self.description.push(character),
-            NewItemField::Acceptance => self.acceptance.push(character),
+            NewItemField::Title => Some(Input::line(&mut self.title)),
+            NewItemField::Points => Some(Input::digits(&mut self.points, 3)),
+            NewItemField::Labels => Some(Input::line(&mut self.labels)),
+            NewItemField::Description => Some(Input::lines(&mut self.description)),
+            NewItemField::Acceptance => Some(Input::lines(&mut self.acceptance)),
             NewItemField::Kind
             | NewItemField::Priority
             | NewItemField::Sprint
-            | NewItemField::Create => {}
+            | NewItemField::Create => None,
+        }
+    }
+
+    pub fn input_char(&mut self, character: char) {
+        if let Some(mut input) = self.input() {
+            input.push(character);
         }
     }
 
     pub fn backspace(&mut self) {
-        match self.field {
-            NewItemField::Title => {
-                self.title.pop();
-            }
-            NewItemField::Points => {
-                self.points.pop();
-            }
-            NewItemField::Labels => {
-                self.labels.pop();
-            }
-            NewItemField::Description => {
-                self.description.pop();
-            }
-            NewItemField::Acceptance => {
-                self.acceptance.pop();
-            }
-            NewItemField::Kind
-            | NewItemField::Priority
-            | NewItemField::Sprint
-            | NewItemField::Create => {}
+        if let Some(mut input) = self.input() {
+            input.pop();
         }
     }
 

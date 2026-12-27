@@ -67,7 +67,7 @@ impl Default for PlannerView {
             session: new_planner_session(),
             messages: vec![ChatMessage {
                 role: ChatRole::Assistant,
-                text: "Describe what this sprint should achieve. I will ask clarifying questions, then press Ctrl+G to draft a plan.".to_string(),
+                text: "Describe what this sprint should achieve. I will ask clarifying questions. Once they are answered, generate the plan.".to_string(),
             }],
             input: String::new(),
             busy: false,
@@ -620,15 +620,19 @@ impl BoardView {
     }
 
     /// The note to show under an event in the history. The current Completion
-    /// Report and the last verdict have sections of their own, so they are not
-    /// repeated.
+    /// Report, the last verdict and the last failed merge have sections of their
+    /// own, so they are not repeated.
     pub fn history_note<'a>(&self, event: &'a ItemEvent) -> Option<&'a str> {
         let reported = matches!(
             self.completions.get(&event.item_id),
             Some(Completion::Reported { event_id, .. }) if *event_id == event.id
         );
         let judged = self.review(event.item_id);
-        if reported || judged.is_some_and(|review| review.is_recorded_in(event)) {
+        let merged = self.finalize(event.item_id);
+        if reported
+            || judged.is_some_and(|review| review.is_recorded_in(event))
+            || merged.is_some_and(|finalize| finalize.is_recorded_in(event))
+        {
             return None;
         }
         visible_event_note(event)
@@ -723,11 +727,12 @@ impl BoardView {
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {
-        if self.filter.is_empty() {
+        // A pasted line often ends in a line break, which became a blank.
+        let query = self.filter.trim().to_ascii_lowercase();
+        if query.is_empty() {
             return true;
         }
 
-        let query = self.filter.to_ascii_lowercase();
         let matches = |value: Option<&str>| {
             value
                 .unwrap_or_default()

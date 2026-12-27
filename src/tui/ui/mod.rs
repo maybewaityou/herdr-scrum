@@ -1,13 +1,15 @@
 //! Rendering the board and its overlays with ratatui.
 //!
-//! [`draw`] renders the board and then the topmost modal; each overlay family
-//! lives in its own child module. Layout helpers shared by the overlays stay
-//! here.
+//! [`draw`] renders the board, the open overlays over it and the footer with the
+//! keys that work now. Each overlay family lives in its own child module. Layout
+//! helpers shared by the overlays stay here.
 
 use ratatui::Frame;
+use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Clear;
 
 use crate::domain::{CheckState, ReviewState};
 use crate::service::PreparationStep;
@@ -20,6 +22,7 @@ mod dialogs;
 mod forms;
 mod help;
 mod i18n;
+mod modal_hints;
 mod planner;
 mod reports;
 mod theme;
@@ -44,47 +47,57 @@ use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
-use self::help::{draw_footer, draw_help};
+use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
-    if view.planner_open {
-        draw_planner(frame, view, frame.area());
-        if let Some(preview) = &view.planner_preview {
-            draw_planner_preview(frame, view, preview, frame.area());
+    let top = view.active_modal();
+    // The planner takes the place of the board.
+    if !view.planner_open {
+        let layout = board_layout(view, frame.area());
+        draw_header(frame, view, layout.header);
+        draw_columns(frame, view, &layout.columns);
+        if let Some(area) = layout.details {
+            draw_details(frame, view, area);
         }
+        if top.is_none() {
+            draw_footer(frame, view, layout.footer);
+        }
+    }
+    let Some(top) = top else {
         return;
-    }
+    };
 
-    let layout = board_layout(view, frame.area());
-    draw_header(frame, view, layout.header);
-    draw_columns(frame, view, &layout.columns);
-    if let Some(area) = layout.details {
-        draw_details(frame, view, area);
-    }
-    draw_footer(frame, view, layout.footer);
-
+    // The footer has the keys of the overlay, so nothing may cover it.
+    let [area, footer] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+    let mut scrolls = false;
     // Paint bottom-up so the overlay that owns the keyboard is on top.
     for modal in view.open_modals().into_iter().rev() {
-        draw_modal(frame, view, modal);
+        scrolls = draw_modal(frame, view, modal, area);
     }
+    draw_modal_footer(frame, view, top, scrolls, footer);
 }
 
-fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
-    let area = frame.area();
+/// Whether there is more text than fits into the overlay, so that it scrolls.
+fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> bool {
     match modal {
-        // Full-screen; drawn by `draw` before the board.
-        Modal::Planner | Modal::PlannerPreview => {}
+        Modal::Planner => return draw_planner(frame, view, area),
+        Modal::PlannerPreview => {
+            if let Some(preview) = &view.planner_preview {
+                return draw_planner_preview(frame, view, preview, area);
+            }
+        }
         Modal::ItemDetail => {
             if let Some(detail) = &view.item_detail {
-                draw_item_detail(frame, view, detail, area);
+                return draw_item_detail(frame, view, detail, area);
             }
         }
         Modal::PromptPreview => {
             if let Some(preview) = &view.prompt_preview {
-                draw_prompt_preview(frame, preview, area);
+                return draw_prompt_preview(frame, preview, area);
             }
         }
         Modal::PendingUnlink => {
@@ -119,7 +132,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         }
         Modal::ReworkForm => {
             if let Some(form) = &view.rework_form {
-                draw_rework_form(frame, form, area);
+                return draw_rework_form(frame, form, area);
             }
         }
         Modal::PromptForm => {
@@ -164,17 +177,17 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         }
         Modal::Standup => {
             if let Some(standup) = &view.standup {
-                draw_standup(frame, standup, area);
+                return draw_standup(frame, standup, area);
             }
         }
         Modal::SprintReview => {
             if let Some(review) = &view.sprint_review {
-                draw_sprint_review(frame, review, area);
+                return draw_sprint_review(frame, review, area);
             }
         }
         Modal::Retro => {
             if let Some(retro) = &view.retro {
-                draw_retro(frame, retro, area);
+                return draw_retro(frame, retro, area);
             }
         }
         Modal::EventPrompt => {
@@ -211,7 +224,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                         .and_then(|item| view.checks.get(&item.id))
                         .is_some_and(|round| round.state == CheckState::Running),
                 };
-                draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
+                return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
             }
         }
         Modal::PendingArchive => {
@@ -219,8 +232,9 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                 draw_archive_modal(frame, pending, area);
             }
         }
-        Modal::Help => draw_help(frame, view.help_scroll, area),
+        Modal::Help => return draw_help(frame, view.help_scroll, area),
     }
+    false
 }
 
 /// A step of the Preparation. `None` once it is over: the start itself goes on.
@@ -269,11 +283,40 @@ fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
+/// `name (count)` in at most `width` terminal columns. Only the name is cut.
+fn fit_count(name: &str, count: usize, width: usize) -> String {
+    let count = format!(" ({count})");
+    let room = width.saturating_sub(count.len());
+    let name = fit_line(Line::from(name.to_string()), room);
+    // Marked as cut if not even the count fits: part of a number would be wrong.
+    fit_line(Line::from(format!("{name}{count}")), width).to_string()
+}
+
 fn active_style() -> Style {
     Style::default()
         .fg(on_accent())
         .bg(accent())
         .add_modifier(Modifier::BOLD)
+}
+
+/// Clear the place of a popup before it is drawn. Every overlay goes through here.
+///
+/// A wide character that starts just left of the popup reaches into it. ratatui
+/// never writes the cell behind a wide character to the terminal, so the border
+/// of the popup would be missing there: such a character becomes a space.
+fn clear_popup(frame: &mut Frame, popup: Rect) {
+    frame.render_widget(Clear, popup);
+    let Some(left) = popup.x.checked_sub(1) else {
+        return;
+    };
+    let buffer = frame.buffer_mut();
+    for y in popup.top()..popup.bottom() {
+        if let Some(cell) = buffer.cell_mut((left, y))
+            && cell.cell_width() > 1
+        {
+            cell.set_symbol(" ");
+        }
+    }
 }
 
 fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
@@ -322,4 +365,164 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
         ])
         .split(vertical[1]);
     horizontal[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::draw;
+    use super::test_support::*;
+    use crate::domain::Status;
+    use crate::tui::app::{BoardView, BurndownView, ItemDetailView, NewItemForm, PromptPreview};
+
+    /// A board full of Chinese titles. They start at even and at odd columns.
+    fn chinese_board() -> BoardView {
+        let mut view = sample_view();
+        let item = view.items.remove(0);
+        for status in Status::ALL {
+            for title in ["弹窗盖住中文标题时边框保持完整", "a弹窗盖住中文标题时边框"]
+            {
+                let mut item = item.clone();
+                item.id = view.items.len() as i64 + 1;
+                item.key = format!("S-{}", item.id);
+                item.title = title.repeat(4);
+                item.status = status;
+                view.items.push(item);
+            }
+        }
+        view
+    }
+
+    /// The Chinese board under popups of different widths. The text in them is
+    /// short: this is about what they cover, not about how they wrap their own.
+    fn popups_over_chinese() -> [(&'static str, BoardView); 6] {
+        let opened = |open: fn(&mut BoardView)| {
+            let mut view = chinese_board();
+            open(&mut view);
+            view
+        };
+        [
+            ("help", opened(|view| view.help_open = true)),
+            (
+                "unlink",
+                opened(|view| view.pending_unlink = Some("S-1".to_string())),
+            ),
+            (
+                "new item",
+                opened(|view| view.new_item = Some(NewItemForm::default())),
+            ),
+            (
+                "item detail",
+                opened(|view| {
+                    view.item_detail = Some(ItemDetailView {
+                        item: sample_view().items.remove(0),
+                        events: Vec::new(),
+                        scroll: 0,
+                    });
+                }),
+            ),
+            (
+                "prompt preview",
+                opened(|view| {
+                    view.prompt_preview = Some(PromptPreview {
+                        text: "brief".to_string(),
+                        scroll: 0,
+                    });
+                }),
+            ),
+            (
+                "burndown",
+                opened(|view| {
+                    view.burndown = Some(BurndownView {
+                        sprint: burndown_sprint(),
+                        snapshots: Vec::new(),
+                    });
+                }),
+            ),
+        ]
+    }
+
+    /// The column and row where `symbol` is first on the screen.
+    fn position(cells: &[Vec<String>], symbol: &str) -> Option<(usize, usize)> {
+        cells.iter().enumerate().find_map(|(y, row)| {
+            let x = row.iter().position(|cell| cell == symbol)?;
+            Some((x, y))
+        })
+    }
+
+    #[test]
+    fn popups_keep_their_border_over_wide_characters() {
+        let board = chinese_board();
+        let popups = popups_over_chinese();
+        let (mut cut_left, mut cut_right, mut at_the_left_edge) = (0, 0, 0);
+        for width in 40..=160 {
+            for (name, view) in &popups {
+                let place = format!("{name}, {width} columns");
+                let mut terminal = Terminal::new(TestBackend::new(width, 30)).expect("terminal");
+                terminal.draw(|frame| draw(frame, &board)).expect("draw");
+                let before = terminal_cells(&terminal);
+                // Only popups have round corners.
+                assert_eq!(position(&before, "╭"), None);
+                terminal.draw(|frame| draw(frame, view)).expect("draw");
+                let after = terminal_cells(&terminal);
+
+                let corner = |symbol| {
+                    position(&after, symbol).unwrap_or_else(|| panic!("{place}: no {symbol}"))
+                };
+                let (left, top) = corner("╭");
+                let (right, bottom) = corner("╯");
+                assert_eq!(corner("╮"), (right, top), "{place}");
+                assert_eq!(corner("╰"), (left, bottom), "{place}");
+                for (y, row) in after.iter().enumerate().take(bottom).skip(top + 1) {
+                    assert_eq!(row[left], "│", "{place}, row {y}");
+                    assert_eq!(row[right], "│", "{place}, row {y}");
+                }
+                let below = &after[bottom][left + 1..right];
+                assert!(below.iter().all(|cell| cell == "─"), "{place}");
+                at_the_left_edge += usize::from(left == 0);
+
+                // The last row is the footer, which follows what is open.
+                for (y, row) in before.iter().enumerate().take(before.len() - 1) {
+                    let beside = (top..=bottom).contains(&y);
+                    for (x, cell) in row.iter().enumerate() {
+                        if beside && (left..=right).contains(&x) {
+                            continue;
+                        }
+                        // The second half of a wide character is empty.
+                        let expected = if beside && x + 1 == left && row[left].is_empty() {
+                            cut_left += 1;
+                            " "
+                        } else if beside && x == right + 1 && cell.is_empty() {
+                            cut_right += 1;
+                            " "
+                        } else {
+                            cell
+                        };
+                        assert_eq!(after[y][x], expected, "{place}, row {y}, column {x}");
+                    }
+                }
+
+                // Without the popup everything is back.
+                terminal.draw(|frame| draw(frame, &board)).expect("draw");
+                assert_eq!(terminal_cells(&terminal), before, "{place}");
+            }
+        }
+        assert!(cut_left > 0 && cut_right > 0 && at_the_left_edge > 0);
+    }
+
+    /// A popup that is cleared in another way can lose its left border.
+    #[test]
+    fn only_clear_popup_uses_the_clear_widget() {
+        let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/ui");
+        for entry in std::fs::read_dir(directory).expect("directory") {
+            let path = entry.expect("entry").path();
+            if path.ends_with("mod.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("source");
+            assert!(!source.contains("Clear,"), "{}", path.display());
+        }
+    }
 }

@@ -56,7 +56,7 @@ impl App {
                                         if missing_document {
                                             self.view.planner.note(
                                                 ChatRole::Info,
-                                                "the planner did not include a requirements document; refine the conversation and press Ctrl+G again to get one",
+                                                "the planner did not include a requirements document; refine the conversation and generate the plan again to get one",
                                             );
                                         }
                                         self.view.planner_preview = Some(PlannerPreview {
@@ -73,7 +73,7 @@ impl App {
                                     Err(error) => self.view.planner.note(
                                         ChatRole::Error,
                                         format!(
-                                            "could not read the plan: {error}. Refine the conversation and press Ctrl+G again."
+                                            "could not read the plan: {error}. Refine the conversation and generate the plan again."
                                         ),
                                     ),
                                 }
@@ -95,7 +95,7 @@ impl App {
         self.view.planner_open = true;
         self.view.planner.scroll_back = 0;
         self.view
-            .info("sprint planner: describe requirements · Ctrl+G drafts the sprint".to_string());
+            .info("sprint planner: describe requirements".to_string());
     }
 
     pub(super) fn close_planner(&mut self) {
@@ -225,7 +225,7 @@ impl App {
             self.view.planner.note(
                 ChatRole::Error,
                 format!(
-                    "{} is active; close it from the board (X), then press Ctrl+G again",
+                    "{} is active; close it from the board (X), then generate the plan again",
                     active.name
                 ),
             );

@@ -1,8 +1,11 @@
-use std::io::{IsTerminal, Stdout};
+use std::io::{IsTerminal, Stdout, Write};
 use std::time::Duration;
 
 use anyhow::Context;
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
+use crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -50,17 +53,8 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();
-    execute!(stdout, EnterAlternateScreen).context("failed to enter alternate screen")?;
-    if mouse {
-        execute!(stdout, EnableMouseCapture).context("failed to enable mouse capture")?;
-    }
-
-    let original_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = disable_raw_mode();
-        let _ = execute!(std::io::stdout(), LeaveAlternateScreen, DisableMouseCapture);
-        original_hook(info);
-    }));
+    enter_screen(&mut stdout, mouse).context("failed to enter alternate screen")?;
+    restore_terminal_on_panic();
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
@@ -70,15 +64,38 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         leave_board_pane(&Herdr::new(), &pane);
     }
     disable_raw_mode().context("failed to disable raw mode")?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )
-    .context("failed to leave alternate screen")?;
+    leave_screen(terminal.backend_mut()).context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
 
     result
+}
+
+/// Switch on all that the board needs from the terminal. [`leave_screen`] switches
+/// it off again: what stays on disturbs whatever runs in the terminal next.
+fn enter_screen(terminal: &mut impl Write, mouse: bool) -> std::io::Result<()> {
+    execute!(terminal, EnterAlternateScreen, EnableBracketedPaste)?;
+    if mouse {
+        execute!(terminal, EnableMouseCapture)?;
+    }
+    Ok(())
+}
+
+fn leave_screen(terminal: &mut impl Write) -> std::io::Result<()> {
+    execute!(
+        terminal,
+        DisableMouseCapture,
+        DisableBracketedPaste,
+        LeaveAlternateScreen
+    )
+}
+
+fn restore_terminal_on_panic() {
+    let original_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = leave_screen(&mut std::io::stdout());
+        original_hook(info);
+    }));
 }
 
 fn show_overlay(ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -130,6 +147,10 @@ fn run_loop(
                 app.handle_mouse(mouse);
                 continue;
             }
+            if let Event::Paste(text) = &event {
+                app.handle_paste(text);
+                continue;
+            }
             if let Event::Key(key) = event {
                 if key.kind != KeyEventKind::Press {
                     continue;
@@ -139,7 +160,7 @@ fn run_loop(
                     break;
                 }
                 if let Some(item_key) = app.take_edit_request() {
-                    suspend_terminal(terminal, mouse)?;
+                    suspend_terminal(terminal)?;
                     let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
                     resume_terminal(terminal, mouse)?;
                     match result {
@@ -150,7 +171,7 @@ fn run_loop(
                 }
 
                 if let Some(request) = app.take_long_text_request() {
-                    suspend_terminal(terminal, mouse)?;
+                    suspend_terminal(terminal)?;
                     let result = edit_text_interactive(&request.initial);
                     resume_terminal(terminal, mouse)?;
                     match result {
@@ -172,17 +193,9 @@ fn run_loop(
     Ok(())
 }
 
-fn suspend_terminal(
-    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    mouse: bool,
-) -> anyhow::Result<()> {
+fn suspend_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
     disable_raw_mode().context("failed to disable raw mode")?;
-    if mouse {
-        execute!(terminal.backend_mut(), DisableMouseCapture)
-            .context("failed to disable mouse capture")?;
-    }
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)
-        .context("failed to leave alternate screen")?;
+    leave_screen(terminal.backend_mut()).context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
     Ok(())
 }
@@ -192,12 +205,70 @@ fn resume_terminal(
     mouse: bool,
 ) -> anyhow::Result<()> {
     enable_raw_mode().context("failed to enable raw mode")?;
-    execute!(terminal.backend_mut(), EnterAlternateScreen)
-        .context("failed to enter alternate screen")?;
-    if mouse {
-        execute!(terminal.backend_mut(), EnableMouseCapture)
-            .context("failed to enable mouse capture")?;
-    }
+    enter_screen(terminal.backend_mut(), mouse).context("failed to enter alternate screen")?;
     terminal.clear().context("failed to clear terminal")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    /// The private modes that `output` leaves switched on.
+    fn modes_left_on(output: &str) -> Vec<&str> {
+        let mut on = Vec::new();
+        for sequence in output.split("\x1b[?").skip(1) {
+            let end = sequence.find(['h', 'l']).expect("a mode is set or reset");
+            let mode = &sequence[..end];
+            on.retain(|it| *it != mode);
+            if sequence[end..].starts_with('h') {
+                on.push(mode);
+            }
+        }
+        on
+    }
+
+    #[test]
+    fn leaving_the_screen_switches_off_all_that_entering_switched_on() {
+        for mouse in [false, true] {
+            let mut output = Vec::new();
+            enter_screen(&mut output, mouse).expect("enter");
+            let entered = String::from_utf8(output.clone()).expect("utf-8");
+            let on = modes_left_on(&entered);
+            assert!(on.contains(&"2004"), "bracketed paste: {on:?}");
+            assert_eq!(on.contains(&"1000"), mouse, "mouse: {on:?}");
+
+            leave_screen(&mut output).expect("leave");
+            let left = String::from_utf8(output).expect("utf-8");
+            assert!(modes_left_on(&left).is_empty(), "{left:?}");
+        }
+    }
+
+    /// Crashes the process that the test below starts, and does nothing otherwise.
+    #[test]
+    fn crash_with_the_screen_on() {
+        if std::env::var_os("HERDR_SCRUM_TEST_CRASH").is_some() {
+            enter_screen(&mut std::io::stdout(), true).expect("enter");
+            restore_terminal_on_panic();
+            panic!("the board crashed");
+        }
+    }
+
+    #[test]
+    fn a_crash_leaves_the_screen_before_it_says_why() {
+        let output = Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", "--nocapture"])
+            .arg("commands::board::tests::crash_with_the_screen_on")
+            .env("HERDR_SCRUM_TEST_CRASH", "1")
+            .output()
+            .expect("run it");
+        let screen = String::from_utf8_lossy(&output.stdout);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{screen}");
+        assert!(message.contains("the board crashed"), "{message}");
+        assert!(screen.contains("\x1b[?2004h"), "{screen:?}");
+        assert!(modes_left_on(&screen).is_empty(), "{screen:?}");
+    }
 }

@@ -60,8 +60,7 @@ impl App {
         self.view.rename_form = Some(RenameForm {
             text: self.board.name.clone(),
         });
-        self.view
-            .info("rename board: type a name (Enter to save)".to_string());
+        self.view.info("rename board: type a name".to_string());
     }
 
     pub(super) fn submit_rename(&mut self) {
@@ -340,7 +339,7 @@ impl App {
                     ));
                     return;
                 }
-                "block: type a reason (Enter to submit)"
+                "block: type a reason"
             }
             NoteAction::Unblock => {
                 if status != Status::Blocked {
@@ -350,7 +349,7 @@ impl App {
                     ));
                     return;
                 }
-                "unblock: type a note (Enter to submit)"
+                "unblock: type a note"
             }
         };
         self.view.note_form = Some(NoteForm {

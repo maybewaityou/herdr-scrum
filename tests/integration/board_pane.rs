@@ -1,7 +1,6 @@
 //! `board --overlay`, the command behind the plugin's "open board" action.
 
 use std::fs;
-use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -81,8 +80,8 @@ impl Desk {
     /// Run the board in its pane and press `keys`, of which the last one quits.
     /// Returns what it wrote to the terminal.
     fn run_board(&self, project: &str, opened_in: &str, keys: &str) -> String {
-        let (mut pty, terminal) = open_terminal();
-        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        board
             .arg("board")
             .current_dir(self.root.path().join(project))
             .env("HERDR_PLUGIN_STATE_DIR", self.root.path().join("state"))
@@ -90,23 +89,8 @@ impl Desk {
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             .env("HERDR_PANE_ID", opened_in)
-            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
-            .stdin(terminal.try_clone().expect("clone the terminal"))
-            .stdout(terminal.try_clone().expect("clone the terminal"))
-            .stderr(terminal)
-            .spawn()
-            .expect("run the board");
-
-        // It writes nothing before it is ready for keys, and can only exit once
-        // everything it wrote is read. On Linux the end of that is an error.
-        let mut output = vec![0];
-        pty.read_exact(&mut output).expect("the board starts");
-        pty.write_all(keys.as_bytes()).expect("press the keys");
-        let _ = pty.read_to_end(&mut output);
-        let status = board.wait().expect("wait for the board");
-        let output = String::from_utf8_lossy(&output).into_owned();
-        assert!(status.success(), "{status}: {output}");
-        output
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        run_in_terminal(board, keys)
     }
 
     fn state(&self, name: &str) -> String {

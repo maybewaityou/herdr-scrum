@@ -5,11 +5,11 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
-use super::centered_rect_fixed;
 use super::i18n::{fill, tr};
 use super::theme::{accent, hint_text, muted_text};
+use super::{centered_rect_fixed, clear_popup};
 use crate::service::StandupItem;
 use crate::service::retro::{action_line, render_data};
 use crate::tui::app::{RetroView, SprintReviewView, StandupView};
@@ -28,10 +28,7 @@ fn hint(text: &'static str) -> Line<'static> {
 /// What to do about a document that exists already.
 fn existing_question(path: &str) -> Line<'static> {
     Line::from(Span::styled(
-        fill(
-            "{} exists: [y] overwrite  [k] keep, counts as held  [n] cancel",
-            &[path],
-        ),
+        fill("{} exists already. Overwrite it, or keep it?", &[path]),
         Style::default().fg(Color::Yellow),
     ))
 }
@@ -57,7 +54,7 @@ fn document_lines(markdown: &str) -> Vec<Line<'static>> {
         .collect()
 }
 
-pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, area: Rect) {
+pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, area: Rect) -> bool {
     let markdown = crate::service::increment::render_sprint_review_markdown(&view.review);
     let lines = document_lines(&markdown);
 
@@ -66,7 +63,7 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
         .max(1);
     let height = (area.height.saturating_mul(85) / 100).max(8);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -102,18 +99,14 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
                 Style::default().fg(accent()),
             ),
             Span::raw(format!("{input}▏")),
-            Span::styled(
-                format!("  {}", tr("Enter add · Esc cancel")),
-                Style::default().fg(hint_text()),
-            ),
         ]),
-        (None, Some(message)) => Line::from(Span::styled(
-            message.clone(),
+        (None, message) => Line::from(Span::styled(
+            message.clone().unwrap_or_default(),
             Style::default().fg(Color::Yellow),
         )),
-        (None, None) => hint("a add feedback · w write docs/review · r refresh · Esc close"),
     };
     frame.render_widget(Paragraph::new(footer), chunks[1]);
+    max_scroll > 0
 }
 
 /// The sprint's data and the notes, and the line of the selected action.
@@ -133,7 +126,7 @@ fn retro_lines(view: &RetroView) -> (Vec<Line<'static>>, Option<usize>) {
     let actions = &view.work.notes.actions;
     if actions.is_empty() {
         lines.push(hint(
-            "d drafts the notes with the planner · e lets you write them",
+            "no notes yet: have the planner draft them, or write them yourself",
         ));
         return (lines, None);
     }
@@ -157,13 +150,13 @@ fn retro_lines(view: &RetroView) -> (Vec<Line<'static>>, Option<usize>) {
     (lines, Some(first + view.selected_action))
 }
 
-pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) {
+pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> bool {
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
     let height = (area.height.saturating_mul(85) / 100).max(8);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -176,7 +169,7 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) {
     frame.render_widget(block, popup);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(2)])
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
         .split(inner);
 
     let (lines, selected) = retro_lines(view);
@@ -190,7 +183,8 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) {
         let last_visible = rows(&lines[..=selected]).saturating_sub(chunks[0].height);
         scroll = scroll.max(last_visible).min(rows(&lines[..selected]));
     }
-    let scroll = scroll.min(rows(&lines).saturating_sub(chunks[0].height));
+    let max_scroll = rows(&lines).saturating_sub(chunks[0].height);
+    let scroll = scroll.min(max_scroll);
     view.scroll.set(scroll);
     frame.render_widget(text(&lines).scroll((scroll, 0)), chunks[0]);
 
@@ -207,11 +201,11 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) {
             Style::default().fg(Color::Yellow),
         ))
     };
-    let keys = hint("↑/↓ scroll · d draft · e edit · Tab/Space actions · w write · Esc close");
-    frame.render_widget(Paragraph::new(vec![status, keys]), chunks[1]);
+    frame.render_widget(Paragraph::new(status), chunks[1]);
+    max_scroll > 0
 }
 
-pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) {
+pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) -> bool {
     let mut lines = Vec::new();
     if let Some(goal) = &standup.report.sprint_goal {
         lines.push(Line::from(Span::styled(
@@ -249,7 +243,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         .min(area.height.saturating_mul(80) / 100)
         .max(6);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let generated = standup
         .report
@@ -283,20 +277,14 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
     let offset = standup.scroll.min(max_scroll);
     frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
 
-    let footer = match &standup.message {
-        Some(message) => Line::from(Span::styled(
-            message.clone(),
-            Style::default().fg(Color::Yellow),
-        )),
-        None => Line::from(Span::styled(
-            "↑/↓ scroll · r refresh · w write markdown · Esc close",
-            Style::default().fg(hint_text()),
-        )),
-    };
+    let message = standup.message.clone().unwrap_or_default();
     frame.render_widget(
-        Paragraph::new(footer).alignment(Alignment::Center),
+        Paragraph::new(message)
+            .style(Style::default().fg(Color::Yellow))
+            .alignment(Alignment::Center),
         chunks[1],
     );
+    max_scroll > 0
 }
 
 fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[StandupItem]) {
@@ -356,12 +344,11 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use crate::domain::ScrumEvent;
     use crate::domain::Status;
-    use crate::domain::{ItemKind, NewItem, ScrumEvent};
     use crate::service::StandupItem;
-    use crate::service::retro::{ProposedAction, build_retro};
-    use crate::store::Store;
-    use crate::tui::app::{BoardView, RetroView, SprintEventPrompt, StandupView};
+    use crate::service::retro::ProposedAction;
+    use crate::tui::app::{BoardView, SprintEventPrompt, StandupView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
 
@@ -376,48 +363,6 @@ mod tests {
             .collect()
     }
 
-    /// The Retrospective of the closed `s1`, which S-1 left while blocked.
-    fn retro_view() -> RetroView {
-        let mut store = Store::open_in_memory().expect("store");
-        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
-        let sprint = store.start_sprint(board.id, "s1", 7, Some("ship")).unwrap();
-        let new = NewItem {
-            kind: ItemKind::Task,
-            title: "stuck work".to_string(),
-            description: None,
-            acceptance: None,
-            priority: 3,
-            points: None,
-            labels: Vec::new(),
-            external_ref: None,
-            workspace_id: None,
-            pane_id: None,
-            tab_id: None,
-            agent_name: None,
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
-            goal_item: false,
-        };
-        let item = store.create_item(board.id, &new, Some(sprint.id)).unwrap();
-        for status in [Status::Ready, Status::InProgress] {
-            store.move_item(board.id, &item.key, status).unwrap();
-        }
-        store
-            .block_item(board.id, &item.key, Some("no API key"), None)
-            .unwrap();
-        store.close_sprint_with_goal(board.id, None, None).unwrap();
-        RetroView {
-            retro: build_retro(&store, &board, &sprint).unwrap(),
-            work: Default::default(),
-            selected_action: 0,
-            scroll: Default::default(),
-            show_action: Default::default(),
-            existing: None,
-            message: None,
-        }
-    }
-
     #[test]
     fn the_retro_overlay_shows_the_data_and_brings_the_selected_action_into_view() {
         let mut view = sample_view();
@@ -430,8 +375,8 @@ mod tests {
             "no API key",
             "Time in each stage",
             "What went well",
-            "d drafts the notes",
-            "w write",
+            "have the planner draft them",
+            "w Write",
         ] {
             assert!(contents.contains(expected), "{expected}: {contents}");
         }
@@ -464,7 +409,8 @@ mod tests {
 
         view.retro.as_mut().unwrap().existing = Some("docs/retro/s1.md".to_string());
         let contents = screen(&view, 80, 24);
-        assert!(contents.contains("docs/retro/s1.md exists: [y] overwrite"));
+        assert!(contents.contains("docs/retro/s1.md exists already. Overwrite it, or keep it?"));
+        assert!(contents.contains("y Overwrite  • k Keep, counts as held"));
     }
 
     #[test]
@@ -478,14 +424,14 @@ mod tests {
         view.event_prompt = Some(prompt.clone());
         let contents = screen(&view, 80, 24);
         assert!(contents.contains("s1 is closed. Hold its Sprint Review now?"));
-        assert!(contents.contains("[s] skip to the Retrospective"));
+        assert!(contents.contains("s Skip to Retrospective"));
 
         prompt.event = ScrumEvent::Retrospective;
         prompt.wrote = Some("docs/review/s1.md".to_string());
         view.event_prompt = Some(prompt);
         let contents = screen(&view, 60, 24);
         assert!(contents.contains("wrote docs/review/s1.md"), "{contents}");
-        assert!(contents.contains("[y] Retrospective   [n] later"));
+        assert!(contents.contains("y/⏎ Retrospective  • n/Esc Later"));
     }
 
     #[test]
@@ -542,6 +488,6 @@ mod tests {
         assert!(contents.contains("reviewed yesterday"));
         assert!(contents.contains("working now"));
         assert!(contents.contains("blocked by human"));
-        assert!(contents.contains("w write markdown"));
+        assert!(contents.contains("w Write Markdown"));
     }
 }

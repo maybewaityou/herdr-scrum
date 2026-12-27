@@ -42,7 +42,6 @@ impl App {
         match self.store.list_snapshots(sprint.id) {
             Ok(snapshots) => {
                 self.view.burndown = Some(BurndownView { sprint, snapshots });
-                self.view.info("burndown: Esc close".to_string());
             }
             Err(error) => self.view.error(format!("burndown: {error}")),
         }
@@ -72,7 +71,6 @@ impl App {
         match self.store.cfd_points(&sprint, ZonedDateTime::now().date()) {
             Ok(points) => {
                 self.view.cfd = Some(CfdView { sprint, points });
-                self.view.info("cfd: Esc close".to_string());
             }
             Err(error) => self.view.error(format!("cfd: {error}")),
         }
@@ -83,15 +81,12 @@ impl App {
             items: self.view.items.clone(),
             group_by: SwimlaneGroup::Kind,
         });
-        self.view.info("swimlane: g group · Esc close".to_string());
     }
 
     pub(super) fn open_standup(&mut self) {
         match self.standup_snapshot() {
             Ok(standup) => {
                 self.view.standup = Some(standup);
-                self.view
-                    .info("standup: ↑/↓ scroll · r refresh · w write · Esc close".to_string());
             }
             Err(error) => self.view.error(format!("standup: {error}")),
         }
@@ -171,8 +166,6 @@ impl App {
             scroll: 0,
         });
         self.detail_stamp = Some(stamp);
-        self.view
-            .info("details: ↑/↓ scroll · Esc close".to_string());
     }
 
     pub(super) fn scroll_item_detail(&mut self, delta: i32) {
@@ -312,9 +305,6 @@ impl App {
                     retro_next,
                     message: None,
                 });
-                self.view.info(
-                    "sprint review: ↑/↓ scroll · a add feedback · w write · Esc close".to_string(),
-                );
             }
             Err(error) => self.view.error(format!("sprint review: {error:#}")),
         }

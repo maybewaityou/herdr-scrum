@@ -3,17 +3,15 @@
 use std::cell::Cell;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
 use super::i18n::{Locale, fill, locale, status_label, tr};
-use super::theme::{accent, hint_text, muted_text};
+use super::theme::{accent, muted_text};
 use super::wrap::hanging;
-use super::{active_style, centered_rect, centered_rect_fixed};
+use super::{active_style, centered_rect, centered_rect_fixed, clear_popup};
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
     ScrumEvent,
@@ -24,11 +22,11 @@ use crate::tui::app::{
 };
 
 pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
-    let popup = centered_rect_fixed(76, 12, area);
-    frame.render_widget(Clear, popup);
+    let popup = centered_rect_fixed(76, 9, area);
+    clear_popup(frame, popup);
 
     // Keep the dialog predictable: long mark batches would otherwise push the
-    // key hints out of a fixed-height popup.
+    // explanation out of a fixed-height popup.
     const SHOWN: usize = 3;
     let mut active = pending
         .active
@@ -53,8 +51,6 @@ pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, ar
         Line::from(tr(
             "Cancel and set a final status (Done / Cancelled) instead.",
         )),
-        Line::from(""),
-        Line::from(tr("[y] archive   [n] cancel")),
     ])
     .wrap(Wrap { trim: false })
     .block(
@@ -81,7 +77,7 @@ pub(super) fn draw_done_modal(
     evidence: &DoneEvidence<'_>,
     scroll: &Cell<u16>,
     area: Rect,
-) {
+) -> bool {
     let DoneEvidence {
         agent_approved,
         completion,
@@ -149,35 +145,30 @@ pub(super) fn draw_done_modal(
 
     let evidence = Paragraph::new(lines).wrap(Wrap { trim: false });
     let total = evidence.line_count(inner_width as u16) as u16;
-    // The borders, and the keys below a blank line.
-    let height = total.saturating_add(4).min(area.height);
+    let height = total.saturating_add(2).min(area.height);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!(" {} ", tr("Confirm Done")));
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(block.inner(popup));
-    frame.render_widget(block, popup);
-
-    let max_scroll = total.saturating_sub(chunks[0].height);
+    clear_popup(frame, popup);
+    let block = Block::default().borders(Borders::ALL);
+    let inner = block.inner(popup);
+    let max_scroll = total.saturating_sub(inner.height);
     let offset = scroll.get().min(max_scroll);
     scroll.set(offset);
-    frame.render_widget(evidence.scroll((offset, 0)), chunks[0]);
-    let mut keys = tr("[y] accept   [n] cancel").to_string();
-    if max_scroll > 0 {
-        keys.push_str(&format!(
-            "   [↑/↓] {} ({offset}/{max_scroll})",
-            tr("scroll")
-        ));
+    let block = block.title(format!(
+        " {}{} ",
+        tr("Confirm Done"),
+        scroll_position(offset, max_scroll)
+    ));
+    frame.render_widget(block, popup);
+    frame.render_widget(evidence.scroll((offset, 0)), inner);
+    max_scroll > 0
+}
+
+/// How far down an overlay is scrolled, for its title. Empty if everything fits.
+pub(super) fn scroll_position(offset: u16, max_scroll: u16) -> String {
+    if max_scroll == 0 {
+        return String::new();
     }
-    frame.render_widget(Paragraph::new(keys), chunks[2]);
+    format!(" · {offset}/{max_scroll}")
 }
 
 /// The acceptance criteria, each with its mark and what the Reviewer noted, in
@@ -314,17 +305,11 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
             outcome.to_string(),
             Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            format!("  [g] {}", tr("change")),
-            Style::default().fg(hint_text()),
-        ),
     ]));
-    lines.push(Line::from(""));
-    lines.push(Line::from(tr("[y] close sprint   [n] cancel")));
 
     let height = (lines.len() as u16 + 2).min(area.height);
     let popup = centered_rect_fixed(66, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
         Block::default()
             .borders(Borders::ALL)
@@ -343,7 +328,7 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
         lines.push(Line::from(fill("wrote {}", std::slice::from_ref(path))));
         lines.push(Line::from(""));
     }
-    let (title, choices) = match prompt.event {
+    let title = match prompt.event {
         ScrumEvent::SprintReview => {
             lines.push(Line::from(fill(
                 "{} is closed. Hold its Sprint Review now?",
@@ -352,10 +337,7 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
             lines.push(Line::from(tr(
                 "It covers the Increment, and feedback goes into the Product Backlog.",
             )));
-            (
-                "Sprint Review",
-                "[y] Sprint Review   [s] skip to the Retrospective   [n] later",
-            )
+            "Sprint Review"
         }
         ScrumEvent::Retrospective => {
             lines.push(Line::from(fill(
@@ -365,22 +347,20 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
             lines.push(Line::from(tr(
                 "It covers what was returned or blocked, and the time in each stage.",
             )));
-            ("Retrospective", "[y] Retrospective   [n] later")
+            "Retrospective"
         }
     };
     lines.push(Line::from(Span::styled(
         tr("I and T open them at any time."),
         Style::default().fg(muted_text()),
     )));
-    lines.push(Line::from(""));
-    lines.push(Line::from(tr(choices)));
 
     let text = Paragraph::new(lines).wrap(Wrap { trim: false });
     let width = area.width.saturating_sub(4).min(76);
     let rows = text.line_count(width.saturating_sub(2).max(1));
     let height = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -399,7 +379,7 @@ pub(super) fn draw_sprint_history(
     let max_height = area.height.saturating_sub(2).max(5);
     let height = u16::try_from(count + 3).unwrap_or(u16::MAX).min(max_height);
     let popup = centered_rect_fixed(90, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let label = |entry: SprintView| match entry {
         SprintView::CurrentWork => tr("Current work").to_string(),
@@ -450,11 +430,10 @@ pub(super) fn draw_sprint_history(
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(format!(
-                " {} · {}/{} · {} ",
+                " {} · {}/{} ",
                 tr("Sprint history"),
                 selected + 1,
-                count,
-                tr("Enter view · Esc close")
+                count
             )),
     );
     frame.render_stateful_widget(list, popup, &mut state);
@@ -463,7 +442,7 @@ pub(super) fn draw_sprint_history(
 pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
     let height = picker.options.len() as u16 + 2;
     let popup = centered_rect_fixed(36, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let items = picker
         .options
@@ -500,7 +479,7 @@ pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rec
 pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rect) {
     let height = picker.options.len() as u16 + 2;
     let popup = centered_rect_fixed(46, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let items = picker
         .options
@@ -537,14 +516,12 @@ pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker
 }
 
 pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
-    let popup = centered_rect_fixed(52, 7, area);
-    frame.render_widget(Clear, popup);
+    let popup = centered_rect_fixed(52, 4, area);
+    clear_popup(frame, popup);
 
     let text = Paragraph::new(vec![
         Line::from(fill("Unlink {}?", &[key.to_string()])),
         Line::from(tr("This clears workspace, pane and agent.")),
-        Line::from(""),
-        Line::from(tr("[y] unlink   [n] cancel")),
     ])
     .block(
         Block::default()
@@ -555,17 +532,14 @@ pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     frame.render_widget(text, popup);
 }
 
-pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, area: Rect) {
+pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, area: Rect) -> bool {
     let popup = centered_rect(80, 82, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(
-            " {} ",
-            tr("Dry run prompt · ↑/↓ scroll · Esc close")
-        ));
+        .title(format!(" {} ", tr("Dry run prompt")));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
@@ -575,6 +549,7 @@ pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, ar
         .saturating_sub(usize::from(inner.height))
         .min(usize::from(u16::MAX)) as u16;
     frame.render_widget(text.scroll((preview.scroll.min(max_scroll), 0)), inner);
+    max_scroll > 0
 }
 
 #[cfg(test)]
@@ -695,8 +670,6 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect();
             assert!(contents.contains(hint), "{contents}");
-            // A hint that wraps would push the keys out of the dialog.
-            assert!(contents.contains("[y] accept"), "{contents}");
         }
     }
 
@@ -724,12 +697,12 @@ mod tests {
             "│  [x] are retried",
             "│  [!] are logged",
             "│      │ no size",
-            "│[y] accept   [n] cancel  ",
+            "y Accept  • n/Esc Cancel  ",
         ] {
             assert!(judged.contains(part), "{part}: {judged}");
         }
 
-        // With more than fits, the keys stay and the rest can be scrolled to.
+        // With more than fits, the rest can be scrolled to.
         let long = "every word of this criterion counts and ".repeat(4);
         let criteria: Vec<_> = (1..=9).map(|n| format!("- {n} {long}")).collect();
         view.items[0].acceptance = Some(criteria.join("\n"));
@@ -737,16 +710,16 @@ mod tests {
         assert!(top.contains("[ ] 1 every"), "{top}");
         assert!(!top.contains("[ ] 9 every"), "{top}");
         assert!(
-            top.contains("[y] accept   [n] cancel   [↑/↓] scroll (0/"),
+            top.contains("y Accept  • ↑/↓ Scroll  • n/Esc Cancel"),
             "{top}"
         );
+        assert!(top.contains(" Confirm Done · 0/"), "{top}");
         view.done_scroll.set(u16::MAX);
         let bottom = screen(&view, 24).join("\n");
         assert!(bottom.contains("[ ] 9 every"), "{bottom}");
-        assert!(bottom.contains("[y] accept"), "{bottom}");
         // Scrolling back starts where the text ends.
         let end = view.done_scroll.get();
-        assert!(bottom.contains(&format!("({end}/{end})")), "{bottom}");
+        assert!(bottom.contains(&format!(" · {end}/{end} ")), "{bottom}");
         view.done_scroll.set(end - 1);
         assert_ne!(screen(&view, 24).join("\n"), bottom);
     }
@@ -868,7 +841,7 @@ mod tests {
             .collect();
         assert!(contents.contains("S-3 (Review)"));
         assert!(contents.contains("+2 more"));
-        assert!(contents.contains("[y] archive"));
+        assert!(contents.contains("y Archive"));
     }
 
     #[test]

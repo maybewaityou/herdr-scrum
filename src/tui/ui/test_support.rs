@@ -3,14 +3,17 @@
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::{
     AutoReview, AutoReviewStep, EntryVerdict, FinalizeState, Item, ItemFinalize, ItemReview,
-    ReviewState, Sprint, SprintState, Status,
+    NewItem, ReviewState, Sprint, SprintState, Status,
 };
-use crate::tui::app::BoardView;
+use crate::service::retro::build_retro;
+use crate::store::Store;
+use crate::tui::app::{BoardView, RetroView};
 
 pub(super) fn sample_view() -> BoardView {
     let item = Item {
@@ -195,6 +198,48 @@ pub(super) fn burndown_sprint() -> Sprint {
     }
 }
 
+/// The Retrospective of the closed `s1`, which S-1 left while blocked.
+pub(super) fn retro_view() -> RetroView {
+    let mut store = Store::open_in_memory().expect("store");
+    let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+    let sprint = store.start_sprint(board.id, "s1", 7, Some("ship")).unwrap();
+    let new = NewItem {
+        kind: ItemKind::Task,
+        title: "stuck work".to_string(),
+        description: None,
+        acceptance: None,
+        priority: 3,
+        points: None,
+        labels: Vec::new(),
+        external_ref: None,
+        workspace_id: None,
+        pane_id: None,
+        tab_id: None,
+        agent_name: None,
+        due_on: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+        goal_item: false,
+    };
+    let item = store.create_item(board.id, &new, Some(sprint.id)).unwrap();
+    for status in [Status::Ready, Status::InProgress] {
+        store.move_item(board.id, &item.key, status).unwrap();
+    }
+    store
+        .block_item(board.id, &item.key, Some("no API key"), None)
+        .unwrap();
+    store.close_sprint_with_goal(board.id, None, None).unwrap();
+    RetroView {
+        retro: build_retro(&store, &board, &sprint).unwrap(),
+        work: Default::default(),
+        selected_action: 0,
+        scroll: Default::default(),
+        show_action: Default::default(),
+        existing: None,
+        message: None,
+    }
+}
+
 /// Entries that take several rows on a common screen: Chinese without a blank,
 /// Chinese with English in it, and a path without a place to break.
 pub(super) const LONG_ENTRIES: [&str; 3] = [
@@ -215,7 +260,14 @@ pub(super) fn screen_cells(
 ) -> Vec<Vec<String>> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal.draw(draw).expect("draw");
+    terminal_cells(&terminal)
+}
+
+/// What the terminal shows after the frames drawn so far, as in [`screen_cells`].
+/// It only got the cells that ratatui found to differ from one frame to the next.
+pub(super) fn terminal_cells(terminal: &Terminal<TestBackend>) -> Vec<Vec<String>> {
     let buffer = terminal.backend().buffer();
+    let Rect { width, height, .. } = buffer.area;
     let row = |y: u16| {
         let mut covered = 0;
         let cell = |x: u16| {
