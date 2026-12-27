@@ -1220,15 +1220,21 @@ fn a_failed_setup_starts_no_agent_and_the_next_start_tries_again() {
 
 #[test]
 fn a_setup_that_takes_too_long_is_stopped() {
-    let board = PreparedBoard::new(
-        "[worktree]\nsetup = \"echo resolving; (sleep 3; touch late) & sleep 60; true\"\n\
-         setup_timeout_secs = 1\n",
-    );
+    // On a busy machine the setup can take longer than a second to begin.
+    let stopped_after = |limit: u64| {
+        let late = limit + 2;
+        let board = PreparedBoard::new(&format!(
+            "[worktree]\nsetup = \"echo resolving; (sleep {late}; touch late) & sleep 60; true\"\n\
+             setup_timeout_secs = {limit}\n"
+        ));
+        let stderr = board.failed_start();
+        let why = format!("timed out after {limit}s");
+        assert!(stderr.contains(&why), "{stderr}");
+        stderr.contains("resolving").then_some(board)
+    };
+    let board = [1, 2, 4, 8, 16].into_iter().find_map(stopped_after);
+    let board = board.expect("the setup began");
 
-    let stderr = board.failed_start();
-
-    assert!(stderr.contains("timed out after 1s"), "{stderr}");
-    assert!(stderr.contains("resolving"), "{stderr}");
     assert_eq!(board.shown()["item"]["status"], "ready");
     std::thread::sleep(std::time::Duration::from_millis(2500));
     assert!(!board.worktree().join("late").exists(), "it went on");

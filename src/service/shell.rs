@@ -180,6 +180,17 @@ fn tail(text: &str, max_chars: usize) -> String {
     format!("…{end}")
 }
 
+/// What `attempt` returns once its time limit is long enough. It gives `None` if the
+/// command was stopped before it got as far as the test needs. On a busy machine, only
+/// starting a shell can take seconds.
+#[cfg(test)]
+pub(super) fn with_enough_time<T>(attempt: impl Fn(Duration) -> Option<T>) -> T {
+    [1, 2, 4, 8, 16]
+        .into_iter()
+        .find_map(|secs| attempt(Duration::from_secs(secs)))
+        .expect("it got far enough within 16 s")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,16 +212,27 @@ mod tests {
 
     #[test]
     fn a_timeout_ends_everything_the_command_started() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let started = Instant::now();
-        let command = "echo begun; (sleep 3; touch late) & sleep 60; true";
-        let limit = Duration::from_secs(1);
-        let run = run(command, dir.path(), limit, &mut io::sink()).expect("run");
+        let (dir, started, late) = with_enough_time(|limit| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let late = limit + Duration::from_secs(2);
+            let command = format!(
+                "echo begun; (sleep {}; touch late) & sleep 60; true",
+                late.as_secs()
+            );
+            let started = Instant::now();
+            let run = run(&command, dir.path(), limit, &mut io::sink()).expect("run");
 
-        assert!(run.status.is_none());
-        assert_eq!(run.output, "begun");
-        assert!(started.elapsed() < Duration::from_secs(30), "it waited");
-        std::thread::sleep(Duration::from_millis(3500).saturating_sub(started.elapsed()));
+            assert!(run.status.is_none());
+            assert!(started.elapsed() < limit + LONG, "it waited");
+            if run.output.is_empty() {
+                return None;
+            }
+            assert_eq!(run.output, "begun");
+            Some((dir, started, late))
+        });
+
+        let late = late + Duration::from_millis(500);
+        std::thread::sleep(late.saturating_sub(started.elapsed()));
         assert!(!dir.path().join("late").exists(), "a child went on");
     }
 

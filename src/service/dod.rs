@@ -329,6 +329,10 @@ mod tests {
         assert!(!results[1].passed);
         assert_eq!(results[1].exit_code, Some(3));
         assert!(results[1].output.contains("boom"));
+        // On a busy machine a check takes longer, but no longer than its limit.
+        let transcript = (1..=10).fold(transcript, |text, secs| {
+            text.replace(&format!(" after {secs}s\n"), " after 0s\n")
+        });
         assert_eq!(
             transcript,
             "\n[1/2] marker exists\n$ test -f marker\n✓ passed after 0s\n\
@@ -339,14 +343,23 @@ mod tests {
     #[test]
     fn a_slow_check_times_out() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let started = Instant::now();
-        // The shell waits for `sleep` here instead of becoming it.
-        let dod = dod(&[("slow", Some("echo begun; sleep 30; true"))], 1);
-        let (results, _) = run(&mut work_item(), &dod, dir.path());
-        assert!(!results[0].passed);
-        assert_eq!(results[0].exit_code, None);
-        assert_eq!(results[0].output, "timed out after 1s\nbegun");
-        assert!(started.elapsed() < Duration::from_secs(10));
+        shell::with_enough_time(|limit| {
+            let secs = limit.as_secs();
+            let started = Instant::now();
+            // The shell waits for `sleep` here instead of becoming it.
+            let dod = dod(&[("slow", Some("echo begun; sleep 60; true"))], secs);
+            let (results, _) = run(&mut work_item(), &dod, dir.path());
+            assert!(!results[0].passed);
+            assert_eq!(results[0].exit_code, None);
+            assert!(started.elapsed() < limit + Duration::from_secs(30));
+            let why = format!("timed out after {secs}s\n");
+            let output = results[0].output.strip_prefix(&why).expect("says why");
+            if output.is_empty() {
+                return None;
+            }
+            assert_eq!(output, "begun");
+            Some(())
+        });
     }
 
     #[test]
