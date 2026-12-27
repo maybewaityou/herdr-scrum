@@ -236,16 +236,11 @@ fn finalize(state: FinalizeState) -> ItemFinalize {
 
 fn check_round(state: CheckState) -> CheckRound {
     CheckRound {
-        id: 1,
-        item_id: 1,
-        state,
-        requested_at: String::new(),
         opened_at: text("2026-12-10 08:00"),
-        workspace_id: None,
         tab_id: text("1:4"),
         commit: text("1234567"),
         note: text(CheckRound::STOPPED),
-        finished_at: None,
+        ..super::test_support::check_round(state, "")
     }
 }
 
@@ -357,6 +352,12 @@ fn items(screens: &mut Screens) {
         screens.item(format!("{status}"), |view| {
             view.show_cancelled = true;
             view.items[0].status = status;
+        });
+    }
+    for minutes in [12, 3 * 60, 2 * 24 * 60] {
+        screens.item(format!("in progress for {minutes} minutes"), |view| {
+            view.items[0].status = Status::InProgress;
+            let_pass(view, minutes);
         });
     }
     for by in [BlockedBy::Human, BlockedBy::Agent] {
@@ -668,6 +669,12 @@ fn forms(screens: &mut Screens) {
     screens.overlay(Modal::NoteForm, "unblock", |view| {
         view.note_form.as_mut().unwrap().action = NoteAction::Unblock;
     });
+    for asks in [false, true] {
+        screens.overlay(Modal::NoteForm, &format!("written, {asks}"), |view| {
+            view.note_form.as_mut().unwrap().text = "缺少账号".to_string();
+            view.asks_to_discard = asks;
+        });
+    }
 }
 
 fn dialogs(screens: &mut Screens) {

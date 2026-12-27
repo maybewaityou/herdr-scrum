@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use super::help::key_label;
-use super::i18n::{agent_status_label, fill, tr};
+use super::i18n::{agent_status_label, fill, lasted_label, tr};
 use super::theme::{
     accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
 };
@@ -367,7 +367,8 @@ fn card_lines(
     lines
 }
 
-/// The first line of a card: its key, its marks, and its points and priority.
+/// The first line of a card: its key, its marks, its points and priority, and for how
+/// long its current step has gone on.
 fn card_heading(
     view: &BoardView,
     item: &Item,
@@ -392,18 +393,24 @@ fn card_heading(
         }
     }
 
-    // A narrow column gets a shorter form, never a part of a number.
+    // A narrow column gets a shorter form, never a part of a number. The time is the
+    // first to go if even the shortest form has no room for it.
     let (points, priority) = (points_label(item.points), item.priority_label());
     let bare_points = item.points.map(|points| points.to_string());
     let bare_points = bare_points.as_deref().unwrap_or("-");
     let room = width.saturating_sub(heading.width());
-    let meta = [
-        format!("  {points} · {priority}"),
-        format!(" {points}·{priority}"),
-        format!(" {bare_points}·{priority}"),
-        format!(" {priority}"),
-    ];
-    let mut meta = meta.into_iter().map(Span::raw);
+    let forms = |time: Option<&str>| {
+        let time = |dot| time.map_or(String::new(), |time| format!("{dot}{time}"));
+        [
+            format!("  {points} · {priority}{}", time(" · ")),
+            format!(" {points}·{priority}{}", time("·")),
+            format!(" {bare_points}·{priority}{}", time("·")),
+        ]
+    };
+    let time = view.lasted(item).map(lasted_label);
+    let timed = time.iter().flat_map(|time| forms(Some(time)));
+    let meta = timed.chain(forms(None)).chain([format!(" {priority}")]);
+    let mut meta = meta.map(Span::raw);
     if let Some(meta) = meta.find(|meta| meta.width() <= room) {
         heading.push_span(meta.style(style.fg(gray())));
     }
@@ -1510,6 +1517,153 @@ pub(super) mod tests {
         ] {
             assert_eq!(heading(width), text, "{width}");
         }
+    }
+
+    /// The heading of the first of [`two_cards`], in a column of `width`.
+    fn heading(view: &BoardView, width: u16) -> String {
+        card_lines(view, 2, 0, &view.items[0], width)[0].to_string()
+    }
+
+    #[test]
+    fn a_card_says_for_how_long_its_step_has_gone_on() {
+        let mut view = two_cards();
+        assert_eq!(heading(&view, 40), "  S-5 ◎  5pt · P1");
+        for (minutes, english, chinese) in [
+            // The clock was set back.
+            (-5, "0m", "0分钟"),
+            (0, "0m", "0分钟"),
+            (59, "59m", "59分钟"),
+            (60, "1h", "1小时"),
+            (24 * 60 - 1, "23h", "23小时"),
+            (24 * 60, "1d", "1天"),
+            (100 * 24 * 60, "100d", "100天"),
+        ] {
+            let_pass(&mut view, minutes);
+            TEST_LOCALE.set(Some(Locale::En));
+            assert_eq!(heading(&view, 40), format!("  S-5 ◎  5pt · P1 · {english}"));
+            TEST_LOCALE.set(Some(Locale::Zh));
+            assert_eq!(heading(&view, 40), format!("  S-5 ◎  5点 · P1 · {chinese}"));
+        }
+    }
+
+    #[test]
+    fn the_time_on_a_card_is_the_first_to_go_and_never_cut() {
+        for (locale, time, texts) in [
+            (
+                Locale::En,
+                "12m",
+                [
+                    (28, "  S-5 ✓ ⛓ ◎  13pt · P1 · 12m"),
+                    (27, "  S-5 ✓ ⛓ ◎ 13pt·P1·12m"),
+                    (22, "  S-5 ✓ ⛓ ◎ 13·P1·12m"),
+                    (20, "  S-5 ✓ ⛓ ◎ 13pt·P1"),
+                    (18, "  S-5 ✓ ⛓ ◎ 13·P1"),
+                ],
+            ),
+            (
+                Locale::Zh,
+                "12分钟",
+                [
+                    (31, "  S-5 ✓ ⛓ ◎  13点 · P1 · 12分钟"),
+                    (30, "  S-5 ✓ ⛓ ◎ 13点·P1·12分钟"),
+                    (25, "  S-5 ✓ ⛓ ◎ 13·P1·12分钟"),
+                    (23, "  S-5 ✓ ⛓ ◎  13点 · P1"),
+                    (18, "  S-5 ✓ ⛓ ◎ 13·P1"),
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let [mut view, without] = [(); 2].map(|()| {
+                let mut view = two_cards();
+                view.dependencies.insert(1, vec![view.items[1].id]);
+                view.marked.insert("S-5".to_string());
+                view.items[0].points = Some(13);
+                view
+            });
+            let_pass(&mut view, 12);
+            for (width, text) in texts {
+                assert_eq!(heading(&view, width), text, "{width}");
+            }
+            // Without room for it, the card is as it would be without a time.
+            for width in 1..40 {
+                let text = heading(&view, width);
+                assert!(Span::raw(&text).width() <= usize::from(width), "{text}");
+                if !text.ends_with(time) {
+                    assert_eq!(text, heading(&without, width), "{width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_time_changes_on_the_screen_when_it_goes_on() {
+        let mut view = two_cards();
+        let_pass(&mut view, 12);
+        let screen = |view: &BoardView| screen_cells(200, 40, |frame| draw(frame, view));
+        let before = screen(&view);
+        let later = |seconds| view.now + jiff::SignedDuration::from_secs(seconds);
+        let (same_minute, next_minute) = (later(59), later(60));
+
+        assert!(!view.advance_to(same_minute));
+        assert_eq!(screen(&view), before);
+        assert!(view.advance_to(next_minute));
+        let after = screen(&view);
+        let changed = before.concat().into_iter().zip(after.concat());
+        let changed: Vec<_> = changed.filter(|(before, after)| before != after).collect();
+        // One digit on each card.
+        assert_eq!(changed, vec![("2".to_string(), "3".to_string()); 2]);
+    }
+
+    #[test]
+    fn a_review_or_a_merge_that_is_under_way_has_its_own_time() {
+        let mut view = two_cards();
+        let_pass(&mut view, 3 * 24 * 60);
+        view.items[0].status = Status::Review;
+        let ago = |minutes| (view.now - jiff::SignedDuration::from_mins(minutes)).to_string();
+        let (checks, review, finalize) = (ago(2 * 60), ago(40), ago(5));
+        let time = |view: &BoardView| {
+            let heading = card(view)[0].clone();
+            heading.rsplit(" · ").next().map(str::to_string)
+        };
+        let is = |text: &str| Some(text.to_string());
+        assert_eq!(time(&view), is("3d"));
+
+        // Each of them ends before the next one begins.
+        for (state, text) in [(CheckState::Running, "2h"), (CheckState::Passed, "3d")] {
+            view.checks.insert(1, check_round(state, &checks));
+            assert_eq!(time(&view), is(text), "{state:?}");
+        }
+        for (state, text) in [
+            (ReviewState::Pending, "40m"),
+            (ReviewState::Approved, "3d"),
+            (ReviewState::Rejected, "3d"),
+        ] {
+            let mut round = finished_review(state);
+            round.requested_at = review.clone();
+            view.reviews.insert(1, round);
+            assert_eq!(time(&view), is(text), "{state:?}");
+        }
+        for (state, text) in [
+            (FinalizeState::Pending, "5m"),
+            (FinalizeState::Failed, "3d"),
+        ] {
+            let round = ItemFinalize {
+                state,
+                requested_at: finalize.clone(),
+                ..pending_finalize(1)
+            };
+            view.finalizes.insert(1, round);
+            assert_eq!(time(&view), is(text), "{state:?}");
+        }
+
+        // Nobody is at work any more: the item waits for the human.
+        let stopped = ItemFinalize {
+            requested_at: finalize,
+            stopped_at: Some(view.now.to_string()),
+            ..pending_finalize(1)
+        };
+        view.finalizes.insert(1, stopped);
+        assert_eq!(time(&view), is("3d"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
+use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -40,6 +41,20 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "idle" => "空闲",
         "unknown" => "未知",
         _ => status,
+    }
+}
+
+/// How long something has lasted, such as `12m`. For cards, which are narrow: the
+/// Chinese has no blank before the unit, as in `3点`.
+pub(super) fn lasted_label(lasted: Lasted) -> String {
+    let (count, english, chinese) = match lasted {
+        Lasted::Minutes(minutes) => (minutes, "m", "分钟"),
+        Lasted::Hours(hours) => (hours, "h", "小时"),
+        Lasted::Days(days) => (days, "d", "天"),
+    };
+    match locale() {
+        Locale::En => format!("{count}{english}"),
+        Locale::Zh => format!("{count}{chinese}"),
     }
 }
 
@@ -253,6 +268,8 @@ translations! {
         "Select" => "确定",
         "Close" => "关闭",
         "Cancel" => "取消",
+        "Discard" => "放弃",
+        "Press again to discard what you entered" => "再按一次放弃已输入的内容",
         "Back" => "返回",
         "Later" => "以后再说",
         "Refresh" => "刷新",
@@ -521,7 +538,7 @@ translations! {
         "generate sprint plan" => "生成冲刺计划",
         "clear conversation" => "清空对话",
         "scroll transcript" => "滚动对话记录",
-        "close planner" => "关闭规划器",
+        "close planner; twice to discard an unsent message" => "关闭规划器；按两次放弃未发送的消息",
         "accept plan and create sprint" => "接受计划并创建冲刺",
         "close preview" => "关闭预览",
         "scroll" => "滚动",
@@ -534,7 +551,7 @@ translations! {
         "choose option" => "选择选项",
         "open / select / confirm" => "打开 / 选择 / 确认",
         "cycle option" => "循环选项",
-        "cancel" => "取消",
+        "cancel; twice to discard what you entered" => "取消；按两次放弃已输入的内容",
         "type" => "输入文字",
         "filter by key, title, agent, label, description, ref" => {
             "按键、标题、Agent、标签、描述、外部引用过滤"
@@ -970,6 +987,9 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "Done is sorted by completion time; its items cannot be reordered" => {
+            "“完成”列按完成时间排序，不能调整其中工作项的顺序"
+        }
         "{} moved (rank {})" => "已移动 {}（排序值 {}）",
         "rank: {}" => "排序：{}",
         "{} has no available transitions" => "{} 没有合法的流转",

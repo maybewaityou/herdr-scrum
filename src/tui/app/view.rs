@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use jiff::Timestamp;
 use jiff::civil::Date;
 use ratatui::layout::Size;
 
@@ -13,9 +14,9 @@ use super::forms::{
 };
 use super::keymap::Keymap;
 use crate::domain::{
-    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item,
-    ItemEvent, ItemFinalize, ItemReview, Message, ScrumEvent, Sprint, SprintProgress,
-    SprintSnapshot, Status,
+    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
+    DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState, ScrumEvent, Sprint,
+    SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{KeptText, SprintPlan, StandupReport};
@@ -56,6 +57,7 @@ pub struct ChatMessage {
 
 /// The sprint planner's conversation. It is kept while the screen is closed,
 /// so `G` reopens the same chat; `Ctrl+L` replaces it with a fresh session.
+/// Only a message that was not sent is gone then.
 #[derive(Debug, Clone)]
 pub struct PlannerView {
     pub session: String,
@@ -294,6 +296,22 @@ impl BoardColumn {
             BoardColumn::Status(Status::Cancelled) | BoardColumn::Archived
         )
     }
+
+    /// Bring the items of this column from the order of the store, which is by
+    /// priority and rank, into the order that the board shows. Done and Archived
+    /// are for looking back, so they have the latest on top. Among items of the
+    /// same time the order of the store remains.
+    pub fn sort(self, items: &mut [&Item]) {
+        match self {
+            BoardColumn::Status(Status::Done) => {
+                items.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
+            }
+            BoardColumn::Archived => {
+                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
+            }
+            BoardColumn::Status(_) => {}
+        }
+    }
 }
 
 /// How far a column is scrolled, always by whole cards. Only drawing knows how
@@ -305,6 +323,25 @@ pub struct ColumnScroll {
     /// How many cards the column had then, and the room for them.
     pub cards: usize,
     pub size: Size,
+}
+
+/// How long something has lasted, in the largest unit of which it is at least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lasted {
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+impl Lasted {
+    fn between(since: Timestamp, now: Timestamp) -> Self {
+        // The clock may have been set back.
+        match now.duration_since(since).as_mins().max(0) {
+            minutes @ ..60 => Self::Minutes(minutes),
+            minutes @ 60..1440 => Self::Hours(minutes / 60),
+            minutes => Self::Days(minutes / 1440),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -321,6 +358,11 @@ pub struct BoardView {
     /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
+    /// Since when an item has had its status, per item id. Only those that are In
+    /// Progress, Blocked or in Review have it; see [`Self::lasted`].
+    pub status_since: HashMap<i64, Timestamp>,
+    /// What the times on the screen are counted up to, see [`Self::advance_to`].
+    pub now: Timestamp,
     /// Latest review round per item id, shown on Review cards.
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
@@ -408,6 +450,9 @@ pub struct BoardView {
     pub retro: Option<RetroView>,
     /// What to hold now that a sprint has closed.
     pub event_prompt: Option<SprintEventPrompt>,
+    /// Esc was the last key, and the next one discards what was entered in the
+    /// overlay on top. See [`Self::has_unsaved_input`].
+    pub asks_to_discard: bool,
     /// Burndown overlay; `None` when it is closed.
     pub burndown: Option<BurndownView>,
     /// Cumulative flow overlay; `None` when it is closed.
@@ -531,6 +576,44 @@ impl BoardView {
         self.open_modals().into_iter().next()
     }
 
+    /// Whether closing the input on top would lose something that the human has
+    /// entered there: it differs from what the form was opened with.
+    pub fn has_unsaved_input(&self) -> bool {
+        match self.active_modal() {
+            Some(Modal::Planner) => !self.planner.input.is_empty(),
+            Some(Modal::SprintReview) => {
+                let review = self.sprint_review.as_ref();
+                let feedback = review.and_then(|review| review.feedback_input.as_ref());
+                feedback.is_some_and(|feedback| !feedback.is_empty())
+            }
+            Some(Modal::LinkForm) => self.link_form.as_ref().is_some_and(LinkForm::is_changed),
+            Some(Modal::ReworkForm) => self
+                .rework_form
+                .as_ref()
+                .is_some_and(ReworkForm::is_changed),
+            Some(Modal::PromptForm) => self
+                .prompt_form
+                .as_ref()
+                .is_some_and(PromptForm::is_changed),
+            Some(Modal::NoteForm) => self.note_form.as_ref().is_some_and(NoteForm::is_changed),
+            Some(Modal::RenameForm) => self
+                .rename_form
+                .as_ref()
+                .is_some_and(RenameForm::is_changed),
+            Some(Modal::NewItem) => self.new_item.as_ref().is_some_and(NewItemForm::is_changed),
+            Some(Modal::SprintForm) => self
+                .sprint_form
+                .as_ref()
+                .is_some_and(SprintForm::is_changed),
+            Some(Modal::SprintEditForm) => self
+                .sprint_edit_form
+                .as_ref()
+                .is_some_and(SprintEditForm::is_changed),
+            // The rest has no input. A test goes through all overlays that take text.
+            _ => false,
+        }
+    }
+
     /// Lines of output that the details panel shows for a failed check; the
     /// overlay has all.
     pub const FAILURE_LINES: usize = 10;
@@ -623,6 +706,45 @@ impl BoardView {
             review.needs_process()
                 || review.step == AutoReviewStep::Stopped && !self.pending.contains_key(&item.key)
         })
+    }
+
+    /// Since when the current step of an item goes on: the merge, the review or the
+    /// checks that are under way, or else its status.
+    fn step_since(&self, item_id: i64) -> Option<Timestamp> {
+        let status_since = *self.status_since.get(&item_id)?;
+        let finalize = self.finalize(item_id).filter(|round| round.is_pending());
+        let review = self.review(item_id);
+        let review = review.filter(|round| round.state == ReviewState::Pending);
+        let checks = self.checks.get(&item_id);
+        let checks =
+            checks.filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running));
+        let requested_at = finalize
+            .map(|round| &round.requested_at)
+            .or(review.map(|round| &round.requested_at))
+            .or(checks.map(|round| &round.requested_at));
+        let step_since = requested_at.and_then(|at| at.parse().ok());
+        Some(step_since.unwrap_or(status_since))
+    }
+
+    /// For how long the current step of an item has gone on. `None` if it is not In
+    /// Progress, Blocked or in Review.
+    pub fn lasted(&self, item: &Item) -> Option<Lasted> {
+        let since = self.step_since(item.id)?;
+        Some(Lasted::between(since, self.now))
+    }
+
+    /// Let the time on the board go on to `now`. Returns whether that changes what is
+    /// on the screen. Dates only change there with the next reload.
+    pub fn advance_to(&mut self, now: Timestamp) -> bool {
+        let before = std::mem::replace(&mut self.now, now);
+        // A step of the Preparation shows its seconds.
+        self.pending.values().any(|pending| pending.step.is_some())
+            || self.status_since.keys().any(|id| {
+                let since = self.step_since(*id);
+                since.is_some_and(|since| {
+                    Lasted::between(since, before) != Lasted::between(since, now)
+                })
+            })
     }
 
     /// Keys of the items that are the human's turn. One that they are at does not
@@ -811,23 +933,13 @@ impl BoardView {
 
     /// Everything in a column, whatever the filter.
     fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
-        match column {
-            BoardColumn::Status(status) => self
-                .items
-                .iter()
-                .filter(|item| item.archived_at.is_none() && item.status == status)
-                .collect(),
-            BoardColumn::Archived => {
-                let mut items: Vec<&Item> = self
-                    .items
-                    .iter()
-                    .filter(|item| item.archived_at.is_some())
-                    .collect();
-                // Most recently archived first.
-                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
-                items
-            }
-        }
+        let is_in_column = |item: &&Item| match column {
+            BoardColumn::Status(status) => item.archived_at.is_none() && item.status == status,
+            BoardColumn::Archived => item.archived_at.is_some(),
+        };
+        let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
+        column.sort(&mut items);
+        items
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {
@@ -1084,6 +1196,7 @@ mod tests {
 
     const READY: usize = 1;
     const REVIEW: usize = 4;
+    const DONE: usize = 5;
 
     fn selected_id(view: &BoardView) -> Option<i64> {
         view.selected_item().map(|item| item.id)
@@ -1178,6 +1291,70 @@ mod tests {
         items.swap(5, 1);
         view.refresh_items(items);
         assert_eq!((selected_id(&view), view.selected_row), (Some(6), 1));
+    }
+
+    /// The same items, with these done at the given minute.
+    fn done_at(view: &BoardView, minutes: &[(i64, u32)]) -> Vec<Item> {
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if let Some((_, minute)) = minutes.iter().find(|(id, _)| *id == item.id) {
+                item.status = Status::Done;
+                item.completed_at = Some(format!("2026-12-27T10:{minute:02}:00Z"));
+            }
+        }
+        items
+    }
+
+    fn ids(view: &BoardView, column: usize) -> Vec<i64> {
+        let items = view.items_in_column(column).into_iter();
+        items.map(|item| item.id).collect()
+    }
+
+    #[test]
+    fn only_done_has_what_was_completed_last_on_top() {
+        let mut view = two_columns();
+        // The store has them in this order, by priority and rank.
+        view.items.swap(0, 8);
+        view.items = done_at(&view, &[(2, 5), (4, 30), (6, 5), (7, 59), (12, 30)]);
+        // As in a board from elsewhere: nobody knows when.
+        view.items[2].status = Status::Done;
+
+        assert_eq!(ids(&view, DONE), [7, 4, 12, 2, 6, 3]);
+        assert_eq!(ids(&view, READY), [9, 5, 8, 1]);
+        assert_eq!(ids(&view, REVIEW), [11, 13]);
+
+        // In any other column the time does not matter.
+        for item in &mut view.items {
+            if item.status == Status::Done {
+                item.status = Status::Cancelled;
+            }
+        }
+        view.toggle_cancelled();
+        assert_eq!(ids(&view, 6), [2, 3, 4, 6, 7, 12]);
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_item_when_others_are_completed() {
+        let mut view = two_columns();
+        view.items = done_at(&view, &[(2, 10), (4, 20), (6, 30)]);
+        view.select(DONE, 1);
+        assert_eq!(selected_id(&view), Some(4));
+
+        let items = done_at(&view, &[(8, 40)]);
+        view.refresh_items(items);
+        assert_eq!(ids(&view, DONE), [8, 6, 4, 2]);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(4), 2));
+
+        // Also from the top, and while the selection is in another column.
+        view.select(DONE, 0);
+        let items = done_at(&view, &[(9, 50)]);
+        view.refresh_items(items);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(8), 1));
+        view.select_column(READY);
+        let items = done_at(&view, &[(11, 55)]);
+        view.refresh_items(items);
+        view.select_column(DONE);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(8), 2));
     }
 
     #[test]

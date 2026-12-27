@@ -445,10 +445,13 @@ Goal, and then the names of the board and the sprint.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
+The Done column has the items completed last on top. The columns before it go by
+priority, and `[` / `]` move an item within its priority.
+
 A card shows what you need to scan the board; the details have the rest:
 
 ```
-S-5 ◎  5pt · P1       key, marks, points and priority
+S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   Sync as soon as     title, on at most two lines
   an agent change…
   ⚠ needs you         what needs you comes first
@@ -457,9 +460,17 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 ```
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
-`◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority. In its title it shortens the status and keeps the number of
-items: `In Pr… (12)`.
+`◎` for one that serves the Sprint Goal.
+
+The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
+It says for how long the current step has gone on, so that an agent that may be stuck and
+an item that has waited for a day stand out. It counts from the last change of the status,
+or from the start of the checks, the review or the merge while one of them is under way.
+It goes on by itself.
+
+A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
+time is left out, and then the points. In its title a narrow column shortens the status and
+keeps the number of items: `In Pr… (12)`.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
@@ -513,7 +524,8 @@ preview opens with the goal, timebox and work items.
   transaction**, so a bad plan cannot leave an empty sprint behind
 - `n` / Esc returns to the conversation to refine it
 - `Ctrl+L` clears the whole conversation and starts a fresh headless session
-- Esc closes the planner but keeps the conversation; `G` reopens it
+- Esc closes the planner but keeps the conversation; `G` reopens it. A message
+  that you have not sent yet is discarded, so Esc [asks first](#esc-in-a-form)
 
 The planner refuses to generate while a sprint is already active; close it
 with `X` first. It does not start Herdr agents: each turn runs the selected
@@ -1458,7 +1470,8 @@ quits when there is neither.
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
 reorders inside the same status + priority group (`--top` or `--after KEY`),
-and the TUI `[` / `]` keys do the same. `item list` can filter by `--kind`,
+and the TUI `[` / `]` keys do the same, except in Done, which the board sorts by
+completion time. `item list` can filter by `--kind`,
 `--label` (repeatable, all must match), `--priority`, `--text` (key, title,
 description, acceptance, external ref, labels) and `--limit`.
 
@@ -1725,11 +1738,11 @@ items than rows the heights are approximate.
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
 fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
-shows only the number, such as `+5`. Lanes are grouped by item kind by default;
-`g` cycles kind, label and agent. Grouping by label lists an item in each of its
-label lanes. The overlay reads the items currently shown on the board (respecting
-the view and filter), skips archived and cancelled items, and closes with Esc or
-`q`.
+shows only the number, such as `+5`. Done begins with what was completed last, as on
+the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
+agent. Grouping by label lists an item in each of its label lanes. The overlay
+reads the items currently shown on the board (respecting the view and filter),
+skips archived and cancelled items, and closes with Esc or `q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
 Sprint Review now, and once that is written, whether to go on with the
@@ -1845,6 +1858,15 @@ form. Enter on Create submits and Esc cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned.
 
+<a id="esc-in-a-form"></a>
+`Esc` closes a form right away only if you have not changed anything in it.
+Otherwise the first `Esc` keeps the form and says
+`Press again to discard what you entered`; a second one closes it, and any other key
+goes on with the form. This holds for every form with a text input, the feedback in the
+Sprint Review and the message in the sprint planner. A form that opens with values, such
+as the length of a sprint or the name of the board, only asks if they differ from those.
+While there is something to lose, the footer shows `Esc Esc Discard`.
+
 Pasted text goes into the current input as a whole: it never submits a form or
 triggers a shortcut, and without an input nothing happens. Messages to an agent,
 block reasons and notes, rework reasons, the description, the acceptance criteria
@@ -1865,7 +1887,7 @@ TUI item actions mirror the CLI:
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
-| `item rank` | `[` / `]` (within the same priority group) |
+| `item rank` | `[` / `]` (within the same priority group; not in Done) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |

@@ -10,6 +10,7 @@ use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
+use jiff::Timestamp;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
@@ -135,25 +136,33 @@ fn run_loop(
     refresh: Duration,
     mouse: bool,
 ) -> anyhow::Result<()> {
+    let mut changed = true;
     loop {
         // Fold in any background start results before drawing: the form was
         // closed when the start began, so the user sees progress instead of a
         // modal frozen behind a blocking `herdr agent start`.
-        app.poll_start_results();
-        app.poll_planner_results();
-        app.reload_if_changed();
+        changed |= app.poll_start_results();
+        changed |= app.poll_planner_results();
+        changed |= app.reload_if_changed();
+        changed |= app.view.advance_to(Timestamp::now());
 
-        // Best effort: the details panel shows no events rather than failing.
-        let _ = app.ensure_selected_events();
-        terminal.draw(|frame| ui::draw(frame, &app.view))?;
+        // To draw a long board takes time, which an idle one must not take.
+        if changed {
+            // Best effort: the details panel shows no events rather than failing.
+            let _ = app.ensure_selected_events();
+            terminal.draw(|frame| ui::draw(frame, &app.view))?;
+        }
 
         if app.refresh_due(refresh) {
             app.reload();
+            changed = true;
             // A click belongs to the cards on the screen, so they come first.
             continue;
         }
 
-        if let Some(event) = input.next(Duration::from_millis(250))? {
+        let event = input.next(Duration::from_millis(250))?;
+        changed = event.is_some();
+        if let Some(event) = event {
             if let Event::Mouse(mouse) = event {
                 app.handle_mouse(mouse);
                 continue;

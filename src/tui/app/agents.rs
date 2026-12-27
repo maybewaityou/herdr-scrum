@@ -149,10 +149,14 @@ impl App {
         true
     }
 
-    /// Drain results from background starts and fold them into the board.
-    pub fn poll_start_results(&mut self) {
+    /// Drain results from background starts and fold them into the board. Returns
+    /// whether there were any.
+    pub fn poll_start_results(&mut self) -> bool {
+        let mut any = false;
         loop {
-            match self.start_rx.try_recv() {
+            let update = self.start_rx.try_recv();
+            any |= update.is_ok();
+            match update {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
                 Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
@@ -218,8 +222,7 @@ impl App {
                         }
                     }
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
             }
         }
     }
@@ -613,10 +616,7 @@ impl App {
         }
 
         let text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
-        self.view.prompt_form = Some(PromptForm {
-            item_key: key,
-            text,
-        });
+        self.view.prompt_form = Some(PromptForm::new(key, text));
         self.view.info(status_text!("prompt: type a message"));
     }
 
@@ -863,6 +863,8 @@ mod tests {
         assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.prompt_form.is_none());
         assert!(!app.should_quit);
     }
@@ -921,6 +923,14 @@ mod tests {
         assert!(app.view.status_is_error);
         assert_eq!(draft(&mut app), "hello");
         assert_eq!(draft(&mut app), "hello", "cancelling the form keeps it");
+
+        // What was changed in it since then is asked about, and only that is lost.
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('!'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hello!");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(draft(&mut app), "hello");
 
         let outcome = PromptOutcome {
             key: "S-1".to_string(),
@@ -992,6 +1002,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.view.status, "S-1: messaging…");
         assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "!");
+        press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Esc);
 
         press(&mut app, KeyCode::Char('p'));

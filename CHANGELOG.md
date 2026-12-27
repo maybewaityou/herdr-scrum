@@ -66,6 +66,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
   points as the burndown and `sprint close`. A sprint without any points counts its items:
   `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
+- Cards in In Progress, Blocked and Review show for how long the current step has gone on,
+  such as `12m`, `3h` or `2d`: since the last change of the status, or since the start of
+  the checks, the review or the merge that is under way. It goes on by itself. A column
+  that is too narrow leaves it out, and keeps the key, the points and the priority.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -229,12 +233,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the sprint. The days left are translated into Chinese now.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
+- The board is only drawn when something on it changes, no longer four times a second. With
+  many items that took some CPU time even while nothing happened.
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
   the marks, the points and the priority, in a shorter form if the column is narrow. The
   title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles
   fill a line before they go on to the next. The agent has a line with its status, such
   as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
   below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
+- The Done column of the TUI has the items completed last on top, and so has Done in the
+  swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
+  and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
@@ -449,6 +458,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
   no longer takes the place of the keys.
 - The form to link an item (`L`) shows the field for the agent, which was cut off.
+- `Esc` in a form no longer discards what you entered without asking. If you changed
+  something, the first `Esc` keeps the form and says so, the second one closes it, and
+  any other key goes on with the form. That also holds for the feedback in the Sprint
+  Review and for the message in the sprint planner, which is discarded then; the
+  conversation is kept as before. The footer shows `Esc Esc Discard` while there is
+  something to lose. A form without changes still closes right away.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.
