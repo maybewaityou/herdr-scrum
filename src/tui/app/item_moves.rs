@@ -310,20 +310,10 @@ impl App {
         &mut self,
         key: &str,
         to: Status,
-        force: bool,
+        options: MoveOptions,
     ) -> anyhow::Result<MoveOutcome> {
         let config = self.config.clone();
-        move_one(
-            &mut self.store,
-            &self.board,
-            &config,
-            key,
-            to,
-            MoveOptions {
-                force,
-                ..MoveOptions::default()
-            },
-        )
+        move_one(&mut self.store, &self.board, &config, key, to, options)
     }
 
     pub(super) fn undo_last_move(&mut self) {
@@ -334,10 +324,14 @@ impl App {
         if self.guard_read_only() {
             return;
         }
+        let options = MoveOptions {
+            undo: true,
+            ..MoveOptions::default()
+        };
         match self.store.get_item(self.board.id, &undo.key) {
             Ok(Some(item)) if item.status == undo.to => {
                 match self
-                    .move_with_side_effects(&undo.key, undo.from, true)
+                    .move_with_side_effects(&undo.key, undo.from, options)
                     .map(|outcome| (outcome.items.into_iter().next(), outcome.left_open))
                 {
                     Ok((Some(item), left_open)) => {
@@ -422,6 +416,7 @@ mod tests {
 
     use crate::domain::Status;
     use crate::store::{ItemFilter, SprintFilter};
+    use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardColumn, SprintView};
 
@@ -545,6 +540,51 @@ mod tests {
             .collect();
         assert!(statuses.iter().all(|status| *status == Status::InProgress));
         assert!(app.view.marked.is_empty());
+    }
+
+    /// An undo skips the same rules as `--force`, but nobody has overridden them.
+    #[test]
+    fn ctrl_z_is_an_undo_in_the_history_and_not_forced() {
+        use Status::{Backlog, InProgress, Ready};
+
+        for (from, to) in [(Ready, Backlog), (InProgress, Ready)] {
+            let mut app = test_app();
+            app.config = toml::from_str("[dor]\nrequire_acceptance = true\nenforce = \"block\"")
+                .expect("config");
+            let board = app.board.id;
+            for title in ["work", "blocker"] {
+                app.store
+                    .create_item(board, &sample_new_item(title), None)
+                    .expect("item");
+            }
+            app.store.add_dependency(board, "S-1", "S-2").unwrap();
+            for status in [Ready, InProgress] {
+                app.store.move_item(board, "S-1", status).expect("move");
+                if status == from {
+                    break;
+                }
+            }
+            app.store.move_item(board, "S-1", to).expect("move back");
+            app.last_move = Some(UndoMove {
+                key: "S-1".to_string(),
+                from,
+                to,
+            });
+            let item = app.store.get_item(board, "S-1").unwrap().unwrap();
+            let before = app.store.events_for_item(item.id).unwrap().len();
+
+            app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+
+            assert!(!app.view.status_is_error, "{}", app.view.status);
+            let events = app.store.events_for_item(item.id).unwrap();
+            let [undone] = &events[before..] else {
+                panic!("one event: {:?}", &events[before..]);
+            };
+            assert_eq!(undone.kind, "move_undone");
+            assert_eq!(undone.from_status, Some(to));
+            assert_eq!(undone.to_status, Some(from));
+            assert_eq!(undone.note, None);
+        }
     }
 
     #[test]

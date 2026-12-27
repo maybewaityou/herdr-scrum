@@ -640,6 +640,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   a light variant of Tokyo Night if that suits it. Without a quick answer it is dark, as
   before, and nothing changes in dark terminals. `[ui] theme = "light"` or `"dark"`
   decides it for good; `"default"` and `"mono"` still work.
+- The history in the details of an item shows local times in the same format as when the
+  item was created and updated. They were in UTC. The output of the CLI, with `--json` as
+  well, keeps UTC.
+- The history calls a move that you take back with `Ctrl-Z` an undo, as a new `move_undone`
+  event. It used to be an ordinary move, and one back to Ready could add a `dor_bypassed`
+  event that said `--force`, as if somebody had overridden the Definition of Ready.
 - `item finalize cancel` works while the finalizer is still starting. The finalizer got
   its brief all the same, and an item that was accepted automatically could be announced
   as one that could not be accepted.

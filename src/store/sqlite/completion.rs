@@ -54,7 +54,7 @@ impl Store {
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.status != Status::Review {
-            move_in_tx(&tx, board_id, key, Status::Review)?;
+            move_in_tx(&tx, board_id, key, Status::Review, EventKind::Moved)?;
         }
         let corrects = latest_report(&tx, item.id)?.is_some();
         tx.execute(
