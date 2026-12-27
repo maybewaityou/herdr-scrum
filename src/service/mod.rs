@@ -18,6 +18,7 @@ pub mod focus;
 pub mod increment;
 pub mod moves;
 pub mod notify;
+mod overview;
 pub mod planner;
 mod prepare;
 pub mod prompt;
@@ -42,7 +43,9 @@ pub use backup::{auto_backup, build_backup};
 pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
-pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
+pub use board_pane::{
+    BoardPane, change_board_in_pane, close_workspace, leave_board_pane, show_board_pane,
+};
 pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round};
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
@@ -51,6 +54,7 @@ pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use focus::{FocusError, focus_item};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion, unblock_item};
 pub use notify::{Undelivered, announce, your_turns};
+pub use overview::{BoardOverview, board_overview};
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
     run_turn, save_requirements_doc, validate_requirements_document,

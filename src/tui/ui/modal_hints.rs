@@ -121,6 +121,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             NO,
         ),
         Modal::SprintHistory => (vec![CHOOSE, ("⏎", "View")], CLOSE),
+        Modal::Boards => (vec![CHOOSE, ("⏎", "Switch")], CLOSE),
         Modal::EventPrompt => {
             let event = view.event_prompt.as_ref().map(|prompt| prompt.event);
             let keys = if event == Some(ScrumEvent::SprintReview) {
@@ -218,18 +219,18 @@ pub(super) mod tests {
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::tui::app::{
-        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, ItemDetailView,
-        Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive, PlannerPreview,
-        PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog, SprintEditForm,
-        SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView,
-        StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole, CloseSprintPreview,
+        ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive,
+        PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog,
+        SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
+        StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 30] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 31] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -259,6 +260,7 @@ pub(super) mod tests {
         Modal::SprintEditForm,
         Modal::PendingCloseSprint,
         Modal::SprintHistory,
+        Modal::Boards,
         Modal::EventPrompt,
     ];
 
@@ -500,6 +502,11 @@ pub(super) mod tests {
                 view.sprint_history = Some(SprintHistory { selected });
                 "↑/↓ Choose  • ⏎ View  • Esc Close"
             }
+            Modal::Boards => {
+                view.boards = vec![listed_board(1, "演示"), listed_board(2, "记账")];
+                view.board_list = Some(BoardList { selected: 1 });
+                "↑/↓ Choose  • ⏎ Switch  • Esc Close"
+            }
             Modal::EventPrompt => {
                 view.event_prompt = Some(SprintEventPrompt {
                     sprint,
@@ -736,11 +743,11 @@ pub(super) mod tests {
         }
 
         // The only key in an overlay that `[keys]` changes.
-        let reload = [("reload".to_string(), "o".to_string())];
+        let reload = [("reload".to_string(), "x".to_string())];
         check(
             Modal::ItemDetail,
             &|view| view.keymap = Keymap::from_config(&reload.clone().into()),
-            "o Refresh  • Esc Close",
+            "x Refresh  • Esc Close",
         );
     }
 

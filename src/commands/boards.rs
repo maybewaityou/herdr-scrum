@@ -1,10 +1,13 @@
 use anyhow::Context;
+use jiff::ZonedDateTime;
+use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs, GoalCommand};
 use crate::commands::context::{Ctx, open_board, resolve_board};
-use crate::domain::{Board, ProductGoal, ProductGoalState};
-use crate::service::missing_repo;
+use crate::config::Config;
+use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
+use crate::service::{BoardOverview, board_overview, missing_repo};
 use crate::store::Store;
 
 pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -13,7 +16,7 @@ pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         Some(BoardsCommand::Archive(target)) => set_archived(target, ctx, true),
         Some(BoardsCommand::Unarchive(target)) => set_archived(target, ctx, false),
         Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, ctx),
-        None => list(args.json, args.archived),
+        None => list(args.json, args.archived, ctx.config),
     }
 }
 
@@ -23,19 +26,80 @@ struct ListedBoard {
     board: Board,
     /// There is no directory at `repo_root` any more.
     repo_missing: bool,
+    /// The active one.
+    sprint: Option<ListedSprint>,
+    in_progress: u32,
+    blocked: u32,
+    /// How many items wait for the human.
+    your_turn: usize,
 }
 
-fn list(json: bool, archived: bool) -> anyhow::Result<()> {
+#[derive(Serialize)]
+struct ListedSprint {
+    name: String,
+    starts_on: String,
+    ends_on: String,
+    days_left: Option<i64>,
+    /// `null` within the timebox.
+    days_overdue: Option<i64>,
+    progress: SprintProgress,
+}
+
+impl ListedBoard {
+    fn new(overview: BoardOverview, today: Date) -> Self {
+        let sprint = overview.sprint.map(|(sprint, progress)| ListedSprint {
+            days_left: sprint.days_left(today),
+            days_overdue: sprint.days_overdue(today),
+            name: sprint.name,
+            starts_on: sprint.starts_on,
+            ends_on: sprint.ends_on,
+            progress,
+        });
+        Self {
+            repo_missing: missing_repo(&overview.board).is_some(),
+            board: overview.board,
+            sprint,
+            in_progress: overview.in_progress,
+            blocked: overview.blocked,
+            your_turn: overview.your_turns.len(),
+        }
+    }
+
+    /// Such as `your turn: 2 · 3 in progress · 1 blocked · sprint-4: 12/40pt, 5d left`.
+    fn numbers(&self) -> String {
+        let sprint = match &self.sprint {
+            Some(sprint) => {
+                let progress = match sprint.progress {
+                    SprintProgress::Points { done, total } => format!("{done}/{total}pt"),
+                    SprintProgress::Items { done, total } => format!("{done}/{total} items"),
+                };
+                let days = match (sprint.days_overdue, sprint.days_left) {
+                    (Some(days), _) => format!(", overdue {days}d"),
+                    (None, Some(days)) => format!(", {days}d left"),
+                    (None, None) => String::new(),
+                };
+                format!("{}: {progress}{days}", sprint.name)
+            }
+            None => "no active sprint".to_string(),
+        };
+        format!(
+            "your turn: {} · {} in progress · {} blocked · {sprint}",
+            self.your_turn, self.in_progress, self.blocked
+        )
+    }
+}
+
+fn list(json: bool, archived: bool, config: &Config) -> anyhow::Result<()> {
     let store = Store::open_default_for_reading().context("open scrum database")?;
-    let boards: Vec<ListedBoard> = store
-        .list_boards()?
-        .into_iter()
+    let today = ZonedDateTime::now().date();
+    let boards = store.list_boards()?.into_iter();
+    let boards: Vec<ListedBoard> = boards
         .filter(|board| board.archived_at.is_some() == archived)
-        .map(|board| ListedBoard {
-            repo_missing: missing_repo(&board).is_some(),
-            board,
+        .map(|board| {
+            let overview = board_overview(&store, config, board)?;
+            Ok(ListedBoard::new(overview, today))
         })
-        .collect();
+        .collect::<anyhow::Result<_>>()?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&boards)?);
@@ -52,19 +116,21 @@ fn list(json: bool, archived: bool) -> anyhow::Result<()> {
     }
 
     println!("{:<4} {:<24} {:<24} REPO", "ID", "SLUG", "NAME");
-    for ListedBoard {
-        board,
-        repo_missing,
-    } in boards
-    {
+    for listed in boards {
+        let board = &listed.board;
         println!(
             "{:<4} {:<24} {:<24} {}{}",
             board.id,
             board.slug,
             board.name,
             board.repo_root.as_deref().unwrap_or("-"),
-            if repo_missing { " (missing)" } else { "" }
+            if listed.repo_missing {
+                " (missing)"
+            } else {
+                ""
+            }
         );
+        println!("{:<4} {}", "", listed.numbers());
     }
 
     Ok(())

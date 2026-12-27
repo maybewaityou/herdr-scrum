@@ -1,4 +1,5 @@
 use std::io::{IsTerminal, Stdout, Write};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -16,10 +17,11 @@ use ratatui::backend::CrosstermBackend;
 
 use crate::cli::BoardArgs;
 use crate::commands::context::{Ctx, current_cwd, resolve_board_silently, resolve_board_unseen};
+use crate::config::home_dir;
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::{
-    BoardPane, RepoBoard, edit_item_interactive, edit_text_interactive, leave_board_pane,
-    show_board_pane,
+    BoardPane, RepoBoard, change_board_in_pane, edit_item_interactive, edit_text_interactive,
+    leave_board_pane, show_board_pane,
 };
 use crate::store::Store;
 use crate::tui::app::App;
@@ -143,6 +145,7 @@ fn run_loop(
         // modal frozen behind a blocking `herdr agent start`.
         changed |= app.poll_start_results();
         changed |= app.poll_planner_results();
+        changed |= app.poll_left_boards();
         changed |= app.reload_if_changed();
         changed |= app.view.advance_to(Timestamp::now());
 
@@ -179,6 +182,9 @@ fn run_loop(
                 if app.should_quit {
                     break;
                 }
+                if app.take_arrival() {
+                    follow_board(app);
+                }
                 if let Some(item_key) = app.take_edit_request() {
                     suspend_terminal(terminal, input)?;
                     let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
@@ -210,6 +216,26 @@ fn run_loop(
     }
 
     Ok(())
+}
+
+/// Have the process and its pane belong to the board that has come on the screen in place
+/// of another one.
+fn follow_board(app: &mut App) {
+    // What runs without a directory of its own must not run in the repository before.
+    let repo = app.board.repo_root.as_deref().map(Path::new);
+    if !repo.is_some_and(|repo| std::env::set_current_dir(repo).is_ok()) {
+        let _ = std::env::set_current_dir(home_dir());
+    }
+    if let Some(pane) = own_pane_id()
+        && let Err(error) = change_board_in_pane(&Herdr::new(), &pane, &app.board)
+    {
+        let error = format!("{error:#}");
+        let text = status_text!("the shortcut may not find this board: {}", error);
+        app.report_later(text, true);
+    }
+    if let Err(error) = crate::service::auto_backup(&app.store, &app.board, &app.config.backup) {
+        app.report_later(status_text!("backup: {}", error), true);
+    }
 }
 
 fn suspend_terminal(

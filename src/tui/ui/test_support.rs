@@ -9,12 +9,13 @@ use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::{
-    AutoReview, AutoReviewStep, CheckRound, CheckState, EntryVerdict, FinalizeState, Item,
-    ItemFinalize, ItemReview, NewItem, ReviewState, Sprint, SprintState, Status,
+    AutoReview, AutoReviewStep, Board, CheckRound, CheckState, EntryVerdict, FinalizeState, Item,
+    ItemFinalize, ItemReview, NewItem, ReviewState, Sprint, SprintProgress, SprintState, Status,
 };
+use crate::service::BoardOverview;
 use crate::service::retro::build_retro;
 use crate::store::Store;
-use crate::tui::app::{BoardView, RetroView};
+use crate::tui::app::{BoardView, ListedBoard, RetroView};
 use crate::tui::ui::StatusText;
 
 pub(super) fn sample_view() -> BoardView {
@@ -350,5 +351,37 @@ pub(super) fn assert_wrapped(rows: &[String], text: &str) {
     for row in &rows[..rows.len() - 1] {
         // At most the longest word that the row could not take is missing.
         assert!(width(row) + 24 > widest, "{rows:#?}");
+    }
+}
+
+/// A board with an active sprint, open if it is the first one.
+pub(super) fn listed_board(id: i64, name: &str) -> ListedBoard {
+    let board = Board {
+        id,
+        slug: format!("board-{id}"),
+        name: name.to_string(),
+        repo_root: None,
+        workspace_id: None,
+        created_at: "2026-12-10T00:00:00Z".to_string(),
+        archived_at: None,
+    };
+    let sprint = Sprint {
+        board_id: id,
+        name: "第1期".to_string(),
+        ..burndown_sprint()
+    };
+    let progress = SprintProgress::Points { done: 3, total: 8 };
+    ListedBoard {
+        overview: BoardOverview {
+            board,
+            sprint: Some((sprint, progress)),
+            in_progress: 2,
+            blocked: 1,
+            your_turns: Default::default(),
+        },
+        label: name.to_string(),
+        is_open: id == 1,
+        pending: Default::default(),
+        has_report: false,
     }
 }

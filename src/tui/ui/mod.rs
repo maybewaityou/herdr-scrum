@@ -18,6 +18,7 @@ use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation};
 
 mod board;
+mod boards;
 mod charts;
 mod details;
 mod dialogs;
@@ -51,6 +52,7 @@ pub use self::status_text::{StatusText, placeholders};
 pub use self::theme::set_theme;
 
 use self::board::{board_layout, draw_columns, draw_header};
+use self::boards::draw_boards;
 use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
@@ -184,6 +186,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 draw_sprint_history(frame, view, history, area);
             }
         }
+        Modal::Boards => draw_boards(frame, view, area),
         Modal::NewItem => {
             if let Some(form) = &view.new_item {
                 draw_new_item_modal(frame, form, asks, area);

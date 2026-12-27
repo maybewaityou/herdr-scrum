@@ -135,13 +135,13 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 全局参数 `--board <slug|id>` 用于选择看板;省略时使用当前仓库的看板,首次使用时自动创建。`item list` 这类只读命令和 dry run 既不创建看板,也不创建数据库。
 
-- 仓库按路径区分。两个文件夹都叫 `api` 时,先建的看板 slug 是 `api`,后一个是 `api-2`。名字里没有 ASCII 字母和数字(例如全是中文)时,slug 依次是 `default`、`default-2`……,看板名称仍显示文件夹名。`herdr-scrum boards` 会列出所有看板。
+- 仓库按路径区分。两个文件夹都叫 `api` 时,先建的看板 slug 是 `api`,后一个是 `api-2`。名字里没有 ASCII 字母和数字(例如全是中文)时,slug 依次是 `default`、`default-2`……,看板名称仍显示文件夹名。`herdr-scrum boards` 会列出所有看板和各自的进展,[在看板上按 `o`](#all-boards) 也可以。
 - 仓库移动后,看板会跟过去,在新位置运行的第一个命令用一行提示说明;用 `--board` 或 `default_board` 选中该看板时也一样。它只认完全相同的文件夹名,所以改了名的文件夹会得到新看板。已归档的看板不会跟随。
 - `boards` 和 `doctor` 会标出目录已不存在的看板。
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
-#       y 轮到你 · n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
+#       y 轮到你 · o 所有看板 · n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -321,7 +321,7 @@ herdr-scrum backup --out board-backup.json
 herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root "$PWD"
 
 # 诊断与看板元数据
-herdr-scrum boards
+herdr-scrum boards                              # 含冲刺、进度和轮到你的数量
 herdr-scrum boards --archived
 herdr-scrum boards rename "我的新项目"          # 或 --board demo
 herdr-scrum boards archive demo                 # 不再参与仓库自动解析
@@ -398,6 +398,27 @@ In Progress、Blocked 和 Review 的卡片还显示时长,例如 `12分钟`、`3
 - 实现 Agent、审核者或收尾 Agent 处于 Waiting for Approval,从一开始就算。
 
 规则和[通知](#通知)相同,但不需要打开任何设置,而且不管等了多久,你处理之前一直都算。有人正在处理的不算,你自己阻塞或自己移到 Review 的也不算。你取消审核或合并后,工作项和之前一样等你处理。
+
+<a id="all-boards"></a>
+按 `o` 列出所有未归档的看板:
+
+```text
+╭ 看板 · 1/3 ──────────────────────────────────────────────────────────╮
+│▸ billing-service  ⚠ 轮到你：2                                        │
+│    invoices · 8/29点 · 剩 4 天 · 进行中 1 · 阻塞 1                   │
+│  herdr-scrum  •                                                      │
+│    sprint-12 · 12/40点 · 剩 3 天 · 进行中 3 · 阻塞 0                 │
+│  website                                                             │
+│    无活跃冲刺 · 进行中 0 · 阻塞 0                                    │
+╰──────────────────────────────────────────────────────────────────────╯
+```
+
+数字与打开各个看板时看到的一致。有事在等你的看板排在前面,`•` 标出当前看板。Enter 切换到选中的看板,Esc 留在原来的看板。其他看板有事在等你时,标题栏会显示总数,例如 `其他看板：2（o）`。
+
+- 切换在同一个面板里进行,`[boards.<slug>]` 的设置以当前看板为准。之后在新看板的仓库里按快捷键,会带来这个面板;在原看板的仓库里按,会另开一个。两个面板显示同一个看板时,优先用你所在标签页里的那个。
+- 每个看板各自保留过滤、标记、选中的工作项和草稿,直到你退出。
+- 正在进行的启动、合并或消息发送会继续。状态行会说明,例如 `api：启动中 S-1`,结束后变成 `api：有结果待查看`。结果只在它所属的看板上显示,你回去时就能看到。没等结束就退出,和在那个看板上直接退出一样。
+- 只有屏幕上的看板会照看自己的 Agent。其他看板和没有打开时一样:Agent 的状态变化由插件的事件钩子写入,自动审核由[后台定时任务](#后台定时任务)继续推进。
 
 看板可以不借助 CLI 完成整个冲刺循环:
 
@@ -523,7 +544,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`boards`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 看板打开时不显示详情面板,整个高度都留给各列。按 `i` 在各列下方显示选中工作项的详情,再按一次隐藏。设置 `[ui] details = true` 后,打开看板就显示。按键只影响当前打开的看板,不会改动配置文件。
 
@@ -953,6 +974,7 @@ diff_command = "git diff {base}...{branch}"   # 见「查看改动」
 
 [keys]
 your_turn = "y"
+boards = "o"
 new_item = "n"
 move = "m"
 start = "s"

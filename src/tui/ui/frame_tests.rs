@@ -13,7 +13,8 @@ use super::{draw, draw_modal};
 use crate::domain::{
     AutoReviewStep, BlockedBy, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
     DodStatus, Enforce, EventKind, FinalizeState, GoalProgress, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, Message, ReviewState, ScrumEvent, Sprint, Status, StopCause,
+    ItemKind, ItemReview, Message, ReviewState, ScrumEvent, Sprint, SprintProgress, Status,
+    StopCause,
 };
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::ProposedAction;
@@ -331,6 +332,11 @@ fn full(modal: Modal, text: &str) -> BoardView {
     }
     if let Some(form) = &mut view.sprint_edit_form {
         (form.name, form.goal) = (text.repeat(2), text.repeat(2));
+    }
+    for board in &mut view.boards {
+        board.label = text.to_string();
+        board.overview.sprint = Some((sprint(text), SprintProgress::Items { done: 1, total: 9 }));
+        board.overview.your_turns = ["S-1".to_string()].into();
     }
     if let Some(preview) = &mut view.pending_close_sprint {
         preview.name = text.to_string();

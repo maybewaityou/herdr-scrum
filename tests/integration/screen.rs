@@ -20,7 +20,7 @@ const LEFT: &str = "\x1b[?1049l";
 /// A board with one item, open in a terminal.
 pub struct Screen {
     root: tempfile::TempDir,
-    /// Exists once the board has opened the editor.
+    /// Exists once the board has opened the editor, and names the directory it ran in.
     pub edited: PathBuf,
     user: File,
     terminal: File,
@@ -39,7 +39,7 @@ impl Screen {
         let edited = path("edited");
         write_script(
             path("editor"),
-            format!("#!/bin/sh\ntouch '{}'\n", edited.display()),
+            format!("#!/bin/sh\npwd -P > '{}'\n", edited.display()),
         );
         scrum_json_with_fake(
             &path("state"),
@@ -101,11 +101,17 @@ impl Screen {
 
     /// Run the CLI on the same board, as an agent would.
     pub fn scrum(&self, args: &[&str]) -> Value {
+        self.scrum_in("project", args)
+    }
+
+    /// Run the CLI in another directory. It has a board of its own.
+    pub fn scrum_in(&self, project: &str, args: &[&str]) -> Value {
         let path = |name: &str| self.root.path().join(name);
+        fs::create_dir_all(path(project)).expect("project dir");
         scrum_json_with_fake(
             &path("state"),
             &path("config"),
-            &path("project"),
+            &path(project),
             &path("herdr"),
             &self.herdr_log(),
             None,

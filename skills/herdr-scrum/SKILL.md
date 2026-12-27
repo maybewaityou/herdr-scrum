@@ -53,7 +53,9 @@ herdr-scrum item show S-12 --json
 Without `--board`, the CLI uses the board of the current git repository, by its
 path, and creates one the first time something is changed there; reading does not.
 Use `boards --json` to see each board's `slug` and `repo_root`. The slug can differ
-from the folder name: a second repository called `api` has the board `api-2`.
+from the folder name: a second repository called `api` has the board `api-2`. It also
+says how each board stands: the active `sprint` with its `progress` and `days_left`,
+`in_progress`, `blocked`, and in `your_turn` how many items wait for the human.
 
 - `--board` is a **global** flag and must come before the subcommand:
   `herdr-scrum --board demo item list --json`.
@@ -521,7 +523,7 @@ machine-readable view.
 
 | Goal | Command |
 |---|---|
-| List boards | `boards --json` |
+| List boards and how each stands | `boards --json` |
 | Active sprint + its items | `sprint current --json` |
 | All items | `item list --json` |
 | One item + history | `item show S-12 --json` |
