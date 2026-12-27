@@ -12,7 +12,7 @@ jobs:
     name: Audit dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Update Rust
         run: rustup update stable && rustup default stable
@@ -28,7 +28,7 @@ jobs:
     needs: audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Herdr builds the plugin from source, so a release has no packages. Its
       # notes are the version's section of the changelog.
