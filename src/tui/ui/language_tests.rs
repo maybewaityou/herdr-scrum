@@ -281,6 +281,25 @@ fn dod() -> DodStatus {
 fn boards(screens: &mut Screens) {
     screens.board("as it opens", |_| {});
     screens.board("nothing on it", |view| view.items.clear());
+    for closed in [false, true] {
+        screens.board(format!("a new board, sprint closed: {closed}"), |view| {
+            view.items.clear();
+            view.no_items = true;
+            if closed {
+                view.sprints[0].state = SprintState::Closed;
+                view.sprint_view = SprintView::Sprint(1);
+            }
+        });
+    }
+    for typing in [false, true] {
+        screens.board(
+            format!("a filter without a match, typing: {typing}"),
+            |view| {
+                view.filter = "没有".to_string();
+                view.filter_mode = typing;
+            },
+        );
+    }
     screens.board("details without an item", |view| {
         view.items.clear();
         view.show_details = true;
