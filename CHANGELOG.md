@@ -63,6 +63,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   What happened before the upgrade, or is in an older backup, does not always tell who did
   it. A block then counts as yours, and a Completion Report as the agent's if the item had
   one.
+- The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
+  points as the burndown and `sprint close`. A sprint without any points counts its items:
+  `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -213,6 +216,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   stays until you choose again or start a sprint on that board.
 - The TUI header names the view before the Product Goal: *Current work*, *All items*
   or the sprint with its state. *All items* used to look like the active sprint.
+- The TUI header always has room for the progress and the days left of the sprint at 80
+  columns, where a long goal or name used to push the days off the screen. If not everything
+  fits, it leaves out the dates first, then the Product Goal and the names of the board and
+  the sprint. The days left are translated into Chinese now.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
