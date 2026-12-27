@@ -229,7 +229,7 @@ fn card_lines(
                 finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
             }
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start => false,
+            SpawnKind::Start | SpawnKind::Rework => false,
         };
         if !already_shown {
             lines.push(Line::from(Span::styled(

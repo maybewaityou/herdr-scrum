@@ -138,6 +138,8 @@ pub enum ItemCommand {
     Review(ItemReviewArgs),
     /// Merge, clean up and accept a Review item into Done
     Finalize(ItemFinalizeArgs),
+    /// Return a Review item to In Progress and tell its agent why
+    Rework(ItemReworkArgs),
     /// Send a follow-up prompt to the item's linked agent
     Prompt(ItemPromptArgs),
     /// Jump in Herdr to the agent working on an item, or to its tab,
@@ -577,6 +579,35 @@ pub struct FinalizeCancelArgs {
 pub struct FinalizeShowArgs {
     /// Item key, for example S-12
     pub key: String,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemReworkArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// What has to change (omit when using --from-file)
+    pub reason: Option<String>,
+
+    /// Read the reason from a file, or `-` to read stdin
+    #[arg(long, value_name = "FILE")]
+    pub from_file: Option<String>,
+
+    /// Kind of the new agent, if the linked one is gone (default: config, then claude)
+    #[arg(long)]
+    pub agent: Option<String>,
+
+    /// Native argument for a new agent (repeatable, after `--`).
+    /// Overrides the config's `agent_args` for its kind when given.
+    #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
+    pub agent_args: Vec<String>,
+
+    /// Return the item even when blockers are still open
+    #[arg(long)]
+    pub force: bool,
 
     #[arg(long)]
     pub json: bool,

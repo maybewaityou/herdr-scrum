@@ -60,6 +60,7 @@ Consequences for agents:
 | `item finalize fail <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: record a failure and stay in Review |
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
 | `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
+| `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
@@ -109,6 +110,39 @@ command exits with the end of the output, and the item stays in Ready with a
 `preparation_failed` event (`item show --json` → `.events`). Fix the cause and
 start again; every start repeats the preparation. `--dry-run` runs nothing and
 reports the command as `.setup`.
+
+### `item rework`
+
+`item rework` returns an item from `Review` to `In Progress`, gives the reason to
+the Developer Agent and records it. `--from-file -` reads stdin; passing both a
+reason and `--from-file`, or neither, is an error.
+
+- Linked agent still running: it gets the reason as a message.
+- Linked agent gone, or none linked: a new agent starts where the work is, in
+  `worktree` mode in the item's worktree, whose preparation runs again. Its brief
+  lists every reason so far. `--agent` and `--agent-arg` apply only here.
+- Linked agent Waiting for Approval: the command fails and names the agent. A
+  human has to answer it (`herdr agent focus <agent>`) before the item can be
+  returned.
+- It also fails, and the item stays in Review, if the item is not in Review, has a
+  pending review or finalize, has open dependencies (`--force` skips this), or if
+  the reason cannot be delivered or the new agent does not start.
+
+The event is `rework_requested`, with the whole reason as its note.
+`auto_rework_requested` is reserved for Automatic Review. The JSON result:
+
+```json
+{
+  "item": { "key": "S-12", "status": "in_progress" },
+  "agent": "scrum-demo-s-12",
+  "started": null,
+  "warnings": []
+}
+```
+
+`item` is complete, as in `item show`. `started` is the result of `item start`
+when a new agent was needed. Warnings, such as an exceeded WIP limit, also go to
+stderr.
 
 ### `item prompt`
 
@@ -579,7 +613,7 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - `approved` leaves the item in `Review` and marks it `agent approved` unless
   `[review] auto_done = true`, in which case it moves to `Done`.
 - `rejected` leaves the item in `Review` with the reviewer's note; a human
-  decides whether to move it back to In Progress.
+  decides whether to return it with `item rework`.
 - The token is never printed by `--json` and never appears in `item review
   show`; only the reviewer's prompt carries it.
 - A pending review whose reviewer exits without a verdict is cancelled by

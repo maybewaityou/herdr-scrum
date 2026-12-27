@@ -27,7 +27,7 @@ mod theme;
 mod test_support;
 
 pub use self::board::hit_test;
-pub use self::i18n::{set_locale, status_label, tr, translate};
+pub use self::i18n::{fill, set_locale, status_label, tr, translate};
 pub use self::theme::set_theme;
 
 use self::board::{draw_columns, draw_header};
@@ -39,10 +39,9 @@ use self::dialogs::{
 };
 use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
-    draw_rename_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
+    draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
 use self::help::{draw_footer, draw_help};
-use self::i18n::fill;
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent};
@@ -120,6 +119,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         Modal::NoteForm => {
             if let Some(form) = &view.note_form {
                 draw_note_form(frame, form, area);
+            }
+        }
+        Modal::ReworkForm => {
+            if let Some(form) = &view.rework_form {
+                draw_rework_form(frame, form, area);
             }
         }
         Modal::PromptForm => {

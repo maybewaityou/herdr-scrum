@@ -6,11 +6,11 @@ use jiff::ZonedDateTime;
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
     ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs,
-    ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemShowArgs, ItemStartArgs, ItemTransferArgs,
-    ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs, ItemStartArgs,
+    ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
-use crate::domain::{Completion, Item, ItemEvent, ItemKind, NewItem, Status};
+use crate::domain::{Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status};
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
@@ -18,10 +18,10 @@ use crate::service::refine;
 use crate::service::{
     MoveOptions, StartOptions, StartOutcome, StartUpdate, clear_item_badges, edit_item_interactive,
     focus_item, move_many, move_one, notify_agent_move, prompt_item, refresh_item_badges,
-    refresh_workspace_summary, release_managed_tab, report_completion, start_items,
+    refresh_workspace_summary, release_managed_tab, report_completion, rework_item, start_items,
     startable_items,
 };
-use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
+use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
 
 pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
@@ -32,6 +32,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Start(args) => start(args, ctx),
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
         ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
+        ItemCommand::Rework(args) => rework(args, ctx),
         ItemCommand::Prompt(args) => prompt(args, ctx),
         ItemCommand::Focus(args) => focus(args, ctx),
         ItemCommand::Link(args) => link(args, ctx),
@@ -675,32 +676,12 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let items = startable_items(&store, &board, &args.keys, args.force)?;
-    let config = ctx.config;
-    let prompt_template = config
-        .start_prompt_template()
-        .context("load start prompt template")?;
-    let agent_kind = args
-        .agent
-        .or(config.default_agent_kind.clone())
-        .unwrap_or_else(|| "claude".to_string());
-    let workspace_mode = config.workspace_mode_for(&board.slug);
-    let agent_args = if args.agent_args.is_empty() {
-        config.agent_args_for(&agent_kind)
-    } else {
-        args.agent_args.clone()
-    };
-    let options = StartOptions {
-        agent_kind,
-        agent_args,
-        dry_run: args.dry_run,
-        workspace_mode,
-        base_branch: config.base_branch_for(&board.slug),
-        setup: config.setup_for(&board.slug),
-        prompt_template,
-        language: config.agent_language(),
-        dod: config.dod_for(&board.slug).items.clone(),
-        force: args.force,
-    };
+    let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
+    options.dry_run = args.dry_run;
+    options.force = args.force;
+    if !args.agent_args.is_empty() {
+        options.agent_args = args.agent_args;
+    }
 
     let mut results = HashMap::new();
     start_items(&board, &items, &options, |key, update| match update {
@@ -808,15 +789,54 @@ fn print_start(outcome: &StartOutcome) {
     }
 }
 
-fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let message = match (args.message, args.from_file) {
-        (Some(_), Some(_)) => {
-            return Err(anyhow!("provide either MESSAGE or --from-file, not both"));
-        }
-        (Some(message), None) => message,
-        (None, Some(path)) => read_text_file(&path)?,
-        (None, None) => return Err(anyhow!("provide MESSAGE or --from-file")),
+fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let reason = text_argument("REASON", args.reason, args.from_file)?;
+
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
+    options.force = args.force;
+    if !args.agent_args.is_empty() {
+        options.agent_args = args.agent_args;
+    }
+    let rework = NewRework {
+        by: ReworkBy::Human,
+        reason: &reason,
     };
+    let key = &args.key;
+    let outcome = rework_item(
+        &mut store,
+        &board,
+        ctx.config,
+        key,
+        rework,
+        &options,
+        // A setup can take minutes. stdout is for the result.
+        &mut |step| eprintln!("{key}: {step}"),
+    )?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+    } else {
+        let (status, agent) = (outcome.item.status.label(), &outcome.agent);
+        match &outcome.started {
+            None => println!("{key} is {status} again; sent the reason to {agent}"),
+            Some(started) => {
+                println!("{key} is {status} again; started {agent} with the reason");
+                if let Some(path) = &started.worktree_path {
+                    println!("worktree: {path}");
+                }
+            }
+        }
+    }
+    for warning in &outcome.warnings {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
+}
+
+fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let message = text_argument("MESSAGE", args.message, args.from_file)?;
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
@@ -850,6 +870,20 @@ fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// The text that a command takes as the argument `name` or from a file.
+fn text_argument(
+    name: &str,
+    text: Option<String>,
+    from_file: Option<String>,
+) -> anyhow::Result<String> {
+    match (text, from_file) {
+        (Some(_), Some(_)) => Err(anyhow!("provide either {name} or --from-file, not both")),
+        (Some(text), None) => Ok(text),
+        (None, Some(path)) => read_text_file(&path),
+        (None, None) => Err(anyhow!("provide {name} or --from-file")),
+    }
 }
 
 fn read_text_file(path: &str) -> anyhow::Result<String> {

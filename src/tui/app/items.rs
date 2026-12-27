@@ -1,8 +1,8 @@
 //! Item actions: creating, editing, renaming, linking and notes.
 
 use super::forms::{
-    LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
-    TextEditRequest,
+    LinkField, LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
+    TextEditRequest, TextTarget,
 };
 use super::{App, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
@@ -30,9 +30,18 @@ impl App {
         self.long_text_request.take()
     }
 
-    pub fn apply_long_text(&mut self, field: NewItemField, text: String) {
-        if let Some(form) = &mut self.view.new_item {
-            form.set_long_text(field, text);
+    pub fn apply_long_text(&mut self, target: TextTarget, text: String) {
+        match target {
+            TextTarget::NewItem(field) => {
+                if let Some(form) = &mut self.view.new_item {
+                    form.set_long_text(field, text);
+                }
+            }
+            TextTarget::Rework => {
+                if let Some(form) = &mut self.view.rework_form {
+                    form.text = text;
+                }
+            }
         }
     }
 
@@ -88,7 +97,8 @@ impl App {
             return;
         }
         let initial = form.long_text(field).unwrap_or("").to_string();
-        self.long_text_request = Some(TextEditRequest { field, initial });
+        let target = TextTarget::NewItem(field);
+        self.long_text_request = Some(TextEditRequest { target, initial });
     }
 
     pub(super) fn create_item_from_form(&mut self) {

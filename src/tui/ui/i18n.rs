@@ -9,10 +9,10 @@ pub fn status_label(status: Status) -> &'static str {
 }
 
 /// Fill `{}` placeholders in a translated template, left to right.
-pub(super) fn fill(template: &'static str, values: &[String]) -> String {
+pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
     let mut output = tr(template).to_string();
     for value in values {
-        output = output.replacen("{}", value, 1);
+        output = output.replacen("{}", value.as_ref(), 1);
     }
     output
 }
@@ -130,6 +130,8 @@ pub fn tr(text: &'static str) -> &'static str {
         "copying ignored files ({})" => "正在复制被忽略的文件（{}）",
         "running setup" => "正在运行 setup",
         "reviewing" => "审核中",
+        "returning" => "退回中",
+        "return Review item for rework, with the reason" => "附上原因，把 Review 项退回返工",
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
@@ -303,6 +305,16 @@ pub fn tr(text: &'static str) -> &'static str {
         "[ Create item ]" => "[ 新建工作项 ]",
         "[ Start ]" => "[ 启动 ]",
         "[ Link ]" => "[ 关联 ]",
+        "[ Return for rework ]" => "[ 退回返工 ]",
+        "Rework" => "返工",
+        "To: {} (still running)" => "发给：{}（仍在运行）",
+        "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
+        "(empty: type the reason, or press Enter to open $EDITOR)" => {
+            "（空：直接输入原因，或按 Enter 打开 $EDITOR）"
+        }
+        "Tab field · Enter edit in $EDITOR/send · ↑/↓ scroll · Esc cancel" => {
+            "Tab 切换 · Enter 在 $EDITOR 中编辑/发送 · ↑/↓ 滚动 · Esc 取消"
+        }
         "[ Start sprint ]" => "[ 开始冲刺 ]",
         "[ Schedule sprint ]" => "[ 计划冲刺 ]",
         "[ Save sprint ]" => "[ 保存冲刺 ]",
@@ -357,6 +369,14 @@ pub fn tr(text: &'static str) -> &'static str {
         "no items marked" => "没有已标记的工作项",
         "mark items with Space before archiving" => "归档前请先用 Space 标记工作项",
         "move cancelled" => "已取消移动",
+        "rework: check the reason, then send it" => "返工：请核对原因，然后发送",
+        "rework: a reason is required" => "返工：必须填写原因",
+        "rework cancelled" => "已取消返工",
+        "returning {} for rework…" => "正在把 {} 退回返工…",
+        "{} is back In Progress; sent the reason to {}" => "{} 已回到进行中；原因已发给 {}",
+        "{} is back In Progress; started {} with the reason" => {
+            "{} 已回到进行中；已启动 {} 并附上原因"
+        }
         "batch move cancelled" => "已取消批量移动",
         "no active sprint" => "无活跃冲刺",
         "no active or closed sprint" => "没有活跃或已关闭的冲刺",

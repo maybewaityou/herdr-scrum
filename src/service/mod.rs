@@ -16,6 +16,7 @@ pub mod planner;
 mod prepare;
 pub mod prompt;
 pub mod refine;
+pub mod rework;
 mod shell;
 pub mod skills;
 pub mod standup;
@@ -40,6 +41,7 @@ pub use planner::{
 };
 pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
+pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
