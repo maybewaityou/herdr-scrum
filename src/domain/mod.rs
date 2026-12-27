@@ -34,7 +34,7 @@ pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
-pub use rework::{Rework, ReworkBy, automatic_reworks};
+pub use rework::{Rework, ReworkBy, automatic_reworks, reworks_since_acceptance};
 pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintSnapshot,
     SprintState, is_valid_sprint_length,

@@ -3,6 +3,7 @@ use std::process::Command;
 
 use anyhow::anyhow;
 
+use super::dod::is_clean;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
 
@@ -132,7 +133,7 @@ pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
 fn worktree_state(repo: &Path, branch: &str) -> Option<(PathBuf, bool)> {
     let listing = worktree_listing(repo)?;
     let path = find_worktree_path(&listing, branch)?;
-    let dirty = worktree_is_dirty(&path)?;
+    let dirty = !is_clean(&path).ok()?;
     Some((path, dirty))
 }
 
@@ -192,19 +193,6 @@ fn main_checkout_branch(listing: &str) -> Option<String> {
         .map(|name| name.trim().to_string())
 }
 
-fn worktree_is_dirty(path: &Path) -> Option<bool> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["status", "--porcelain"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,23 +235,6 @@ detached
 
 ";
         assert_eq!(find_worktree_path(listing, "scrum/demo/s-12"), None);
-    }
-
-    #[test]
-    fn detects_uncommitted_changes_in_a_checkout() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let repo = dir.path();
-        git(repo, &["init", "-q"]);
-        git(repo, &["config", "user.email", "test@example.com"]);
-        git(repo, &["config", "user.name", "Test"]);
-        std::fs::write(repo.join("tracked.txt"), "one\n").expect("write");
-        git(repo, &["add", "."]);
-        git(repo, &["commit", "-qm", "init"]);
-
-        assert_eq!(worktree_is_dirty(repo), Some(false));
-
-        std::fs::write(repo.join("untracked.txt"), "two\n").expect("write");
-        assert_eq!(worktree_is_dirty(repo), Some(true));
     }
 
     #[test]

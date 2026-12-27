@@ -65,7 +65,9 @@ to see each board's `slug` and `repo_root`.
 
 1. **Done belongs to the human.** Finish work by moving it to `review`, never
    `done`. Move to `done` only when the user explicitly says they verified or
-   accepted the item. The state machine rejects `in-progress → done`.
+   accepted the item. The state machine rejects `in-progress → done`. Where the
+   board has `review.auto_done`, it accepts by itself what a Reviewer has approved;
+   you still do not.
    The one exception is the **reviewer role**: if your brief says you are the
    independent reviewer, record a verdict with `item review finish` using the
    token from that brief. Do not move the item to `done` yourself, even if the
@@ -287,7 +289,8 @@ EOF
 
 This **Completion Report** is stored on the board and given to the reviewer. If
 your brief spells the command out, run it as written: it names the board and the
-right build. Do not move the item to `done`; the human accepts it from Review.
+right build. Do not move the item to `done`: the human accepts it from Review, or the
+board does after a Reviewer's approval if it has `review.auto_done`.
 
 Never just stop. An item whose agent stops without a report also lands in Review,
 but marked as having no Completion Report. If you need an answer, use `item block`
@@ -353,8 +356,19 @@ Rules for the reviewer role:
 - Inspect the actual change with the commands in your brief. In `worktree` mode
   that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
   Then run the relevant tests or build commands.
-- Check every acceptance criterion. If evidence is missing, reject and say
-  what is missing.
+- Check every acceptance criterion.
+- Reject only for what is worth another round of work: a criterion or Definition of Done
+  entry that is not met in situations that really occur; a defect that causes wrong
+  results, a crash, lost data or a security problem; existing behaviour that the change
+  broke; missing evidence (say what is missing); in `worktree` mode, an implementation that
+  depends on uncommitted changes. The same bar decides whether a criterion is met, and
+  whether a limitation in the Completion Report matters.
+- Approve in spite of anything smaller, such as a rare combination of circumstances,
+  wording or style, and put it in the `--note` of the approval as a suggestion. A human
+  decides whether it becomes an item of its own. Leave suggestions out of a rejection.
+- If the brief lists why the item was returned before, check those reasons first. Reject if
+  one that a human gave is not resolved. Then check whether the Rework broke anything else.
+  Raise an older problem that the list does not name only if it reaches the bar.
 - Record exactly one verdict. An approval keeps the item in Review for a human,
   unless your brief says that it is accepted without one: then nobody looks at the work
   after you, and it goes into the Base Branch. Approve only what you would merge

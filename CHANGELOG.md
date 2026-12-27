@@ -85,13 +85,23 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and at what price. Both settings are off by default, and a board can turn either off
   under `[boards.<slug>.review]`. Pushing and starting the next item stay with you.
 - Only the commit that was reviewed is accepted automatically. After a new commit, with
-  uncommitted changes in the checkout, or when accepting or merging fails, the item stays
-  in Review and you are notified once why. What you do with the item before that comes
-  first, and what was approved before you turned `auto_done` on still waits for you.
+  uncommitted changes in the checkout, in a repository without a commit, or when
+  accepting or merging fails, the item stays in Review and you are notified once why.
+  What you do with the item before that comes first, and what was approved before you
+  turned `auto_done` on still waits for you.
+- An item that depends on unfinished ones is not accepted automatically either; the
+  notification names them. `d` does not check dependencies, as before.
 - The history (`auto_accepted`), `item show` (`automatic_acceptance` in `--json`) and the
   TUI details show that an item was accepted automatically, and which commit had been
   approved. The review brief tells the Reviewer that nobody looks at the work after it.
-- `item review cancel` also stops an acceptance that is about to happen without you.
+- `item review cancel` also stops an acceptance that is about to happen without you. Once
+  the finalizer has started it fails and points to `item finalize cancel`, which stops
+  the merge.
+- After a Rework the review brief lists why the item was returned since it was last
+  accepted, by you or by Automatic Review. The Reviewer checks these reasons first, and
+  then whether the Rework broke anything else.
+- `item show` (`review` in `--json`) and the full TUI details (`Enter`) have a section for
+  the review, with the Reviewer's whole note. The history no longer repeats that note.
 - A Finalizer that ends its turn without `item finalize finish` or `fail`, for example
   with a question, needs you now: the item used to look like it was being merged for good.
   The card says `⚠ needs you`, the details, `item show` and `item finalize show` name the
@@ -249,6 +259,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   The finalizer settles conflicts before that, when it merges the Base Branch
   into the item's branch, so options such as `-X theirs` have no effect any more.
 - The finalizer's tab opens in the item's worktree instead of the main checkout.
+- Reviewers no longer return an item for problems that hardly ever occur. The review brief
+  says what is worth a rejection: a criterion or Definition of Done entry that is not met in
+  situations that really occur, a defect with real consequences, broken existing behaviour,
+  missing evidence, or a dependency on uncommitted changes. Anything smaller goes into the
+  note of the approval as a suggestion. With `auto_done` the same bar applies.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
 
@@ -298,6 +313,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   on the item; the finalizer merges back into the recorded branch, even if the
   configuration has changed since. `item start`, `item show` and the TUI details
   show it, and backups carry it. The database moves to schema v21.
+- New files that nobody has committed are noticed even if Git is set to hide them
+  (`status.showUntrackedFiles = no`). Accepting an item merged its branch without them
+  and then deleted them together with the worktree. Now the item stays in Review with the
+  reason, and in `worktree` mode a move to Review warns about them.
 - A Definition of Done check that runs into its timeout is stopped together with
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the

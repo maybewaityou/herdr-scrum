@@ -263,6 +263,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "its checkout has uncommitted changes" => "检出目录里有未提交的改动",
         "it is not known which commit was reviewed" => "不知道审核的是哪个提交",
         "it was reported again after its review" => "审核之后又报告了完工",
+        "it depends on unfinished items: {}" => "它依赖的工作项还没有完成：{}",
         "it does not meet the Definition of Done: {}" => "不满足完成定义：{}",
         "tab {}" => "标签页 {}",
         "commit {}" => "提交 {}",

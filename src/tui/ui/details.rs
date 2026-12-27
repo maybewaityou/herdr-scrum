@@ -15,7 +15,7 @@ use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ItemFinalize,
-    ReviewState, Status, automatic_acceptance,
+    ItemReview, ReviewState, Status, automatic_acceptance,
 };
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
@@ -87,16 +87,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
-        if let Some(review) = view.review(item.id)
-            && review.state != ReviewState::Cancelled
-        {
-            let note = review
-                .note
-                .as_deref()
-                .map(|note| format!(" · {note}"))
-                .unwrap_or_default();
-            let state = tr(review.state.label());
-            let text = format!("{state} · {}{note}", review.reviewer_agent);
+        if let Some((verdict, note)) = review_text(view, item.id) {
+            let note = note.map(|note| format!(" · {note}")).unwrap_or_default();
+            let text = format!("{verdict}{note}");
             lines.extend(panel_field("review:", &text, Style::default(), width));
         }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
@@ -400,6 +393,15 @@ pub(super) fn draw_item_detail(
         None => {}
     }
 
+    if let Some((verdict, note)) = review_text(view, item.id) {
+        detail_section(&mut lines, "Agent review");
+        lines.push(Line::from(format!("  {verdict}")));
+        if let Some(note) = note {
+            let (blank, style) = (Span::raw("  "), Style::default());
+            lines.extend(hanging(blank.clone(), blank, note, style, text_width));
+        }
+    }
+
     let round = view.checks.get(&item.id);
     let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
     if round.is_some() || dod.is_some() {
@@ -564,6 +566,15 @@ fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
     with_detail(finalize.label(), Some(detail))
 }
 
+/// How the review of an item stands and who does it, and the Reviewer's note.
+fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+    let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
+    let review = view.review(item_id).filter(|review| !cancelled(review))?;
+    let state = tr(review.state.label());
+    let verdict = format!("{state} · {}", review.reviewer_agent);
+    Some((verdict, review.note.as_deref()))
+}
+
 /// For an item that was accepted without the human.
 fn accepted_text(events: &[ItemEvent]) -> Option<String> {
     let event = automatic_acceptance(events)?;
@@ -642,10 +653,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::draw_details;
+    use super::{draw_details, draw_item_detail};
     use crate::domain::{
         AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-        DodStatus, Enforce, ItemEvent, Status, StopCause,
+        DodStatus, Enforce, ItemEvent, ReviewState, Status, StopCause,
     };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
@@ -983,6 +994,53 @@ mod tests {
                 let note = &cells[event.expect("the event") + 1..];
                 assert_wrapped(&entry_rows(note, "    ").0, text);
             }
+        }
+    }
+
+    #[test]
+    fn the_suggestions_of_an_approval_are_shown_once_and_in_full() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let suggestions = LONG_ENTRIES.map(|text| format!("- {text}")).join("\n");
+        let mut review = finished_review(ReviewState::Approved);
+        review.note = Some(format!("All good.\n{suggestions}"));
+        let event = ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: review.finished_at.clone().expect("a verdict"),
+            kind: "review_approved".to_string(),
+            from_status: None,
+            to_status: None,
+            note: review.note.clone(),
+        };
+        let earlier = ItemEvent {
+            at: "2026-12-10T00:01:00Z".to_string(),
+            kind: "review_rejected".to_string(),
+            note: Some("no tests".to_string()),
+            ..event.clone()
+        };
+        let events = vec![earlier, event];
+        view.reviews.insert(1, review);
+        view.events.insert(1, events.clone());
+        // What wrapping adds is all blank.
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        for overlay in [false, true] {
+            let detail = ItemDetailView {
+                item: view.items[0].clone(),
+                events: events.clone(),
+                scroll: 0,
+            };
+            let cells = screen_cells(80, 90, |frame| match overlay {
+                true => draw_item_detail(frame, &view, &detail, frame.area()),
+                false => draw_details(frame, &view, frame.area()),
+            });
+            let rows = cells.iter().map(|row| row.concat().replace('│', " "));
+            let shown = bare(&rows.collect::<Vec<_>>().join("\n"));
+            assert!(shown.contains("agentapproved·reviewer"), "{shown}");
+            for text in LONG_ENTRIES {
+                assert_eq!(shown.matches(&bare(text)).count(), 1, "{text}: {shown}");
+            }
+            assert_eq!(shown.matches("notests").count(), 1, "{shown}");
         }
     }
 

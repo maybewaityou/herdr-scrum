@@ -47,6 +47,15 @@ impl Rework {
     }
 }
 
+/// Every Rework since the item was last accepted, oldest first. What it was
+/// returned for before that is settled.
+pub fn reworks_since_acceptance(events: &[ItemEvent]) -> Vec<Rework> {
+    let accepted = |event: &ItemEvent| event.to_status == Some(Status::Done);
+    let start = events.iter().rposition(accepted).map_or(0, |at| at + 1);
+    let current = events[start..].iter();
+    current.filter_map(Rework::from_event).collect()
+}
+
 /// How often Automatic Review has returned an item in a row.
 ///
 /// The count starts again when a human returns or starts the item. Merely moving
@@ -99,5 +108,45 @@ mod tests {
             assert_eq!(automatic_reworks(&events), count + 1, "{then:?}");
         }
         assert_eq!(automatic_reworks(&[]), 0);
+    }
+
+    #[test]
+    fn an_acceptance_settles_what_the_item_was_returned_for() {
+        use Status::{Done, InProgress, Review};
+        let event = |(kind, to, note): (EventKind, Status, &str)| ItemEvent {
+            id: 0,
+            item_id: 1,
+            at: "2026-12-26T00:00:00Z".to_string(),
+            kind: kind.as_str().to_string(),
+            from_status: None,
+            to_status: Some(to),
+            note: Some(note.to_string()),
+        };
+        let mut events: Vec<ItemEvent> = [
+            (EventKind::ReworkRequested, InProgress, "no tests"),
+            (EventKind::Moved, Review, ""),
+            (EventKind::AutoReworkRequested, InProgress, "no docs"),
+            (EventKind::Moved, Review, ""),
+        ]
+        .map(event)
+        .into();
+        let reasons = |events: &[ItemEvent]| -> Vec<(ReworkBy, String)> {
+            let reworks = reworks_since_acceptance(events).into_iter();
+            reworks.map(|it| (it.by, it.reason)).collect()
+        };
+        let both = [
+            (ReworkBy::Human, "no tests".to_string()),
+            (ReworkBy::AutomaticReview, "no docs".to_string()),
+        ];
+        assert_eq!(reasons(&events), both);
+
+        events.push(event((EventKind::Moved, Done, "")));
+        events.push(event((EventKind::Moved, InProgress, "")));
+        assert!(reasons(&events).is_empty());
+        events.push(event((EventKind::ReworkRequested, InProgress, "it broke")));
+        assert_eq!(
+            reasons(&events),
+            [(ReworkBy::Human, "it broke".to_string())]
+        );
     }
 }

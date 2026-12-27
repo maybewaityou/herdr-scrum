@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::{EventKind, ItemEvent};
+
 /// Lifecycle of one agent review round.
 ///
 /// A pending review belongs to a live reviewer agent. Finishing it records a
@@ -95,6 +97,18 @@ pub struct ItemReview {
 impl ItemReview {
     pub fn is_pending(&self) -> bool {
         self.state == ReviewState::Pending
+    }
+
+    /// Whether `event` is the entry in the history for the verdict of this round.
+    /// It repeats the note.
+    pub fn is_recorded_in(&self, event: &ItemEvent) -> bool {
+        let kind = match self.state {
+            ReviewState::Approved => EventKind::ReviewApproved,
+            ReviewState::Rejected => EventKind::ReviewRejected,
+            ReviewState::Pending | ReviewState::Cancelled => return false,
+        };
+        // Both get the same timestamp, see `Store::finish_review`.
+        event.is(kind) && self.finished_at.as_ref() == Some(&event.at)
     }
 }
 

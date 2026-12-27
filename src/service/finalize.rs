@@ -10,6 +10,7 @@ use crate::config::{AgentLanguage, FinalizeSettings};
 use crate::domain::{AutoReview, Board, Item, ItemFinalize, Status, short_commit};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
+use crate::service::dod::changes;
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
@@ -457,12 +458,12 @@ fn merge_into_base(
     if let Some(reviewed) = reviewed {
         guard_reviewed(repo, head, &tested, reviewed, &old)?;
     }
-    let changes = git(checkout, &["status", "--porcelain"])?;
+    let changes = changes(checkout)?;
     if !changes.is_empty() {
         return Err(MergeError::Refused(anyhow!(
             "{place} contains modified or untracked files, which would be lost with it; \
              commit or remove them, then accept the item again:\n{}",
-            String::from_utf8_lossy(&changes).trim_end()
+            changes.trim_end()
         )));
     }
 
@@ -1040,6 +1041,8 @@ fn git_worktree_remove(repo: &Path, path: &str) -> anyhow::Result<()> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
+        // Git only refuses to delete the untracked files that it would show.
+        .args(["-c", "status.showUntrackedFiles=normal"])
         .args(["worktree", "remove", path])
         .output()
         .with_context(|| format!("run git worktree remove in {}", repo.display()))?;
