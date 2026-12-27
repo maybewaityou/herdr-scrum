@@ -1702,8 +1702,11 @@ file is not overwritten unless `--force`; `--edit` opens it in `$VISUAL` /
 With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
 the board's records. It opens them in your editor and writes the document only
 after you confirm. Actions you mark with `[x]` go into the Product Backlog; the
-others are only listed in the document. Without a terminal, or with `--json`, the
-draft is only printed. `--from FILE` (`-` for stdin) writes notes in that format.
+others are only listed in the document. If you decide against it, or the document
+cannot be written, your notes are kept, and the next `retro write --draft` goes on
+from them instead of asking the planner again. Without a terminal, or with
+`--json`, the draft is only printed. `--from FILE` (`-` for stdin) writes notes in
+that format.
 
 `T` in the TUI does the same: `d` drafts in the background, `e` opens the notes in
 your editor, `Tab` and `Space` select actions, and `w` writes. A draft has to go
@@ -1776,6 +1779,15 @@ template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
 Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
 clears it, and the selected item stays selected.
+
+What you write in the editor is not lost if it cannot be saved: a field is wrong, the
+title is empty, the database refuses it or the editor exits with an error. The message
+names the field and the file, which is in `unsaved/` in the state directory. Edit the
+item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
+your text. The full details of the item (`Enter`) show the reason and the file until
+then. To discard the text, empty the file. Once it is saved, the file is removed. In the
+forms of the board, your text stays in the form if the editor fails. An empty `$VISUAL`
+or `$EDITOR` counts as not set.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab

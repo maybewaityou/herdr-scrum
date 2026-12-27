@@ -268,7 +268,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         let request = app.take_long_text_request().expect("editor");
         assert_eq!(request.initial, "The retry has no test!w");
-        app.apply_long_text(request.target, "line one\nline two".to_string());
+        app.apply_long_text(request.target, edited("line one\nline two"));
         assert_eq!(text(&app), "line one\nline two");
 
         press(&mut app, KeyCode::Esc);

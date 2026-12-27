@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 
-use crate::config::{Config, WorkspaceMode};
+use crate::config::{Config, WorkspaceMode, unsaved_dir};
 use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::auto_review;
@@ -21,7 +21,7 @@ use crate::service::{
     PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
     agent_status_by_pane, announce, cleanup_finished_rounds, clear_item_badges,
     refresh_changed_badges, refresh_workspace_summary, release_managed_tab, sync_agents,
-    your_turns,
+    unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -292,6 +292,7 @@ impl App {
             }
         };
         self.view.refresh_items(items);
+        self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
         self.view.progress = progress.transpose()?;

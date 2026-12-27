@@ -31,6 +31,7 @@ pub mod sprint_events;
 pub mod standup;
 pub mod start;
 pub mod sync;
+mod unsaved;
 pub mod watch;
 pub mod worktree;
 
@@ -42,7 +43,7 @@ pub use badges::{
 pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
-pub use edit::{edit_item_interactive, edit_text_interactive};
+pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use focus::{FocusError, focus_item};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion, unblock_item};
@@ -69,5 +70,9 @@ pub use start::{
 pub use sync::{
     AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,
     sync_agents,
+};
+pub use unsaved::{
+    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, run_editor,
+    unsaved_items,
 };
 pub use worktree::uncommitted_review_warning;
