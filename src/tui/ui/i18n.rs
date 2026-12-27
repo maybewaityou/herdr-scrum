@@ -90,6 +90,8 @@ pub fn tr(text: &'static str) -> &'static str {
         "Archive" => "归档",
         "Restore" => "恢复",
         "Clear" => "清除标记",
+        "Clear filter" => "清除过滤",
+        "Clear marks, filter" => "先清除标记，再清除过滤",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -335,6 +337,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "reload board" => "刷新看板",
         "undo the last single-item move" => "撤销上一次单项移动",
         "toggle this help" => "显示/隐藏帮助",
+        "clear the marks, then the filter, then quit" => "先清除标记，再清除过滤，都没有时退出",
         "quit" => "退出",
         "send message" => "发送消息",
         "generate sprint plan" => "生成冲刺计划",
@@ -358,7 +361,7 @@ pub fn tr(text: &'static str) -> &'static str {
             "按键、标题、Agent、标签、描述、外部引用过滤"
         }
         "delete character / clear" => "删除字符 / 清空",
-        "apply / exit" => "应用 / 退出",
+        "end the input, keep the filter" => "结束输入，保留过滤",
         // Form labels
         "Title" => "标题",
         "Kind" => "类型",

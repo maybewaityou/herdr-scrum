@@ -39,7 +39,9 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     let batch = !marked.is_empty() && !view.read_only();
     if batch {
         hints.extend(batch_actions(&marked).into_iter().map(bound));
-        hints.push(("Esc".to_string(), "Clear"));
+    }
+    if let Some(description) = esc_clears(view) {
+        hints.push(("Esc".to_string(), description));
     }
     if let Some(item) = view.selected_item() {
         let mut own = item_actions(item, view.read_only());
@@ -58,6 +60,20 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     hints.push(("hjkl".to_string(), "Navigate"));
     hints.push(hint(view, KeyAction::Reload, "Reload"));
     hints
+}
+
+/// What `Esc` clears before it quits: one thing at a time, in this order. While
+/// a filter is being typed it only ends the input.
+fn esc_clears(view: &BoardView) -> Option<&'static str> {
+    if view.filter_mode {
+        return None;
+    }
+    match (!view.marked.is_empty(), !view.filter.is_empty()) {
+        (true, true) => Some("Clear marks, filter"),
+        (true, false) => Some("Clear"),
+        (false, true) => Some("Clear filter"),
+        (false, false) => None,
+    }
 }
 
 fn batch_actions(marked: &[&Item]) -> Vec<(KeyAction, &'static str)> {
@@ -221,7 +237,8 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("r", "reload board"),
             ("Ctrl-Z", "undo the last single-item move"),
             ("?", "toggle this help"),
-            ("q / Esc", "quit"),
+            ("Esc", "clear the marks, then the filter, then quit"),
+            ("q", "quit"),
             ("Ctrl-C", "quit"),
         ],
     },
@@ -302,7 +319,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
                 "filter by key, title, agent, label, description, ref",
             ),
             ("Backspace / Ctrl-U", "delete character / clear"),
-            ("Enter / Esc", "apply / exit"),
+            ("Enter / Esc", "end the input, keep the filter"),
         ],
     },
 ];
@@ -476,6 +493,37 @@ mod tests {
 
         view.items[1].archived_at = Some("2026-12-20T00:00:00Z".to_string());
         assert!(footer(&view, 200).starts_with("A Restore  • Esc Clear  • "));
+    }
+
+    #[test]
+    fn a_filter_brings_the_key_that_clears_it() {
+        for (locale, clear_filter, clear_both) in [
+            (Locale::En, "Esc Clear filter", "Esc Clear marks, filter"),
+            (Locale::Zh, "Esc 清除过滤", "Esc 先清除标记，再清除过滤"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for status in Status::BOARD {
+                let mut view = view_of(status);
+                view.filter = "render".to_string();
+                assert!(view.selected_item().is_some());
+                let line = footer(&view, 80);
+                assert!(line.starts_with(&format!("{clear_filter}  • ")), "{line}");
+
+                view.marked.insert("S-1".to_string());
+                let line = footer(&view, 80);
+                assert!(line.contains(&format!("  • {clear_both}  • ")), "{line}");
+                view.marked.clear();
+
+                // It is most needed when nothing matches.
+                view.filter = "nomatch".to_string();
+                let line = footer(&view, 80);
+                assert!(line.starts_with(&format!("{clear_filter}  • ")), "{line}");
+
+                // `Esc` ends the input first.
+                view.filter_mode = true;
+                assert!(!footer(&view, 200).contains("Esc"));
+            }
+        }
     }
 
     #[test]
