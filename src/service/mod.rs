@@ -53,7 +53,7 @@ pub use planner::{
     run_turn, save_requirements_doc, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
-pub use prompt::{prompt_item, truncate_output};
+pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
 pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,

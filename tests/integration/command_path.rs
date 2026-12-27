@@ -106,6 +106,8 @@ impl User {
             .env("HOME", self.home.path())
             .env("SHELL", "/bin/bash")
             .env("PATH", "/usr/bin:/bin")
+            // A test that kills herdr-scrum leaves a file there.
+            .env("TMPDIR", self.home.path())
             .env("HERDR_PLUGIN_STATE_DIR", self.path("state"))
             .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))
             .env("HERDR_BIN_PATH", &self.herdr)
@@ -303,6 +305,70 @@ fn without_the_path_of_the_shell_a_failure_says_so() {
     let output = from_herdr(accept).output().expect("run herdr-scrum");
     assert!(output.status.success(), "{output:?}");
     assert!(!stderr(&output).contains("PATH of Herdr"), "{output:?}");
+}
+
+/// A process that was killed leaves its temporary files behind, and a later one can
+/// get the same process id. `exec` keeps the id of the shell that puts them there.
+#[test]
+fn files_left_by_a_process_with_the_same_id_do_no_harm() {
+    const LEAVE_FILES: &str = r#"
+for count in 0 1 2 3; do
+  echo "left behind" >"$TMPDIR/herdr-scrum-output-$$-$count" || exit
+done
+exec "$0" "$@"
+"#;
+    let user = User::new("");
+    let scrum = env!("CARGO_BIN_EXE_herdr-scrum");
+
+    for (args, call) in [
+        (["item", "start", "S-1"].as_slice(), "setup"),
+        (&["item", "move", "S-2", "done"], "check"),
+    ] {
+        let temp = user.path(call);
+        fs::create_dir(&temp).expect("mkdir");
+        // Other programs use the directory too: Git on macOS may keep a cache there.
+        fs::write(temp.join("cache"), b"\xff\0").expect("write");
+        let mut command = user.within_herdr("/bin/sh", &["-c", LEAVE_FILES, scrum]);
+        command.args(args).env("TMPDIR", &temp);
+        let mut command = from_herdr(command);
+        command.stdin(Stdio::null());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = command.spawn().expect("run herdr-scrum");
+        let id = child.id();
+        let output = child.wait_with_output().expect("wait for herdr-scrum");
+        assert!(output.status.success(), "{output:?}");
+
+        // It has the `PATH` of the shell, so the answer of the shell arrived too.
+        let probed = user.probed();
+        let (last, path) = probed.last().expect("a call");
+        assert_eq!(last, call);
+        assert!(path.starts_with(&format!("{}:", user.path("tools").display())));
+
+        for count in 0..4 {
+            let left = temp.join(format!("herdr-scrum-output-{id}-{count}"));
+            assert_eq!(fs::read_to_string(left).expect("read"), "left behind\n");
+        }
+    }
+
+    let shown = user.json(&["item", "show", "S-2", "--json"]);
+    assert_eq!(shown["dod"]["entries"][0]["check_passed"], true, "{shown}");
+    assert!(!shown.to_string().contains("left behind"), "{shown}");
+}
+
+#[test]
+fn without_a_temporary_directory_a_check_fails_with_the_reason() {
+    let user = User::new("");
+
+    let mut accept = user.scrum(&["item", "move", "S-2", "done"]);
+    accept.env("TMPDIR", user.path("missing"));
+    let output = accept.output().expect("run herdr-scrum");
+
+    assert!(!output.status.success(), "{output:?}");
+    let shown = user.json(&["item", "show", "S-2", "--json"]).to_string();
+    assert!(
+        shown.contains("could not run check: No such file"),
+        "{shown}"
+    );
 }
 
 /// Quitting the board ends herdr-scrum while it waits for the shell.
