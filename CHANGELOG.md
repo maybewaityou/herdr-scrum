@@ -79,6 +79,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   on the item; the finalizer merges back into the recorded branch, even if the
   configuration has changed since. `item start`, `item show` and the TUI details
   show it, and backups carry it. The database moves to schema v21.
+- A Definition of Done check that runs into its timeout is stopped together with
+  everything it started. Only its shell was, so its other processes went on, and
+  the check was not over before they were. A check that leaves a process in the
+  background no longer waits for it either.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
 - `item block --reason` no longer fails on an item that is blocked by its agent.

@@ -14,6 +14,7 @@ pub mod notify;
 pub mod planner;
 pub mod prompt;
 pub mod refine;
+mod shell;
 pub mod skills;
 pub mod standup;
 pub mod start;
