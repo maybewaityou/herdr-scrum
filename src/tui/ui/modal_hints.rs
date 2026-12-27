@@ -14,6 +14,10 @@ const SCROLL: Key = ("↑/↓", "Scroll");
 const CHOOSE: Key = ("↑/↓", "Choose");
 const CLOSE: Key = ("Esc", "Close");
 const CANCEL: Key = ("Esc", "Cancel");
+/// Something was entered in the form, so the first Esc only asks.
+const DISCARD: Key = ("Esc Esc", "Discard");
+/// It has asked.
+const DISCARD_NOW: Key = ("Esc", "Discard");
 /// In a question that `y` answers.
 const NO: Key = ("n/Esc", "Cancel");
 
@@ -124,6 +128,13 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             };
             (keys, ("n/Esc", "Later"))
         }
+    };
+    // Without an input on top, Esc does the same as always, even if a plan has arrived
+    // and covers the question.
+    let close = match (view.has_unsaved_input(), view.asks_to_discard) {
+        (false, _) => close,
+        (true, false) => DISCARD,
+        (true, true) => DISCARD_NOW,
     };
     let hint = |(key, description): Key| (key.to_string(), description);
     let keys = keys.into_iter().filter(|key| scrolls || *key != SCROLL);
@@ -401,32 +412,18 @@ pub(super) mod tests {
                 "⏎ Open list  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::LinkForm => {
-                view.link_form = Some(LinkForm {
-                    item_key: key(),
-                    workspace: "w1".to_string(),
-                    tab: "w1:t2".to_string(),
-                    pane: "w1:p1".to_string(),
-                    agent: "claude".to_string(),
-                    field: LinkField::Workspace,
-                });
+                let some = |text: &str| Some(text.to_string());
+                let link = [some("w1"), some("w1:t2"), some("w1:p1"), some("claude")];
+                view.link_form = Some(LinkForm::new(key(), link));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::ReworkForm => {
-                view.rework_form = Some(ReworkForm {
-                    item_key: key(),
-                    suggestion: String::new(),
-                    text: String::new(),
-                    running_agent: None,
-                    field: ReworkField::Reason,
-                    scroll: Default::default(),
-                });
+                let form = ReworkForm::new(key(), String::new(), String::new(), None);
+                view.rework_form = Some(form);
                 "⏎ Edit in $EDITOR  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::PromptForm => {
-                view.prompt_form = Some(PromptForm {
-                    item_key: key(),
-                    text: String::new(),
-                });
+                view.prompt_form = Some(PromptForm::new(key(), String::new()));
                 "⏎ Send  • Esc Cancel"
             }
             Modal::NoteForm => {
@@ -438,8 +435,7 @@ pub(super) mod tests {
                 "⏎ Block  • Esc Cancel"
             }
             Modal::RenameForm => {
-                let text = "演示".to_string();
-                view.rename_form = Some(RenameForm { text });
+                view.rename_form = Some(RenameForm::new("演示"));
                 "⏎ Save  • Esc Cancel"
             }
             Modal::NewItem => {
@@ -447,17 +443,11 @@ pub(super) mod tests {
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::SprintForm => {
-                view.sprint_form = Some(SprintForm::new(14));
+                view.sprint_form = Some(SprintForm::new(14, SprintMode::StartNow));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::SprintEditForm => {
-                view.sprint_edit_form = Some(SprintEditForm {
-                    sprint_id: 1,
-                    name: "第1期".to_string(),
-                    days: "14".to_string(),
-                    goal: String::new(),
-                    field: SprintEditField::Name,
-                });
+                view.sprint_edit_form = Some(SprintEditForm::new(&sprint));
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::PendingCloseSprint => {
@@ -620,6 +610,7 @@ pub(super) mod tests {
             let change = |view: &mut BoardView| {
                 let form = view.sprint_form.as_mut().unwrap();
                 (form.field, form.mode) = (field, mode);
+                form.proposed.1 = mode;
             };
             check(Modal::SprintForm, &change, &format!("{enter}  • {fields}"));
         }
@@ -653,6 +644,14 @@ pub(super) mod tests {
             Modal::Planner,
             &|view| view.planner.busy = true,
             "Ctrl-L Clear chat  • Esc Close",
+        );
+        check(
+            Modal::PlannerPreview,
+            &|view| {
+                view.planner.input = "x".to_string();
+                view.asks_to_discard = true;
+            },
+            "y/⏎ Create sprint  • n/Esc Back",
         );
         check(
             Modal::SprintReview,

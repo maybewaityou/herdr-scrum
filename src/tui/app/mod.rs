@@ -981,6 +981,9 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         app.reload_if_changed();
+        assert_eq!(app.view.status, "", "it still asks about the title");
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        app.reload_if_changed();
         assert_eq!(
             app.view.status,
             "new item cancelled · start S-3: herdr timed out · started S-4 as claude"

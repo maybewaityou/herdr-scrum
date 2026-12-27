@@ -12,7 +12,9 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::{WORDING, agent_status_label, fill, tr};
 use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
-use super::{centered_rect_fixed, clear_popup, keep_in_range, max_scroll, points_label};
+use super::{
+    centered_rect_fixed, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
+};
 use crate::service::StandupItem;
 use crate::service::increment::render_sprint_review;
 use crate::service::retro::{action_line, render_data};
@@ -74,7 +76,12 @@ fn mark_length(line: &str) -> usize {
     line.len() - text.len()
 }
 
-pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, area: Rect) -> bool {
+pub(super) fn draw_sprint_review(
+    frame: &mut Frame,
+    view: &SprintReviewView,
+    asks: bool,
+    area: Rect,
+) -> bool {
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
@@ -88,7 +95,8 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
             " {} · {} ",
             tr("Sprint Review"),
             view.review.sprint.name
-        ));
+        ))
+        .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     let chunks = Layout::default()

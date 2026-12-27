@@ -64,6 +64,9 @@ fn the_board_goes_on_while_a_message_is_being_sent() {
     board.send("\x1b[200~Walrus\x1b[201~");
     board.wait_to_see("Walrus");
     board.send("\x1b");
+    board.wait_to_see("Press again to discard what you entered");
+    assert!(board.shown().contains("Walrus"), "{}", board.shown());
+    board.send("\x1b");
     board.wait_until("closed", |shown| !shown.contains("Walrus"));
     // It shows what others do.
     board.scrum(&["item", "new", "Pelican", "--json"]);

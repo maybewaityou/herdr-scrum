@@ -56,6 +56,7 @@ pub struct ChatMessage {
 
 /// The sprint planner's conversation. It is kept while the screen is closed,
 /// so `G` reopens the same chat; `Ctrl+L` replaces it with a fresh session.
+/// Only a message that was not sent is gone then.
 #[derive(Debug, Clone)]
 pub struct PlannerView {
     pub session: String,
@@ -408,6 +409,9 @@ pub struct BoardView {
     pub retro: Option<RetroView>,
     /// What to hold now that a sprint has closed.
     pub event_prompt: Option<SprintEventPrompt>,
+    /// Esc was the last key, and the next one discards what was entered in the
+    /// overlay on top. See [`Self::has_unsaved_input`].
+    pub asks_to_discard: bool,
     /// Burndown overlay; `None` when it is closed.
     pub burndown: Option<BurndownView>,
     /// Cumulative flow overlay; `None` when it is closed.
@@ -529,6 +533,44 @@ impl BoardView {
     /// The overlay that currently owns the keyboard.
     pub fn active_modal(&self) -> Option<Modal> {
         self.open_modals().into_iter().next()
+    }
+
+    /// Whether closing the input on top would lose something that the human has
+    /// entered there: it differs from what the form was opened with.
+    pub fn has_unsaved_input(&self) -> bool {
+        match self.active_modal() {
+            Some(Modal::Planner) => !self.planner.input.is_empty(),
+            Some(Modal::SprintReview) => {
+                let review = self.sprint_review.as_ref();
+                let feedback = review.and_then(|review| review.feedback_input.as_ref());
+                feedback.is_some_and(|feedback| !feedback.is_empty())
+            }
+            Some(Modal::LinkForm) => self.link_form.as_ref().is_some_and(LinkForm::is_changed),
+            Some(Modal::ReworkForm) => self
+                .rework_form
+                .as_ref()
+                .is_some_and(ReworkForm::is_changed),
+            Some(Modal::PromptForm) => self
+                .prompt_form
+                .as_ref()
+                .is_some_and(PromptForm::is_changed),
+            Some(Modal::NoteForm) => self.note_form.as_ref().is_some_and(NoteForm::is_changed),
+            Some(Modal::RenameForm) => self
+                .rename_form
+                .as_ref()
+                .is_some_and(RenameForm::is_changed),
+            Some(Modal::NewItem) => self.new_item.as_ref().is_some_and(NewItemForm::is_changed),
+            Some(Modal::SprintForm) => self
+                .sprint_form
+                .as_ref()
+                .is_some_and(SprintForm::is_changed),
+            Some(Modal::SprintEditForm) => self
+                .sprint_edit_form
+                .as_ref()
+                .is_some_and(SprintEditForm::is_changed),
+            // The rest has no input. A test goes through all overlays that take text.
+            _ => false,
+        }
     }
 
     /// Lines of output that the details panel shows for a failed check; the

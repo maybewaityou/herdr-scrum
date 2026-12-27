@@ -218,7 +218,10 @@ fn the_link_form_does_not_offer_the_ids_of_another_session() {
     ] {
         let mut app = board(socket);
         press(&mut app, &[KeyCode::Char('L')]);
-        let form = app.view.link_form.expect("the form");
+        let form = app.view.link_form.clone().expect("the form");
         assert_eq!([form.workspace, form.tab, form.pane, form.agent], known);
+        // Nothing was entered yet, so there is nothing to ask about.
+        press(&mut app, &[KeyCode::Esc]);
+        assert!(app.view.link_form.is_none(), "{socket:?}");
     }
 }

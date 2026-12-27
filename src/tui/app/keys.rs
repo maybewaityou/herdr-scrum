@@ -165,6 +165,13 @@ impl App {
         }
         // What the last action came to has been read by now.
         self.view.clear_status();
+        // Esc closes a form, and it is easily pressed after typing. So the first one
+        // only asks, and any other key goes on with the form.
+        let asked = std::mem::take(&mut self.view.asks_to_discard);
+        if code == KeyCode::Esc && !asked && self.view.has_unsaved_input() {
+            self.view.asks_to_discard = true;
+            return;
+        }
         // The topmost open overlay owns every key; see `BoardView::open_modals`.
         match self.view.active_modal() {
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),

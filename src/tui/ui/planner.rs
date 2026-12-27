@@ -9,10 +9,12 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::{fill, tr};
 use super::theme::{accent, green, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
-use super::{centered_rect, clear_popup, keep_in_range, max_scroll, points_label};
+use super::{
+    centered_rect, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
+};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
-pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> bool {
+pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, asks: bool, area: Rect) -> bool {
     let planner = &view.planner;
     let outer = Block::default()
         .borders(Borders::ALL)
@@ -84,7 +86,8 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
     let input_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(title);
+        .title(title)
+        .title_bottom(discard_question(asks));
     let input_inner = input_block.inner(chunks[1]);
     frame.render_widget(input_block, chunks[1]);
     let last_width = input.last().map(Line::width).unwrap_or_default() as u16;
