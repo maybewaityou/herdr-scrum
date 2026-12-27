@@ -11,7 +11,9 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use super::agents::{on_this_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
+use super::finalize::pending_finalize;
 use super::items::query_item;
+use super::relations::guard_dependencies;
 use super::reviews::{blocking_review, pending_review};
 use super::transitions::move_reviewed;
 use super::turns::mark_known;
@@ -88,6 +90,17 @@ impl NextStep<'_> {
             NextStep::Stopped { .. } => AutoReviewStep::Stopped,
         }
     }
+}
+
+/// What a human who goes on with an item finds, see [`Store::take_over_review`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakeOver {
+    /// Nobody was about to accept it.
+    Nothing,
+    /// An acceptance, which does not happen any more.
+    Acceptance,
+    /// It is too late for that: this Finalizer merges the item.
+    Merging { finalizer: String },
 }
 
 /// See [`Store::step_auto_review`].
@@ -178,8 +191,8 @@ pub(super) fn accept_next(tx: &Transaction<'_>, review: &ItemReview) -> Result<(
 }
 
 /// Check that nobody has begun to deal with `item` since the Automatic Review `id`
-/// set out to accept it. Returns the reviewed commit, and the note that says in
-/// the history on what grounds the item is accepted.
+/// set out to accept it, and that it still may. Returns the reviewed commit, and the
+/// note that says in the history on what grounds the item is accepted.
 pub(super) fn accepted_by(
     tx: &Transaction<'_>,
     item: &Item,
@@ -198,6 +211,8 @@ pub(super) fn accepted_by(
     let Some((commit, reviewer)) = approved else {
         return Err(StoreError::AutoReviewOver(item.key.clone()));
     };
+    // One can be added until the last moment, by an agent as well.
+    guard_dependencies(tx, item)?;
     let reviewer = reviewer.unwrap_or_default();
     let note = match &commit {
         Some(commit) => format!(
@@ -371,6 +386,11 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// Refuse to have `item` accepted without a human while it has open blockers.
+    pub fn guard_dependencies(&self, item: &Item) -> Result<(), StoreError> {
+        guard_dependencies(&self.conn, item)
+    }
+
     /// Whether the Automatic Review `id` is still to accept its item.
     pub fn is_accepting(&self, id: i64) -> Result<bool, StoreError> {
         Ok(self.conn.query_row(
@@ -412,10 +432,17 @@ impl Store {
     /// late, and nobody else accepts the item.
     ///
     /// Without a verdict, the Automatic Review stays as it is: it needs the human
-    /// until they have done what they set out to. Returns whether there was an
-    /// acceptance to take over.
-    pub fn take_over_review(&mut self, item_id: i64) -> Result<bool, StoreError> {
+    /// until they have done what they set out to.
+    ///
+    /// Once a Finalizer is on record, the item is accepted and only cancelling that
+    /// helps, so nothing changes. If its agent then does not start, it is still the
+    /// Automatic Review that tells the human.
+    pub fn take_over_review(&mut self, item_id: i64) -> Result<TakeOver, StoreError> {
         let tx = self.write_tx()?;
+        if let Some(finalize) = pending_finalize(&tx, item_id)? {
+            let finalizer = finalize.agent;
+            return Ok(TakeOver::Merging { finalizer });
+        }
         if blocking_review(&tx, item_id)?.is_none() {
             cancel_its_review(&tx, item_id, "a human went on without its verdict")?;
         }
@@ -429,7 +456,11 @@ impl Store {
             forget_approval(&tx, item_id)?;
         }
         tx.commit()?;
-        Ok(taken_over)
+        Ok(if taken_over {
+            TakeOver::Acceptance
+        } else {
+            TakeOver::Nothing
+        })
     }
 
     /// Get to be the only process that sets out to do the step.
@@ -894,8 +925,10 @@ mod tests {
         type Act = fn(&mut Store, &Board, &Item);
         let acts: [(&str, Act); 6] = [
             ("accept", |store, _, item| {
-                assert!(store.take_over_review(item.id).unwrap());
-                assert!(!store.take_over_review(item.id).unwrap());
+                let taken = store.take_over_review(item.id).unwrap();
+                assert_eq!(taken, TakeOver::Acceptance);
+                let again = store.take_over_review(item.id).unwrap();
+                assert_eq!(again, TakeOver::Nothing);
             }),
             ("merge", |store, board, item| {
                 start_test_finalize(store, board.id, &item.key);
@@ -947,6 +980,60 @@ mod tests {
                 assert!(automatic_acceptance(&events).is_none(), "{what}");
             }
         }
+    }
+
+    #[test]
+    fn an_item_that_is_being_merged_cannot_be_taken_over() {
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        finalize(&mut store, &board, &item, review.id).unwrap();
+        let merging = TakeOver::Merging {
+            finalizer: "finalize-s-1".to_string(),
+        };
+        assert_eq!(store.take_over_review(item.id).unwrap(), merging);
+        // Its agent does not start.
+        assert!(store.is_accepting(review.id).unwrap());
+        store.cancel_finalize(board.id, &item.key, None).unwrap();
+        let next = NextStep::Stopped {
+            cause: StopCause::NotAccepted,
+            note: Some("the agent did not boot"),
+        };
+        assert!(store.step_auto_review(&review, next, false).unwrap());
+        let nothing = TakeOver::Nothing;
+        assert_eq!(store.take_over_review(item.id).unwrap(), nothing);
+
+        // It does.
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        finalize(&mut store, &board, &item, review.id).unwrap();
+        store.end_auto_review(review.id).unwrap();
+        assert_eq!(store.take_over_review(item.id).unwrap(), merging);
+        store.cancel_finalize(board.id, &item.key, None).unwrap();
+        assert_eq!(store.take_over_review(item.id).unwrap(), nothing);
+    }
+
+    /// However late it is added: the checks may have taken minutes.
+    #[test]
+    fn an_item_is_not_accepted_without_a_human_before_its_dependencies() {
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        for title in ["first", "second"] {
+            let blocker = store.create_item(board.id, &new_item(title, None), None);
+            let blocker = blocker.unwrap().key;
+            store
+                .add_dependency(board.id, &item.key, &blocker)
+                .expect("depend");
+        }
+        let why = "it depends on unfinished items: S-2, S-3";
+        let refused = finalize(&mut store, &board, &item, review.id).unwrap_err();
+        assert_eq!(refused.to_string(), why);
+        let refused = store.accept_reviewed(board.id, &item.key, review.id);
+        assert_eq!(refused.unwrap_err().to_string(), why);
+        assert!(store.current_finalize(item.id).unwrap().is_none());
+        assert!(store.is_accepting(review.id).unwrap(), "it can still stop");
+
+        // A human decides whether that matters.
+        start_test_finalize(&mut store, board.id, &item.key);
     }
 
     #[test]

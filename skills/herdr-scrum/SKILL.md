@@ -65,7 +65,9 @@ to see each board's `slug` and `repo_root`.
 
 1. **Done belongs to the human.** Finish work by moving it to `review`, never
    `done`. Move to `done` only when the user explicitly says they verified or
-   accepted the item. The state machine rejects `in-progress → done`.
+   accepted the item. The state machine rejects `in-progress → done`. Where the
+   board has `review.auto_done`, it accepts by itself what a Reviewer has approved;
+   you still do not.
    The one exception is the **reviewer role**: if your brief says you are the
    independent reviewer, record a verdict with `item review finish` using the
    token from that brief. Do not move the item to `done` yourself, even if the
@@ -287,7 +289,8 @@ EOF
 
 This **Completion Report** is stored on the board and given to the reviewer. If
 your brief spells the command out, run it as written: it names the board and the
-right build. Do not move the item to `done`; the human accepts it from Review.
+right build. Do not move the item to `done`: the human accepts it from Review, or the
+board does after a Reviewer's approval if it has `review.auto_done`.
 
 Never just stop. An item whose agent stops without a report also lands in Review,
 but marked as having no Completion Report. If you need an answer, use `item block`

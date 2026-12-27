@@ -85,13 +85,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and at what price. Both settings are off by default, and a board can turn either off
   under `[boards.<slug>.review]`. Pushing and starting the next item stay with you.
 - Only the commit that was reviewed is accepted automatically. After a new commit, with
-  uncommitted changes in the checkout, or when accepting or merging fails, the item stays
-  in Review and you are notified once why. What you do with the item before that comes
-  first, and what was approved before you turned `auto_done` on still waits for you.
+  uncommitted changes in the checkout, in a repository without a commit, or when
+  accepting or merging fails, the item stays in Review and you are notified once why.
+  What you do with the item before that comes first, and what was approved before you
+  turned `auto_done` on still waits for you.
+- An item that depends on unfinished ones is not accepted automatically either; the
+  notification names them. `d` does not check dependencies, as before.
 - The history (`auto_accepted`), `item show` (`automatic_acceptance` in `--json`) and the
   TUI details show that an item was accepted automatically, and which commit had been
   approved. The review brief tells the Reviewer that nobody looks at the work after it.
-- `item review cancel` also stops an acceptance that is about to happen without you.
+- `item review cancel` also stops an acceptance that is about to happen without you. Once
+  the finalizer has started it fails and points to `item finalize cancel`, which stops
+  the merge.
 - The review brief has the results of the Definition of Done checks, if they ran since
   the item entered Review.
 - The Reviewer gives a verdict on every acceptance criterion, not only on the entries
@@ -288,6 +293,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   on the item; the finalizer merges back into the recorded branch, even if the
   configuration has changed since. `item start`, `item show` and the TUI details
   show it, and backups carry it. The database moves to schema v21.
+- New files that nobody has committed are noticed even if Git is set to hide them
+  (`status.showUntrackedFiles = no`). Accepting an item merged its branch without them
+  and then deleted them together with the worktree. Now the item stays in Review with the
+  reason, and in `worktree` mode a move to Review warns about them.
 - A Definition of Done check that runs into its timeout is stopped together with
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the

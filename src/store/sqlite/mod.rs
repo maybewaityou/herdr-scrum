@@ -40,7 +40,7 @@ mod waiting;
 mod test_support;
 
 pub use self::agents::{AgentStateUpdate, AgentSyncChange};
-pub use self::auto_review::{FirstStep, NextStep};
+pub use self::auto_review::{FirstStep, NextStep, TakeOver};
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
