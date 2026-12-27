@@ -212,6 +212,7 @@ fn review(state: ReviewState) -> ItemReview {
         text: text.to_string(),
         met,
         note: note.map(str::to_string),
+        checked_commit: None,
     };
     ItemReview {
         reviewer_agent: "乙".to_string(),
@@ -252,6 +253,7 @@ fn dod() -> DodStatus {
         text: text.to_string(),
         met,
         note: None,
+        checked_commit: None,
     };
     let result = |text: &str, passed: bool, exit_code: Option<i32>| DodCheckResult {
         text: text.to_string(),
@@ -667,6 +669,12 @@ fn forms(screens: &mut Screens) {
     screens.overlay(Modal::NoteForm, "unblock", |view| {
         view.note_form.as_mut().unwrap().action = NoteAction::Unblock;
     });
+    for asks in [false, true] {
+        screens.overlay(Modal::NoteForm, &format!("written, {asks}"), |view| {
+            view.note_form.as_mut().unwrap().text = "缺少账号".to_string();
+            view.asks_to_discard = asks;
+        });
+    }
 }
 
 fn dialogs(screens: &mut Screens) {
@@ -775,6 +783,7 @@ fn charts(screens: &mut Screens) {
         screens.overlay(Modal::Burndown, &format!("{state}"), |view| {
             let burndown = view.burndown.as_mut().unwrap();
             burndown.sprint = sprint(1, state);
+            burndown.today = ZonedDateTime::now().date();
             burndown.snapshots = (0..3)
                 .map(|offset| SprintSnapshot {
                     sprint_id: 1,
@@ -1038,6 +1047,7 @@ const KEPT: &[&str] = &[
     "End",
     "Enter",
     "Esc",
+    "Herdr",
     "Home",
     "Markdown",
     "PgDn",

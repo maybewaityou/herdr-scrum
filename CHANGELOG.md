@@ -261,6 +261,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before.
+- In `worktree` mode the Reviewer and the Finalizer do not repeat them either, which saves
+  up to two full runs per item. Once every check has passed on the commit under review,
+  the brief lists the results and asks the Reviewer to spend its time on the code, the
+  acceptance criteria and trying the change out. It may leave those entries out of
+  `--dod-json`: they are filled in from the results, marked with `checked_commit`. An entry
+  that it reports as unmet stays unmet. The Finalizer goes straight to `item finalize
+  finish` if the Base Branch has no new commits, and tests as before if it has.
 - The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in
@@ -292,6 +299,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   of the latest day. It used to cover the latest days, or was missing in a small window.
   Each status has a pattern as well as a colour, and a sprint with a single day fills the
   chart instead of showing a few dots.
+- The burndown (`B`) has its legend beside the chart, or above it in a narrow window,
+  instead of over the lines, with the values on the day of the latest snapshot. The axis
+  has whole, round numbers between 0 and the top. The dates start and end with those of
+  the sprint and are no longer cut off, and a vertical line marks today. What was recorded
+  after the end of an overdue sprint is now shown as well. The lines differ in their marks
+  and dashes, not only in colour. What remains is no longer blue, which is Done in the
+  cumulative flow.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -418,6 +432,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
   no longer takes the place of the keys.
 - The form to link an item (`L`) shows the field for the agent, which was cut off.
+- `Esc` in a form no longer discards what you entered without asking. If you changed
+  something, the first `Esc` keeps the form and says so, the second one closes it, and
+  any other key goes on with the form. That also holds for the feedback in the Sprint
+  Review and for the message in the sprint planner, which is discarded then; the
+  conversation is kept as before. The footer shows `Esc Esc Discard` while there is
+  something to lose. A form without changes still closes right away.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.
@@ -487,6 +507,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item. Now each records the session that it was started in, and only a sync there says
   that it has exited or closes its tab. The database moves to schema v28. What was
   started before the upgrade is treated as before.
+- What you do with an item no longer closes or marks what belongs to somebody else in this
+  Herdr session. Every session numbers its workspaces, tabs and panes from 1, so the tab
+  of an item that was started in another session has the number of some other tab here.
+  Done, Cancelled, a merge, `item unlink`, archiving, a transfer and the end of a sprint
+  closed that one, and badges were written to its pane. Now the tab of the item stays
+  open, and a line such as `the tab of S-1 stays open in the Herdr session work` says
+  where; on the command line it is a warning on stderr. When Automatic Review accepts or
+  returns such an item, the history (`tab_left_open`) and the details keep the line. Within
+  one session, and for items that were started before sessions were recorded, nothing
+  changes.
+- From another session, `item prompt` and `p` refuse to send a message, which could reach
+  somebody else's agent, and `item focus` and `f` say in which session the item is. Start
+  and Rework begin with a new agent, as before, and no longer ask or close what has the
+  same numbers here. A Finalizer or a tab for checks is not opened in somebody else's
+  workspace. `item link` drops what the item had in the other session.
+- In `shared` mode a board has one workspace in each Herdr session. It used to take a
+  workspace of another session with the same number for its own, renamed it, opened tabs
+  in it and wrote its summary there. The database moves to schema v30, which records the
+  workspace for each session.
 - Outside Herdr, `HERDR_SESSION` selects the session for `watch install` and `doctor` as
   it does for the `herdr` command. They always took the default session.
 - The TUI no longer misses what another process writes while it reloads. Such a

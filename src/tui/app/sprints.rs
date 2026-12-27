@@ -2,31 +2,31 @@
 
 use jiff::ZonedDateTime;
 
-use super::forms::{CloseSprintPreview, SprintEditField, SprintEditForm, SprintForm, SprintMode};
+use super::forms::{CloseSprintPreview, SprintEditForm, SprintForm, SprintMode};
 use super::view::{SprintHistory, SprintView};
 use super::{App, clean_option};
 use crate::domain::{GoalProgress, Status};
 use crate::herdr::Herdr;
-use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
+use crate::service::{refresh_workspace_summary, release_items};
 use crate::store::SprintEdit;
 use crate::tui::ui::{self, status_text};
 
 impl App {
     pub(super) fn open_sprint_form(&mut self) {
         let days = self.config.sprint_days();
-        let mut form = SprintForm::new(days);
         // Scheduling is always allowed; starting is guarded by the store.
-        if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
-            form.mode = SprintMode::PlanOnly;
+        let mode = if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
             self.view.info(status_text!(
                 "{} is active; this form will plan the next sprint",
                 active.name
             ));
+            SprintMode::PlanOnly
         } else {
             self.view
                 .info(status_text!("start sprint: set days, goal and mode"));
-        }
-        self.view.sprint_form = Some(form);
+            SprintMode::StartNow
+        };
+        self.view.sprint_form = Some(SprintForm::new(days, mode));
     }
 
     pub(super) fn submit_sprint_form(&mut self) {
@@ -94,14 +94,7 @@ impl App {
             return;
         }
 
-        let days = sprint.total_days().unwrap_or(0);
-        self.view.sprint_edit_form = Some(SprintEditForm {
-            sprint_id: sprint.id,
-            name: sprint.name.clone(),
-            days: days.to_string(),
-            goal: sprint.goal.clone().unwrap_or_default(),
-            field: SprintEditField::Name,
-        });
+        self.view.sprint_edit_form = Some(SprintEditForm::new(sprint));
     }
 
     pub(super) fn submit_sprint_edit_form(&mut self) {
@@ -217,10 +210,8 @@ impl App {
         {
             Ok(summary) => {
                 let herdr = Herdr::new();
-                for item in &summary.carryover {
-                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
-                }
+                let mode = self.workspace_mode();
+                let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
                 refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
                 self.view.pending_close_sprint = None;
@@ -232,6 +223,7 @@ impl App {
                     summary.carryover_count,
                     summary.archived_count
                 );
+                message.push_left_open(&left_open);
                 match crate::service::increment::tag_increment(
                     &self.config,
                     &self.board,
@@ -354,10 +346,9 @@ mod tests {
         assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
 
         app.view.sprint_form = Some(SprintForm {
-            days: "7".to_string(),
             goal: "ship it".to_string(),
-            mode: SprintMode::StartNow,
             field: SprintField::Start,
+            ..SprintForm::new(7, SprintMode::StartNow)
         });
         app.view.sprint_view = SprintView::All;
         app.submit_sprint_form();
@@ -373,10 +364,8 @@ mod tests {
     fn sprint_form_rejects_out_of_range_days() {
         let mut app = test_app();
         app.view.sprint_form = Some(SprintForm {
-            days: "0".to_string(),
-            goal: String::new(),
-            mode: SprintMode::StartNow,
             field: SprintField::Start,
+            ..SprintForm::new(0, SprintMode::StartNow)
         });
         app.submit_sprint_form();
 
@@ -388,10 +377,9 @@ mod tests {
     fn sprint_form_can_plan_without_starting() {
         let mut app = test_app();
         app.view.sprint_form = Some(SprintForm {
-            days: "7".to_string(),
             goal: "later".to_string(),
-            mode: SprintMode::PlanOnly,
             field: SprintField::Start,
+            ..SprintForm::new(7, SprintMode::PlanOnly)
         });
         app.submit_sprint_form();
 
@@ -419,11 +407,11 @@ mod tests {
         assert!(app.view.sprint_edit_form.is_some());
 
         app.view.sprint_edit_form = Some(SprintEditForm {
-            sprint_id: sprint.id,
             name: "renamed".to_string(),
             days: "4".to_string(),
             goal: "new".to_string(),
             field: SprintEditField::Save,
+            ..SprintEditForm::new(&sprint)
         });
         app.submit_sprint_edit_form();
 

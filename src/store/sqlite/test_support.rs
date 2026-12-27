@@ -85,7 +85,7 @@ pub(super) fn run_in_another_session(store: &Store, item_id: i64) {
 
 /// Pretend that the agent of an item was started in the Herdr session `socket`, or
 /// by a version that did not record the session.
-pub(super) fn link_in_session(store: &Store, item_id: i64, socket: Option<&str>) {
+pub fn link_in_session(store: &Store, item_id: i64, socket: Option<&str>) {
     let linked = store
         .conn
         .execute(
@@ -150,6 +150,7 @@ pub(super) fn start_test_review_for(
             head_ref: None,
             commit: None,
             auto_review,
+            settled: &[],
         })
         .expect("start review")
 }

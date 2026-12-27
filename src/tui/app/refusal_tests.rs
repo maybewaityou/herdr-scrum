@@ -204,12 +204,14 @@ fn an_entry_of_the_definition_of_done_that_the_reviewer_found_unmet() {
             base_ref: None,
             head_ref: None,
             commit: None,
+            settled: &[],
         })
         .expect("start review");
     let unmet = [EntryVerdict {
         text: "docs updated".to_string(),
         met: false,
         note: None,
+        checked_commit: None,
     }];
     let verdicts = EntryVerdicts {
         dod: &unmet,

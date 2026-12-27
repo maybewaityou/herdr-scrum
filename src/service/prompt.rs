@@ -5,6 +5,8 @@ use crate::domain::{Board, EventKind};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
+use super::refusal::guard_this_session;
+
 /// How much of a prompt is kept in the item's event history.
 const PREVIEW_CHARS: usize = 200;
 /// How much terminal output `--capture` keeps in an `agent_output` event.
@@ -58,6 +60,7 @@ pub fn prompt_item(
             "{key} has no linked agent; run `item start {key}` or `item link {key} --agent <name>` first"
         )
     })?;
+    guard_this_session(store, &item)?;
 
     let herdr = Herdr::new();
     herdr

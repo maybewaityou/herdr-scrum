@@ -19,14 +19,15 @@ use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
-    agent_status_by_pane, announce, cleanup_finished_rounds, clear_item_badges,
-    refresh_changed_badges, refresh_workspace_summary, release_managed_tab, sync_agents,
-    unsaved_items, your_turns,
+    agent_status_by_pane, announce, cleanup_finished_rounds, refresh_changed_badges,
+    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
 mod agents;
+#[cfg(test)]
+mod another_session_tests;
 mod form_keys;
 mod forms;
 mod input;
@@ -445,14 +446,14 @@ impl App {
             ZonedDateTime::now().date(),
         ) {
             Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
+                let mut message = StatusText::verbatim(outcome.message());
                 if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
-                    for item in &summary.carryover {
-                        clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                        release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
-                    }
+                    let mode = self.workspace_mode();
+                    let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
+                    message.push_left_open(&left_open);
                     self.ask_about_events(&summary.sprint);
                 }
-                self.report(StatusText::verbatim(outcome.message()), false);
+                self.report(message, false);
             }
             // The header shows the overdue state on every frame.
             Ok(_) => {}
@@ -986,6 +987,9 @@ mod tests {
         }
         assert_eq!(app.view.status, "");
 
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        app.reload_if_changed();
+        assert_eq!(app.view.status, "", "it still asks about the title");
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         app.reload_if_changed();
         assert_eq!(

@@ -13,7 +13,7 @@ use super::view::scroll_by;
 use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
-use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
+use crate::service::{refresh_workspace_summary, release_items};
 use crate::tui::ui::{self, StatusText, status_text};
 
 impl App {
@@ -65,26 +65,20 @@ impl App {
                 self.view.pending_unlink = None;
                 let herdr = Herdr::new();
                 let existing = self.store.get_item(self.board.id, &item_key).ok().flatten();
-                if let Some(item) = existing.as_ref() {
-                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                }
                 match self.store.unlink_item(self.board.id, &item_key) {
                     Ok(item) => {
-                        if let Some(existing) = existing.as_ref() {
-                            release_managed_tab(
-                                &herdr,
-                                &self.store,
-                                existing,
-                                self.workspace_mode(),
-                            );
-                        }
+                        let released = existing.as_slice();
+                        let mode = self.workspace_mode();
+                        let left_open = release_items(&herdr, &self.store, released, mode);
                         refresh_workspace_summary(
                             &herdr,
                             &self.store,
                             &self.board,
                             self.workspace_mode(),
                         );
-                        self.view.info(status_text!("{} unlinked", item.key));
+                        let mut message = status_text!("{} unlinked", item.key);
+                        message.push_left_open(&left_open);
+                        self.view.info(message);
                         self.pending_select = Some(item.key);
                         self.reload_requested = true;
                     }
@@ -202,6 +196,7 @@ impl App {
                         for warning in outcome.warnings {
                             message.push(StatusText::verbatim(warning));
                         }
+                        message.push_left_open(&outcome.left_open);
                         for notice in &outcome.review_notices {
                             message.push(StatusText::verbatim(notice.to_string()));
                         }
@@ -604,5 +599,133 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    use crate::domain::Status;
+    use crate::tui::app::App;
+    use crate::tui::app::forms::{SprintField, SprintMode};
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::view::Modal;
+
+    /// Press `keys` and then Esc once. Whether the overlay on top is still open.
+    #[track_caller]
+    fn asks_after(app: &mut App, keys: &[KeyCode]) -> bool {
+        for key in keys {
+            app.handle_key(*key, KeyModifiers::NONE);
+        }
+        let open = app.view.active_modal();
+        assert!(open.is_some());
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.should_quit);
+        let asks = app.view.active_modal() == open;
+        assert_eq!(app.view.asks_to_discard, asks);
+        asks
+    }
+
+    #[test]
+    fn a_new_item_asks_about_everything_that_was_chosen_or_written() {
+        use KeyCode::{Backspace, Char, Right, Tab};
+        for (keys, asks) in [
+            (&[Char('n')][..], false),
+            (&[Char('n'), Tab, Tab], false),
+            (&[Char('n'), Char('a')], true),
+            // Also from another field than the one with the text.
+            (&[Char('n'), Char('a'), Tab, Tab], true),
+            (&[Char('n'), Char('a'), Backspace], false),
+            (&[Char('n'), Tab, Right], true),
+            (&[Char('n'), Tab, Right, KeyCode::Left], false),
+        ] {
+            assert_eq!(asks_after(&mut test_app(), keys), asks, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn text_from_the_editor_is_asked_about_as_well() {
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        for _ in 0..6 {
+            app.handle_key(KeyCode::Tab, KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        let request = app.take_long_text_request().expect("editor");
+        app.apply_long_text(request.target, edited("a long\ndescription"));
+
+        assert!(asks_after(&mut app, &[]));
+        let form = app.view.new_item.as_ref().expect("form");
+        assert_eq!(form.description, "a long\ndescription");
+        assert!(!asks_after(&mut app, &[]));
+    }
+
+    #[test]
+    fn esc_in_a_list_only_closes_the_list() {
+        use KeyCode::{Char, Enter, Tab};
+        let mut app = test_app();
+        assert!(!asks_after(&mut app, &[Char('n'), Char('a'), Tab, Enter]));
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        assert!(asks_after(&mut app, &[]));
+    }
+
+    #[test]
+    fn a_sprint_asks_only_when_it_is_not_as_proposed() {
+        use KeyCode::{Backspace, Char, Right, Tab};
+        for active in [false, true] {
+            for (keys, asks) in [
+                (&[Char('S')][..], false),
+                (&[Char('S'), Tab, Tab, Tab], false),
+                (&[Char('S'), Char('7')], true),
+                (&[Char('S'), Char('7'), Backspace], false),
+                (&[Char('S'), Tab, Char('g')], true),
+                (&[Char('S'), Tab, Tab, Right], true),
+                (&[Char('S'), Tab, Tab, Right, Right], false),
+            ] {
+                let mut app = test_app();
+                if active {
+                    app.store
+                        .start_sprint(app.board.id, "s1", 7, Some("ship"))
+                        .expect("sprint");
+                    app.reload();
+                }
+                assert_eq!(asks_after(&mut app, keys), asks, "{active} {keys:?}");
+                if let Some(form) = &app.view.sprint_form {
+                    let start = form.proposed.1 == SprintMode::StartNow;
+                    assert_eq!(start, !active);
+                    assert_ne!(form.field, SprintField::Start);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_form_with_the_present_values_asks_only_when_they_differ() {
+        use KeyCode::{Backspace, Char, Tab};
+        let mut app = test_app();
+        app.store
+            .start_sprint(app.board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        let item = sample_new_item("first");
+        app.store
+            .create_item(app.board.id, &item, None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("move");
+        app.store
+            .start_item_link(app.board.id, "S-1", "w1", "w1:p1", None, "dev")
+            .expect("link");
+        app.reload();
+        app.select_item("S-1");
+        for key in ['R', 'E', 'L'] {
+            assert!(!asks_after(&mut app, &[Char(key), Tab]), "{key}");
+            assert!(asks_after(&mut app, &[Char(key), Char('x')]), "{key}");
+            assert!(!asks_after(&mut app, &[Backspace]), "{key}");
+            assert!(asks_after(&mut app, &[Char(key), Backspace]), "{key}");
+            assert!(!asks_after(&mut app, &[]), "{key}");
+        }
+        assert_eq!(app.board.name, "Demo");
     }
 }

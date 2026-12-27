@@ -274,7 +274,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("Ctrl-G", "generate sprint plan"),
             ("Ctrl-L", "clear conversation"),
             ("↑ / ↓  PgUp / PgDn", "scroll transcript"),
-            ("Esc", "close planner"),
+            ("Esc", "close planner; twice to discard an unsent message"),
         ],
     },
     HelpSection {
@@ -333,7 +333,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("↑ / ↓  j / k", "choose option"),
             ("Enter / Space", "open / select / confirm"),
             ("← / →", "cycle option"),
-            ("Esc", "cancel"),
+            ("Esc", "cancel; twice to discard what you entered"),
         ],
     },
     HelpSection {

@@ -56,17 +56,12 @@ impl App {
             _ => suggestion.clone(),
         };
 
-        self.view.rework_form = Some(ReworkForm {
-            item_key: item.key,
-            suggestion,
-            text,
-            running_agent: match recipient {
-                Recipient::Linked(agent) => Some(agent),
-                Recipient::New => None,
-            },
-            field: ReworkField::Reason,
-            scroll: Default::default(),
-        });
+        let running_agent = match recipient {
+            Recipient::Linked(agent) => Some(agent),
+            Recipient::New => None,
+        };
+        let form = ReworkForm::new(item.key, suggestion, text, running_agent);
+        self.view.rework_form = Some(form);
         self.long_text_request = None;
         self.view
             .info(status_text!("rework: check the reason, then send it"));
@@ -178,6 +173,9 @@ impl App {
                 for warning in &outcome.warnings {
                     status.push(StatusText::verbatim(shortened(warning)));
                 }
+                if let Some(started) = &outcome.started {
+                    status.push_left_open(&started.left_open);
+                }
                 self.report(status, false);
                 self.pending_select = Some(key);
             }
@@ -229,6 +227,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         let verdict = ReviewVerdict::Rejected;
@@ -277,6 +276,8 @@ mod tests {
         assert_eq!(text(&app), "line one\nline two");
 
         press(&mut app, KeyCode::Esc);
+        assert_eq!(text(&app), "line one\nline two");
+        press(&mut app, KeyCode::Esc);
         assert!(app.view.rework_form.is_none());
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
         assert_eq!(item.status, Status::Review);
@@ -303,6 +304,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         for key in ['w', 'v'] {

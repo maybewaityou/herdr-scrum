@@ -10,9 +10,9 @@ use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome, ReviewOptions,
-    StartOptions, StartOutcome, StartUpdate, move_one, prompt_item, refresh_item_badges,
-    request_review, start_item, start_items, startable_items,
+    LeftOpen, MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome,
+    ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one, prompt_item,
+    refresh_item_badges, request_review, start_item, start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -26,6 +26,7 @@ pub(super) struct StartReport {
     /// Item key and agent name.
     started: Vec<(String, String)>,
     notes: Vec<StatusText>,
+    left_open: LeftOpen,
     errors: Vec<StatusText>,
 }
 
@@ -42,6 +43,7 @@ impl StartReport {
                 {
                     self.notes.push(warning);
                 }
+                self.left_open.append(outcome.left_open);
                 self.started.push((key, outcome.agent_name));
             }
             Ok(None) => {}
@@ -64,7 +66,9 @@ impl StartReport {
             }
         }
         parts.extend(self.notes.iter().cloned());
-        StatusText::joined(&parts, " · ")
+        let mut message = StatusText::joined(&parts, " · ");
+        message.push_left_open(&self.left_open);
+        message
     }
 }
 
@@ -91,7 +95,12 @@ pub(super) fn accepted(
 ) -> WorkerUpdate {
     let (outcome, warnings) = match moved {
         // Without a Finalizer, the item is Done by now.
-        Ok(moved) => (Ok(moved.finalize_started), moved.warnings),
+        Ok(moved) => {
+            let left_open = moved.left_open.messages();
+            let left_open = left_open.iter().map(ui::translate);
+            let warnings = moved.warnings.into_iter().chain(left_open).collect();
+            (Ok(moved.finalize_started), warnings)
+        }
         Err(error) => (Err(ui::explain(&error, keymap)), Vec::new()),
     };
     WorkerUpdate::Finished(Box::new(StartResult {
@@ -607,10 +616,7 @@ impl App {
         }
 
         let text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
-        self.view.prompt_form = Some(PromptForm {
-            item_key: key,
-            text,
-        });
+        self.view.prompt_form = Some(PromptForm::new(key, text));
         self.view.info(status_text!("prompt: type a message"));
     }
 
@@ -857,6 +863,8 @@ mod tests {
         assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hi");
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.prompt_form.is_none());
         assert!(!app.should_quit);
     }
@@ -915,6 +923,14 @@ mod tests {
         assert!(app.view.status_is_error);
         assert_eq!(draft(&mut app), "hello");
         assert_eq!(draft(&mut app), "hello", "cancelling the form keeps it");
+
+        // What was changed in it since then is asked about, and only that is lost.
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('!'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "hello!");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(draft(&mut app), "hello");
 
         let outcome = PromptOutcome {
             key: "S-1".to_string(),
@@ -986,6 +1002,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.view.status, "S-1: messaging…");
         assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "!");
+        press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Esc);
 
         press(&mut app, KeyCode::Char('p'));

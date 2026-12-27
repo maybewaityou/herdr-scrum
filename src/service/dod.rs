@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::finalize::git;
 use super::shell;
 use crate::config::{DodConfig, WorkspaceMode};
-use crate::domain::{Board, DodCheckResult, DodStatus, Item, same_text};
+use crate::domain::{Board, DodCheckResult, DodItem, DodStatus, EntryVerdict, Item, same_text};
 use crate::store::Store;
 
 /// Definition of Done state for one item: configured entries merged with the
@@ -77,13 +77,10 @@ impl Checks {
         };
         let entries = dod.items.iter().filter_map(|entry| {
             let command = entry.check()?;
-            let passed = passed
-                .iter()
-                .find(|result| result.command == command && same_text(&result.text, &entry.text));
             Some(Check {
                 text: entry.text.clone(),
                 command: command.to_string(),
-                passed: passed.cloned(),
+                passed: result_of(entry, &passed).cloned(),
             })
         });
         Ok(Self {
@@ -148,6 +145,61 @@ impl Checks {
             }
         }
         Some(results)
+    }
+}
+
+/// The result of the check of `entry`, unless its command has changed since.
+fn result_of<'a>(entry: &DodItem, results: &'a [DodCheckResult]) -> Option<&'a DodCheckResult> {
+    let command = entry.check()?;
+    results
+        .iter()
+        .find(|result| result.command == command && same_text(&result.text, &entry.text))
+}
+
+/// A commit that has passed every check of the Definition of Done. Whoever judges or
+/// merges exactly this commit has no reason to run them again.
+pub struct PassedChecks {
+    pub commit: String,
+    /// One result for each entry that has a check.
+    pub results: Vec<DodCheckResult>,
+}
+
+impl PassedChecks {
+    /// `None` if a check is left to run on what `dir` holds, or if there are no checks.
+    pub fn find(
+        store: &Store,
+        dod: &[DodItem],
+        item: &Item,
+        dir: &Path,
+    ) -> anyhow::Result<Option<Self>> {
+        let Some(commit) = clean_commit(dir) else {
+            return Ok(None);
+        };
+        let passed = store.passed_checks(item.id, &commit)?;
+        let results: Option<Vec<_>> = dod
+            .iter()
+            .filter(|entry| entry.check().is_some())
+            .map(|entry| {
+                let result = result_of(entry, &passed)?.clone();
+                // Spelled as the entry is now.
+                let text = entry.text.clone();
+                Some(DodCheckResult { text, ..result })
+            })
+            .collect();
+        Ok(results
+            .filter(|results| !results.is_empty())
+            .map(|results| Self { commit, results }))
+    }
+
+    /// What this settles about the Definition of Done.
+    pub fn verdicts(&self) -> Vec<EntryVerdict> {
+        let verdict = |result: &DodCheckResult| EntryVerdict {
+            text: result.text.clone(),
+            met: true,
+            note: None,
+            checked_commit: Some(self.commit.clone()),
+        };
+        self.results.iter().map(verdict).collect()
     }
 }
 
@@ -374,6 +426,41 @@ mod tests {
         git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
         run(&mut work, &dod_with("echo new >> ../ran"), &repo);
         assert_eq!(runs(&repo), "lint\ntest\ntest\nnew\nlint\nnew\n");
+    }
+
+    #[test]
+    fn a_commit_has_passed_once_every_check_has() {
+        let (_dir, repo) = repository();
+        let mut work = work_item();
+        let find = |(store, _, item): &(Store, Board, Item), dod: &DodConfig| {
+            let passed = PassedChecks::find(store, &dod.items, item, &repo).expect("find");
+            passed.map(|passed| (passed.commit.clone(), passed.verdicts()))
+        };
+        let lint = ("lint", Some("true"));
+        let both = dod(&[lint, ("docs", None), ("test", Some("test -f ../ok"))], 10);
+        assert_eq!(find(&work, &both), None, "nothing ran");
+        run(&mut work, &both, &repo);
+        assert_eq!(find(&work, &both), None, "one failed");
+        std::fs::write(repo.join("../ok"), "").expect("write");
+        run(&mut work, &both, &repo);
+        let (commit, verdicts) = find(&work, &both).expect("passed");
+        assert_eq!(commit, git_ok(&repo, &["rev-parse", "HEAD"]));
+        let texts: Vec<_> = verdicts.iter().map(|it| it.text.as_str()).collect();
+        assert_eq!(texts, ["lint", "test"]);
+        assert!(verdicts.iter().all(|it| it.met));
+        assert_eq!(verdicts[0].checked_commit.as_ref(), Some(&commit));
+
+        // The entry may be spelled differently now, but not have another command.
+        let renamed = dod(&[("Lint", Some("true"))], 10);
+        assert_eq!(find(&work, &renamed).expect("passed").1[0].text, "Lint");
+        assert_eq!(find(&work, &dod(&[("lint", Some("false"))], 10)), None);
+        assert_eq!(find(&work, &dod(&[("docs", None)], 10)), None, "no check");
+
+        std::fs::write(repo.join("draft"), "").expect("write");
+        assert_eq!(find(&work, &both), None, "more than the commit");
+        std::fs::remove_file(repo.join("draft")).expect("remove");
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        assert_eq!(find(&work, &both), None, "another commit");
     }
 
     #[test]

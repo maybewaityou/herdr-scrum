@@ -17,8 +17,7 @@ use crate::service::notify::{Undelivered, announce, notification_title, notify};
 use crate::service::watch::hold_watcher;
 use crate::service::{
     AgentChanges, AgentSync, agent_status_by_pane, auto_backup, cleanup_finished_rounds,
-    clear_item_badges, refresh_board_badges, release_managed_tab, sync_agents, truncate_output,
-    uncommitted_review_warning,
+    refresh_board_badges, release_items, sync_agents, truncate_output, uncommitted_review_warning,
 };
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
@@ -184,10 +183,8 @@ fn finish_sync(
         }
     };
     if let Some(TimeboxOutcome::Closed(summary)) = &timebox {
-        for item in &summary.carryover {
-            clear_item_badges(&herdr, store, item, mode);
-            release_managed_tab(&herdr, store, item, mode);
-        }
+        let left_open = release_items(&herdr, store, &summary.carryover, mode);
+        warnings.extend(left_open.messages().iter().map(ToString::to_string));
     }
     let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {
@@ -456,6 +453,10 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
         let Some(agent) = item.agent_name.as_deref() else {
             continue;
         };
+        // What another session has recorded, whose agent cannot be read here.
+        if !store.is_in_this_session(item.id).unwrap_or(false) {
+            continue;
+        }
         match herdr.agent_read(agent, CAPTURE_LINES) {
             Ok(output) => {
                 let output = truncate_output(&output);

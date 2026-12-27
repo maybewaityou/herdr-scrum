@@ -118,6 +118,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DodChecked => "完成定义校验",
         EventKind::DodCheckInterrupted => "校验被中断",
         EventKind::AutoReviewStopped => "自动审核停下",
+        EventKind::TabLeftOpen => "标签页未关",
         EventKind::DodBypassed => "跳过完成定义",
         EventKind::DorBypassed => "跳过就绪定义",
         EventKind::Refined => "细化",
@@ -267,6 +268,8 @@ translations! {
         "Select" => "确定",
         "Close" => "关闭",
         "Cancel" => "取消",
+        "Discard" => "放弃",
+        "Press again to discard what you entered" => "再按一次放弃已输入的内容",
         "Back" => "返回",
         "Later" => "以后再说",
         "Refresh" => "刷新",
@@ -535,7 +538,7 @@ translations! {
         "generate sprint plan" => "生成冲刺计划",
         "clear conversation" => "清空对话",
         "scroll transcript" => "滚动对话记录",
-        "close planner" => "关闭规划器",
+        "close planner; twice to discard an unsent message" => "关闭规划器；按两次放弃未发送的消息",
         "accept plan and create sprint" => "接受计划并创建冲刺",
         "close preview" => "关闭预览",
         "scroll" => "滚动",
@@ -548,7 +551,7 @@ translations! {
         "choose option" => "选择选项",
         "open / select / confirm" => "打开 / 选择 / 确认",
         "cycle option" => "循环选项",
-        "cancel" => "取消",
+        "cancel; twice to discard what you entered" => "取消；按两次放弃已输入的内容",
         "type" => "输入文字",
         "filter by key, title, agent, label, description, ref" => {
             "按键、标题、Agent、标签、描述、外部引用过滤"
@@ -745,8 +748,8 @@ translations! {
         }
         "capacity" => "容量",
         "remaining" => "剩余",
-        "Remaining" => "剩余",
         "ideal" => "理想",
+        "today" => "今天",
         "done" => "已完成",
         "… +{} lanes" => "… 还有 {} 个泳道",
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {
@@ -840,6 +843,11 @@ translations! {
         "{} has no agent, workspace or worktree" => "{} 没有 Agent、工作区或 worktree",
         "{}: its agent, tab and workspace are closed" => {
             "{} 的 Agent 已退出，标签页和工作区也已关闭"
+        }
+        "{} is worked on in the Herdr session {}" => "{} 的 Agent 在 Herdr 会话 {} 里",
+        "the tab of {} stays open in the Herdr session {}"
+        | "the tabs of {} stay open in the Herdr session {}" => {
+            "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
         }
         "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",
@@ -1109,6 +1117,9 @@ translations! {
         }
         "the DoD checks of {} are running; accept it once they are done" => {
             "{} 的完成定义校验正在运行；请等它们结束后再接受"
+        }
+        "the agent of {} is in the Herdr session {}; go on there" => {
+            "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"
         }
         "bulk Done is disabled while [finalize] is enabled; \
          accept the items one at a time ({})" => {
