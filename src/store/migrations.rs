@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 25;
+pub const SCHEMA_VERSION: i64 = 26;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -150,6 +150,17 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 25 {
         add_columns(conn, SCHEMA_V25_COLUMNS)?;
         conn.execute_batch(SCHEMA_V25)?;
+        conn.pragma_update(None, "user_version", 25)?;
+    }
+
+    if version < 26 {
+        widen_check(
+            conn,
+            "auto_review",
+            "CHECK(step IN ('checking','asking','reviewing','returning','approved','stopped'))",
+            "CHECK(step IN ('checking','asking','reviewing','returning','accepting','approved','stopped'))",
+        )?;
+        add_columns(conn, SCHEMA_V26_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -690,3 +701,18 @@ const SCHEMA_V25_COLUMNS: &[(&str, &str, &str)] = &[
 ];
 
 const SCHEMA_V25: &str = "UPDATE item_event SET announced_at = at WHERE announced_at IS NULL;";
+
+/// v26 (M14) lets Automatic Review accept what a Reviewer approved: the step
+/// `accepting` in `auto_review`, which begins together with the approval. A
+/// review that a human asked for gets a row there as well, once it is approved.
+///
+/// `item_review.head_commit` is what the Reviewer was started on. Nothing else is
+/// accepted without a human. `item_finalize.reviewed_commit` is that commit for a
+/// round that no human asked for: whatever else is on the branch, apart from
+/// merges, is not merged. Like the rest of these rounds, none of it is backed up
+/// or restored. Whether an item was accepted without a human is in its history,
+/// which is.
+const SCHEMA_V26_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_review", "head_commit", "TEXT"),
+    ("item_finalize", "reviewed_commit", "TEXT"),
+];

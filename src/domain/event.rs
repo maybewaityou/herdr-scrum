@@ -66,6 +66,9 @@ pub enum EventKind {
     ReviewRejected,
     ReviewCancelled,
     ReviewAborted,
+    /// The item was accepted without a human, `review.auto_done`; the note says
+    /// what its Reviewer approved. With a Finalizer, this follows its request.
+    AutoAccepted,
     /// An approval should have accepted the item, `review.auto_done`, and could
     /// not; the note says why.
     AutoDoneFailed,
@@ -93,7 +96,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 45] = [
+    pub const ALL: [EventKind; 46] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -124,6 +127,7 @@ impl EventKind {
         EventKind::ReviewRejected,
         EventKind::ReviewCancelled,
         EventKind::ReviewAborted,
+        EventKind::AutoAccepted,
         EventKind::AutoDoneFailed,
         EventKind::ReworkRequested,
         EventKind::AutoReworkRequested,
@@ -173,6 +177,7 @@ impl EventKind {
             EventKind::ReviewRejected => "review_rejected",
             EventKind::ReviewCancelled => "review_cancelled",
             EventKind::ReviewAborted => "review_aborted",
+            EventKind::AutoAccepted => "auto_accepted",
             EventKind::AutoDoneFailed => "auto_done_failed",
             EventKind::ReworkRequested => "rework_requested",
             EventKind::AutoReworkRequested => "auto_rework_requested",

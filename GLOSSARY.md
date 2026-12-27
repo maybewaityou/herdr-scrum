@@ -58,8 +58,12 @@ A **Developer Agent**'s statement that its work on an item is finished, with a s
 _Avoid_: Final summary, handoff
 
 **Automatic Review**:
-The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times, leaving acceptance to the human.
+The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times. Acceptance is left to the human, unless the **Board** has **Automatic Acceptance**.
 _Avoid_: Autopilot, auto-accept
+
+**Automatic Acceptance**:
+The acceptance of an item because a **Reviewer** approved it, without the human. It covers only the commit that was reviewed, and takes the same way to Done as an acceptance by the human.
+_Avoid_: Auto-merge, auto-done, autopilot
 
 **Check Round**:
 One run of the commands in the Definition of Done for an item in Review, started by **Automatic Review** or by the human. Its results count for the commit that was checked.
@@ -70,7 +74,7 @@ The return of an item from Review to In Progress, with the reasons it was not ac
 _Avoid_: Changes requested, retry, reopen
 
 **Your Turn**:
-When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, or **Automatic Review** or the merge could not finish. The human is notified of each such event once.
+When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, or **Automatic Review**, **Automatic Acceptance** or the merge could not finish. The human is notified of each such event once.
 _Avoid_: Attention needed, alert, action required
 
 ### Facilitation

@@ -145,7 +145,7 @@ fn report_dod(config: &config::Config) {
     }
 }
 
-/// Where Automatic Review is on, and what keeps it from running.
+/// Where items are reviewed or accepted without a human.
 fn report_automatic_review(config: &config::Config) {
     let mut boards: Vec<_> = config
         .boards
@@ -162,21 +162,23 @@ fn report_automatic_review(config: &config::Config) {
 
     for (name, slug) in boards {
         let review = config.review_for(slug);
-        if review.conflicts() {
-            println!(
-                "[{name}]: WARNING auto does not run together with auto_done, which would \
-                 take items to Done without a human; turn one of them off"
-            );
-        } else if review.automatic() {
-            let checks = if config.dod_for(slug).gate_active() {
-                ""
+        let mut settings = Vec::new();
+        if review.auto {
+            settings.push(format!("auto = true, max_rework = {}", review.max_rework));
+            if !config.dod_for(slug).gate_active() {
+                settings.push("no DoD checks to run before the Reviewer".to_string());
+            }
+        }
+        if review.auto_done {
+            let accepted = if config.finalize_for(slug).agent.is_some() {
+                "auto_done = true: approved items are accepted and merged without a human"
             } else {
-                ", no DoD checks to run before the Reviewer"
+                "auto_done = true: approved items are accepted without a human"
             };
-            println!(
-                "[{name}]: OK (auto = true, max_rework = {}{checks})",
-                review.max_rework
-            );
+            settings.push(accepted.to_string());
+        }
+        if !settings.is_empty() {
+            println!("[{name}]: OK ({})", settings.join(", "));
         }
     }
 }

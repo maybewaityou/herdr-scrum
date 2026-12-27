@@ -11,10 +11,14 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use super::agents::{on_this_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
-use super::reviews::blocking_review;
+use super::items::query_item;
+use super::reviews::{blocking_review, pending_review};
+use super::transitions::move_reviewed;
 use super::turns::mark_known;
 use super::{Store, now_rfc3339};
-use crate::domain::{AutoReview, AutoReviewStep, EventKind, ReworkBy, StopCause};
+use crate::domain::{
+    AutoReview, AutoReviewStep, EventKind, Item, ItemReview, ReworkBy, StopCause, short_commit,
+};
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
                        a.reason, a.stop_cause, a.note, a.opened_at, a.workspace_id, a.tab_id";
@@ -65,6 +69,8 @@ pub enum NextStep<'a> {
         /// What was found wanting, if that is not what the step before judged.
         commit: Option<&'a str>,
     },
+    /// A human accepts it. When the item is accepted without one,
+    /// [`Store::finish_review`] has recorded that together with the verdict.
     Approved,
     Stopped {
         cause: StopCause,
@@ -124,17 +130,83 @@ fn step(
     if changed == 1
         && let Some(cause) = cause
     {
+        let note = note.unwrap_or_default();
+        let (kind, note) = match cause {
+            StopCause::NotAccepted => (EventKind::AutoDoneFailed, note.to_string()),
+            _ => (
+                EventKind::AutoReviewStopped,
+                cause.template().replace("{}", note),
+            ),
+        };
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                review.item_id,
-                now,
-                EventKind::AutoReviewStopped.as_str(),
-                cause.template().replace("{}", note.unwrap_or_default())
-            ],
+            params![review.item_id, now, kind.as_str(), note],
         )?;
     }
     Ok(changed == 1)
+}
+
+/// Have an item accepted without a human, now that `review` has approved it.
+///
+/// It belongs to the verdict: a human who looks at the item must never find it
+/// approved and nobody about to accept it. A Reviewer that a human asked for has
+/// no Automatic Review, so this begins one.
+pub(super) fn accept_next(tx: &Transaction<'_>, review: &ItemReview) -> Result<(), StoreError> {
+    let accepting = AutoReviewStep::Accepting.as_str();
+    let changed = tx.execute(
+        "UPDATE auto_review
+         SET step = ?1, opened_at = NULL, stop_cause = NULL, note = NULL,
+             head_commit = COALESCE(?2, head_commit)
+         WHERE item_id = ?3 AND review_id = ?4 AND superseded_at IS NULL",
+        params![accepting, review.commit, review.item_id, review.id],
+    )?;
+    if changed == 1 {
+        return Ok(());
+    }
+    let now = now_rfc3339();
+    tx.execute(
+        "UPDATE auto_review SET superseded_at = ?1
+         WHERE item_id = ?2 AND superseded_at IS NULL",
+        params![now, review.item_id],
+    )?;
+    tx.execute(
+        "INSERT INTO auto_review (item_id, requested_at, step, head_commit, review_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![review.item_id, now, accepting, review.commit, review.id],
+    )?;
+    Ok(())
+}
+
+/// Check that nobody has begun to deal with `item` since the Automatic Review `id`
+/// set out to accept it. Returns the reviewed commit, and the note that says in
+/// the history on what grounds the item is accepted.
+pub(super) fn accepted_by(
+    tx: &Transaction<'_>,
+    item: &Item,
+    id: i64,
+) -> Result<(Option<String>, String), StoreError> {
+    let approved: Option<(Option<String>, Option<String>)> = tx
+        .query_row(
+            "SELECT a.head_commit, r.reviewer_agent
+             FROM auto_review a LEFT JOIN item_review r ON r.id = a.review_id
+             WHERE a.id = ?1 AND a.item_id = ?2 AND a.step = 'accepting'
+               AND a.superseded_at IS NULL",
+            params![id, item.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((commit, reviewer)) = approved else {
+        return Err(StoreError::AutoReviewOver(item.key.clone()));
+    };
+    let reviewer = reviewer.unwrap_or_default();
+    let note = match &commit {
+        Some(commit) => format!(
+            "reviewer {reviewer} approved commit {}",
+            short_commit(commit)
+        ),
+        None => format!("reviewer {reviewer} approved it"),
+    };
+    Ok((commit, note))
 }
 
 /// Cancel the Reviewer that the current Automatic Review of an item started, if
@@ -159,18 +231,34 @@ fn cancel_its_review(tx: &Transaction<'_>, item_id: i64, note: &str) -> Result<(
     Ok(())
 }
 
+/// The human does not have to hear of the last approval of an item any more.
+fn forget_approval(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    let approval: Option<i64> = tx.query_row(
+        "SELECT MAX(id) FROM item_event WHERE item_id = ?1 AND kind = ?2",
+        params![item_id, EventKind::ReviewApproved.as_str()],
+        |row| row.get(0),
+    )?;
+    match approval {
+        Some(approval) => mark_known(tx, approval),
+        None => Ok(()),
+    }
+}
+
 /// SQL condition: the Automatic Review `a` is one that stopped because its
 /// Reviewer gave no verdict, as in [`AutoReview::gave_up_on`].
 pub(super) const WITHOUT_VERDICT: &str =
     "a.step = 'stopped' AND a.stop_cause = 'no_verdict' AND a.superseded_at IS NULL";
 
-/// End an Automatic Review that has no verdict, now that a human has started
-/// somebody who sees to the item. It does not need them any more.
-pub(super) fn end_without_verdict(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+/// End an Automatic Review that has no verdict or could not accept the item, now
+/// that a human has started somebody who sees to that. It does not need them any
+/// more.
+pub(super) fn end_for_human(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         &format!(
             "UPDATE auto_review AS a SET superseded_at = ?1
-             WHERE a.item_id = ?2 AND {WITHOUT_VERDICT}"
+             WHERE a.item_id = ?2 AND a.superseded_at IS NULL
+               AND (({WITHOUT_VERDICT}) OR a.step = 'accepting'
+                    OR (a.step = 'stopped' AND a.stop_cause = 'not_accepted'))"
         ),
         params![now_rfc3339(), item_id],
     )?;
@@ -194,6 +282,8 @@ impl Store {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
         cancel_its_review(&tx, item_id, "the item was reported again")?;
+        // It was about something else.
+        forget_approval(&tx, item_id)?;
         tx.execute(
             "UPDATE auto_review SET superseded_at = ?1
              WHERE item_id = ?2 AND superseded_at IS NULL",
@@ -259,7 +349,40 @@ impl Store {
         Ok(left == 1)
     }
 
-    /// Leave an item to the human who has cancelled its review.
+    /// Move an approved item from Review to Done for the Automatic Review `id`.
+    /// Where a Finalizer is to do that, see [`Store::start_finalize`].
+    pub fn accept_reviewed(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        id: i64,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        let (_, note) = accepted_by(&tx, &item, id)?;
+        // Of a human, who wants to know more.
+        if pending_review(&tx, item.id)?.is_some() {
+            return Err(StoreError::AutoReviewOver(item.key.clone()));
+        }
+        move_reviewed(&tx, &item, &note)?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Whether the Automatic Review `id` is still to accept its item.
+    pub fn is_accepting(&self, id: i64) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM auto_review
+                            WHERE id = ?1 AND step = 'accepting' AND superseded_at IS NULL)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Leave an item to the human who has cancelled its review, or to whoever goes
+    /// on with it.
     pub fn end_auto_review(&self, id: i64) -> Result<(), StoreError> {
         self.conn.execute(
             "UPDATE auto_review SET superseded_at = ?1 WHERE id = ?2 AND superseded_at IS NULL",
@@ -284,18 +407,29 @@ impl Store {
         Ok(())
     }
 
-    /// A human goes on with an item whose Reviewer has given up. What that one
-    /// says from now on comes too late.
+    /// A human goes on with an item whose Reviewer has given up, or which was about
+    /// to be accepted without them. What the Reviewer says from now on comes too
+    /// late, and nobody else accepts the item.
     ///
-    /// The Automatic Review stays as it is: it needs the human until they have
-    /// done what they set out to.
-    pub fn take_over_review(&mut self, item_id: i64) -> Result<(), StoreError> {
+    /// Without a verdict, the Automatic Review stays as it is: it needs the human
+    /// until they have done what they set out to. Returns whether there was an
+    /// acceptance to take over.
+    pub fn take_over_review(&mut self, item_id: i64) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         if blocking_review(&tx, item_id)?.is_none() {
             cancel_its_review(&tx, item_id, "a human went on without its verdict")?;
         }
+        let taken_over = tx.execute(
+            "UPDATE auto_review SET step = 'approved', opened_at = NULL
+             WHERE item_id = ?1 AND step = 'accepting' AND superseded_at IS NULL",
+            [item_id],
+        )? == 1;
+        if taken_over {
+            // Otherwise they would be told to accept what they are dealing with.
+            forget_approval(&tx, item_id)?;
+        }
         tx.commit()?;
-        Ok(())
+        Ok(taken_over)
     }
 
     /// Get to be the only process that sets out to do the step.
@@ -446,9 +580,11 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{Board, CheckState, Item, ItemReview, ReviewState, Status};
+    use crate::domain::{
+        Automation, Board, CheckState, ReviewState, ReviewVerdict, Status, automatic_acceptance,
+    };
     use crate::store::sqlite::test_support::*;
-    use crate::store::{NewReview, NewRework};
+    use crate::store::{EntryVerdicts, NewFinalize, NewReview, NewRework};
 
     const CHECKING: FirstStep = FirstStep::Checking { commit: None };
 
@@ -625,6 +761,243 @@ mod tests {
         assert!(store.blocking_review(item.id).unwrap().is_some());
     }
 
+    /// The Reviewer has approved commit `abc`, and with `auto_done` the item is
+    /// about to be accepted.
+    fn approved(store: &mut Store, board: &Board, item: &Item, auto_done: bool) -> AutoReview {
+        let asking = store
+            .start_auto_review(item.id, Some("abc"), FirstStep::Asking)
+            .unwrap();
+        start_test_review_for(store, board.id, &item.key, Some(asking.id));
+        let next = NextStep::Reviewing { commit: None };
+        assert!(store.step_auto_review(&asking, next, true).unwrap());
+        approve(store, board, item, auto_done);
+        current(store, item)
+    }
+
+    fn approve(store: &mut Store, board: &Board, item: &Item, auto_done: bool) {
+        let (key, token) = (&item.key, "secret-token");
+        let (verdict, entries) = (ReviewVerdict::Approved, EntryVerdicts::default());
+        store
+            .finish_review(board.id, key, verdict, None, token, auto_done, entries)
+            .expect("verdict");
+    }
+
+    fn finalize(store: &mut Store, board: &Board, item: &Item, id: i64) -> Result<(), StoreError> {
+        let request = NewFinalize {
+            board_id: board.id,
+            key: &item.key,
+            agent: "finalize-s-1",
+            pane_id: None,
+            workspace_id: None,
+            tab_id: None,
+            token: "finalize-token",
+            base_ref: Some("main"),
+            head_ref: Some("scrum/demo/s-1"),
+            worktree_path: None,
+            source_checkout: None,
+            auto_review: Some(id),
+        };
+        store.start_finalize(request).map(|_| ())
+    }
+
+    #[test]
+    fn an_approval_is_accepted_once_by_a_finalizer_or_without_one() {
+        for merge in [true, false] {
+            let (mut store, board, item) = in_review();
+            let review = approved(&mut store, &board, &item, true);
+            assert_eq!(review.step, AutoReviewStep::Accepting);
+            assert_eq!(review.commit.as_deref(), Some("abc"));
+            assert!(review.is_waiting(), "the Reviewer cannot do it");
+            assert!(store.is_accepting(review.id).unwrap());
+
+            if merge {
+                finalize(&mut store, &board, &item, review.id).unwrap();
+                let round = store.current_finalize(item.id).unwrap().unwrap();
+                assert_eq!(round.reviewed_commit.as_deref(), Some("abc"));
+                // The Finalizer may still fail to start, and then the human hears.
+                assert!(store.is_accepting(review.id).unwrap());
+            } else {
+                let done = store.accept_reviewed(board.id, &item.key, review.id);
+                let done = done.unwrap();
+                assert_eq!(done.status, Status::Done);
+                assert_eq!(done.agent_name, None, "as if a human had accepted it");
+                assert!(!store.is_accepting(review.id).unwrap());
+            }
+            let events = store.events_for_item(item.id).unwrap();
+            let accepted = automatic_acceptance(&events).expect("automatic");
+            let note = "reviewer review-s-1 approved commit abc";
+            assert_eq!(accepted.note.as_deref(), Some(note));
+
+            assert!(finalize(&mut store, &board, &item, review.id).is_err());
+            if !merge {
+                let again = store.accept_reviewed(board.id, &item.key, review.id);
+                assert!(matches!(again, Err(StoreError::AutoReviewOver(_))));
+            }
+        }
+    }
+
+    #[test]
+    fn a_review_that_a_human_asked_for_is_accepted_as_well() {
+        let (mut store, board, item) = in_review();
+        let asked = store
+            .start_review(NewReview {
+                board_id: board.id,
+                key: &item.key,
+                reviewer_agent: "review-s-1",
+                reviewer_pane: None,
+                reviewer_workspace: None,
+                reviewer_tab: None,
+                token: "secret-token",
+                base_ref: None,
+                head_ref: None,
+                commit: Some("def"),
+                auto_review: None,
+            })
+            .unwrap();
+        assert_eq!(asked.commit.as_deref(), Some("def"));
+        assert!(store.current_auto_review(item.id).unwrap().is_none());
+        approve(&mut store, &board, &item, true);
+        let review = current(&store, &item);
+        assert_eq!(review.step, AutoReviewStep::Accepting);
+        assert_eq!(review.review_id, Some(asked.id));
+        assert_eq!(review.commit.as_deref(), Some("def"));
+
+        // It stopped before, and a human wanted another opinion.
+        let (mut store, board, item) = in_review();
+        let first = FirstStep::Stopped {
+            cause: StopCause::ReworkLimit,
+            note: None,
+        };
+        let old = store.start_auto_review(item.id, None, first).unwrap();
+        start_test_review(&mut store, board.id, &item.key);
+        approve(&mut store, &board, &item, true);
+        let review = current(&store, &item);
+        assert_ne!(review.id, old.id);
+        assert_eq!(review.step, AutoReviewStep::Accepting);
+    }
+
+    #[test]
+    fn what_was_approved_for_a_human_is_not_accepted_afterwards() {
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, false);
+        assert_eq!(review.step, AutoReviewStep::Reviewing);
+        let next = NextStep::Approved;
+        assert!(store.step_auto_review(&review, next, false).unwrap());
+        assert!(store.open_auto_reviews(board.id).unwrap().is_empty());
+        let refused = store.accept_reviewed(board.id, &item.key, review.id);
+        assert!(matches!(refused, Err(StoreError::AutoReviewOver(_))));
+    }
+
+    /// Whoever sets out to accept the item finds that it is not theirs any more.
+    #[test]
+    fn a_human_who_deals_with_an_approved_item_comes_first() {
+        type Act = fn(&mut Store, &Board, &Item);
+        let acts: [(&str, Act); 6] = [
+            ("accept", |store, _, item| {
+                assert!(store.take_over_review(item.id).unwrap());
+                assert!(!store.take_over_review(item.id).unwrap());
+            }),
+            ("merge", |store, board, item| {
+                start_test_finalize(store, board.id, &item.key);
+            }),
+            ("review", |store, board, item| {
+                start_test_review(store, board.id, &item.key);
+            }),
+            ("return", |store, board, item| {
+                let rework = NewRework {
+                    by: ReworkBy::Human,
+                    reason: "no tests",
+                    commit: None,
+                };
+                let returned = store.rework_item(board.id, &item.key, rework, None);
+                returned.unwrap();
+            }),
+            ("take back", |store, board, item| {
+                let moved = store.move_item(board.id, &item.key, Status::InProgress);
+                moved.unwrap();
+            }),
+            ("report again", |store, _, item| {
+                let review = store.start_auto_review(item.id, Some("def"), FirstStep::Asking);
+                review.unwrap();
+            }),
+        ];
+        for (what, act) in acts {
+            for claimed in [false, true] {
+                let (mut store, board, item) = in_review();
+                let review = approved(&mut store, &board, &item, true);
+                if claimed {
+                    assert!(store.claim_auto_review(&review).unwrap());
+                }
+                act(&mut store, &board, &item);
+
+                assert!(!store.is_accepting(review.id).unwrap(), "{what}");
+                assert!(!store.claim_auto_review(&review).unwrap(), "{what}");
+                let before = store.get_item(board.id, &item.key).unwrap().unwrap();
+                let refused = store.accept_reviewed(board.id, &item.key, review.id);
+                assert!(refused.is_err(), "{what}");
+                assert!(finalize(&mut store, &board, &item, review.id).is_err());
+                let after = store.get_item(board.id, &item.key).unwrap().unwrap();
+                assert_eq!(after.status, before.status, "{what}");
+                let next = NextStep::Stopped {
+                    cause: StopCause::NotAccepted,
+                    note: Some("too late"),
+                };
+                assert!(!store.step_auto_review(&review, next, false).unwrap());
+                let events = store.events_for_item(item.id).unwrap();
+                assert!(automatic_acceptance(&events).is_none(), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_approval_only_asks_for_the_human_when_nobody_accepts_the_item() {
+        let news = |store: &Store, board: &Board| {
+            let by = Automation {
+                review: true,
+                facilitator: false,
+            };
+            let turns = store.undecided_turns(board.id, by).unwrap();
+            let reasons = turns.iter().filter_map(|turn| turn.reason(by));
+            reasons.collect::<Vec<_>>()
+        };
+        let waits = "approved and waiting to be accepted · reviewer review-s-1";
+        let (mut store, board, item) = in_review();
+        approved(&mut store, &board, &item, false);
+        assert_eq!(news(&store, &board), [waits]);
+
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        assert_eq!(news(&store, &board), [""; 0]);
+        // `auto_done` was turned off before anybody got to it.
+        let next = NextStep::Approved;
+        assert!(store.step_auto_review(&review, next, false).unwrap());
+        assert_eq!(news(&store, &board), [waits]);
+
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        let next = NextStep::Stopped {
+            cause: StopCause::NotAccepted,
+            note: Some(AutoReview::UNCOMMITTED),
+        };
+        assert!(store.step_auto_review(&review, next, false).unwrap());
+        let why = "approved, but it could not be accepted · its checkout has uncommitted changes";
+        assert_eq!(news(&store, &board), [why]);
+
+        // They know: it is them who go on with it.
+        let (mut store, board, item) = in_review();
+        approved(&mut store, &board, &item, true);
+        store.take_over_review(item.id).unwrap();
+        assert_eq!(news(&store, &board), [""; 0]);
+
+        // There is something new to review.
+        let (mut store, board, item) = in_review();
+        approved(&mut store, &board, &item, true);
+        store
+            .start_auto_review(item.id, Some("def"), CHECKING)
+            .unwrap();
+        assert_eq!(news(&store, &board), [""; 0]);
+    }
+
     #[test]
     fn it_needs_the_human_until_somebody_they_started_sees_to_the_item() {
         for merge in [false, true] {
@@ -687,6 +1060,7 @@ mod tests {
             token: "t",
             base_ref: None,
             head_ref: None,
+            commit: None,
             auto_review,
         };
         let refused = store.start_review(review(Some(old.id))).unwrap_err();

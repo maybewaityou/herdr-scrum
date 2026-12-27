@@ -1,5 +1,6 @@
 //! Automatic Review: what happens between a Completion Report and the point
-//! where a human is needed (ADR 0002).
+//! where a human is needed (ADR 0002), or, with `review.auto_done`, the point
+//! where the item is accepted without one (ADR 0003).
 //!
 //! An item that was moved to Review explicitly is checked against the
 //! Definition of Done and then judged by a Reviewer. What is not accepted goes
@@ -8,9 +9,10 @@
 //! No process sees that through. Whoever moves the item, records a verdict or
 //! syncs finds in the database how far it has come ([`AutoReview`]), and takes
 //! it as far as it gets without waiting ([`Conductor::go_on`]). What takes long
-//! is done in a Herdr tab: the checks by `item check`, starting a Reviewer and
-//! returning the item by `item review continue` ([`run_steps`]). An agent's sandbox
-//! may not let it reach Herdr; the tab is then opened by the next sync.
+//! is done in a Herdr tab: the checks by `item check`, starting a Reviewer,
+//! returning the item and accepting it by `item review continue` ([`run_steps`]).
+//! An agent's sandbox may not let it reach Herdr; the tab is then opened by the
+//! next sync.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -20,18 +22,19 @@ use std::path::{Path, PathBuf};
 use anyhow::anyhow;
 use jiff::{SignedDuration, Timestamp};
 
-use super::dod::{check_dir, clean_commit, head};
+use super::dod::{check_dir, clean_commit, head, is_clean};
+use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::rework::{failed_checks, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
-use crate::config::Config;
+use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AgentStatus, AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview,
     ReviewState, ReworkBy, Status, StopCause, automatic_reworks, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
-    AgentStateUpdate, FirstStep, NewRework, NextStep, REVIEW_SETTLE_GRACE_SECS, Store,
+    AgentStateUpdate, FirstStep, NewRework, NextStep, REVIEW_SETTLE_GRACE_SECS, Store, StoreError,
 };
 
 mod checks;
@@ -55,6 +58,8 @@ pub enum Notice {
     Asking { key: String, tab: String },
     /// The item is being returned for Rework, by a tab.
     Returning { key: String, tab: String },
+    /// The item is being accepted, by a tab.
+    Accepting { key: String, tab: String },
     /// No tab could be opened. The next sync tries again.
     Waiting {
         key: String,
@@ -105,6 +110,7 @@ impl fmt::Display for Notice {
             Notice::Returning { key, tab } => {
                 write!(f, "{key}: returning it for Rework from tab {tab}")
             }
+            Notice::Accepting { key, tab } => write!(f, "{key}: accepting it from tab {tab}"),
             Notice::Waiting { key, what, reason } => {
                 write!(f, "{key}: the next sync {what} ({reason})")
             }
@@ -134,20 +140,29 @@ impl Progress {
 
 /// Whether an explicit move to Review starts Automatic Review on this board.
 pub fn is_on(config: &Config, board: &Board) -> bool {
-    config.review_for(&board.slug).automatic()
+    config.review_for(&board.slug).auto
 }
 
-/// The Automatic Review of every item in Review on a board, by item id. Empty
-/// where it is off: nothing goes on with those that had begun.
+/// Whether something still goes on with an Automatic Review. Where it is off,
+/// `review.auto_done` can only want what a Reviewer has approved to be accepted.
+fn is_wanted(settings: &ReviewSettings, review: &AutoReview) -> bool {
+    settings.auto || settings.auto_done && review.is_acceptance()
+}
+
+/// The Automatic Review of every item in Review on a board, by item id, without
+/// those that nothing goes on with, see [`is_wanted`].
 pub fn current(
     store: &Store,
     config: &Config,
     board: &Board,
 ) -> anyhow::Result<HashMap<i64, AutoReview>> {
-    if !is_on(config, board) {
+    let settings = config.review_for(&board.slug);
+    if !settings.auto && !settings.auto_done {
         return Ok(HashMap::new());
     }
-    Ok(store.current_auto_reviews(board.id)?)
+    let mut reviews = store.current_auto_reviews(board.id)?;
+    reviews.retain(|_, review| is_wanted(&settings, review));
+    Ok(reviews)
 }
 
 /// Ask for the Automatic Review of an item that was just moved to Review
@@ -162,10 +177,27 @@ pub(super) fn request(
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<Option<Notice>> {
-    if !is_on(config, board) {
-        return Ok(None);
-    }
     let current = store.current_auto_review(item.id)?;
+    if !is_on(config, board) {
+        // Nobody reviews what its agent has done since the approval, unless the
+        // human wants that.
+        let accepting = current.filter(|it| it.step == AutoReviewStep::Accepting);
+        let changed = accepting.filter(|it| match Checkout::of(board, config, item) {
+            Ok(checkout) => checkout.may_differ_from(it.commit.as_deref()),
+            Err(_) => true,
+        });
+        let next = NextStep::Stopped {
+            cause: StopCause::NotAccepted,
+            note: Some(AutoReview::REPORTED_AGAIN),
+        };
+        return match changed {
+            Some(review) if store.step_auto_review(&review, next, false)? => {
+                let stopped = store.current_auto_review(item.id)?;
+                Ok(stopped.map(|review| Notice::stopped(&item.key, &review)))
+            }
+            _ => Ok(None),
+        };
+    }
     let checkout = match Checkout::of(board, config, item) {
         Ok(checkout) => checkout,
         // The human has to know that nobody will judge it.
@@ -227,6 +259,49 @@ impl Checkout {
     /// Whether it may hold something that was not there at `commit`.
     fn may_differ_from(&self, commit: Option<&str>) -> bool {
         commit.is_none() || self.commit.as_deref() != commit || self.uncommitted
+    }
+}
+
+/// Why the checkout of an item is not what its Reviewer approved, if it is not.
+/// Nobody has judged anything else, so nothing else is accepted without a human.
+fn unreviewed(
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    review: &AutoReview,
+) -> anyhow::Result<Option<String>> {
+    let dir = match checkout_dir(board, config, item) {
+        Ok(dir) => dir,
+        Err(error) => return Ok(review.commit.is_some().then(|| format!("{error:#}"))),
+    };
+    let Some(commit) = &review.commit else {
+        // Without Git there is nothing to compare.
+        return Ok(head(&dir).map(|_| AutoReview::UNKNOWN_COMMIT.to_string()));
+    };
+    if head(&dir).as_ref() != Some(commit) {
+        return Ok(Some(
+            AutoReview::CHANGED.replace("{}", short_commit(commit)),
+        ));
+    }
+    Ok((!is_clean(&dir)?).then(|| AutoReview::UNCOMMITTED.to_string()))
+}
+
+/// Check once more that the Automatic Review `id` may accept an item, whose DoD
+/// checks have taken a while.
+pub(super) fn confirm(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    id: i64,
+) -> anyhow::Result<()> {
+    let review = store
+        .current_auto_review(item.id)?
+        .filter(|it| it.id == id && it.step == AutoReviewStep::Accepting)
+        .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
+    match unreviewed(board, config, item, &review)? {
+        Some(why) => Err(anyhow!(why)),
+        None => Ok(()),
     }
 }
 
@@ -336,6 +411,12 @@ pub fn after_cancelled_review(
     Ok(Progress::default())
 }
 
+/// Leave it to the human after all to accept an item that a Reviewer has approved.
+/// `false` when nobody was about to accept it.
+pub fn cancel_acceptance(store: &mut Store, item: &Item) -> anyhow::Result<bool> {
+    Ok(store.take_over_review(item.id)?)
+}
+
 /// Go on with an item whose checks the human has just run themselves.
 pub fn after_checks_by_hand(
     store: &mut Store,
@@ -379,9 +460,6 @@ pub fn run_steps(
     id: i64,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    if !is_on(config, board) {
-        return Ok(());
-    }
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process is already at work on {key}"));
     };
@@ -445,27 +523,46 @@ impl<'a> Conductor<'a> {
         key: &str,
         agents: &[AgentStateUpdate],
     ) -> anyhow::Result<Option<Notice>> {
-        if !is_on(self.config, self.board) {
-            return Ok(None);
-        }
         let mut moved = false;
         loop {
             let Some((item, review)) = self.current(key)? else {
                 return Ok(None);
             };
+            if !self.goes_on(&review)? || self.has_to_wait(&item, &review)? {
+                return Ok(None);
+            }
             if self.leave_step(&item, &review, Caller::Passing(agents))? {
                 moved = true;
                 continue;
             }
             return match review.step {
-                AutoReviewStep::Asking | AutoReviewStep::Returning if review.is_waiting() => {
-                    self.launch(herdr, &item, &review)
-                }
+                _ if review.is_waiting() => self.launch(herdr, &item, &review),
                 // Whoever has stopped it says so.
                 AutoReviewStep::Stopped if moved => Ok(Some(Notice::stopped(key, &review))),
                 _ => Ok(None),
             };
         }
+    }
+
+    /// Whether the settings, which may have changed, still want the next step.
+    fn goes_on(&mut self, review: &AutoReview) -> anyhow::Result<bool> {
+        let settings = self.config.review_for(&self.board.slug);
+        if review.step == AutoReviewStep::Accepting && !settings.auto_done {
+            let next = NextStep::Approved;
+            self.store.step_auto_review(review, next, false)?;
+            return Ok(false);
+        }
+        Ok(is_wanted(&settings, review))
+    }
+
+    /// Whether checks that a human runs have to end first: the Done gate would
+    /// refuse, and what they leave in the checkout may be gone in a moment.
+    fn has_to_wait(&self, item: &Item, review: &AutoReview) -> anyhow::Result<bool> {
+        if review.step != AutoReviewStep::Accepting || !review.is_waiting() {
+            return Ok(false);
+        }
+        let round = self.store.current_check(item.id)?;
+        Ok(round.is_some_and(|round| running_place(self.store, &round).is_some()))
     }
 
     /// Go to the next step if what the current one waits for has happened.
@@ -493,7 +590,16 @@ impl<'a> Conductor<'a> {
                     Err(error) => self.stop(review, StopCause::Failed, Some(&format!("{error:#}"))),
                 }
             }
-            AutoReviewStep::Asking | AutoReviewStep::Returning => {
+            AutoReviewStep::Accepting if claimed || review.is_waiting() => {
+                if self.store.leave_to_human(review)? {
+                    return Ok(true);
+                }
+                match unreviewed(self.board, self.config, item, review)? {
+                    Some(why) => self.stop(review, StopCause::NotAccepted, Some(&why)),
+                    None => Ok(false),
+                }
+            }
+            AutoReviewStep::Asking | AutoReviewStep::Returning | AutoReviewStep::Accepting => {
                 let lock = lock_name(review.id);
                 let gone = Alive::was_killed(self.store, &lock)
                     || (tab::is_overdue(review.opened_at.as_deref())
@@ -502,11 +608,16 @@ impl<'a> Conductor<'a> {
                     return Ok(false);
                 }
                 Alive::forget(self.store, &lock);
-                let what = match review.step {
-                    AutoReviewStep::Asking => AutoReview::ASKING_INTERRUPTED,
-                    _ => AutoReview::RETURNING_INTERRUPTED,
+                let (cause, what) = match review.step {
+                    AutoReviewStep::Asking => (StopCause::Failed, AutoReview::ASKING_INTERRUPTED),
+                    AutoReviewStep::Returning => {
+                        (StopCause::Failed, AutoReview::RETURNING_INTERRUPTED)
+                    }
+                    // It had come as far as starting the Finalizer.
+                    _ if self.store.leave_to_human(review)? => return Ok(true),
+                    _ => (StopCause::NotAccepted, AutoReview::ACCEPTING_INTERRUPTED),
                 };
-                self.stop(review, StopCause::Failed, Some(what))
+                self.stop(review, cause, Some(what))
             }
             AutoReviewStep::Reviewing => self.leave_reviewing(item, review, caller),
             AutoReviewStep::Approved | AutoReviewStep::Stopped => Ok(false),
@@ -642,16 +753,12 @@ impl<'a> Conductor<'a> {
         review: &AutoReview,
     ) -> anyhow::Result<Option<Notice>> {
         let key = item.key.clone();
-        let asking = review.step == AutoReviewStep::Asking;
-        let waiting = |key, reason| Notice::Waiting {
-            key,
-            what: if asking {
-                "starts a Reviewer"
-            } else {
-                "returns it for Rework"
-            },
-            reason,
+        let (what, label) = match review.step {
+            AutoReviewStep::Asking => ("starts a Reviewer", "start review"),
+            AutoReviewStep::Returning => ("returns it for Rework", "rework"),
+            _ => ("accepts it", "accept"),
         };
+        let waiting = |key, reason| Notice::Waiting { key, what, reason };
         // A human can move the item from any session. A tab here would be out of
         // place, and the sync over there would close one of its own instead.
         if !self.store.is_in_this_session(item.id)? {
@@ -661,9 +768,12 @@ impl<'a> Conductor<'a> {
         if !self.store.claim_auto_review(review)? {
             return Ok(None);
         }
-        Ok(Some(match self.open_tab(herdr, item, review, asking) {
-            Ok(tab) if asking => Notice::Asking { key, tab },
-            Ok(tab) => Notice::Returning { key, tab },
+        Ok(Some(match self.open_tab(herdr, item, review, label) {
+            Ok(tab) => match review.step {
+                AutoReviewStep::Asking => Notice::Asking { key, tab },
+                AutoReviewStep::Returning => Notice::Returning { key, tab },
+                _ => Notice::Accepting { key, tab },
+            },
             Err(error) => {
                 self.store.release_auto_review(review)?;
                 waiting(key, format!("{error:#}"))
@@ -676,10 +786,9 @@ impl<'a> Conductor<'a> {
         herdr: &Herdr,
         item: &Item,
         review: &AutoReview,
-        asking: bool,
+        what: &str,
     ) -> anyhow::Result<String> {
         let dir = checkout_dir(self.board, self.config, item)?;
-        let what = if asking { "start review" } else { "rework" };
         let label = format!("{} · {what}", item_label(item));
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
         if let Some(old) = &review.tab_id {
@@ -702,6 +811,9 @@ impl<'a> Conductor<'a> {
             let Some((item, review)) = current else {
                 return Ok(());
             };
+            if !self.goes_on(&review)? {
+                return Ok(());
+            }
             if self.leave_step(&item, &review, Caller::Worker)? {
                 moved = true;
                 continue;
@@ -709,6 +821,7 @@ impl<'a> Conductor<'a> {
             let goes_on = match review.step {
                 AutoReviewStep::Asking => self.ask(&item, &review, out)?,
                 AutoReviewStep::Returning => self.give_back(&item, &review, out)?,
+                AutoReviewStep::Accepting => self.accept(&item, &review, out)?,
                 AutoReviewStep::Stopped if moved => {
                     // The transcript is a service to whoever watches.
                     let _ = writeln!(out, "{}", Notice::stopped(key, &review));
@@ -794,6 +907,48 @@ impl<'a> Conductor<'a> {
                 self.stop(review, StopCause::Failed, Some(note))
             }
         }
+    }
+
+    /// Accept an item the way a human does with `d`.
+    fn accept(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        out: &mut dyn Write,
+    ) -> anyhow::Result<bool> {
+        let key = &item.key;
+        let _ = writeln!(out, "\naccepting {key}…");
+        // Accepting runs the checks that have not passed yet. Whether the checkout
+        // can be used at all is for `move_one` to say.
+        let _turn = (self.config.dod_for(&self.board.slug).gate_active())
+            .then(|| checkout_dir(self.board, self.config, item).ok())
+            .flatten()
+            .and_then(|dir| checks::take_turn(&dir, out).ok());
+        let options = MoveOptions {
+            accepting: Some(review.id),
+            ..MoveOptions::default()
+        };
+        let (store, board, config) = (&mut *self.store, self.board, self.config);
+        let outcome = match move_one(store, board, config, key, Status::Done, options) {
+            Ok(outcome) => outcome,
+            // This changes nothing if somebody else has begun to deal with it.
+            Err(error) => {
+                let why = format!("{error:#}");
+                return self.stop(review, StopCause::NotAccepted, Some(&why));
+            }
+        };
+        for warning in &outcome.warnings {
+            let _ = writeln!(out, "warning: {warning}");
+        }
+        let _ = match &outcome.finalize_started {
+            Some(finalizer) => {
+                // The Finalizer goes on from here.
+                self.store.end_auto_review(review.id)?;
+                writeln!(out, "{} merges {key}", finalizer.agent_name)
+            }
+            None => writeln!(out, "{key} is Done"),
+        };
+        Ok(false)
     }
 }
 

@@ -19,6 +19,7 @@ use crate::store::{NewAgentLink, NewReview, NewRework, Store};
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
 use super::completion::{report_instructions, review_section};
+use super::dod::head;
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
@@ -568,6 +569,10 @@ pub struct ReviewOptions {
     pub dod: Vec<DodItem>,
     /// The Automatic Review that asks. It returns a rejected item for Rework.
     pub auto_review: Option<i64>,
+    /// Whether an approved item is accepted without a human, `review.auto_done`.
+    pub auto_done: bool,
+    /// Whether a Finalizer merges what is accepted.
+    pub finalizer: bool,
 }
 
 impl Default for ReviewOptions {
@@ -581,6 +586,8 @@ impl Default for ReviewOptions {
             language: AgentLanguage::English,
             dod: Vec::new(),
             auto_review: None,
+            auto_done: false,
+            finalizer: false,
         }
     }
 }
@@ -589,7 +596,8 @@ impl ReviewOptions {
     /// How `config` wants Reviewers started on `board`. Without an `agent_kind`
     /// it is the configured one.
     pub fn from_config(config: &Config, board: &Board, agent_kind: Option<String>) -> Self {
-        let agent_kind = agent_kind.unwrap_or_else(|| config.review_for(&board.slug).agent);
+        let settings = config.review_for(&board.slug);
+        let agent_kind = agent_kind.unwrap_or(settings.agent);
         Self {
             agent_args: config.agent_args_for(&agent_kind),
             agent_kind,
@@ -599,6 +607,8 @@ impl ReviewOptions {
             language: config.agent_language(),
             dod: config.dod_for(&board.slug).items.clone(),
             auto_review: None,
+            auto_done: settings.auto_done,
+            finalizer: config.finalize_for(&board.slug).agent.is_some(),
         }
     }
 }
@@ -608,7 +618,7 @@ impl ReviewOptions {
 /// The reviewer gets its own pane, agent name and one-time token. It is
 /// explicitly forbidden from changing code; its only write action is
 /// `item review finish`, which records a verdict. The item stays in Review
-/// unless `review.auto_done` turns an approval into Done.
+/// until it is accepted, by a human or because of `review.auto_done`.
 pub fn request_review(
     store: &mut Store,
     board: &Board,
@@ -742,6 +752,10 @@ pub fn request_review(
         options,
     );
 
+    // Read before the Reviewer looks at anything: if its verdict is about more than
+    // this, the item is not accepted without a human.
+    let commit = head(Path::new(&prompt_repo));
+
     // Record the pending round before booting the reviewer so the TUI can show
     // "reviewing…" immediately; roll it back if herdr cannot start the agent.
     let round = store.start_review(NewReview {
@@ -754,6 +768,7 @@ pub fn request_review(
         token: &token,
         base_ref: base_branch.as_deref(),
         head_ref: branch.as_deref(),
+        commit: commit.as_deref(),
         auto_review: options.auto_review,
     });
     let round = match round {
@@ -881,6 +896,35 @@ fn build_review_prompt(
              for word, so name every problem, where it is, and what would resolve it."
         }
     };
+    let after_approval = match (
+        language.is_chinese(),
+        options.auto_done,
+        options.finalizer && branch.is_some(),
+    ) {
+        (true, false, _) => "审核通过后，工作项仍停留在 Review 等待人工接受。",
+        (true, true, true) => {
+            "没有人会再看一遍：审核通过后，工作项会被自动接受，并直接合并到它的基础分支。\
+             只要还有疑问，就驳回。只有你审核的那个提交会被接受，\
+             所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
+        }
+        (true, true, false) => {
+            "没有人会再看一遍：审核通过后，工作项会被自动接受，直接进入 Done。\
+             只要还有疑问，就驳回。只有你审核的那个提交会被接受，\
+             所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
+        }
+        (false, false, _) => "An approval keeps the item in Review for a human to accept.",
+        (false, true, true) => {
+            "Nobody looks at the item again: once you approve it, it is accepted automatically and \
+             merged into its Base Branch. Reject it if you have any doubt. Only the commit you \
+             review is accepted, so leave no changed or new files in the checkout, or a human has \
+             to step in."
+        }
+        (false, true, false) => {
+            "Nobody looks at the item again: once you approve it, it is accepted automatically and \
+             goes to Done. Reject it if you have any doubt. Only the commit you review is \
+             accepted, so leave no changed or new files in the checkout, or a human has to step in."
+        }
+    };
     let scrum = own_command();
     let inspect = match (language.is_chinese(), branch, base_branch) {
         (true, Some(branch), Some(base)) => format!(
@@ -943,7 +987,7 @@ fn build_review_prompt(
 用下面的命令记录恰好一条结论（token 证明你是审核者）：\n\
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
-审核通过后，工作项仍停留在 Review 等待人工接受，除非启用了 review.auto_done。\
+{after_approval}\
 {after_rejection}\n\n\
 如果无法完成审核，运行：\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
@@ -981,7 +1025,7 @@ Rules:\n\
 Record exactly one verdict with this command (the token proves you are the reviewer):\n\
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
-An approval keeps the item in Review for a human to accept unless review.auto_done is enabled. \
+{after_approval} \
 {after_rejection}\n\n\
 If you cannot complete the review, run:\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
@@ -2191,6 +2235,57 @@ mod tests {
             assert!(plain.contains(by_hand), "{plain}");
             assert!(!plain.contains(heading), "{plain}");
             assert!(!plain.contains(automatic), "{plain}");
+        }
+    }
+
+    #[test]
+    fn the_review_brief_says_what_an_approval_does() {
+        for (language, human, unseen, merged, done) in [
+            (
+                AgentLanguage::English,
+                "for a human to accept",
+                "Nobody looks at the item again",
+                "merged into its Base Branch",
+                "goes to Done",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "等待人工接受",
+                "没有人会再看一遍",
+                "直接合并到它的基础分支",
+                "直接进入 Done",
+            ),
+        ] {
+            let brief = |auto_done, finalizer, branch: Option<&str>| {
+                let options = ReviewOptions {
+                    language: language.clone(),
+                    auto_done,
+                    finalizer,
+                    ..ReviewOptions::default()
+                };
+                build_review_prompt(
+                    &item(),
+                    None,
+                    None,
+                    "/repo",
+                    "demo",
+                    "token",
+                    branch,
+                    branch.and(Some("main")),
+                    &options,
+                )
+            };
+            let branch = Some("scrum/demo/s-12");
+            for (prompt, wanted) in [
+                (brief(false, true, branch), [true, false, false, false]),
+                (brief(true, true, branch), [false, true, true, false]),
+                // Nobody merges, or the work is on the Base Branch already.
+                (brief(true, false, branch), [false, true, false, true]),
+                (brief(true, true, None), [false, true, false, true]),
+            ] {
+                let has = [human, unseen, merged, done].map(|part| prompt.contains(part));
+                assert_eq!(has, wanted, "{prompt}");
+            }
         }
     }
 

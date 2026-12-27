@@ -274,6 +274,7 @@ mod tests {
                 head_ref: Some("scrum/demo/s-1"),
                 worktree_path: None,
                 source_checkout: None,
+                auto_review: None,
             };
             self.store.start_finalize(round).expect("start");
             self.item = self

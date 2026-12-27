@@ -8,16 +8,12 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, EventKind, ItemReview, ReviewVerdict, Status, hanging,
+    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewState, ReviewVerdict, hanging,
     parse_dod_verdicts,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
-use crate::service::moves::apply_link_side_effects;
-use crate::service::{
-    MoveOptions, ReviewOptions, Undelivered, announce, move_one, refresh_item_badges,
-    refresh_workspace_summary, request_review,
-};
+use crate::service::{ReviewOptions, Undelivered, announce, refresh_item_badges, request_review};
 use crate::store::{EntryVerdicts, Store};
 
 pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -152,22 +148,16 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         warnings.push(problem);
     }
 
-    // Auto-done goes through the shared move service so the DoD gate and the
-    // finalizer apply exactly as they do for a human accept. The store only
-    // performs the move itself when neither gate exists.
-    let gated = config.finalize_for(&board.slug).agent.is_some()
-        || dod.enforce != Enforce::Off && !dod.is_empty();
     let auto_done = config.review_for(&board.slug).auto_done;
-    let auto_done_now = auto_done && !gated;
     let automatic = auto_review::awaits_verdict(&store, config, &board, &before)?;
-    let mut outcome = store
+    let outcome = store
         .finish_review(
             board.id,
             &args.key,
             verdict,
             args.note.as_deref(),
             &args.token,
-            auto_done_now,
+            auto_done,
             EntryVerdicts {
                 criteria: &criteria,
                 dod: &dod_verdicts,
@@ -177,41 +167,6 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
-    if outcome.item.status == Status::Done {
-        // auto-done accepted the item inside `finish_review`; the link it just
-        // cleared still names the implementation tab that must be closed.
-        apply_link_side_effects(&herdr, &store, Some(&before), &outcome.item, mode);
-        refresh_workspace_summary(&herdr, &store, &board, mode);
-    }
-
-    let mut finalize_started = None;
-    let mut gate_error = None;
-    if verdict == ReviewVerdict::Approved && auto_done && gated {
-        match move_one(
-            &mut store,
-            &board,
-            config,
-            &args.key,
-            Status::Done,
-            MoveOptions::default(),
-        ) {
-            Ok(moved) => {
-                warnings.extend(moved.warnings);
-                finalize_started = moved.finalize_started;
-                if let Some(item) = moved.items.into_iter().next() {
-                    outcome.item = item;
-                }
-            }
-            // The verdict is recorded either way; a failed gate only keeps
-            // the item in Review for a human.
-            Err(error) => {
-                let why = format!("{error:#}");
-                let kind = EventKind::AutoDoneFailed;
-                store.record_item_event(board.id, &args.key, kind, Some(&why))?;
-                gate_error = Some(why);
-            }
-        }
-    }
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
     let progress = auto_review::after_review(
         &mut store,
@@ -229,51 +184,28 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for warning in &warnings {
         eprintln!("warning: {warning}");
     }
-    if let Some(error) = &gate_error {
-        eprintln!("warning: auto-done did not run: {error}");
-    }
 
     if args.json {
-        match &finalize_started {
-            Some(started) => println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "review": outcome.review,
-                    "item": outcome.item,
-                    "finalize_started": true,
-                    "finalize": started,
-                }))?
-            ),
-            None => println!("{}", serde_json::to_string_pretty(&outcome)?),
-        }
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
         print_notices(&progress.notices, None, true);
         return Ok(());
     }
 
-    if let Some(started) = &finalize_started {
-        println!(
-            "{} review approved; finalize started as {} (item stays in Review until `item finalize finish`)",
-            outcome.item.key, started.agent_name
-        );
-    } else {
-        match (verdict, outcome.item.status) {
-            (ReviewVerdict::Approved, Status::Done) => {
-                println!("{} review approved; item moved to Done", outcome.item.key)
-            }
-            (ReviewVerdict::Approved, _) => println!(
-                "{} review approved; item stays in Review (accept with `item move {} done`)",
-                outcome.item.key, outcome.item.key
-            ),
-            // Another process may be faster, and there is no notice then.
-            (ReviewVerdict::Rejected, _) if automatic => println!(
-                "{} review rejected; Automatic Review takes it from here",
-                outcome.item.key
-            ),
-            (ReviewVerdict::Rejected, _) => println!(
-                "{} review rejected; item stays in Review (a human can return it with `item rework`)",
-                outcome.item.key
-            ),
+    let key = &outcome.item.key;
+    match verdict {
+        // Another process may be faster, and there is no notice then.
+        ReviewVerdict::Approved if auto_done => {
+            println!("{key} review approved; it is accepted next, without a human")
         }
+        ReviewVerdict::Approved => println!(
+            "{key} review approved; item stays in Review (accept with `item move {key} done`)"
+        ),
+        ReviewVerdict::Rejected if automatic => {
+            println!("{key} review rejected; Automatic Review takes it from here")
+        }
+        ReviewVerdict::Rejected => println!(
+            "{key} review rejected; item stays in Review (a human can return it with `item rework`)"
+        ),
     }
     if let Some(note) = &outcome.review.note {
         println!("note: {note}");
@@ -332,6 +264,22 @@ fn dod_coverage_problem(
 fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
+    if let Some(item) = store.get_item(board.id, &args.key)?
+        && let Some(approved) = store.current_review(item.id)?
+        && approved.state == ReviewState::Approved
+        && auto_review::cancel_acceptance(&mut store, &item)?
+    {
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&approved)?);
+        } else {
+            println!(
+                "{} is not accepted automatically any more; it stays in Review \
+                 (accept with `item move {} done`)",
+                item.key, item.key
+            );
+        }
+        return Ok(());
+    }
     let caller_pane = own_pane_id();
     let review = store.cancel_review(
         board.id,

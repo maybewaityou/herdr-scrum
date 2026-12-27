@@ -613,11 +613,13 @@ pub struct StartConfig {
 /// `agent` selects the default reviewer kind; unset falls back to
 /// `default_agent_kind`, then `claude`. `auto_done` is off by default: an
 /// approval leaves the item in Review with an "agent approved" marker, and a
-/// human accepts it. Enabling it lets an approved verdict move Review -> Done
-/// directly. A rejection by a reviewer that a human started never changes the
-/// status; its note stays for the human to act on. `auto` turns on Automatic
-/// Review: an item that is moved to Review explicitly is checked, reviewed and
-/// returned for Rework without a human, `max_rework` times in a row at most.
+/// human accepts it. With it, an approved item is accepted as if a human had:
+/// the Done gate, and the Finalizer if there is one. A rejection by a reviewer
+/// that a human started never changes the status; its note stays for the human
+/// to act on. `auto` turns on Automatic Review: an item that is moved to Review
+/// explicitly is checked, reviewed and returned for Rework without a human,
+/// `max_rework` times in a row at most. With both, no human sees an item between
+/// its Completion Report and its Base Branch (ADR 0003).
 ///
 /// Every field is optional so `[boards.<slug>.review]` can override single
 /// settings; [`Config::review_for`] resolves the defaults.
@@ -642,24 +644,12 @@ pub struct ReviewSettings {
     /// then `claude`. An explicit `--agent` on the CLI or the TUI dropdown
     /// overrides it.
     pub agent: String,
-    /// What the config says; [`ReviewSettings::automatic`] is what happens.
+    /// Whether Automatic Review judges what is reported.
     pub auto: bool,
     /// How often in a row Automatic Review may return an item for Rework.
     pub max_rework: u32,
+    /// Whether an approved item is accepted without a human.
     pub auto_done: bool,
-}
-
-impl ReviewSettings {
-    /// Whether Automatic Review runs. Together with `auto_done`, an item would
-    /// get from its agent to Done without a human, so then it does not.
-    pub fn automatic(&self) -> bool {
-        self.auto && !self.auto_done
-    }
-
-    /// The contradiction that [`ReviewSettings::automatic`] resolves.
-    pub fn conflicts(&self) -> bool {
-        self.auto && self.auto_done
-    }
 }
 
 /// Settings for the Git side of an item's work.
@@ -1940,26 +1930,31 @@ mod tests {
     }
 
     #[test]
-    fn automatic_review_is_off_by_default_and_never_joins_auto_done() {
-        assert!(!Config::default().review_for("any").automatic());
+    fn a_board_can_turn_automatic_review_and_acceptance_off_one_by_one() {
+        let default = Config::default().review_for("any");
+        assert!(!default.auto && !default.auto_done);
         let config: Config = toml::from_str(
             r#"
             [review]
             auto = true
+            auto_done = true
 
             [boards.docs.review]
             auto = false
 
-            [boards.hands-off.review]
-            auto_done = true
+            [boards.careful.review]
+            auto_done = false
             "#,
         )
         .expect("config");
-        assert!(config.review_for("any").automatic());
-        assert!(!config.review_for("any").conflicts());
-        assert!(!config.review_for("docs").automatic());
-        let both = config.review_for("hands-off");
-        assert!(both.conflicts() && !both.automatic());
+        for (slug, auto, auto_done) in [
+            ("any", true, true),
+            ("docs", false, true),
+            ("careful", true, false),
+        ] {
+            let review = config.review_for(slug);
+            assert_eq!((review.auto, review.auto_done), (auto, auto_done), "{slug}");
+        }
     }
 
     #[test]

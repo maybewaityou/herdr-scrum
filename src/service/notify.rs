@@ -46,8 +46,7 @@ fn try_announce(
 ) -> anyhow::Result<()> {
     let review = config.review_for(&board.slug);
     let by = Automation {
-        review: review.automatic(),
-        auto_done: review.auto_done,
+        review: review.auto,
         facilitator: config.facilitator_for(&board.slug).enabled,
     };
     let title = notification_title(Some(&board.slug));

@@ -22,7 +22,7 @@ pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, agent_settles_in, agent_sync_transition,
 };
-pub use auto_review::{AutoReview, AutoReviewStep, StopCause};
+pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::Completion;

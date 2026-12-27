@@ -77,8 +77,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item, accept it or start another review right away, in the TUI and the CLI. That
   cancels the open review. Until then a late verdict still counts.
 - An agent that merely stopped does not start Automatic Review. If the sandbox of an
-  agent or a Reviewer cannot reach Herdr, the next sync takes the next step. With
-  `auto_done` on as well, Automatic Review does not run, and `doctor` says so.
+  agent or a Reviewer cannot reach Herdr, the next sync takes the next step.
+- Automatic Acceptance: with `[review] auto_done = true` next to `auto = true`, an item
+  that the Reviewer approved is accepted as if you had pressed `d`, so that it gets from
+  the agent's report through the checks, the review and the finalizer to Done without
+  you. Work then reaches the Base Branch before you have looked at it; ADR 0003 says why
+  and at what price. Both settings are off by default, and a board can turn either off
+  under `[boards.<slug>.review]`. Pushing and starting the next item stay with you.
+- Only the commit that was reviewed is accepted automatically. After a new commit, with
+  uncommitted changes in the checkout, or when accepting or merging fails, the item stays
+  in Review and you are notified once why. What you do with the item before that comes
+  first, and what was approved before you turned `auto_done` on still waits for you.
+- The history (`auto_accepted`), `item show` (`automatic_acceptance` in `--json`) and the
+  TUI details show that an item was accepted automatically, and which commit had been
+  approved. The review brief tells the Reviewer that nobody looks at the work after it.
+- `item review cancel` also stops an acceptance that is about to happen without you.
 - The review brief has the results of the Definition of Done checks, if they ran since
   the item entered Review.
 - The Reviewer gives a verdict on every acceptance criterion, not only on the entries
@@ -202,6 +215,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The commands in task and review briefs run the build that wrote the brief, as
   the finalizer's already did: by name when `herdr-scrum` leads to it, by its
   full path otherwise.
+- `[review] auto_done` without `auto`, for reviews that you start, now accepts an item
+  from a Herdr tab instead of inside `item review finish`, which failed when the
+  Reviewer's sandbox could not reach Herdr. The output of that command therefore still
+  shows the item in Review, without `finalize_started` and `finalize` in `--json`. Work
+  that changed after the review is no longer accepted.
 - A debug build (`cargo run`) no longer opens the default database, where the
   live board is: opening it migrates the schema, which an older installed
   release may not support. Without `HERDR_PLUGIN_STATE_DIR` it stops with an

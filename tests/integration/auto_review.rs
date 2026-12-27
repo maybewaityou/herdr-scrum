@@ -35,6 +35,18 @@ pub struct Board {
 
 impl Board {
     pub fn new(config: &str) -> Self {
+        let board = Self::with_an_item(config);
+        for args in [
+            &["item", "move", "S-1", "in-progress"][..],
+            &["item", "link", "S-1", "--pane", PANE, "--agent", "dev"],
+        ] {
+            board.ok(args);
+        }
+        board
+    }
+
+    /// The same with S-1 in Ready.
+    pub fn with_an_item(config: &str) -> Self {
         let temp = tempfile::tempdir().expect("tempdir");
         let project = temp.path().join("demo");
         fs::create_dir_all(&project).expect("project dir");
@@ -50,8 +62,6 @@ impl Board {
         for args in [
             &["item", "new", "retry uploads"][..],
             &["item", "move", "S-1", "ready"],
-            &["item", "move", "S-1", "in-progress"],
-            &["item", "link", "S-1", "--pane", PANE, "--agent", "dev"],
         ] {
             board.ok(args);
         }
@@ -243,6 +253,14 @@ impl Board {
         }
     }
 
+    pub fn wait_until_ran(&self, checks: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.ran() != checks {
+            assert!(Instant::now() < deadline, "ran: {:?}", self.ran());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub fn closed(&self) -> String {
         let closed = PathBuf::from(format!("{}.state", self.log.display())).join("closed");
         fs::read_to_string(closed).unwrap_or_default()
@@ -322,8 +340,9 @@ fn it_is_off_by_default_and_every_board_can_decide() {
             "[review]\nauto = true\n[boards.demo.review]\nauto = false\n",
             false,
         ),
-        // An item would get to Done without a human.
-        ("[review]\nauto = true\nauto_done = true\n", false),
+        // It does not matter who accepts the item then.
+        ("[review]\nauto = true\nauto_done = true\n", true),
+        ("[review]\nauto_done = true\n", false),
     ] {
         let board = Board::new(&format!("{config}{CHECKS}"));
         board.report();
@@ -481,7 +500,8 @@ fn nothing_goes_on_for_an_item_that_left_review() {
     let board = Board::new(&format!("{AUTO}{slow}"));
     board.report();
     let tab = board.tab().stdout(Stdio::piped()).spawn().expect("run");
-    board.wait_for_round("running");
+    // A round is running a moment before its first command is.
+    board.wait_until_ran("first");
     board.ok(&["item", "move", "S-1", "in-progress"]);
 
     let output = tab.wait_with_output().expect("wait");
@@ -562,7 +582,7 @@ fn a_human_can_run_the_checks_at_any_time_in_review() {
 }
 
 #[test]
-fn doctor_tells_where_automatic_review_does_not_run() {
+fn doctor_tells_what_happens_without_a_human() {
     let doctor = |config: &str| {
         let board = Board::new(config);
         let output = board.ok(&["doctor"]);
@@ -578,12 +598,21 @@ fn doctor_tells_where_automatic_review_does_not_run() {
         doctor(&format!("{AUTO}max_rework = 1\n")),
         "[review]: OK (auto = true, max_rework = 1, no DoD checks to run before the Reviewer)"
     );
-    let both = doctor(&format!(
-        "{AUTO}[boards.demo.review]\nauto_done = true\n{CHECKS}"
-    ));
-    assert!(both.contains("[review]: OK"), "{both}");
-    assert!(
-        both.contains("[boards.demo.review]: WARNING auto does not run together with auto_done"),
-        "{both}"
+    let accepts = "auto_done = true: approved items are accepted";
+    assert_eq!(
+        doctor(&format!(
+            "{AUTO}auto_done = true\n{CHECKS}[finalize]\nagent = \"claude\"\n\
+             [boards.demo.review]\nauto = false\n\
+             [boards.other.review]\nauto_done = false\n"
+        )),
+        format!(
+            "[review]: OK (auto = true, max_rework = 2, {accepts} and merged without a human)\n\
+             [boards.demo.review]: OK ({accepts} and merged without a human)\n\
+             [boards.other.review]: OK (auto = true, max_rework = 2)"
+        )
+    );
+    assert_eq!(
+        doctor("[review]\nauto_done = true\n"),
+        format!("[review]: OK ({accepts} without a human)")
     );
 }

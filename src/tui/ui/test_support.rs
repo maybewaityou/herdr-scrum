@@ -83,6 +83,7 @@ pub(super) fn finished_review(state: ReviewState) -> ItemReview {
         token: String::new(),
         base_ref: None,
         head_ref: None,
+        commit: None,
         requested_at: "2026-12-10T00:00:00Z".to_string(),
         state,
         note: Some("missing tests".to_string()),
@@ -134,6 +135,7 @@ pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {
         state: FinalizeState::Pending,
         note: None,
         finished_at: None,
+        reviewed_commit: None,
         merge_commit: None,
     }
 }

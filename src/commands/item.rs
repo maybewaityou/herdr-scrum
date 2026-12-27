@@ -13,7 +13,7 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::domain::{
     Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status,
-    hanging, short_commit,
+    automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::auto_review::{self, CheckRun, check_item};
@@ -437,6 +437,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "dod": dod,
             "check_round": check_round,
             "auto_review": auto_review,
+            "automatic_acceptance": automatic_acceptance(&events),
             "dor": dor,
             "events": events,
             "dependencies": {
@@ -537,6 +538,10 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(review) = &auto_review {
         let (step, detail) = (review.step.label(), review.detail());
         println!("  auto review: {step}{}", in_brackets(detail));
+    }
+    if let Some(event) = automatic_acceptance(&events) {
+        let grounds = event.note.as_deref().unwrap_or("review approved");
+        println!("  accepted:    automatically ({grounds})");
     }
     if !dod.is_empty() {
         let commit = dod
@@ -646,7 +651,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = ctx.config;
     let options = MoveOptions {
         force: args.force,
-        skip_herdr: false,
+        ..MoveOptions::default()
     };
 
     let outcome = match (&args.key, args.status, args.to) {

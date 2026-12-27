@@ -108,6 +108,7 @@ pub(super) fn start_test_review_for(
             token: "secret-token",
             base_ref: None,
             head_ref: None,
+            commit: None,
             auto_review,
         })
         .expect("start review")
@@ -127,6 +128,7 @@ pub(super) fn start_test_finalize(store: &mut Store, board_id: i64, key: &str) -
             head_ref: Some("scrum/demo/s-1"),
             worktree_path: Some("/tmp/wt-s-1"),
             source_checkout: Some("/tmp/repo"),
+            auto_review: None,
         })
         .expect("start finalize")
 }
