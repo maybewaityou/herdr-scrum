@@ -102,7 +102,7 @@ pub enum StoreError {
     #[error("item {0} has no pending review")]
     ReviewNotFound(String),
 
-    #[error("item {0} was reported again or left Review")]
+    #[error("item {0} was reported again, left Review, or somebody else deals with it")]
     AutoReviewOver(String),
 
     /// Only what is accepted without a human has to wait for them.

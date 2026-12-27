@@ -8,9 +8,9 @@ The price is that work enters the Base Branch before anyone has looked at it. A 
 
 - **Only reviewed work is accepted.** The checkout has to be at the commit that the Reviewer was given, without uncommitted changes, and the Finalizer may only add merges with the Base Branch. New files count as changes even if the user has Git hide them, and a repository without a commit is not taken for a board without Git.
 - **Dependencies come first.** An item that depends on unfinished ones is not accepted. The check at the start does not see a dependency that is added later. `d` does not look for one either, because a human can tell whether it matters.
-- **The human comes first.** Whoever accepts, returns or cancels the item, asks for another review or reports it again before the acceptance decides what happens to it. Once a Finalizer has been started the item is accepted: `item review cancel` refuses, and `item finalize cancel` stops the merge.
+- **The human comes first.** Whoever accepts, returns or cancels the item, asks for another review or reports it again before the acceptance decides what happens to it. The same holds between a failed merge and the Rework that follows from it. Once a Finalizer has been started the item is accepted: `item review cancel` refuses, and `item finalize cancel` stops the merge.
 - **It is not retroactive.** What was approved while `auto_done` was off waits for the human, also after it is turned on.
-- **A failure ends it.** The item stays in Review, and the human is told once and why. Nothing is tried again.
+- **A failure ends it, unless the item has to change.** The item stays in Review, and the human is told once and why. Nothing is tried again. The exception is an item that cannot be merged without a change to its code: the tests fail on it together with the Base Branch, or a conflict has no obvious resolution. The Finalizer declares that, and with `review.auto` on the item goes back to its agent for **Rework**. It comes to Done only through new checks, another review and another merge.
 - **It leaves a trace.** The history, `item show` and the TUI say that the item was accepted automatically, on which commit and by which Reviewer's approval.
 - **Pushing stays with the human.** The merge is local and can be undone until then.
 
@@ -21,10 +21,14 @@ Both settings are off by default, and a board can turn either off for itself.
 - **Keep the human's acceptance** (ADR 0002): rejected as the only way to work. It remains the default, and each board can keep it.
 - **Accept in the process that records the verdict**, as `auto_done` used to: rejected. That process belongs to the Reviewer, whose sandbox may keep it from reaching Herdr, and then no Finalizer starts. The acceptance is a recorded step of the Automatic Review instead. Any process that reaches Herdr can take it, normally the next sync, and only one of them does.
 - **Merge without the Finalizer**, as a Reviewer has already judged the item: rejected. The Reviewer sees the item's branch, not what it becomes together with the Base Branch.
+- **Leave every failed merge to the human**: rejected. Several agents work at the same time, so an item often passes its review and then fails together with what was merged in the meantime. The human could only pass the Finalizer's note on to the agent, which takes no judgement.
+- **Return an item after every failed merge**: rejected. No change to the item helps against a missing permission or a Base Branch whose own tests fail, and a round of Rework would hide that from the human.
+- **Let the Finalizer change the code**: rejected. That change would enter the Base Branch without a review.
 - **Start the next Ready item as well**: still rejected. What to work on next is the Product Owner's decision.
 
 ## Consequences
 
+- A failed merge and a rejection share `review.max_rework`, so an item cannot go around forever. When no Rework is left it stays in Review, and the human is told once.
 - The Reviewer is the last one to look, so its brief says that an approval merges the item.
 - `auto_done` without `auto`, for reviews that a human starts, follows the same rules: it no longer accepts work that changed after the review.
 - Outside of `worktree` mode items share a checkout, and uncommitted changes of another item stop the acceptance. Boards that want to run unattended should use `worktree` mode.

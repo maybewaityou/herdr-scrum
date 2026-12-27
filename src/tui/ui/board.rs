@@ -1057,6 +1057,15 @@ mod tests {
         finalize.state = FinalizeState::Failed;
         view.finalizes.insert(1, finalize);
         assert!(!card(&view).contains("needs you"));
+
+        // Its agent has to change the item before it can be merged.
+        view.auto_reviews
+            .insert(1, auto_review(1, AutoReviewStep::Returning));
+        let text = card(&view);
+        for part in ["finalize failed", "returning for Rework"] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert!(!text.contains("needs you"), "{text}");
     }
 
     #[test]

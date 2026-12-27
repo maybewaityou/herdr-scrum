@@ -205,11 +205,12 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   最多 2 轮,人手动退回后重新计数。Rework 后没有新提交,或 Reviewer 没给结论就退出时,停下并通知人。
 - [x] **自动接受**(默认关闭,2026-12-27 决定):`auto_done` 与 `auto` 同时打开时,审核通过后自动走完接受与合并,
   见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。只接受审核过的提交,推送仍由人来做。
+  不改代码就无法合并时自动退回 Rework,与审核退回共用次数;其他合并失败仍由人处理。
 - [x] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
   关闭正在工作的 Agent 的窗格不触发这个事件,由下一次同步处理。
 - [x] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
   不用常驻进程,因为插件更新不会重启旧进程。
-- [x] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
+- [x] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败(自动退回的除外)、
   Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。同一件事只通知一次,由先抢占到这条
   工作项事件的进程发出。冲刺超期由 Facilitator 每天通知一次,直到冲刺被关闭或取消(2026-12-26 商定)。
 - [x] **升级前备份**(来自 M13 的 Retro):升级数据库结构之前先备份,备份失败就不升级。

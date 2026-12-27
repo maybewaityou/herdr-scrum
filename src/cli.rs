@@ -580,6 +580,11 @@ pub struct FinalizeFailArgs {
     #[arg(long)]
     pub note: Option<String>,
 
+    /// The item cannot be merged without a change to its code; needs --note.
+    /// Automatic Review returns an item that it accepted for Rework
+    #[arg(long, requires = "note")]
+    pub needs_rework: bool,
+
     /// One-time token printed in the finalizer's brief
     #[arg(long)]
     pub token: String,

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::agents::{on_this_server, this_server};
 use super::checks::{end_checks, request_check};
@@ -19,7 +19,8 @@ use super::transitions::move_reviewed;
 use super::turns::mark_known;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AutoReview, AutoReviewStep, EventKind, Item, ItemReview, ReworkBy, StopCause, short_commit,
+    AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemReview, ReworkBy, StopCause,
+    automatic_reworks, short_commit,
 };
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
@@ -42,6 +43,11 @@ fn map_auto_review(row: &Row<'_>) -> rusqlite::Result<AutoReview> {
         workspace_id: row.get("workspace_id")?,
         tab_id: row.get("tab_id")?,
     })
+}
+
+fn auto_review_by_id(conn: &Connection, id: i64) -> Result<AutoReview, StoreError> {
+    let query = format!("SELECT {COLUMNS} FROM auto_review a WHERE a.id = ?1");
+    Ok(conn.query_row(&query, [id], map_auto_review)?)
 }
 
 /// Where an Automatic Review begins.
@@ -99,8 +105,24 @@ pub enum TakeOver {
     Nothing,
     /// An acceptance, which does not happen any more.
     Acceptance,
+    /// A return for Rework, which does not happen any more.
+    Rework,
     /// It is too late for that: this Finalizer merges the item.
     Merging { finalizer: String },
+}
+
+/// What an item needs that could not be merged without a change to it, see
+/// [`Store::fail_finalize_for_rework`].
+#[derive(Debug, Clone, Copy)]
+pub struct Unmerged<'a> {
+    /// What the Finalizer says about it.
+    pub note: &'a str,
+    /// What the Developer Agent is told.
+    pub reason: &'a str,
+    /// What the item's checkout is at. The Finalizer may have left its merge there.
+    pub commit: Option<&'a str>,
+    /// `review.max_rework`
+    pub max_rework: u32,
 }
 
 /// See [`Store::step_auto_review`].
@@ -190,6 +212,66 @@ pub(super) fn accept_next(tx: &Transaction<'_>, review: &ItemReview) -> Result<(
     Ok(())
 }
 
+/// Have an item returned for Rework whose merge has just failed, or leave it to the
+/// human if that was done often enough. `events` is its history.
+///
+/// It belongs to the failure: an item in Review must never have a merge that failed
+/// for this reason and nobody to go on with it. The Automatic Review that accepted
+/// the item is over, so this begins one. It has the approval that did not lead to a
+/// merge; nothing else that is returned has one.
+pub(super) fn return_next(
+    tx: &Transaction<'_>,
+    item_id: i64,
+    events: &[ItemEvent],
+    unmerged: &Unmerged<'_>,
+) -> Result<AutoReview, StoreError> {
+    let now = now_rfc3339();
+    tx.execute(
+        "UPDATE auto_review SET superseded_at = ?1
+         WHERE item_id = ?2 AND superseded_at IS NULL",
+        params![now, item_id],
+    )?;
+    tx.execute(
+        "INSERT INTO auto_review (item_id, requested_at, step, head_commit, reason, review_id)
+         VALUES (?1, ?2, ?3, ?4, ?5,
+                 (SELECT MAX(id) FROM item_review WHERE item_id = ?1 AND state = 'approved'))",
+        params![
+            item_id,
+            now,
+            AutoReviewStep::Returning.as_str(),
+            unmerged.commit,
+            unmerged.reason
+        ],
+    )?;
+    let review = auto_review_by_id(tx, tx.last_insert_rowid())?;
+    if automatic_reworks(events) < unmerged.max_rework as usize {
+        return Ok(review);
+    }
+    let why = unmerged.note.trim().lines().next().unwrap_or_default();
+    let next = NextStep::Stopped {
+        cause: StopCause::ReworkLimit,
+        note: Some(&AutoReview::NOT_MERGED.replace("{}", why)),
+    };
+    step(tx, &review, next, false)?;
+    auto_review_by_id(tx, review.id)
+}
+
+/// Check that nobody has begun to deal with `item` since Automatic Review set out to
+/// return it.
+pub(super) fn guard_returning(conn: &Connection, item: &Item) -> Result<(), StoreError> {
+    let returning = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM auto_review
+                        WHERE item_id = ?1 AND step = 'returning' AND superseded_at IS NULL)",
+        [item.id],
+        |row| row.get(0),
+    )?;
+    if returning {
+        Ok(())
+    } else {
+        Err(StoreError::AutoReviewOver(item.key.clone()))
+    }
+}
+
 /// Check that nobody has begun to deal with `item` since the Automatic Review `id`
 /// set out to accept it, and that it still may. Returns the reviewed commit, and the
 /// note that says in the history on what grounds the item is accepted.
@@ -265,14 +347,14 @@ pub(super) const WITHOUT_VERDICT: &str =
     "a.step = 'stopped' AND a.stop_cause = 'no_verdict' AND a.superseded_at IS NULL";
 
 /// End an Automatic Review that has no verdict, could not start or return somebody,
-/// or could not accept the item, now that a human has started somebody who sees to
-/// that. It does not need them any more.
+/// could not accept the item, or was about to accept or return it, now that a human
+/// has started somebody who sees to that. It does not need them any more.
 pub(super) fn end_for_human(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         &format!(
             "UPDATE auto_review AS a SET superseded_at = ?1
              WHERE a.item_id = ?2 AND a.superseded_at IS NULL
-               AND (({WITHOUT_VERDICT}) OR a.step = 'accepting'
+               AND (({WITHOUT_VERDICT}) OR a.step IN ('accepting', 'returning')
                     OR (a.step = 'stopped' AND a.stop_cause IN ('failed', 'not_accepted')))"
         ),
         params![now_rfc3339(), item_id],
@@ -309,11 +391,7 @@ impl Store {
             params![item_id, now, commit],
         )?;
         let id = tx.last_insert_rowid();
-        let find = |tx: &Transaction<'_>| {
-            let query = format!("SELECT {COLUMNS} FROM auto_review a WHERE a.id = ?1");
-            tx.query_row(&query, [id], map_auto_review)
-        };
-        let review = find(&tx)?;
+        let review = auto_review_by_id(&tx, id)?;
         match first {
             FirstStep::Checking { commit } => {
                 request_check(&tx, item_id, commit)?;
@@ -327,7 +405,7 @@ impl Store {
                 step(&tx, &review, next, false)?;
             }
         }
-        let review = find(&tx)?;
+        let review = auto_review_by_id(&tx, id)?;
         tx.commit()?;
         Ok(review)
     }
@@ -391,6 +469,11 @@ impl Store {
         guard_dependencies(&self.conn, item)
     }
 
+    /// Refuse to return `item` without a human who has begun to deal with it.
+    pub fn guard_returning(&self, item: &Item) -> Result<(), StoreError> {
+        guard_returning(&self.conn, item)
+    }
+
     /// Whether the Automatic Review `id` is still to accept its item.
     pub fn is_accepting(&self, id: i64) -> Result<bool, StoreError> {
         Ok(self.conn.query_row(
@@ -428,8 +511,8 @@ impl Store {
     }
 
     /// A human goes on with an item whose Reviewer has given up, or which was about
-    /// to be accepted without them. What the Reviewer says from now on comes too
-    /// late, and nobody else accepts the item.
+    /// to be accepted or returned without them. What the Reviewer says from now on
+    /// comes too late, and nobody else accepts or returns the item.
     ///
     /// Without a verdict, the Automatic Review stays as it is: it needs the human
     /// until they have done what they set out to.
@@ -455,9 +538,24 @@ impl Store {
             // Otherwise they would be told to accept what they are dealing with.
             forget_approval(&tx, item_id)?;
         }
+        let kept = tx.execute(
+            "UPDATE auto_review SET superseded_at = ?1
+             WHERE item_id = ?2 AND step = 'returning' AND superseded_at IS NULL",
+            params![now_rfc3339(), item_id],
+        )? == 1;
+        if kept {
+            // Nor of what it was to be returned for.
+            tx.execute(
+                "UPDATE item_event SET announced_at = at
+                 WHERE item_id = ?1 AND announced_at IS NULL",
+                [item_id],
+            )?;
+        }
         tx.commit()?;
         Ok(if taken_over {
             TakeOver::Acceptance
+        } else if kept {
+            TakeOver::Rework
         } else {
             TakeOver::Nothing
         })
@@ -612,10 +710,11 @@ mod tests {
     use super::*;
 
     use crate::domain::{
-        Automation, Board, CheckState, ReviewState, ReviewVerdict, Status, automatic_acceptance,
+        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Status,
+        automatic_acceptance,
     };
     use crate::store::sqlite::test_support::*;
-    use crate::store::{EntryVerdicts, NewFinalize, NewReview, NewRework};
+    use crate::store::{EntryVerdicts, NewAgentLink, NewFinalize, NewReview, NewRework};
 
     const CHECKING: FirstStep = FirstStep::Checking { commit: None };
 
@@ -941,6 +1040,7 @@ mod tests {
                     by: ReworkBy::Human,
                     reason: "no tests",
                     commit: None,
+                    unmerged_base: None,
                 };
                 let returned = store.rework_item(board.id, &item.key, rework, None);
                 returned.unwrap();
@@ -978,6 +1078,165 @@ mod tests {
                 assert!(!store.step_auto_review(&review, next, false).unwrap());
                 let events = store.events_for_item(item.id).unwrap();
                 assert!(automatic_acceptance(&events).is_none(), "{what}");
+            }
+        }
+    }
+
+    const UNMERGED: Unmerged = Unmerged {
+        note: "2 tests fail\nin a.rs",
+        reason: "The merge failed: 2 tests fail",
+        commit: Some("def"),
+        max_rework: 1,
+    };
+
+    /// The Finalizer of an item that was accepted without a human says that it cannot
+    /// be merged without a change to it.
+    fn unmerged(store: &mut Store, board: &Board, item: &Item) -> AutoReview {
+        let review = approved(store, board, item, true);
+        finalize(store, board, item, review.id).unwrap();
+        store.end_auto_review(review.id).unwrap();
+        let (round, next) = store
+            .fail_finalize_for_rework(board.id, &item.key, "finalize-token", UNMERGED)
+            .unwrap();
+        assert_eq!(round.state, FinalizeState::Failed);
+        assert_eq!(round.note.as_deref(), Some(UNMERGED.note));
+        let next = next.expect("Automatic Review goes on");
+        assert_ne!(next.id, review.id);
+        assert_eq!(next.review_id, review.review_id);
+        next
+    }
+
+    fn news(store: &Store, board: &Board) -> Vec<String> {
+        let by = Automation {
+            review: true,
+            facilitator: false,
+        };
+        let turns = store.undecided_turns(board.id, by).unwrap();
+        turns.iter().filter_map(|turn| turn.reason(by)).collect()
+    }
+
+    #[test]
+    fn an_item_that_needs_a_change_to_be_merged_goes_back() {
+        let (mut store, board, item) = in_review();
+        let returning = unmerged(&mut store, &board, &item);
+        assert_eq!(returning.step, AutoReviewStep::Returning);
+        assert!(returning.is_waiting(), "the Finalizer may not reach Herdr");
+        assert_eq!(returning.reason.as_deref(), Some(UNMERGED.reason));
+        assert_eq!(returning.commit.as_deref(), Some("def"));
+        assert_eq!(store.open_auto_reviews(board.id).unwrap().len(), 1);
+        assert_eq!(news(&store, &board), [""; 0]);
+        let events = store.events_for_item(item.id).unwrap();
+        assert!(events.last().unwrap().is(EventKind::FinalizeFailed));
+
+        // It is told apart from the acceptance that began it.
+        let again = store.fail_finalize_for_rework(board.id, &item.key, "finalize-token", UNMERGED);
+        assert!(matches!(again, Err(StoreError::FinalizeNotFound(_))));
+        assert_eq!(current(&store, &item).id, returning.id);
+    }
+
+    #[test]
+    fn a_failed_merge_counts_as_one_of_the_automatic_reworks() {
+        let (mut store, board, item) = in_review();
+        unmerged(&mut store, &board, &item);
+        let rework = NewRework {
+            by: ReworkBy::AutomaticReview,
+            reason: UNMERGED.reason,
+            commit: UNMERGED.commit,
+            unmerged_base: Some("main"),
+        };
+        let returned = store.rework_item(board.id, &item.key, rework, None);
+        returned.unwrap();
+        store
+            .move_item(board.id, &item.key, Status::Review)
+            .unwrap();
+
+        let stopped = unmerged(&mut store, &board, &item);
+        assert_eq!(stopped.step, AutoReviewStep::Stopped);
+        assert_eq!(stopped.stop_cause, Some(StopCause::ReworkLimit));
+        let why = "no automatic Rework left; the merge failed: 2 tests fail";
+        assert_eq!(stopped.stopped_because(), why);
+        assert!(stopped.note_template().is_some(), "it can be translated");
+        assert_eq!(news(&store, &board), [why]);
+    }
+
+    /// Nothing of it happens without the rest.
+    #[test]
+    fn only_the_finalizer_of_an_automatic_acceptance_has_an_item_returned() {
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        finalize(&mut store, &board, &item, review.id).unwrap();
+        let wrong = store.fail_finalize_for_rework(board.id, &item.key, "wrong", UNMERGED);
+        assert!(matches!(wrong, Err(StoreError::FinalizeTokenMismatch(_))));
+        assert_eq!(current(&store, &item).id, review.id);
+        assert!(store.blocking_finalize(item.id).unwrap().is_some());
+
+        // The human accepted this one.
+        let (mut store, board, item) = in_review();
+        start_test_finalize(&mut store, board.id, &item.key);
+        let (round, next) = store
+            .fail_finalize_for_rework(board.id, &item.key, "finalize-token", UNMERGED)
+            .unwrap();
+        assert_eq!((round.state, next), (FinalizeState::Failed, None));
+        assert!(store.current_auto_review(item.id).unwrap().is_none());
+        let why = "the merge failed · 2 tests fail";
+        assert_eq!(news(&store, &board), [why]);
+    }
+
+    #[test]
+    fn a_human_who_deals_with_an_unmerged_item_comes_before_its_return() {
+        type Act = fn(&mut Store, &Board, &Item);
+        let acts: [(&str, Act); 4] = [
+            ("take over", |store, _, item| {
+                let taken = store.take_over_review(item.id).unwrap();
+                assert_eq!(taken, TakeOver::Rework);
+                let again = store.take_over_review(item.id).unwrap();
+                assert_eq!(again, TakeOver::Nothing);
+            }),
+            ("merge", |store, board, item| {
+                start_test_finalize(store, board.id, &item.key);
+            }),
+            ("review", |store, board, item| {
+                start_test_review(store, board.id, &item.key);
+            }),
+            ("cancel", |store, board, item| {
+                for status in [Status::Blocked, Status::Cancelled] {
+                    store.move_item(board.id, &item.key, status).unwrap();
+                }
+            }),
+        ];
+        for (what, act) in acts {
+            for claimed in [false, true] {
+                let (mut store, board, item) = in_review();
+                let returning = unmerged(&mut store, &board, &item);
+                if claimed {
+                    assert!(store.claim_auto_review(&returning).unwrap());
+                }
+                store.guard_returning(&item).unwrap();
+                act(&mut store, &board, &item);
+
+                assert!(store.current_auto_review(item.id).unwrap().is_none());
+                assert!(!store.claim_auto_review(&returning).unwrap(), "{what}");
+                let over = store.guard_returning(&item);
+                assert!(matches!(over, Err(StoreError::AutoReviewOver(_))));
+                assert_eq!(news(&store, &board), [""; 0], "{what}");
+                // The agent that was started for it is too late.
+                let rework = NewRework {
+                    by: ReworkBy::AutomaticReview,
+                    reason: UNMERGED.reason,
+                    commit: None,
+                    unmerged_base: Some("main"),
+                };
+                let agent = NewAgentLink {
+                    workspace_id: "w12",
+                    tab_id: None,
+                    pane_id: "w12:p2",
+                    agent_name: "scrum-s-1-2",
+                };
+                let before = store.get_item(board.id, &item.key).unwrap().unwrap();
+                let late = store.rework_item(board.id, &item.key, rework, Some(agent));
+                assert!(late.is_err(), "{what}");
+                let after = store.get_item(board.id, &item.key).unwrap().unwrap();
+                assert_eq!(after.status, before.status, "{what}");
             }
         }
     }
@@ -1038,15 +1297,6 @@ mod tests {
 
     #[test]
     fn an_approval_only_asks_for_the_human_when_nobody_accepts_the_item() {
-        let news = |store: &Store, board: &Board| {
-            let by = Automation {
-                review: true,
-                facilitator: false,
-            };
-            let turns = store.undecided_turns(board.id, by).unwrap();
-            let reasons = turns.iter().filter_map(|turn| turn.reason(by));
-            reasons.collect::<Vec<_>>()
-        };
         let waits = "approved and waiting to be accepted · reviewer review-s-1";
         let (mut store, board, item) = in_review();
         approved(&mut store, &board, &item, false);
@@ -1196,6 +1446,7 @@ mod tests {
             by: ReworkBy::AutomaticReview,
             reason: "no tests",
             commit: Some("abc"),
+            unmerged_base: None,
         };
         store
             .rework_item(board.id, &item.key, rework, None)

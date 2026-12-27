@@ -656,7 +656,8 @@ mod tests {
     use super::{auto_review_text, draw_details, draw_item_detail};
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, ItemEvent, ReviewState, Status, StopCause, Waiting,
+        DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
+        Waiting,
     };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
@@ -952,6 +953,77 @@ mod tests {
             for shown in [&rows.concat(), &overlay] {
                 assert!(!shown.contains("finalizing"), "{shown}");
                 assert!(!squeeze(shown).contains("收尾中"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_return_for_a_failed_merge_is_explained_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let mut finalize = pending_finalize(1);
+        finalize.state = FinalizeState::Failed;
+        finalize.note = Some("2 tests fail".to_string());
+        view.finalizes.insert(1, finalize);
+        let event = |id, kind: &str, note: &str| ItemEvent {
+            id,
+            item_id: 1,
+            at: format!("2026-12-10T00:0{id}:00Z"),
+            kind: kind.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+        };
+        let reason = "The merge into `main` failed:\n2 tests fail";
+        let history = [
+            event(1, "finalize_failed", "2 tests fail"),
+            event(2, "auto_rework_requested", reason),
+        ];
+        let screens = |view: &mut BoardView, events: &[ItemEvent]| {
+            view.item_detail = None;
+            view.events.insert(1, events.to_vec());
+            let panel = panel(view).join("\n");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: events.to_vec(),
+                scroll: 0,
+            });
+            [panel, render(view, 60)].map(|shown| shown.replace(' ', ""))
+        };
+
+        view.auto_reviews
+            .insert(1, auto_review(1, AutoReviewStep::Returning));
+        for shown in screens(&mut view, &history[..1]) {
+            for part in ["finalize_failed", "2testsfail", "returningforRework"] {
+                assert!(shown.contains(part), "{part} in {shown}");
+            }
+        }
+
+        // No Rework is left.
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.stop_cause = Some(StopCause::ReworkLimit);
+        review.note = Some("the merge failed: 2 tests fail".to_string());
+        view.auto_reviews.insert(1, review);
+        for (locale, why) in [
+            (
+                Locale::En,
+                "needsyou·noautomaticReworkleft;themergefailed:2testsfail",
+            ),
+            (Locale::Zh, "合并失败：2testsfail"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for shown in screens(&mut view, &history[..1]) {
+                assert!(shown.contains(why), "{why} in {shown}");
+            }
+        }
+        TEST_LOCALE.set(Some(Locale::En));
+
+        // Back with its agent, the history has it.
+        view.auto_reviews.clear();
+        view.finalizes.clear();
+        for shown in screens(&mut view, &history) {
+            for part in ["auto_rework_requested", "Themergeinto`main`failed"] {
+                assert!(shown.contains(part), "{part} in {shown}");
             }
         }
     }

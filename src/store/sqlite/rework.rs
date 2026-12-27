@@ -3,6 +3,7 @@
 use rusqlite::{Connection, params};
 
 use super::agents::link_payload;
+use super::auto_review::guard_returning;
 use super::error::StoreError;
 use super::finalize::blocking_finalize;
 use super::items::query_item;
@@ -19,6 +20,9 @@ pub struct NewRework<'a> {
     /// The commit that was not accepted, if it is known. Automatic Review does
     /// not judge it a second time.
     pub commit: Option<&'a str>,
+    /// For an item that was accepted and could not be merged: its Base Branch, which
+    /// the agent has to merge first. The history has that in the reason.
+    pub unmerged_base: Option<&'a str>,
 }
 
 /// Where the agent that was started for a Rework runs.
@@ -74,6 +78,11 @@ impl Store {
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         ensure_reworkable(&tx, &item)?;
+        // Starting an agent takes a while, in which a human may have accepted the item.
+        // One that was there already has been told by now.
+        if new_agent.is_some() && rework.by == ReworkBy::AutomaticReview {
+            guard_returning(&tx, &item)?;
+        }
         let event_id = apply_transition(
             &tx,
             &item,
@@ -141,6 +150,7 @@ mod tests {
             by: ReworkBy::Human,
             reason,
             commit: None,
+            unmerged_base: None,
         }
     }
 
@@ -224,8 +234,10 @@ mod tests {
             (ReworkBy::AutomaticReview, "first"),
             (ReworkBy::Human, "second"),
         ] {
-            let commit = None;
-            let rework = NewRework { by, reason, commit };
+            let rework = NewRework {
+                by,
+                ..by_human(reason)
+            };
             store
                 .rework_item(board.id, &item.key, rework, None)
                 .expect("rework");

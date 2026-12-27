@@ -36,7 +36,7 @@ An agent, never the item's own **Developer Agent**, that judges an item in Revie
 _Avoid_: Review agent, checker
 
 **Finalizer**:
-The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there.
+The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change.
 _Avoid_: Merge agent
 
 ### Delivery
@@ -58,7 +58,7 @@ A **Developer Agent**'s statement that its work on an item is finished, with a s
 _Avoid_: Final summary, handoff
 
 **Automatic Review**:
-The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times. Acceptance is left to the human, unless the **Board** has **Automatic Acceptance**.
+The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times. After an **Automatic Acceptance** it also returns an item that cannot be merged without a change. Acceptance is left to the human, unless the **Board** has **Automatic Acceptance**.
 _Avoid_: Autopilot, auto-accept
 
 **Automatic Acceptance**:
@@ -70,7 +70,7 @@ One run of the commands in the Definition of Done for an item in Review, started
 _Avoid_: CI run, build, test run
 
 **Rework**:
-The return of an item from Review to In Progress, with the reasons it was not accepted, for a **Developer Agent** to address.
+The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address.
 _Avoid_: Changes requested, retry, reopen
 
 **Your Turn**:

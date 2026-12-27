@@ -57,6 +57,8 @@ pub struct TurnEvent {
     pub automatic: bool,
     /// Whether the item is about to be accepted without the human.
     pub accepting: bool,
+    /// Whether Automatic Review is about to return the item for Rework.
+    pub returning: bool,
 }
 
 impl TurnEvent {
@@ -97,6 +99,8 @@ impl TurnEvent {
             EventKind::ReviewCancelled if !judged => Some(with_note("its Reviewer gave up")),
             EventKind::AutoReviewStopped | EventKind::FinalizeStopped => note.map(str::to_string),
             EventKind::AutoDoneFailed => Some(with_note("approved, but it could not be accepted")),
+            // Its agent deals with it, unless Automatic Review was turned off since.
+            EventKind::FinalizeFailed if by.review && self.returning => None,
             EventKind::FinalizeFailed | EventKind::FinalizeAborted => {
                 Some(with_note("the merge failed"))
             }
@@ -132,6 +136,7 @@ mod tests {
             note: note.map(str::to_string),
             automatic: false,
             accepting: false,
+            returning: false,
         }
     }
 
@@ -200,6 +205,21 @@ mod tests {
             assert_eq!(automatic.reason(REVIEW), None, "{kind}");
             assert!(automatic.reason(ALONE).is_some(), "it was turned off");
         }
+    }
+
+    #[test]
+    fn a_failed_merge_needs_the_human_unless_the_item_goes_back() {
+        let failed = event(EventKind::FinalizeFailed, Some("2 tests failed\nin a.rs"));
+        let why = Some("the merge failed · 2 tests failed");
+        let returning = TurnEvent {
+            returning: true,
+            ..failed.clone()
+        };
+        for by in [ALONE, REVIEW] {
+            assert_eq!(failed.reason(by).as_deref(), why);
+        }
+        assert_eq!(returning.reason(REVIEW), None);
+        assert_eq!(returning.reason(ALONE).as_deref(), why, "it was turned off");
     }
 
     #[test]
