@@ -1,13 +1,14 @@
 # A Reviewer's approval can accept and merge an item
 
-On 2026-12-27 the human decided that an item approved by a **Reviewer** may go to Done, and into its **Base Branch**, with nobody in between. A **Board** with both `review.auto` and `review.auto_done` runs **Automatic Review** and then **Automatic Acceptance**: the step a human takes with `d`, with the same dependency check, Definition of Done checks and **Finalizer**. This supersedes the part of [ADR 0002](0002-automation-between-start-and-acceptance.md) that rejected accepting whatever the Reviewer approves. The rest of it stands, and starting the next Ready item is still up to the human.
+On 2026-12-27 the human decided that an item approved by a **Reviewer** may go to Done, and into its **Base Branch**, with nobody in between. A **Board** with both `review.auto` and `review.auto_done` runs **Automatic Review** and then **Automatic Acceptance**: the step a human takes with `d`, with the same Definition of Done checks and **Finalizer**. This supersedes the part of [ADR 0002](0002-automation-between-start-and-acceptance.md) that rejected accepting whatever the Reviewer approves. The rest of it stands, and starting the next Ready item is still up to the human.
 
 When an item is approved, its checks have run, an independent agent has judged every **Acceptance Criterion**, and the Finalizer still tests the work together with its Base Branch. A human who only confirms that adds a wait and no judgement, and every item that depends on this one waits as well.
 
 The price is that work enters the Base Branch before anyone has looked at it. A criterion that is wrong or missing, and a Reviewer that errs, are only noticed afterwards. So is a bad resolution of a merge conflict: the Finalizer makes it after the review. These rules limit the damage:
 
-- **Only reviewed work is accepted.** The checkout has to be at the commit that the Reviewer was given, without uncommitted changes, and the Finalizer may only add merges with the Base Branch.
-- **The human comes first.** Whoever accepts, returns or cancels the item, asks for another review or reports it again before the acceptance decides what happens to it.
+- **Only reviewed work is accepted.** The checkout has to be at the commit that the Reviewer was given, without uncommitted changes, and the Finalizer may only add merges with the Base Branch. New files count as changes even if the user has Git hide them, and a repository without a commit is not taken for a board without Git.
+- **Dependencies come first.** An item that depends on unfinished ones is not accepted. The check at the start does not see a dependency that is added later. `d` does not look for one either, because a human can tell whether it matters.
+- **The human comes first.** Whoever accepts, returns or cancels the item, asks for another review or reports it again before the acceptance decides what happens to it. Once a Finalizer has been started the item is accepted: `item review cancel` refuses, and `item finalize cancel` stops the merge.
 - **It is not retroactive.** What was approved while `auto_done` was off waits for the human, also after it is turned on.
 - **A failure ends it.** The item stays in Review, and the human is told once and why. Nothing is tried again.
 - **It leaves a trace.** The history, `item show` and the TUI say that the item was accepted automatically, on which commit and by which Reviewer's approval.
