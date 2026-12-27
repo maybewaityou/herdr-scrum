@@ -9,6 +9,7 @@ use super::forms::{
 };
 use super::item_moves::UndoMove;
 use super::items::note_action_for_move;
+use super::view::scroll_by;
 use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
@@ -28,6 +29,10 @@ impl App {
                 self.view.pending_done = None;
                 self.view.info("done cancelled".to_string());
             }
+            KeyCode::Up | KeyCode::Char('k') => scroll_by(&self.view.done_scroll, -1),
+            KeyCode::Down | KeyCode::Char('j') => scroll_by(&self.view.done_scroll, 1),
+            KeyCode::PageUp => scroll_by(&self.view.done_scroll, -10),
+            KeyCode::PageDown => scroll_by(&self.view.done_scroll, 10),
             _ => {}
         }
     }

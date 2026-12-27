@@ -390,6 +390,7 @@ impl App {
 
         if status == Status::Review {
             self.view.pending_done = Some(key);
+            self.view.done_scroll.set(0);
         } else {
             self.view.error(format!(
                 "{} is {}; Done can only be accepted from Review",

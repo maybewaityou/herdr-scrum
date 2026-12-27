@@ -23,6 +23,7 @@ mod i18n;
 mod planner;
 mod reports;
 mod theme;
+mod wrap;
 
 #[cfg(test)]
 mod test_support;
@@ -35,8 +36,8 @@ use self::board::{draw_columns, draw_header};
 use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
-    draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal, draw_done_modal,
-    draw_event_prompt, draw_move_picker, draw_prompt_preview, draw_sprint_history,
+    DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
+    draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview, draw_sprint_history,
     draw_unlink_modal,
 };
 use self::forms::{
@@ -206,15 +207,18 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         Modal::PendingDone => {
             if let Some(key) = &view.pending_done {
                 let item = view.items.iter().find(|item| &item.key == key);
-                let approved = item
-                    .and_then(|item| view.reviews.get(&item.id))
-                    .is_some_and(|review| review.state == ReviewState::Approved);
-                let completion = item.and_then(|item| view.completions.get(&item.id));
-                let dod = item.and_then(|item| view.dod.get(&item.id));
-                let checks_running = item
-                    .and_then(|item| view.checks.get(&item.id))
-                    .is_some_and(|round| round.state == CheckState::Running);
-                draw_done_modal(frame, key, approved, completion, dod, checks_running, area);
+                let evidence = DoneEvidence {
+                    agent_approved: item
+                        .and_then(|item| view.reviews.get(&item.id))
+                        .is_some_and(|review| review.state == ReviewState::Approved),
+                    completion: item.and_then(|item| view.completions.get(&item.id)),
+                    acceptance: item.map(|item| view.acceptance(item)).unwrap_or_default(),
+                    dod: item.and_then(|item| view.dod.get(&item.id)),
+                    checks_running: item
+                        .and_then(|item| view.checks.get(&item.id))
+                        .is_some_and(|round| round.state == CheckState::Running),
+                };
+                draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
             }
         }
         Modal::PendingArchive => {

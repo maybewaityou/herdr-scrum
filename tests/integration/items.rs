@@ -985,3 +985,39 @@ fn m7_transfer_and_copy_items_between_boards() {
     let stderr = String::from_utf8_lossy(&archived_target.stderr);
     assert!(stderr.contains("archived"), "stderr: {stderr}");
 }
+
+#[test]
+fn a_description_and_acceptance_criteria_can_start_with_a_dash() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, args);
+
+    let created = run(&[
+        "item",
+        "new",
+        "lists",
+        "--desc",
+        "- why\n- how",
+        "--accept",
+        "- fast\n- safe",
+        "--json",
+    ]);
+    assert_eq!(created["description"], "- why\n- how");
+    assert_eq!(created["acceptance"], "- fast\n- safe");
+
+    let edited = run(&[
+        "item",
+        "edit",
+        "S-1",
+        "--acceptance",
+        "-- faster",
+        "--description",
+        "--why",
+        "--json",
+    ]);
+    assert_eq!(edited["description"], "--why");
+    assert_eq!(edited["acceptance"], "-- faster");
+}

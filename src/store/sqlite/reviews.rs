@@ -13,16 +13,18 @@ use super::finalize::pending_finalize;
 use super::items::query_item;
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{DodVerdict, EventKind, Item, ItemReview, ReviewState, ReviewVerdict, Status};
+use crate::domain::{
+    EntryVerdict, EventKind, Item, ItemReview, ReviewState, ReviewVerdict, Status,
+};
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
                               reviewer_tab, token, base_ref, head_ref, requested_at, state, note, \
-                              finished_at, dod_json";
+                              finished_at, dod_json, criteria_json";
 
 const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.reviewer_pane, \
                                         r.reviewer_workspace, r.reviewer_tab, r.token, r.base_ref, \
                                         r.head_ref, r.requested_at, r.state, r.note, r.finished_at, \
-                                        r.dod_json";
+                                        r.dod_json, r.criteria_json";
 
 /// The link data created when a reviewer agent is started for an item.
 #[derive(Debug, Clone)]
@@ -38,6 +40,24 @@ pub struct NewReview<'a> {
     pub head_ref: Option<&'a str>,
     /// The Automatic Review that starts the Reviewer; `None` for a human.
     pub auto_review: Option<i64>,
+}
+
+/// The verdicts on single entries that come with the verdict on the item.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EntryVerdicts<'a> {
+    /// The acceptance criteria.
+    pub criteria: &'a [EntryVerdict],
+    /// The Definition of Done.
+    pub dod: &'a [EntryVerdict],
+}
+
+impl EntryVerdicts<'_> {
+    fn to_json(verdicts: &[EntryVerdict]) -> Result<Option<String>, StoreError> {
+        if verdicts.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_string(verdicts)?))
+    }
 }
 
 /// The result of recording a reviewer verdict.
@@ -168,11 +188,15 @@ fn map_review(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
         state: ReviewState::parse(&state).unwrap_or(ReviewState::Cancelled),
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
-        dod: row
-            .get::<_, Option<String>>("dod_json")?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default(),
+        dod: entry_verdicts(row, "dod_json")?,
+        criteria: entry_verdicts(row, "criteria_json")?,
     })
+}
+
+fn entry_verdicts(row: &Row<'_>, column: &str) -> rusqlite::Result<Vec<EntryVerdict>> {
+    let raw: Option<String> = row.get(column)?;
+    let verdicts = raw.and_then(|raw| serde_json::from_str(&raw).ok());
+    Ok(verdicts.unwrap_or_default())
 }
 
 /// `map_review` reads columns by name; the qualified form has the same names,
@@ -268,7 +292,7 @@ impl Store {
         note: Option<&str>,
         token: &str,
         auto_done: bool,
-        dod: &[DodVerdict],
+        entries: EntryVerdicts<'_>,
     ) -> Result<ReviewOutcome, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -289,15 +313,20 @@ impl Store {
             None => format!("reviewer {}", review.reviewer_agent),
         };
         let state = verdict.state();
-        let dod_json = if dod.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(dod)?)
-        };
+        let dod_json = EntryVerdicts::to_json(entries.dod)?;
+        let criteria_json = EntryVerdicts::to_json(entries.criteria)?;
         tx.execute(
-            "UPDATE item_review SET state = ?1, note = ?2, finished_at = ?3, dod_json = ?4
-             WHERE id = ?5 AND state = 'pending'",
-            params![state.as_str(), note, now, dod_json, review.id],
+            "UPDATE item_review SET state = ?1, note = ?2, finished_at = ?3, dod_json = ?4,
+                                    criteria_json = ?5
+             WHERE id = ?6 AND state = 'pending'",
+            params![
+                state.as_str(),
+                note,
+                now,
+                dod_json,
+                criteria_json,
+                review.id
+            ],
         )?;
 
         let kind = match verdict {
@@ -574,7 +603,7 @@ mod tests {
                 Some("tests pass"),
                 "secret-token",
                 false,
-                &[],
+                EntryVerdicts::default(),
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Approved);
@@ -625,7 +654,7 @@ mod tests {
                 None,
                 "secret-token",
                 false,
-                &[],
+                EntryVerdicts::default(),
             )
             .expect("finish");
 
@@ -652,7 +681,7 @@ mod tests {
                 Some("looks good"),
                 "secret-token",
                 true,
-                &[],
+                EntryVerdicts::default(),
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Approved);
@@ -675,7 +704,7 @@ mod tests {
                 Some("missing timeout test"),
                 "secret-token",
                 true,
-                &[],
+                EntryVerdicts::default(),
             )
             .expect("finish");
         assert_eq!(outcome.review.state, ReviewState::Rejected);
@@ -705,7 +734,7 @@ mod tests {
                 None,
                 "wrong-token",
                 true,
-                &[],
+                EntryVerdicts::default(),
             )
             .expect_err("wrong token must fail");
         assert!(
@@ -798,7 +827,7 @@ mod tests {
                 Some("missing tests"),
                 "secret-token",
                 false,
-                &[],
+                EntryVerdicts::default(),
             )
             .expect("reject");
 

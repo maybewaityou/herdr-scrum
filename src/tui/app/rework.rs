@@ -193,7 +193,7 @@ mod tests {
 
     use super::*;
     use crate::domain::{ReviewVerdict, Status, StopCause};
-    use crate::store::{FirstStep, NewReview, NextStep};
+    use crate::store::{EntryVerdicts, FirstStep, NewReview, NextStep};
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
 
@@ -231,7 +231,15 @@ mod tests {
             .expect("start review");
         let verdict = ReviewVerdict::Rejected;
         app.store
-            .finish_review(board, "S-1", verdict, Some(note), "t", false, &[])
+            .finish_review(
+                board,
+                "S-1",
+                verdict,
+                Some(note),
+                "t",
+                false,
+                EntryVerdicts::default(),
+            )
             .expect("reject");
     }
 

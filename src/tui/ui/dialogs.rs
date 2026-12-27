@@ -1,7 +1,9 @@
 //! Pickers, previews and confirmation dialogs.
 
+use std::cell::Cell;
+
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
@@ -10,8 +12,12 @@ use ratatui::widgets::{
 
 use super::i18n::{Locale, fill, locale, status_label, tr};
 use super::theme::accent;
+use super::wrap::hanging;
 use super::{active_style, centered_rect, centered_rect_fixed};
-use crate::domain::{CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome, ScrumEvent};
+use crate::domain::{
+    Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
+    ScrumEvent,
+};
 use crate::tui::app::{
     BatchMovePicker, BoardView, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
     SprintEventPrompt, SprintHistory, SprintView,
@@ -60,22 +66,38 @@ pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, ar
     frame.render_widget(text, popup);
 }
 
+/// What the human sees before accepting an item.
+pub(super) struct DoneEvidence<'a> {
+    pub agent_approved: bool,
+    pub completion: Option<&'a Completion>,
+    pub acceptance: Acceptance,
+    pub dod: Option<&'a DodStatus>,
+    pub checks_running: bool,
+}
+
 pub(super) fn draw_done_modal(
     frame: &mut Frame,
     key: &str,
-    agent_approved: bool,
-    completion: Option<&Completion>,
-    dod: Option<&DodStatus>,
-    checks_running: bool,
+    evidence: &DoneEvidence<'_>,
+    scroll: &Cell<u16>,
     area: Rect,
 ) {
+    let DoneEvidence {
+        agent_approved,
+        completion,
+        acceptance,
+        dod,
+        checks_running,
+    } = evidence;
+    let width = area.width.saturating_sub(4).min(72);
+    let inner_width = usize::from(width.saturating_sub(2)).max(1);
     let mut lines = vec![
         Line::from(if locale() == Locale::En {
             format!("Accept {key} as Done?")
         } else {
             format!("接受 {key} 为完成？")
         }),
-        Line::from(tr(if agent_approved {
+        Line::from(tr(if *agent_approved {
             "Agent review approved; verify the acceptance criteria."
         } else {
             match completion {
@@ -89,6 +111,18 @@ pub(super) fn draw_done_modal(
             }
         })),
     ];
+    if !acceptance.is_empty() {
+        let mut heading = tr("Acceptance criteria").to_string();
+        if acceptance.is_judged() {
+            heading.push_str(&format!(" ({})", acceptance.summary()));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            heading,
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        lines.extend(acceptance_lines(acceptance, inner_width));
+    }
     if let Some(dod) = dod.filter(|dod| !dod.is_empty()) {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
@@ -96,10 +130,10 @@ pub(super) fn draw_done_modal(
             Style::default().add_modifier(Modifier::BOLD),
         )));
         for entry in &dod.entries {
-            lines.push(dod_entry_line(entry));
+            lines.extend(dod_entry_lines(entry, inner_width));
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
-            lines.push(if checks_running {
+            lines.push(if *checks_running {
                 Line::from(Span::styled(
                     tr("the checks are running; accept once they are done"),
                     Style::default().fg(Color::Yellow),
@@ -112,28 +146,87 @@ pub(super) fn draw_done_modal(
             });
         }
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(tr("[y] accept   [n] cancel")));
 
-    let height = (lines.len() as u16 + 2).min(area.height);
-    let width = area.width.saturating_sub(4).min(72);
+    let evidence = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let total = evidence.line_count(inner_width as u16) as u16;
+    // The borders, and the keys below a blank line.
+    let height = total.saturating_add(4).min(area.height);
     let popup = centered_rect_fixed(width, height, area);
     frame.render_widget(Clear, popup);
-    let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} ", tr("Confirm Done"))),
-    );
-    frame.render_widget(text, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} ", tr("Confirm Done")));
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .split(block.inner(popup));
+    frame.render_widget(block, popup);
+
+    let max_scroll = total.saturating_sub(chunks[0].height);
+    let offset = scroll.get().min(max_scroll);
+    scroll.set(offset);
+    frame.render_widget(evidence.scroll((offset, 0)), chunks[0]);
+    let mut keys = tr("[y] accept   [n] cancel").to_string();
+    if max_scroll > 0 {
+        keys.push_str(&format!(
+            "   [↑/↓] {} ({offset}/{max_scroll})",
+            tr("scroll")
+        ));
+    }
+    frame.render_widget(Paragraph::new(keys), chunks[2]);
 }
 
-/// One DoD checklist row: mark, text and where the verdict came from.
-pub(super) fn dod_entry_line(entry: &DodEntryStatus) -> Line<'static> {
-    let color = match entry.met() {
+/// The acceptance criteria, each with its mark and what the Reviewer noted, in
+/// lines of at most `width` columns.
+pub(super) fn acceptance_lines(acceptance: &Acceptance, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for part in &acceptance.parts {
+        let criterion = match part {
+            AcceptancePart::Context(text) => {
+                let blank = Span::raw("  ");
+                let style = Style::default();
+                lines.extend(hanging(blank.clone(), blank, text, style, width));
+                continue;
+            }
+            AcceptancePart::Criterion(criterion) => criterion,
+        };
+        let indent = " ".repeat(criterion.indent + 2);
+        let blank = Span::raw(format!("{indent}    "));
+        let mark = Span::styled(
+            format!("{indent}{} ", criterion.mark()),
+            Style::default().fg(verdict_color(criterion.met)),
+        );
+        let style = Style::default();
+        lines.extend(hanging(mark, blank, &criterion.text, style, width));
+        if let Some(note) = &criterion.note {
+            let style = Style::default().fg(Color::Gray);
+            let bar = Span::styled(format!("{indent}    │ "), style);
+            lines.extend(hanging(bar.clone(), bar, note, style, width));
+        }
+    }
+    lines
+}
+
+fn verdict_color(met: Option<bool>) -> Color {
+    match met {
         Some(true) => Color::Green,
         Some(false) => Color::Red,
         None => Color::DarkGray,
-    };
+    }
+}
+
+/// One DoD entry: mark, text and where the verdict came from.
+pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<'static>> {
+    let blank = Span::raw("      ");
+    let mark = Span::styled(
+        format!("  {} ", entry.mark()),
+        Style::default().fg(verdict_color(entry.met())),
+    );
+    let mut lines = hanging(mark, blank.clone(), &entry.text, Style::default(), width);
     let mut sources = Vec::new();
     if let Some(met) = entry.review {
         sources.push(if met { "review ✓" } else { "review ✗" });
@@ -141,32 +234,37 @@ pub(super) fn dod_entry_line(entry: &DodEntryStatus) -> Line<'static> {
     if let Some(passed) = entry.check_passed {
         sources.push(if passed { "check ✓" } else { "check ✗" });
     }
-    let suffix = if sources.is_empty() {
-        String::new()
-    } else {
-        format!("  ({})", sources.join(", "))
-    };
-    Line::from(vec![
-        Span::styled(format!("  {} ", entry.mark()), Style::default().fg(color)),
-        Span::raw(entry.text.clone()),
-        Span::styled(suffix, Style::default().fg(Color::DarkGray)),
-    ])
+    if sources.is_empty() {
+        return lines;
+    }
+    let sources = Span::styled(
+        format!("({})", sources.join(", ")),
+        Style::default().fg(Color::DarkGray),
+    );
+    match lines.last_mut() {
+        Some(last) if last.width() + 2 + sources.width() <= width => {
+            last.extend([Span::raw("  "), sources]);
+        }
+        _ => lines.push(Line::from(vec![blank, sources])),
+    }
+    lines
 }
 
 /// Why a check failed: the command and the end of its output.
-pub(super) fn check_failure_lines(failure: &CheckFailure, count: usize) -> Vec<Line<'static>> {
-    let summary = format!("      {}", failure.summary());
-    let output = failure
-        .last_lines(count)
-        .into_iter()
-        // A terminal cell cannot hold a tab.
-        .map(|line| format!("      │ {}", line.replace('\t', "    ")));
-    std::iter::once(Line::from(Span::styled(
-        summary,
-        Style::default().fg(Color::Red),
-    )))
-    .chain(output.map(|line| Line::from(Span::styled(line, Style::default().fg(Color::Gray)))))
-    .collect()
+pub(super) fn check_failure_lines(
+    failure: &CheckFailure,
+    count: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let blank = Span::raw("      ");
+    let red = Style::default().fg(Color::Red);
+    let mut lines = hanging(blank.clone(), blank, &failure.summary(), red, width);
+    let gray = Style::default().fg(Color::Gray);
+    let bar = Span::styled("      │ ", gray);
+    for line in failure.last_lines(count) {
+        lines.extend(hanging(bar.clone(), bar.clone(), line, gray, width));
+    }
+    lines
 }
 
 pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
@@ -483,10 +581,13 @@ pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, ar
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Cell;
 
-    use crate::domain::{Completion, Sprint, SprintState, Status};
+    use crate::domain::{
+        Completion, DodItem, DodStatus, Enforce, EntryVerdict, Sprint, SprintState, Status,
+    };
     use crate::tui::app::{
-        BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
+        BatchMovePicker, BoardView, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
         SprintHistory, SprintView,
     };
     use crate::tui::ui::draw;
@@ -596,6 +697,94 @@ mod tests {
             assert!(contents.contains(hint), "{contents}");
             // A hint that wraps would push the keys out of the dialog.
             assert!(contents.contains("[y] accept"), "{contents}");
+        }
+    }
+
+    #[test]
+    fn the_done_dialog_shows_the_verdict_on_every_criterion() {
+        let mut view = sample_view();
+        view.pending_done = Some("S-1".to_string());
+        view.items[0].acceptance = Some("- are retried\n- are logged".to_string());
+        let screen = |view: &BoardView, height: u16| -> Vec<String> {
+            let mut terminal = Terminal::new(TestBackend::new(80, height)).expect("terminal");
+            terminal.draw(|frame| draw(frame, view)).expect("draw");
+            let cells = terminal.backend().buffer().content();
+            let row = |row: &[Cell]| row.iter().map(Cell::symbol).collect();
+            cells.chunks(80).map(row).collect()
+        };
+
+        let unjudged = screen(&view, 24).join("\n");
+        assert!(unjudged.contains("│Acceptance criteria  "), "{unjudged}");
+        assert!(unjudged.contains("│  [ ] are logged"), "{unjudged}");
+
+        view.reviews.insert(1, judged_review());
+        let judged = screen(&view, 24).join("\n");
+        for part in [
+            "│Acceptance criteria (1/2)",
+            "│  [x] are retried",
+            "│  [!] are logged",
+            "│      │ no size",
+            "│[y] accept   [n] cancel  ",
+        ] {
+            assert!(judged.contains(part), "{part}: {judged}");
+        }
+
+        // With more than fits, the keys stay and the rest can be scrolled to.
+        let long = "every word of this criterion counts and ".repeat(4);
+        let criteria: Vec<_> = (1..=9).map(|n| format!("- {n} {long}")).collect();
+        view.items[0].acceptance = Some(criteria.join("\n"));
+        let top = screen(&view, 24).join("\n");
+        assert!(top.contains("[ ] 1 every"), "{top}");
+        assert!(!top.contains("[ ] 9 every"), "{top}");
+        assert!(
+            top.contains("[y] accept   [n] cancel   [↑/↓] scroll (0/"),
+            "{top}"
+        );
+        view.done_scroll.set(u16::MAX);
+        let bottom = screen(&view, 24).join("\n");
+        assert!(bottom.contains("[ ] 9 every"), "{bottom}");
+        assert!(bottom.contains("[y] accept"), "{bottom}");
+        // Scrolling back starts where the text ends.
+        let end = view.done_scroll.get();
+        assert!(bottom.contains(&format!("({end}/{end})")), "{bottom}");
+        view.done_scroll.set(end - 1);
+        assert_ne!(screen(&view, 24).join("\n"), bottom);
+    }
+
+    #[test]
+    fn long_entries_are_aligned_in_the_done_dialog() {
+        for text in LONG_ENTRIES {
+            let mut view = sample_view();
+            view.pending_done = Some("S-1".to_string());
+            view.items[0].acceptance = Some(format!("- {text}"));
+            let entries = [DodItem {
+                text: text.to_string(),
+                check: Some("true".to_string()),
+            }];
+            let met = [EntryVerdict {
+                text: text.to_string(),
+                met: true,
+                note: None,
+            }];
+            let dod = DodStatus::build(&entries, Enforce::Warn, &met, None);
+            view.dod.insert(1, dod);
+            let mut review = judged_review();
+            review.criteria.remove(0);
+            review.criteria[0].text = text.to_string();
+            review.criteria[0].note = Some(text.to_string());
+            for width in [80, 104] {
+                let cells = |view: &BoardView| screen_cells(width, 40, |frame| draw(frame, view));
+                view.reviews.clear();
+                assert_wrapped(&entry_rows(&cells(&view), "[ ] ").0, text);
+
+                view.reviews.insert(1, review.clone());
+                let (rows, note) = entry_rows(&cells(&view), "[!] ");
+                assert_wrapped(&rows, text);
+                assert_wrapped(&note, text);
+
+                let (rows, _) = entry_rows(&cells(&view), "[x] ");
+                assert_wrapped(&rows, &format!("{text} (review ✓)"));
+            }
         }
     }
 

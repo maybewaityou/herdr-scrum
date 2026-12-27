@@ -7,7 +7,10 @@ use crate::cli::{
 use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
-use crate::domain::{DodVerdict, Enforce, ItemReview, ReviewVerdict, Status, parse_dod_verdicts};
+use crate::domain::{
+    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewVerdict, Status, hanging,
+    parse_dod_verdicts,
+};
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
 use crate::service::moves::apply_link_side_effects;
@@ -15,7 +18,7 @@ use crate::service::{
     MoveOptions, ReviewOptions, move_one, refresh_item_badges, refresh_workspace_summary,
     request_review,
 };
-use crate::store::Store;
+use crate::store::{EntryVerdicts, Store};
 
 pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
@@ -104,8 +107,33 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ReviewVerdictArg::Rejected => ReviewVerdict::Rejected,
     };
 
-    let dod = config.dod_for(&board.slug);
+    let before = store
+        .get_item(board.id, &args.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+
     let mut warnings = Vec::new();
+    let acceptance = Acceptance::read(before.acceptance.as_deref(), &[]);
+    let criteria = match &args.criteria_json {
+        Some(_) if acceptance.is_empty() => {
+            warnings.push(format!(
+                "--criteria-json ignored: {} has no acceptance criteria",
+                before.key
+            ));
+            Vec::new()
+        }
+        Some(raw) => acceptance
+            .parse_verdicts(raw)
+            .map_err(|error| anyhow!(error))?,
+        None => Vec::new(),
+    };
+    if verdict == ReviewVerdict::Approved
+        && let Some(problem) =
+            Acceptance::read(before.acceptance.as_deref(), &criteria).approval_problem()
+    {
+        return Err(anyhow!("{problem}; the verdict was not recorded"));
+    }
+
+    let dod = config.dod_for(&board.slug);
     let dod_verdicts = match &args.dod_json {
         Some(raw) if dod.is_empty() => {
             warnings.push(format!(
@@ -131,9 +159,6 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || dod.enforce != Enforce::Off && !dod.is_empty();
     let auto_done = config.review_for(&board.slug).auto_done;
     let auto_done_now = auto_done && !gated;
-    let before = store
-        .get_item(board.id, &args.key)?
-        .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let automatic = auto_review::awaits_verdict(&store, config, &board, &before)?;
     let mut outcome = store
         .finish_review(
@@ -143,7 +168,10 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             args.note.as_deref(),
             &args.token,
             auto_done_now,
-            &dod_verdicts,
+            EntryVerdicts {
+                criteria: &criteria,
+                dod: &dod_verdicts,
+            },
         )
         .context("record review verdict")?;
 
@@ -242,16 +270,13 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(note) = &outcome.review.note {
         println!("note: {note}");
     }
-    for entry in &outcome.review.dod {
+    for entry in outcome.review.criteria.iter().chain(&outcome.review.dod) {
+        let note = entry.note.as_deref();
         println!(
             "  {} {}{}",
             if entry.met { "[x]" } else { "[!]" },
-            entry.text,
-            entry
-                .note
-                .as_deref()
-                .map(|note| format!(" — {note}"))
-                .unwrap_or_default()
+            hanging(&entry.text, 6),
+            note.map(|note| format!(" — {note}")).unwrap_or_default()
         );
     }
     print_notices(&progress.notices, None, false);
@@ -265,7 +290,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn dod_coverage_problem(
     dod: &DodConfig,
     verdict: ReviewVerdict,
-    verdicts: &[DodVerdict],
+    verdicts: &[EntryVerdict],
 ) -> Option<String> {
     if dod.is_empty() || dod.enforce == Enforce::Off || verdict != ReviewVerdict::Approved {
         return None;

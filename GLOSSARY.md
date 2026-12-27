@@ -41,6 +41,10 @@ _Avoid_: Merge agent
 
 ### Delivery
 
+**Acceptance Criterion**:
+One condition that a single item has to meet: a list item in its acceptance criteria, or the whole text if there is no list. The **Reviewer** gives a verdict on each. What every item has to meet is the Definition of Done.
+_Avoid_: Requirement, check, test case
+
 **Base Branch**:
 The branch an item's work starts from and is merged back into, fixed when the item is started.
 _Avoid_: Merge target, target branch

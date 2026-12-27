@@ -312,7 +312,7 @@ impl App {
                 self.view.sprint_view = SprintView::CurrentWork;
                 self.view.selected_col = 0;
                 self.view.selected_row = 0;
-                self.view.details_scroll = 0;
+                self.view.details_scroll.set(0);
                 self.pending_select = created
                     .first()
                     .or_else(|| reused.first())

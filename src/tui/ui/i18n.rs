@@ -329,6 +329,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Labels" => "标签",
         "Description" => "描述",
         "Acceptance" => "验收",
+        "Acceptance criteria" => "验收标准",
         "Dry run" => "试运行",
         "Workspace" => "工作区",
         "Tab" => "标签页",

@@ -451,8 +451,8 @@ impl App {
             KeyCode::Enter => self.open_item_detail(),
             KeyCode::Char('J') | KeyCode::PageDown => self.view.scroll_details(3),
             KeyCode::Char('K') | KeyCode::PageUp => self.view.scroll_details(-3),
-            KeyCode::Home => self.view.details_scroll = 0,
-            KeyCode::End => self.view.details_scroll = self.view.max_details_scroll(),
+            KeyCode::Home => self.view.details_scroll.set(0),
+            KeyCode::End => self.view.details_scroll.set(u16::MAX),
             KeyCode::Left | KeyCode::Char('h') => {
                 self.view.selected_col = self.view.selected_col.saturating_sub(1);
                 self.view.selected_row = 0;
@@ -594,6 +594,23 @@ mod tests {
             Some("S-1"),
             "quitting does not answer the confirmation"
         );
+    }
+
+    #[test]
+    fn the_done_dialog_scrolls_without_answering() {
+        let mut app = test_app();
+        app.view.pending_done = Some("S-1".to_string());
+        for (code, scroll) in [
+            (KeyCode::PageDown, 10),
+            (KeyCode::Char('j'), 11),
+            (KeyCode::Up, 10),
+            (KeyCode::PageUp, 0),
+            (KeyCode::Char('k'), 0),
+        ] {
+            app.handle_key(code, KeyModifiers::NONE);
+            assert_eq!(app.view.done_scroll.get(), scroll, "{code:?}");
+        }
+        assert_eq!(app.view.pending_done.as_deref(), Some("S-1"));
     }
 
     #[test]

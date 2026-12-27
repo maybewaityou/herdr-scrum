@@ -10,8 +10,8 @@ use super::forms::{
 };
 use super::keymap::Keymap;
 use crate::domain::{
-    AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent,
-    ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
+    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item,
+    ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -158,8 +158,7 @@ pub struct RetroView {
 
 impl RetroView {
     pub(super) fn scroll_by(&self, lines: i16) {
-        self.scroll
-            .set(self.scroll.get().saturating_add_signed(lines));
+        scroll_by(&self.scroll, lines);
     }
 
     pub(super) fn next_action(&mut self, step: isize) {
@@ -327,6 +326,9 @@ pub struct BoardView {
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
+    /// Lines scrolled down in the Done dialog. Only drawing knows how many there
+    /// are, so it keeps this in range.
+    pub done_scroll: Cell<u16>,
     pub pending_archive: Option<PendingArchive>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
@@ -385,8 +387,9 @@ pub struct BoardView {
     pub notice_is_error: bool,
     pub keymap: Keymap,
     pub herdr_version: String,
-    /// Vertical offset of the Details panel, in rendered lines.
-    pub details_scroll: u16,
+    /// Vertical offset of the Details panel, in rendered lines. Drawing keeps it
+    /// in range.
+    pub details_scroll: Cell<u16>,
     /// Item whose details the scroll offset belongs to; resets scroll on change.
     pub details_key: Option<String>,
 }
@@ -482,9 +485,8 @@ impl BoardView {
         self.open_modals().into_iter().next()
     }
 
-    /// Details panel is 9 rows tall with a one-row border on each side.
-    pub const DETAILS_INNER_ROWS: u16 = 7;
-    /// Lines of output shown there for a failed check; the overlay has all.
+    /// Lines of output that the details panel shows for a failed check; the
+    /// overlay has all.
     pub const FAILURE_LINES: usize = 10;
 
     /// Show an informational status line (default colour).
@@ -559,99 +561,11 @@ impl BoardView {
         })
     }
 
-    pub fn details_line_count(&self) -> usize {
-        let Some(item) = self.selected_item() else {
-            return 2; // "No item selected" + version
-        };
-
-        let mut lines = 3; // meta line + title + sprint membership
-        if item.description.is_some() {
-            lines += 1;
-        }
-        if item.acceptance.is_some() {
-            lines += 1;
-        }
-        if item.workspace_id.is_some()
-            || item.tab_id.is_some()
-            || item.pane_id.is_some()
-            || item.agent_name.is_some()
-        {
-            lines += 1;
-        }
-        lines += match self.completions.get(&item.id) {
-            Some(Completion::Reported { summary, .. }) => summary.lines().count().max(1),
-            Some(Completion::Missing) => 1,
-            None => 0,
-        };
-        if self.checks.contains_key(&item.id) {
-            lines += 1;
-        }
-        if self.auto_review(item).is_some() {
-            lines += 1;
-        }
-        if let Some(dod) = self.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
-            lines += 1;
-            for entry in &dod.entries {
-                lines += 1;
-                if let Some(failure) = &entry.check_failure {
-                    lines += 1 + failure.last_lines(Self::FAILURE_LINES).len();
-                }
-            }
-        }
-        if item.status == Status::Blocked {
-            lines += 1;
-        }
-        if item.archived_at.is_some() {
-            lines += 1;
-        }
-        if !item.labels.is_empty() {
-            lines += 1;
-        }
-
-        if self
-            .dependencies
-            .get(&item.id)
-            .is_some_and(|blockers| !blockers.is_empty())
-        {
-            lines += 1;
-        }
-        if self
-            .dependencies
-            .values()
-            .any(|blockers| blockers.contains(&item.id))
-        {
-            lines += 1;
-        }
-        if item.parent_id.is_some() {
-            lines += 1;
-        }
-        if self
-            .items
-            .iter()
-            .any(|candidate| candidate.parent_id == Some(item.id))
-        {
-            lines += 1;
-        }
-        if item.due_on.is_some() {
-            lines += 1;
-        }
-        if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
-            lines += 1;
-        }
-
-        let events = self.events_for_selected();
-        if events.is_empty() {
-            lines += 1;
-        } else {
-            for event in events.iter().rev().take(10).rev() {
-                lines += 1;
-                if let Some(note) = self.history_note(event) {
-                    lines += note.lines().count().max(1);
-                }
-            }
-        }
-
-        lines + 1 // herdr version
+    /// The acceptance criteria of an item with the verdicts of its last review.
+    pub fn acceptance(&self, item: &Item) -> Acceptance {
+        let review = self.reviews.get(&item.id);
+        let verdicts = review.map(|review| review.criteria.as_slice());
+        Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default())
     }
 
     /// The note to show under an event in the history. The current Completion
@@ -663,26 +577,18 @@ impl BoardView {
         }
     }
 
-    pub fn max_details_scroll(&self) -> u16 {
-        self.details_line_count()
-            .saturating_sub(usize::from(Self::DETAILS_INNER_ROWS))
-            .min(usize::from(u16::MAX)) as u16
-    }
-
+    /// Go back to the top of the details once another item is selected.
     pub fn clamp_details_scroll(&mut self) {
         let key = self.selected_item().map(|item| item.key.clone());
         if self.details_key != key {
             self.details_key = key;
-            self.details_scroll = 0;
+            self.details_scroll.set(0);
         }
-        self.details_scroll = self.details_scroll.min(self.max_details_scroll());
     }
 
-    pub fn scroll_details(&mut self, delta: i32) {
+    pub fn scroll_details(&mut self, delta: i16) {
         self.clamp_details_scroll();
-        let max = i32::from(self.max_details_scroll());
-        let next = (i32::from(self.details_scroll) + delta).clamp(0, max);
-        self.details_scroll = next as u16;
+        scroll_by(&self.details_scroll, delta);
     }
 
     /// Columns currently rendered, left to right.
@@ -833,25 +739,17 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
         .filter(|note| !note.is_empty())
 }
 
+/// Move an offset that drawing will bring back into range if it went too far.
+pub(super) fn scroll_by(offset: &Cell<u16>, lines: i16) {
+    offset.set(offset.get().saturating_add_signed(lines));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use crate::domain::Status;
     use crate::tui::app::test_support::*;
-
-    #[test]
-    fn details_count_includes_visible_notes_only() {
-        let mut view = blocked_view();
-        // 2 header + sprint + description + labels + blocked + 2 events + 1 note + version
-        assert_eq!(view.details_line_count(), 10);
-        assert_eq!(view.max_details_scroll(), 3);
-
-        view.scroll_details(10);
-        assert_eq!(view.details_scroll, 3);
-        view.scroll_details(-10);
-        assert_eq!(view.details_scroll, 0);
-    }
 
     #[test]
     fn toggling_cancelled_expands_the_board_and_clamps_selection() {
@@ -893,11 +791,11 @@ mod tests {
     fn changing_selection_resets_details_scroll() {
         let mut view = blocked_view();
         view.scroll_details(2);
-        assert_eq!(view.details_scroll, 2);
+        assert_eq!(view.details_scroll.get(), 2);
 
         view.selected_col = 0;
         view.clamp_details_scroll();
-        assert_eq!(view.details_scroll, 0);
+        assert_eq!(view.details_scroll.get(), 0);
         assert_eq!(view.details_key.as_deref(), None);
     }
 

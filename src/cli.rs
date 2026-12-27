@@ -222,11 +222,12 @@ pub struct ItemNewArgs {
     pub points: Option<u32>,
 
     /// Description
-    #[arg(long, alias = "description")]
+    #[arg(long, alias = "description", allow_hyphen_values = true)]
     pub desc: Option<String>,
 
-    /// Acceptance criteria
-    #[arg(long, alias = "acceptance")]
+    /// Acceptance criteria. A Reviewer judges each list item (`- ...`) on its
+    /// own, or the whole text if it has no list
+    #[arg(long, alias = "acceptance", allow_hyphen_values = true)]
     pub accept: Option<String>,
 
     /// Priority, 1 (highest) to 5 (lowest)
@@ -458,6 +459,12 @@ pub struct ReviewFinishArgs {
     /// One-time token printed in the reviewer's brief
     #[arg(long)]
     pub token: String,
+
+    /// Verdict on each acceptance criterion, by its number in the brief or its
+    /// text, for example '[{"index":1,"met":true,"note":"tested by hand"}]'.
+    /// An approval needs all of them met
+    #[arg(long, value_name = "JSON")]
+    pub criteria_json: Option<String>,
 
     /// Per-entry Definition of Done verdicts, for example
     /// '[{"text":"Tests pass","met":true,"note":"cargo test ok"}]'
@@ -730,13 +737,13 @@ pub struct ItemEditArgs {
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
     pub priority: Option<u8>,
 
-    #[arg(long, alias = "description")]
+    #[arg(long, alias = "description", allow_hyphen_values = true)]
     pub desc: Option<String>,
 
     #[arg(long)]
     pub clear_desc: bool,
 
-    #[arg(long, alias = "acceptance")]
+    #[arg(long, alias = "acceptance", allow_hyphen_values = true)]
     pub accept: Option<String>,
 
     #[arg(long)]

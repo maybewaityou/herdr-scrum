@@ -9,8 +9,8 @@ use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
-    Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem, EventKind, Item, Rework,
-    Status, short_commit,
+    Acceptance, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem, EventKind,
+    Item, Rework, Status, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -854,7 +854,12 @@ fn build_review_prompt(
     } else {
         "(none)"
     };
-    let acceptance = item.acceptance.as_deref().unwrap_or(none);
+    let criteria = Acceptance::read(item.acceptance.as_deref(), &[]);
+    let acceptance = if criteria.is_empty() {
+        none.to_string()
+    } else {
+        criteria.numbered()
+    };
     let description = item.description.as_deref().unwrap_or(none);
     let report = review_section(completion, language);
     let checks = match checks {
@@ -865,13 +870,14 @@ fn build_review_prompt(
         (true, false) => "驳回同样停留在 Review，由人决定下一步。",
         (true, true) => {
             "驳回后，自动审核（Automatic Review）会把工作项直接退回返工（Rework）：\
-             你的 `--note` 会原样交给实现 Agent，所以请写清每个问题、它的位置，以及怎样才算解决。"
+             你的 `--note` 和每一条不满足的结论及其 `note` 会原样交给实现 Agent，\
+             所以请写清每个问题、它的位置，以及怎样才算解决。"
         }
         (false, false) => "A rejection also leaves it in Review; a human decides the next move.",
         (false, true) => {
             "After a rejection, Automatic Review returns the item for Rework: the implementing \
-             agent gets your `--note` word for word, so name every problem, where it is, and \
-             what would resolve it."
+             agent gets your `--note` and everything you marked as unmet, with its `note`, word \
+             for word, so name every problem, where it is, and what would resolve it."
         }
     };
     let scrum = own_command();
@@ -905,6 +911,15 @@ fn build_review_prompt(
         }
     };
 
+    // What the finish command needs besides the verdict; explained further down.
+    let mut verdicts = String::new();
+    if !criteria.is_empty() {
+        verdicts.push_str(" --criteria-json '[...]'");
+    }
+    if !dod.is_empty() {
+        verdicts.push_str(" --dod-json '[...]'");
+    }
+
     let mut prompt = if language.is_chinese() {
         format!(
             "审核 Scrum 工作项 {key}：{title}\n\n\
@@ -925,8 +940,8 @@ fn build_review_prompt(
 - 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\
 - 不要盲目通过。缺少证据时请驳回，并说明缺少什么。\n\n\
 用下面的命令记录恰好一条结论（token 证明你是审核者）：\n\
-  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
-  {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
 审核通过后，工作项仍停留在 Review 等待人工接受，除非启用了 review.auto_done。\
 {after_rejection}\n\n\
 如果无法完成审核，运行：\n\
@@ -963,8 +978,8 @@ Rules:\n\
 - Never print or share the token; use it only in the finish/cancel commands below.\n\
 - Do not approve on faith. If evidence is missing, reject and say what is missing.\n\n\
 Record exactly one verdict with this command (the token proves you are the reviewer):\n\
-  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
-  {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
 An approval keeps the item in Review for a human to accept unless review.auto_done is enabled. \
 {after_rejection}\n\n\
 If you cannot complete the review, run:\n\
@@ -983,11 +998,13 @@ Your final message must summarize the verdict and the evidence.",
         )
     };
 
+    if !criteria.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&review_criteria_section(&criteria, language));
+    }
     if !dod.is_empty() {
         prompt.push_str("\n\n");
-        prompt.push_str(&review_dod_section(
-            dod, &scrum, board_slug, &item.key, language,
-        ));
+        prompt.push_str(&review_dod_section(dod, language));
     }
     if let Some(directive) = language.reply_directive() {
         prompt.push_str("\n\n");
@@ -1044,14 +1061,31 @@ fn check_section(
     section
 }
 
+/// The reviewer's duty to judge every acceptance criterion and report it.
+fn review_criteria_section(criteria: &Acceptance, language: &AgentLanguage) -> String {
+    let example = (1..=criteria.criteria().count())
+        .map(|index| format!("{{\"index\":{index},\"met\":true,\"note\":\"...\"}}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    if language.is_chinese() {
+        format!(
+            "逐条验收：\n\
+单独判断上面每一条编号的验收标准，在 `note` 里写依据；不满足时写缺少什么。在 finish 命令中用 `--criteria-json` 给出每一条的结论，`index` 是它的编号：\n\
+  --criteria-json '[{example}]'\n\
+有任何一条不满足或没有结论时，approved 不会被记录；请驳回，并把不满足的写成 `\"met\":false`。"
+        )
+    } else {
+        format!(
+            "Verdict on each acceptance criterion:\n\
+Judge every numbered criterion above on its own. Put your evidence in `note`, or what is missing if it is unmet. Report each one with `--criteria-json` in the finish command, where `index` is its number:\n\
+  --criteria-json '[{example}]'\n\
+An approval is not recorded while any criterion is unmet or has no verdict; reject instead, with `\"met\":false` for what is unmet."
+        )
+    }
+}
+
 /// The reviewer's Definition of Done duty: judge every entry and report it.
-fn review_dod_section(
-    dod: &[DodItem],
-    scrum: &str,
-    board_slug: &str,
-    key: &str,
-    language: &AgentLanguage,
-) -> String {
+fn review_dod_section(dod: &[DodItem], language: &AgentLanguage) -> String {
     let checklist = crate::domain::dod::checklist(dod, language.is_chinese());
     let example = dod
         .iter()
@@ -1066,15 +1100,15 @@ fn review_dod_section(
     if language.is_chinese() {
         format!(
             "完成定义（Definition of Done）：\n{checklist}\n\
-逐条判断上面的每一项是否满足（有校验命令的请亲自运行），并在 finish 命令中加入 `--dod-json`，例如：\n\
-  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
+逐条判断上面的每一项是否满足（有校验命令的请亲自运行），并在 finish 命令中用 `--dod-json` 给出结论：\n\
+  --dod-json '[{example}]'\n\
 任何一项不满足时不得通过审核；请驳回并说明原因。"
         )
     } else {
         format!(
             "Definition of Done:\n{checklist}\n\
-Judge every entry above (run the check commands yourself) and pass `--dod-json` to the finish command, for example:\n\
-  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
+Judge every entry above (run the check commands yourself) and report it with `--dod-json` in the finish command:\n\
+  --dod-json '[{example}]'\n\
 Do not approve while any entry is unmet; reject and explain which entry fails."
         )
     }
@@ -2154,6 +2188,53 @@ mod tests {
             assert!(plain.contains(by_hand), "{plain}");
             assert!(!plain.contains(heading), "{plain}");
             assert!(!plain.contains(automatic), "{plain}");
+        }
+    }
+
+    #[test]
+    fn the_review_brief_numbers_the_criteria_and_asks_for_each_verdict() {
+        for (language, duty) in [
+            (
+                AgentLanguage::English,
+                "An approval is not recorded while any criterion",
+            ),
+            (AgentLanguage::Chinese, "approved 不会被记录"),
+        ] {
+            let brief = |acceptance: Option<&str>, dod: &[DodItem]| {
+                let options = ReviewOptions {
+                    language: language.clone(),
+                    dod: dod.to_vec(),
+                    ..ReviewOptions::default()
+                };
+                let item = Item {
+                    acceptance: acceptance.map(str::to_string),
+                    ..item()
+                };
+                build_review_prompt(
+                    &item, None, None, "/repo", "demo", "token", None, None, &options,
+                )
+            };
+            let dod = [DodItem {
+                text: "Docs".to_string(),
+                check: None,
+            }];
+
+            let both = brief(Some("- fast\n- safe"), &dod);
+            assert!(both.contains("\n1. fast\n2. safe\n"), "{both}");
+            assert!(both.contains(duty), "{both}");
+            assert!(
+                both.contains(
+                    r#"--criteria-json '[{"index":1,"met":true,"note":"..."},{"index":2,"met":true,"note":"..."}]'"#
+                ),
+                "{both}"
+            );
+            // Both verdict commands name what they need.
+            let flags = "\"...\" --criteria-json '[...]' --dod-json '[...]' --token token";
+            assert_eq!(both.matches(flags).count(), 2, "{both}");
+
+            let neither = brief(None, &[]);
+            assert!(!neither.contains("-json"), "{neither}");
+            assert_eq!(neither.matches("\"...\" --token token").count(), 2);
         }
     }
 

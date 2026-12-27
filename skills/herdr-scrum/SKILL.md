@@ -169,12 +169,19 @@ herdr-scrum item new "Fix login timeout" \
 
 - `--kind`: `story`, `task` (default), `bug`, `spike`.
 - `--priority`: 1 (highest) to 5 (lowest).
-- `--desc` / `--accept` also accept `--description` / `--acceptance`.
+- `--desc` / `--accept` also accept `--description` / `--acceptance`. Both can
+  have several lines and start with `-`.
 - By default a new item joins the active sprint when one exists and otherwise
   stays in the backlog. Force it with `--sprint current` or `--sprint backlog`.
 
 Write a concrete description (how to reproduce or why it matters) and testable
-acceptance criteria; both show up in the board and in exports.
+acceptance criteria; both show up in the board and in exports. Give each criterion
+its own list item (`- ...`), because a reviewer judges every list item separately:
+
+```bash
+herdr-scrum item new "Retry failed uploads" --json --accept "- a failed upload is retried 3 times
+- the user sees when all retries failed"
+```
 
 ### Create a sprint from a requirements document
 
@@ -215,7 +222,7 @@ create the sprint atomically.
          "points": 3,
          "labels": ["area"],
          "description": "what to do",
-         "acceptance": "how to verify"
+         "acceptance": "- how to verify it\n- one list item per criterion"
        }
      ]
    }
@@ -314,10 +321,17 @@ action is the verdict command at the end of the brief:
 
 ```bash
 herdr-scrum --board <board> item review finish S-12 --verdict approved \
-  --note "tests pass; acceptance criteria met" --token <token>
+  --note "tests pass" --token <token> \
+  --criteria-json '[{"index":1,"met":true,"note":"tested by hand"},{"index":2,"met":true}]'
 herdr-scrum --board <board> item review finish S-12 --verdict rejected \
-  --note "missing timeout regression test" --token <token>
+  --note "missing timeout regression test" --token <token> \
+  --criteria-json '[{"index":1,"met":true},{"index":2,"met":false,"note":"nothing tests the timeout"}]'
 ```
+
+Judge every **acceptance criterion** on its own. The brief numbers them; name each by
+that `index` (or by its `text`) in `--criteria-json`, and put your evidence, or what
+is missing, in `note`. An approval is refused while a criterion is unmet or has no
+verdict: reject instead. Leave the option out if the item has no criteria.
 
 When the brief lists a **Definition of Done**, judge every entry (run its check
 command yourself) and pass the results with `--dod-json`. An approval must
@@ -326,6 +340,7 @@ cover every entry, and you must not approve while any entry is unmet:
 ```bash
 herdr-scrum --board <board> item review finish S-12 --verdict approved \
   --note "all green" --token <token> \
+  --criteria-json '[{"index":1,"met":true},{"index":2,"met":true}]' \
   --dod-json '[{"text":"Tests pass","met":true,"note":"cargo test ok"},{"text":"CHANGELOG updated","met":true}]'
 ```
 
@@ -343,8 +358,9 @@ Rules for the reviewer role:
 - Record exactly one verdict. An approval keeps the item in Review for a human
   unless the board sets `review.auto_done = true`. A rejection also keeps it in
   Review for a human to act on, unless your brief says that Automatic Review returns
-  the item: then the implementing agent gets your `--note` word for word, so name
-  every problem, where it is, and what would resolve it.
+  the item: then the implementing agent gets your `--note` and everything you marked
+  as unmet word for word, so name every problem, where it is, and what would resolve
+  it.
 - Do not return the item yourself, whatever the command prints. `the next sync
   returns it for Rework` means that nothing is left for you to do.
 - If you cannot complete the review, run the `item review cancel` command from your

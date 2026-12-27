@@ -279,3 +279,127 @@ fn the_reviewer_is_told_to_diff_against_the_base_branch() {
     let shown = run(&["item", "review", "show", &key, "--json"]);
     assert_eq!(shown["reviews"][0]["base_ref"], "main", "{shown}");
 }
+
+#[test]
+fn a_reviewer_judges_every_acceptance_criterion() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+    let run = |args: &[&str]| scrum(&state, &config, &project, args);
+    let shown = || {
+        let args = ["item", "show", key.as_str(), "--json"];
+        scrum_json(&state, &config, &project, &args)
+    };
+    let edited = run(&[
+        "item",
+        "edit",
+        &key,
+        "--accept",
+        "Uploads:\n- are retried\n- are logged\n  with their size",
+    ]);
+    assert!(edited.status.success(), "{edited:?}");
+    let criteria = &shown()["criteria"];
+    assert_eq!(criteria.as_array().map(Vec::len), Some(2), "{criteria}");
+    assert!(criteria[0]["met"].is_null(), "{criteria}");
+    let printed = run(&["item", "show", &key]);
+    let printed = String::from_utf8_lossy(&printed.stdout);
+    assert!(printed.contains("  acceptance:  Uploads:\n"), "{printed}");
+
+    let start = ["item", "review", "start", key.as_str(), "--json"];
+    scrum_json_with_fake(&state, &config, &project, &herdr, &log, None, &start);
+    let brief = fs::read_to_string(&log).expect("log");
+    assert!(
+        brief.contains("Uploads:\n1. are retried\n2. are logged\n   with their size\n"),
+        "{brief}"
+    );
+    let token = review_token_from_log(&log);
+    let finish = |verdict: &str, criteria: Option<&str>| {
+        let mut args = vec!["item", "review", "finish", &key, "--token", &token];
+        args.extend(["--verdict", verdict]);
+        args.extend(criteria.iter().flat_map(|json| ["--criteria-json", *json]));
+        run(&args)
+    };
+
+    // `enforce` is about the Definition of Done; this holds without one.
+    for (criteria, problem) in [
+        (
+            None,
+            "missing: 1. are retried; 2. are logged with their size",
+        ),
+        (
+            Some(r#"[{"index":1,"met":true}]"#),
+            "missing: 2. are logged",
+        ),
+        (
+            Some(r#"[{"index":1,"met":true},{"index":2,"met":false}]"#),
+            "unmet: 2. are logged with their size",
+        ),
+        (Some(r#"[{"index":3,"met":true}]"#), "out of range 1..=2"),
+    ] {
+        let refused = finish("approved", criteria);
+        assert!(!refused.status.success(), "{refused:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains(problem), "{problem}: {stderr}");
+    }
+    let rounds = || {
+        let args = ["item", "review", "show", key.as_str(), "--json"];
+        scrum_json(&state, &config, &project, &args)
+    };
+    assert_eq!(rounds()["current"]["state"], "pending");
+
+    let rejected = finish(
+        "rejected",
+        Some(
+            r#"[{"text":"Are retried","met":true,"note":"3 times"},
+                {"text":"are logged with their size","met":false,"note":"no size"}]"#,
+        ),
+    );
+    assert!(rejected.status.success(), "{rejected:?}");
+    let stdout = String::from_utf8_lossy(&rejected.stdout);
+    assert!(stdout.contains("[x] are retried — 3 times"), "{stdout}");
+    assert_eq!(rounds()["current"]["criteria"][1]["met"], false);
+    let criteria = &shown()["criteria"];
+    assert_eq!(criteria[0]["met"], true);
+    assert_eq!(criteria[1]["note"], "no size");
+    let printed = run(&["item", "show", &key]);
+    let printed = String::from_utf8_lossy(&printed.stdout);
+    assert!(
+        printed.contains(
+            "  acceptance (1/2):\n    Uploads:\n\
+             \x20   [x] are retried\n        note: 3 times\n\
+             \x20   [!] are logged\n        with their size\n        note: no size\n"
+        ),
+        "{printed}"
+    );
+
+    // Accepting stays the decision of the human.
+    let done = run(&["item", "move", &key, "done"]);
+    assert!(done.status.success(), "{done:?}");
+}
+
+#[test]
+fn an_approval_with_every_criterion_met_is_recorded() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+    let accept = ["item", "edit", key.as_str(), "--accept", "It works."];
+    assert!(scrum(&state, &config, &project, &accept).status.success());
+    let start = ["item", "review", "start", key.as_str(), "--json"];
+    scrum_json_with_fake(&state, &config, &project, &herdr, &log, None, &start);
+    let token = review_token_from_log(&log);
+
+    let mut args = vec!["item", "review", "finish", &key, "--token", &token];
+    args.extend(["--verdict", "approved", "--json", "--criteria-json"]);
+    args.push(r#"[{"text":"it works.","met":true}]"#);
+    let finished = scrum_json(&state, &config, &project, &args);
+    assert_eq!(finished["review"]["state"], "approved");
+    assert_eq!(finished["review"]["criteria"][0]["text"], "It works.");
+}

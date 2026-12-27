@@ -12,7 +12,8 @@ use crate::cli::{
 use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::domain::{
-    Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status, short_commit,
+    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status,
+    hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::auto_review::{self, CheckRun, check_item};
@@ -418,6 +419,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let check_round = store.current_check(item.id)?;
     let auto_review = auto_review::current(&store, ctx.config, &board)?.remove(&item.id);
     let completion = store.completion(&item)?;
+    let review = store.current_review(item.id)?;
+    let verdicts = review.map(|review| review.criteria).unwrap_or_default();
+    let acceptance = Acceptance::read(item.acceptance.as_deref(), &verdicts);
     let dor = if config.dor_for(&board.slug).is_active() {
         let problems = readiness_problems(&store, &board, config, &item)?;
         Some(serde_json::json!({ "ready": problems.is_empty(), "problems": problems }))
@@ -429,6 +433,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let payload = serde_json::json!({
             "item": item,
             "completion_report": completion,
+            "criteria": acceptance.criteria().collect::<Vec<_>>(),
             "dod": dod,
             "check_round": check_round,
             "auto_review": auto_review,
@@ -451,7 +456,12 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(description) = &item.description {
         println!("  description: {description}");
     }
-    if let Some(acceptance) = &item.acceptance {
+    if acceptance.is_judged() {
+        println!("  acceptance ({}):", acceptance.summary());
+        for part in &acceptance.parts {
+            print_acceptance_part(part);
+        }
+    } else if let Some(acceptance) = &item.acceptance {
         println!("  acceptance:  {acceptance}");
     }
     if !item.labels.is_empty() {
@@ -595,6 +605,21 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// An acceptance criterion with the Reviewer's verdict, or the text around them.
+fn print_acceptance_part(part: &AcceptancePart) {
+    match part {
+        AcceptancePart::Context(text) => println!("    {}", hanging(text, 4)),
+        AcceptancePart::Criterion(criterion) => {
+            let at = 4 + criterion.indent;
+            let text = hanging(&criterion.text, at + 4);
+            println!("{:at$}{} {text}", "", criterion.mark());
+            if let Some(note) = &criterion.note {
+                println!("{:at$}    note: {}", "", hanging(note, at + 4));
+            }
+        }
+    }
 }
 
 /// The Completion Report that `item move` carries, if any.

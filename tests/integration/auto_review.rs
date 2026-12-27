@@ -153,7 +153,7 @@ impl Board {
         let reviewer = self.review()["reviewer_agent"].clone();
         let brief = self.prompts(reviewer.as_str().expect("a Reviewer")).pop();
         let brief = brief.expect("a brief");
-        let (_, token) = brief.rsplit_once("--note \"...\" --token ").expect("token");
+        let (_, token) = brief.rsplit_once(" --token ").expect("token");
         let token = token.split_whitespace().next().expect("token");
         self.command(&[
             "item",
