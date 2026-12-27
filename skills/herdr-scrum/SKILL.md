@@ -542,6 +542,7 @@ machine-readable view.
 | Draft a Retrospective (writes nothing) | `retro write --draft --json` |
 | Does the background timer work? | `watch status --json` |
 | Diagnostics | `doctor` |
+| Which commit is this build from? | `--version` |
 
 ## More detail
 

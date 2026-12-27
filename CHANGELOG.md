@@ -210,6 +210,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   have it reviewed again, accept it or return it right away. If the review or merge ends
   while the dialog is open, nothing is cancelled. The TUI used to send you to the command
   line for this.
+- `--version` and `doctor` show the commit that the build was made from, such as
+  `herdr-scrum 0.3.0 (6f2e672)`, so you can tell whether an update of the plugin has
+  arrived. The number is still the second word. Without Git information only the number
+  is shown, and a debug build shows `(debug)`.
 
 - `boards` marks a board whose directory no longer exists with `(missing)`
   (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
