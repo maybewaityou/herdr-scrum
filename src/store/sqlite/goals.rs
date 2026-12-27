@@ -4,7 +4,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{DodCheckResult, DomainError, ProductGoal, ProductGoalState, short_commit};
+use crate::domain::{
+    DodCheckResult, DomainError, Message, ProductGoal, ProductGoalState, event_note, short_commit,
+};
 
 fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
     let state: String = row.get("state")?;
@@ -29,18 +31,22 @@ pub(super) fn insert_dod_check(
     results: &[DodCheckResult],
 ) -> Result<(), StoreError> {
     let passed = results.iter().filter(|result| result.passed).count();
-    let mut note = format!("{passed}/{} DoD checks passed", results.len());
-    if let Some(commit) = results.iter().find_map(|result| result.commit.as_deref()) {
-        note.push_str(&format!(" on {}", short_commit(commit)));
-    }
+    let commit = results.iter().find_map(|result| result.commit.as_deref());
     let failed: Vec<&str> = results
         .iter()
         .filter(|result| !result.passed)
         .map(|result| result.text.as_str())
         .collect();
-    if !failed.is_empty() {
-        note.push_str(&format!("; failed: {}", failed.join(", ")));
-    }
+    let template = match (commit, failed.is_empty()) {
+        (Some(_), true) => event_note::CHECKED_COMMIT,
+        (Some(_), false) => event_note::CHECKED_COMMIT_WITH_FAILURES,
+        (None, true) => event_note::CHECKED,
+        (None, false) => event_note::CHECKED_WITH_FAILURES,
+    };
+    let mut values = vec![passed.to_string(), results.len().to_string()];
+    values.extend(commit.map(|commit| short_commit(commit).to_string()));
+    values.extend((!failed.is_empty()).then(|| failed.join(", ")));
+    let note = Message { template, values }.to_string();
     conn.execute(
         "INSERT INTO item_event (item_id, at, kind, note, payload_json)
          VALUES (?1, ?2, 'dod_checked', ?3, ?4)",

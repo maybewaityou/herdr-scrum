@@ -183,16 +183,16 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::domain::{CfdPoint, GoalProgress, Status};
+    use crate::domain::{CfdPoint, GoalProgress, Sprint, Status};
     use crate::service::StandupReport;
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::tui::app::{
-        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, Dropdown,
-        DropdownTarget, ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm, NoteForm,
-        PendingArchive, PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm,
-        SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
-        StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, ItemDetailView,
+        Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive, PlannerPreview,
+        PromptForm, PromptPreview, RenameForm, ReworkForm, SprintEditForm, SprintEventPrompt,
+        SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView, StartForm, StartMode,
+        SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
@@ -232,14 +232,18 @@ pub(super) mod tests {
     ];
 
     /// Open `modal` as the board does, and say what the footer has to show then.
-    /// A new overlay also belongs into [`MODALS`].
-    fn open(view: &mut BoardView, modal: Modal) -> &'static str {
+    /// A new overlay also belongs into [`MODALS`]. What a human could have written in it
+    /// is in Chinese, for the search for fixed text in English.
+    pub(in crate::tui::ui) fn open(view: &mut BoardView, modal: Modal) -> &'static str {
         let key = || "S-1".to_string();
-        let sprint = burndown_sprint();
+        let sprint = Sprint {
+            name: "第1期".to_string(),
+            ..burndown_sprint()
+        };
         match modal {
             Modal::PlannerPreview => {
                 view.planner_open = true;
-                let items = [r#"{"title":"Build the form","kind":"story"}"#; 8].join(",");
+                let items = [r#"{"title":"做表单","kind":"story"}"#; 8].join(",");
                 let plan = format!(r#"{{"days":7,"items":[{items}]}}"#);
                 view.planner_preview = Some(PlannerPreview {
                     plan: crate::service::parse_plan(&plan, 14).expect("plan"),
@@ -249,7 +253,7 @@ pub(super) mod tests {
             }
             Modal::Planner => {
                 view.planner_open = true;
-                view.planner.note(ChatRole::User, "a login\n".repeat(8));
+                view.planner.say(ChatRole::User, "登录\n".repeat(8));
                 "⏎ Send  • Ctrl-G Generate plan  • Ctrl-L Clear chat  • Esc Close"
             }
             Modal::Help => {
@@ -325,7 +329,7 @@ pub(super) mod tests {
                 "r Refresh  • Esc Close"
             }
             Modal::PendingDone => {
-                view.items[0].acceptance = Some("- is retried\n".repeat(6));
+                view.items[0].acceptance = Some("- 会重试\n".repeat(6));
                 view.pending_done = Some(key());
                 "y Accept  • n/Esc Cancel"
             }
@@ -337,7 +341,7 @@ pub(super) mod tests {
                 "y Archive  • n/Esc Cancel"
             }
             Modal::PromptPreview => {
-                let text = "brief\n".repeat(60);
+                let text = "简报\n".repeat(60);
                 view.prompt_preview = Some(PromptPreview { text, scroll: 0 });
                 "↑/↓ Scroll  • Esc Close"
             }
@@ -365,13 +369,11 @@ pub(super) mod tests {
             Modal::Dropdown => {
                 // Over the form that it belongs to.
                 open(view, Modal::NewItem);
-                view.dropdown = Some(Dropdown {
-                    target: DropdownTarget::NewItem(NewItemField::Kind),
-                    title: "Kind",
-                    options: vec!["story".to_string(), "task".to_string()],
-                    selected: 0,
-                    current: 0,
-                });
+                let form = NewItemForm {
+                    field: NewItemField::Kind,
+                    ..NewItemForm::default()
+                };
+                view.dropdown = form.dropdown();
                 "↑/↓ Choose  • ⏎ Select  • Esc Cancel"
             }
             Modal::StartForm => {
@@ -422,7 +424,7 @@ pub(super) mod tests {
                 "⏎ Block  • Esc Cancel"
             }
             Modal::RenameForm => {
-                let text = "demo".to_string();
+                let text = "演示".to_string();
                 view.rename_form = Some(RenameForm { text });
                 "⏎ Save  • Esc Cancel"
             }
@@ -437,7 +439,7 @@ pub(super) mod tests {
             Modal::SprintEditForm => {
                 view.sprint_edit_form = Some(SprintEditForm {
                     sprint_id: 1,
-                    name: "sprint-1".to_string(),
+                    name: "第1期".to_string(),
                     days: "14".to_string(),
                     goal: String::new(),
                     field: SprintEditField::Name,
@@ -446,13 +448,13 @@ pub(super) mod tests {
             }
             Modal::PendingCloseSprint => {
                 view.pending_close_sprint = Some(CloseSprintPreview {
-                    name: "sprint-1".to_string(),
+                    name: "第1期".to_string(),
                     done_points: 5,
                     done_count: 2,
                     carryover_count: 1,
                     archived_count: 1,
                     archived_points: 3,
-                    goal: Some("ship".to_string()),
+                    goal: Some("上传可靠".to_string()),
                     goal_met: None,
                     goal_progress: GoalProgress::default(),
                 });

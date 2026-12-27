@@ -6,10 +6,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
-use super::i18n::tr;
+use super::i18n::{fill, tr};
 use super::theme::{accent, green, muted_text, red, yellow};
 use super::wrap::hanging;
-use super::{centered_rect, clear_popup};
+use super::{centered_rect, clear_popup, points_label};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> bool {
@@ -17,9 +17,9 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(
+        .title(fill(
             " New sprint · {} · describe requirements ",
-            view.board_name
+            &[&view.board_name],
         ));
     let inner = outer.inner(area);
     clear_popup(frame, area);
@@ -123,35 +123,37 @@ pub(super) fn draw_planner_preview(
     let mut lines = Vec::new();
     if let Some(goal) = &preview.plan.goal {
         lines.push(Line::from(vec![
-            Span::styled("Goal  ", Style::default().fg(muted_text())),
+            Span::styled(
+                format!("{}  ", tr("Goal")),
+                Style::default().fg(muted_text()),
+            ),
             Span::raw(goal.as_str()),
         ]));
     }
-    lines.push(Line::from(format!(
+    lines.push(Line::from(fill(
         "Timebox  {} days  ·  {} items  ·  {} points",
-        preview.plan.days,
-        preview.plan.items.len(),
-        preview.plan.total_points()
+        &[
+            preview.plan.days.to_string(),
+            preview.plan.items.len().to_string(),
+            preview.plan.total_points().to_string(),
+        ],
     )));
     if let Some(active) = &view.sprint {
         lines.push(Line::from(Span::styled(
-            format!(
+            fill(
                 "⚠ {} is active; close it before creating this sprint",
-                active.name
+                &[&active.name],
             ),
             Style::default().fg(yellow()),
         )));
     }
     lines.push(Line::from(""));
     for (index, item) in preview.plan.items.iter().enumerate() {
-        let points = item
-            .points
-            .map(|points| format!("{points}pt"))
-            .unwrap_or_else(|| "-".to_string());
+        let points = points_label(item.points);
         let reuse = item
             .existing_key
             .as_deref()
-            .map(|key| format!("reuse {key}  "))
+            .map(|key| fill("reuse {}  ", &[key]))
             .unwrap_or_default();
         lines.push(Line::from(vec![
             Span::styled(
@@ -159,7 +161,7 @@ pub(super) fn draw_planner_preview(
                 Style::default().fg(muted_text()),
             ),
             Span::styled(
-                format!("[{}] ", item.kind.as_str()),
+                format!("[{}] ", tr(item.kind.as_str())),
                 Style::default().fg(accent()),
             ),
             Span::styled(
@@ -200,7 +202,7 @@ mod tests {
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
         view.planner_open = true;
-        view.planner.note(ChatRole::User, "Add a login page");
+        view.planner.say(ChatRole::User, "Add a login page");
         view.planner.input = "next message".to_string();
 
         terminal
@@ -225,7 +227,7 @@ mod tests {
         let mut view = sample_view();
         view.planner_open = true;
         view.planner
-            .note(ChatRole::User, "add a login\nwithout passwords");
+            .say(ChatRole::User, "add a login\nwithout passwords");
         let screen = |view: &BoardView| {
             let mut terminal = Terminal::new(TestBackend::new(80, 30)).expect("terminal");
             terminal.draw(|frame| draw(frame, view)).expect("draw");

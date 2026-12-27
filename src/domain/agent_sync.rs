@@ -58,11 +58,17 @@ pub const AGENT_GONE: &str = "gone";
 /// Why the sync moved an item to In Progress.
 pub const AGENT_WORKING: &str = "agent working";
 
+/// Why the sync moved an item to Blocked.
+const AGENT_BLOCKED: &str = "agent blocked";
+
 /// Why the sync moved an item to Review. An agent that reports its completion
 /// moves the item itself, so an item the sync still finds in progress has no
 /// Completion Report.
 const STOPPED: &str = "agent stopped without a Completion Report";
 const EXITED: &str = "agent exited without a Completion Report";
+
+/// Every note of an `agent_sync` event.
+pub(super) const NOTES: &[&str] = &[AGENT_WORKING, AGENT_BLOCKED, STOPPED, EXITED];
 
 /// How long a freshly started/linked run is protected from the agent's
 /// initial `idle` state. Covers the window between `agent prompt` returning
@@ -114,7 +120,7 @@ pub fn agent_sync_transition(
             Some((Status::InProgress, None, AGENT_WORKING))
         }
         Some(AgentStatus::Blocked) if item.status == Status::InProgress => {
-            Some((Status::Blocked, Some(BlockedBy::Agent), "agent blocked"))
+            Some((Status::Blocked, Some(BlockedBy::Agent), AGENT_BLOCKED))
         }
         Some(AgentStatus::Done)
             if matches!(item.status, Status::InProgress | Status::Blocked)

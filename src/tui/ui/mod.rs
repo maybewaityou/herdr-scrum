@@ -31,6 +31,8 @@ mod theme;
 mod wrap;
 
 #[cfg(test)]
+mod language_tests;
+#[cfg(test)]
 mod test_support;
 
 pub use self::board::{hit_test, sprint_view_label};
@@ -263,7 +265,7 @@ fn step_label(step: &PreparationStep) -> Option<String> {
 fn pending_label(pending: &PendingOperation) -> String {
     let step = pending.step.as_ref();
     match step.and_then(|(step, since)| Some((step_label(step)?, since))) {
-        Some((step, since)) => format!("{step}… {}s", since.elapsed().as_secs()),
+        Some((step, since)) => fill("{}… {}s", &[step, since.elapsed().as_secs().to_string()]),
         None => format!("{}…", tr(pending.kind.label())),
     }
 }
@@ -291,6 +293,18 @@ fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
         spans.push(Span::styled(text, span.style));
     }
     Line::from(spans)
+}
+
+/// `text` with blanks behind it up to `width` terminal columns.
+fn padded(text: &str, width: usize) -> String {
+    let blanks = width.saturating_sub(Span::raw(text).width());
+    format!("{text}{}", " ".repeat(blanks))
+}
+
+/// Such as `3pt`, or `-` without an estimate.
+fn points_label(points: Option<u32>) -> String {
+    let points = points.map(|points| fill("{}pt", &[points.to_string()]));
+    points.unwrap_or_else(|| "-".to_string())
 }
 
 /// `name (count)` in at most `width` terminal columns. Only the name is cut.

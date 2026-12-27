@@ -7,6 +7,7 @@ pub mod check;
 pub mod completion;
 pub mod dod;
 pub mod event;
+pub mod event_note;
 pub mod facilitator;
 pub mod finalize;
 pub mod item;
@@ -35,7 +36,7 @@ pub use dod::{
 pub use event::{EventKind, ItemEvent};
 pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
-pub use message::Message;
+pub use message::{Message, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use rework::{Rework, ReworkBy, automatic_reworks, reworks_since_acceptance};

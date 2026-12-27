@@ -14,7 +14,8 @@ use super::items::query_item;
 use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    EntryVerdict, EventKind, Item, ItemReview, ReviewState, ReviewVerdict, Status,
+    EntryVerdict, EventKind, Item, ItemReview, Message, ReviewState, ReviewVerdict, Status,
+    event_note,
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
@@ -317,9 +318,13 @@ impl Store {
         let now = now_rfc3339();
         let note = clean_text(note);
         let event_note = match note.as_deref() {
-            Some(note) => format!("reviewer {}: {note}", review.reviewer_agent),
-            None => format!("reviewer {}", review.reviewer_agent),
-        };
+            Some(note) => Message::new(
+                event_note::VERDICT_WITH_NOTE,
+                [review.reviewer_agent.clone(), note.to_string()],
+            ),
+            None => Message::new(event_note::VERDICT, [review.reviewer_agent.clone()]),
+        }
+        .to_string();
         let state = verdict.state();
         let dod_json = EntryVerdicts::to_json(entries.dod)?;
         let criteria_json = EntryVerdicts::to_json(entries.criteria)?;
@@ -388,7 +393,7 @@ impl Store {
             params![
                 item.id,
                 now,
-                clean_text(note).unwrap_or_else(|| "review cancelled".to_string())
+                clean_text(note).unwrap_or_else(|| event_note::REVIEW_CANCELLED.to_string())
             ],
         )?;
         if caller_pane.is_none() || caller_pane != review.reviewer_pane.as_deref() {
@@ -566,10 +571,7 @@ impl Store {
                 params![
                     item_id,
                     now_text,
-                    format!(
-                        "reviewer {} exited without a verdict",
-                        review.reviewer_agent
-                    )
+                    Message::new(event_note::REVIEWER_EXITED, [review.reviewer_agent]).to_string()
                 ],
             )?;
             tx.commit()?;

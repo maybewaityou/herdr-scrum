@@ -1,0 +1,1229 @@
+//! Draws everything that the TUI can show while the human writes nothing but Chinese
+//! and digits. What is in English on the screen then is fixed text without a
+//! translation.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use jiff::{ToSpan, ZonedDateTime};
+
+use super::details::draw_details;
+use super::draw;
+use super::i18n::{Locale, TEST_LOCALE, tr};
+use super::modal_hints::tests::{MODALS, open};
+use super::test_support::*;
+use crate::domain::{
+    AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
+    DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState,
+    GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message,
+    ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState,
+    Status, StopCause,
+};
+use crate::herdr::AGENT_KINDS;
+use crate::service::flow::Impediment;
+use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
+use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
+use crate::service::standup::{Block, StandupGoal};
+use crate::service::{PreparationStep, StandupItem, parse_plan};
+use crate::store::Store;
+use crate::tui::app::{
+    BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, Modal, NewItemField,
+    NewItemForm, NoteAction, PendingOperation, RetroView, ReworkField, SpawnKind, SprintChoice,
+    SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode, SwimlaneGroup,
+};
+
+/// Wide enough for the whole header.
+const BOARD: (u16, u16) = (200, 40);
+/// High enough for all that is known about an item.
+const ITEM: (u16, u16) = (160, 70);
+/// High enough for the help.
+const OVERLAY: (u16, u16) = (160, 180);
+
+/// A state of the TUI, and the size of the window that shows it.
+struct Screen {
+    name: String,
+    view: BoardView,
+    size: (u16, u16),
+}
+
+#[derive(Default)]
+struct Screens(Vec<Screen>);
+
+impl Screens {
+    fn sized(&mut self, name: impl Into<String>, view: BoardView, size: (u16, u16)) {
+        let name = name.into();
+        self.0.push(Screen { name, view, size });
+    }
+
+    /// The board as `change` leaves it.
+    fn board(&mut self, name: impl Into<String>, change: impl FnOnce(&mut BoardView)) {
+        let mut view = board();
+        change(&mut view);
+        self.sized(name, view, BOARD);
+    }
+
+    /// The first item in the state that `change` brings about, on its card, in the
+    /// panel and in the overlay.
+    fn item(&mut self, name: impl Into<String>, change: impl FnOnce(&mut BoardView)) {
+        let name = name.into();
+        let mut view = board();
+        change(&mut view);
+        view.show_details = true;
+        let status = view.items[0].status;
+        let columns = view.columns();
+        let column = columns.iter().position(|column| match column {
+            crate::tui::app::BoardColumn::Status(it) => *it == status,
+            crate::tui::app::BoardColumn::Archived => false,
+        });
+        view.selected_col = column.unwrap_or(0);
+        if view.items[0].archived_at.is_some() {
+            view.selected_col = columns.len() - 1;
+        }
+        assert_eq!(view.selected_item().map(|item| item.id), Some(1), "{name}");
+        let mut overlay = board();
+        change_overlay(&mut overlay, &view);
+        self.sized(format!("{name}, overlay"), overlay, ITEM);
+        self.sized(name, view, ITEM);
+    }
+
+    fn overlay(&mut self, modal: Modal, name: &str, change: impl FnOnce(&mut BoardView)) {
+        let mut view = board();
+        open(&mut view, modal);
+        if modal == Modal::Retro {
+            // The one that the other tests share has English in it.
+            view.retro = Some(quiet_retro());
+        }
+        change(&mut view);
+        assert_eq!(view.active_modal(), Some(modal), "{name}");
+        self.sized(format!("{modal:?}, {name}"), view, OVERLAY);
+    }
+}
+
+/// Open the first item of `view`, with all that is known about it there.
+fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
+    let item = view.items[0].clone();
+    overlay.items = view.items.clone();
+    overlay.events = view.events.clone();
+    overlay.agent_status = view.agent_status.clone();
+    overlay.reviews = view.reviews.clone();
+    overlay.finalizes = view.finalizes.clone();
+    overlay.checks = view.checks.clone();
+    overlay.auto_reviews = view.auto_reviews.clone();
+    overlay.completions = view.completions.clone();
+    overlay.dod = view.dod.clone();
+    overlay.item_detail = Some(ItemDetailView {
+        events: view.events.get(&item.id).cloned().unwrap_or_default(),
+        item,
+        scroll: 0,
+    });
+}
+
+fn text(text: &str) -> Option<String> {
+    Some(text.to_string())
+}
+
+fn day(from_today: i64) -> String {
+    let day = ZonedDateTime::now().date() + from_today.days();
+    day.to_string()
+}
+
+fn sprint(id: i64, state: SprintState) -> Sprint {
+    Sprint {
+        id,
+        name: format!("第{id}期"),
+        goal: text("上传可靠"),
+        starts_on: day(-3),
+        ends_on: day(3),
+        state,
+        ..burndown_sprint()
+    }
+}
+
+/// With a value in every field that the TUI shows.
+fn item(id: i64, status: Status) -> Item {
+    Item {
+        id,
+        key: format!("S-{id}"),
+        title: "重试上传".to_string(),
+        description: text("断网后重试"),
+        acceptance: text("- 会重试\n- 有记录"),
+        status,
+        sprint_id: Some(1),
+        workspace_id: text("1"),
+        tab_id: text("1:2"),
+        pane_id: text("1:3"),
+        agent_name: text("甲"),
+        labels: vec!["网络".to_string()],
+        external_ref: text("#12"),
+        created_at: "2026-12-10 08:00".to_string(),
+        updated_at: "2026-12-10 08:00".to_string(),
+        completed_at: text("2026-12-10 08:00"),
+        due_on: text("2099-12-31"),
+        estimate_minutes: Some(30),
+        spent_minutes: Some(20),
+        base_branch: text("主干"),
+        goal_item: true,
+        ..sample_view().items.remove(0)
+    }
+}
+
+/// S-1 waits for S-2, blocks S-3 and is between them in the hierarchy.
+fn board() -> BoardView {
+    let mut items = vec![
+        item(1, Status::Ready),
+        item(2, Status::Ready),
+        item(3, Status::Backlog),
+    ];
+    items[0].parent_id = Some(2);
+    items[2].parent_id = Some(1);
+    BoardView {
+        board_name: "演示".to_string(),
+        product_goal: text("人人都能上传"),
+        sprint: Some(sprint(1, SprintState::Active)),
+        sprints: vec![sprint(1, SprintState::Active)],
+        progress: Some(SprintProgress::Points { done: 3, total: 8 }),
+        items,
+        dependencies: [(1, vec![2]), (3, vec![1])].into(),
+        selected_col: 1,
+        herdr_version: "herdr 0.9.5".to_string(),
+        ..BoardView::default()
+    }
+}
+
+fn event(kind: EventKind, note: Option<&str>) -> ItemEvent {
+    ItemEvent {
+        id: 1,
+        item_id: 1,
+        at: "2026-12-10 08:00".to_string(),
+        kind: kind.to_string(),
+        from_status: Some(Status::InProgress),
+        to_status: Some(Status::Review),
+        note: note.map(str::to_string),
+    }
+}
+
+/// `template` with something for each `{}`.
+fn filled(template: &str) -> String {
+    template.replace("{}", "甲")
+}
+
+fn review(state: ReviewState) -> ItemReview {
+    let verdict = |text: &str, met: bool, note: Option<&str>| EntryVerdict {
+        text: text.to_string(),
+        met,
+        note: note.map(str::to_string),
+    };
+    ItemReview {
+        reviewer_agent: "乙".to_string(),
+        note: text("缺少测试"),
+        criteria: vec![
+            verdict("会重试", true, None),
+            verdict("有记录", false, Some("没有大小")),
+        ],
+        ..finished_review(state)
+    }
+}
+
+fn finalize(state: FinalizeState) -> ItemFinalize {
+    ItemFinalize {
+        agent: "丙".to_string(),
+        state,
+        note: text("有冲突"),
+        ..pending_finalize(1)
+    }
+}
+
+fn check_round(state: CheckState) -> CheckRound {
+    CheckRound {
+        id: 1,
+        item_id: 1,
+        state,
+        requested_at: String::new(),
+        opened_at: text("2026-12-10 08:00"),
+        workspace_id: None,
+        tab_id: text("1:4"),
+        commit: text("1234567"),
+        note: text(CheckRound::STOPPED),
+        finished_at: None,
+    }
+}
+
+fn dod() -> DodStatus {
+    let entry = |text: &str| DodItem {
+        text: text.to_string(),
+        check: Some("make".to_string()),
+    };
+    let verdict = |text: &str, met: bool| EntryVerdict {
+        text: text.to_string(),
+        met,
+        note: None,
+    };
+    let result = |text: &str, passed: bool, exit_code: Option<i32>| DodCheckResult {
+        text: text.to_string(),
+        command: "make".to_string(),
+        passed,
+        exit_code,
+        output: "第3行".to_string(),
+        commit: None,
+    };
+    DodStatus::build(
+        &[entry("测试通过"), entry("格式正确"), entry("文档更新")],
+        Enforce::default(),
+        &[verdict("测试通过", true), verdict("格式正确", false)],
+        Some((
+            "2026-12-10 08:00",
+            &[
+                result("测试通过", true, Some(0)),
+                result("格式正确", false, Some(2)),
+                result("文档更新", false, None),
+            ],
+        )),
+    )
+}
+
+fn boards(screens: &mut Screens) {
+    screens.board("as it opens", |_| {});
+    screens.board("nothing on it", |view| view.items.clear());
+    screens.board("details without an item", |view| {
+        view.items.clear();
+        view.show_details = true;
+    });
+    screens.board("columns out of the flow", |view| {
+        view.show_cancelled = true;
+        view.show_archived = true;
+        view.items[1].archived_at = text("2026-12-10 08:00");
+    });
+    screens.board("items count", |view| {
+        view.progress = Some(SprintProgress::Items { done: 3, total: 8 });
+    });
+    screens.board("no sprint", |view| {
+        view.sprint = None;
+        view.progress = None;
+    });
+    for left in [0, 1, -2] {
+        screens.board(format!("sprint ends in {left} days"), |view| {
+            view.sprint.as_mut().unwrap().ends_on = day(left);
+        });
+    }
+    screens.board("a filter", |view| view.filter = "重试".to_string());
+    screens.board("typing a filter", |view| view.filter_mode = true);
+    for clear_filter in [true, false] {
+        screens.board(format!("marked items, filter: {clear_filter}"), |view| {
+            view.marked = ["S-1".to_string()].into();
+            if clear_filter {
+                view.filter = "重试".to_string();
+            }
+        });
+    }
+    screens.board("an archived item is marked", |view| {
+        view.show_archived = true;
+        view.items[0].archived_at = text("2026-12-10 08:00");
+        view.marked = ["S-1".to_string()].into();
+    });
+    screens.board("somebody waits", |view| {
+        view.your_turns = ["S-1".to_string()].into();
+    });
+    screens.board("all items", |view| view.sprint_view = SprintView::All);
+    for (id, state) in (2..).zip([
+        SprintState::Planned,
+        SprintState::Active,
+        SprintState::Closed,
+        SprintState::Cancelled,
+    ]) {
+        screens.board(format!("a sprint that is {state}"), |view| {
+            view.sprints.push(sprint(id, state));
+            view.sprint_view = SprintView::Sprint(id);
+        });
+    }
+    for width in [200, 40, 30, 24] {
+        let mut view = board();
+        view.new_version = true;
+        screens.sized(format!("new version, {width} columns"), view, (width, 40));
+    }
+}
+
+fn items(screens: &mut Screens) {
+    for status in [
+        Status::Backlog,
+        Status::Ready,
+        Status::InProgress,
+        Status::Blocked,
+        Status::Review,
+        Status::Done,
+        Status::Cancelled,
+    ] {
+        screens.item(format!("{status}"), |view| {
+            view.show_cancelled = true;
+            view.items[0].status = status;
+        });
+    }
+    for by in [BlockedBy::Human, BlockedBy::Agent] {
+        screens.item(format!("blocked by {}", by.as_str()), |view| {
+            view.items[0].status = Status::Blocked;
+            view.items[0].blocked_by = Some(by);
+        });
+    }
+    for kind in ItemKind::ALL {
+        screens.item(kind.as_str(), |view| view.items[0].kind = kind);
+    }
+    screens.item("archived", |view| {
+        view.show_archived = true;
+        view.items[0].archived_at = text("2026-12-10 08:00");
+    });
+    screens.item("bare", |view| {
+        let bare = Item {
+            description: None,
+            acceptance: None,
+            points: None,
+            sprint_id: None,
+            workspace_id: None,
+            tab_id: None,
+            pane_id: None,
+            agent_name: None,
+            estimate_minutes: None,
+            goal_item: false,
+            ..item(1, Status::Ready)
+        };
+        view.items[0] = bare;
+    });
+    screens.item("overdue", |view| {
+        view.items[0].due_on = text("2020-01-01");
+    });
+    for status in ["working", "blocked", "done", "idle", "unknown"] {
+        screens.item(format!("agent {status}"), |view| {
+            view.agent_status.insert("1:3".into(), status.to_string());
+        });
+    }
+    screens.item("not ready", |view| {
+        let problems = [
+            "no acceptance criteria",
+            "no description",
+            "not estimated",
+            "{} points is above {}; split it",
+            "{} open dependency",
+            "{} open dependencies",
+        ];
+        let problems = problems.map(|template| Message {
+            template,
+            values: vec!["1".to_string(), "2".to_string()],
+        });
+        view.not_ready.insert(1, problems.into());
+    });
+    for step in [
+        None,
+        Some(PreparationStep::CopyFiles(3)),
+        Some(PreparationStep::Setup("make".to_string())),
+        Some(PreparationStep::Done),
+    ] {
+        for kind in [
+            SpawnKind::Start,
+            SpawnKind::Review,
+            SpawnKind::Finalize,
+            SpawnKind::Rework,
+        ] {
+            screens.item(format!("{kind:?} at {step:?}"), |view| {
+                let step = step.clone().map(|step| (step, Instant::now()));
+                let pending = PendingOperation { kind, step };
+                view.pending.insert("S-1".to_string(), pending);
+            });
+        }
+    }
+}
+
+fn items_in_review(screens: &mut Screens) {
+    let mut in_review = |name: String, change: &dyn Fn(&mut BoardView)| {
+        screens.item(name, |view| {
+            view.items[0].status = Status::Review;
+            change(view);
+        });
+    };
+    let reported = Completion::Reported {
+        event_id: 9,
+        at: String::new(),
+        summary: "加了重试".to_string(),
+    };
+    for completion in [reported, Completion::Missing] {
+        in_review(format!("{completion:?}"), &|view| {
+            view.completions.insert(1, completion.clone());
+        });
+    }
+    for state in [
+        ReviewState::Pending,
+        ReviewState::Approved,
+        ReviewState::Rejected,
+        ReviewState::Cancelled,
+    ] {
+        in_review(format!("review {state:?}"), &|view| {
+            view.reviews.insert(1, review(state));
+        });
+    }
+    for state in [
+        FinalizeState::Pending,
+        FinalizeState::Completed,
+        FinalizeState::Failed,
+        FinalizeState::Cancelled,
+    ] {
+        in_review(format!("finalize {state:?}"), &|view| {
+            view.finalizes.insert(1, finalize(state));
+        });
+    }
+    in_review("stopped Finalizer".to_string(), &|view| {
+        let stopped = ItemFinalize {
+            stopped_at: text("2026-12-10 08:00"),
+            ..finalize(FinalizeState::Pending)
+        };
+        view.finalizes.insert(1, stopped);
+    });
+    in_review("Definition of Done".to_string(), &|view| {
+        view.dod.insert(1, dod());
+    });
+    for state in [
+        CheckState::Pending,
+        CheckState::Running,
+        CheckState::Passed,
+        CheckState::Failed,
+        CheckState::Cancelled,
+    ] {
+        in_review(format!("checks {state:?}"), &|view| {
+            view.checks.insert(1, check_round(state));
+        });
+    }
+    in_review("checks not begun".to_string(), &|view| {
+        let round = CheckRound {
+            opened_at: None,
+            ..check_round(CheckState::Pending)
+        };
+        view.checks.insert(1, round);
+    });
+    in_review("checks never ran".to_string(), &|view| {
+        let round = CheckRound {
+            note: text(CheckRound::NEVER_RAN),
+            ..check_round(CheckState::Cancelled)
+        };
+        view.checks.insert(1, round);
+    });
+
+    for step in AutoReviewStep::ALL {
+        for tab in [None, text("1:4")] {
+            in_review(format!("auto review {step:?} in {tab:?}"), &|view| {
+                let mut review = auto_review(1, step);
+                review.opened_at = tab.clone();
+                review.tab_id = tab.clone();
+                view.auto_reviews.insert(1, review);
+            });
+        }
+    }
+    for note in AutoReview::NOTES.iter().copied().map(filled) {
+        for cause in [StopCause::Failed, StopCause::ReworkLimit] {
+            in_review(format!("auto review {cause:?}: {note}"), &|view| {
+                let mut review = auto_review(1, AutoReviewStep::Stopped);
+                review.stop_cause = Some(cause);
+                review.note = Some(note.clone());
+                view.auto_reviews.insert(1, review);
+            });
+        }
+    }
+    for cause in StopCause::ALL {
+        in_review(format!("auto review {cause:?}"), &|view| {
+            let mut review = auto_review(1, AutoReviewStep::Stopped);
+            review.stop_cause = Some(cause);
+            review.note = text("甲");
+            view.auto_reviews.insert(1, review);
+        });
+    }
+}
+
+fn histories(screens: &mut Screens) {
+    for kind in EventKind::ALL {
+        let own = kind.note_templates().into_iter().map(filled);
+        for note in ["没有账号".to_string()].into_iter().chain(own) {
+            screens.item(format!("{kind}: {note}"), |view| {
+                let events = vec![event(*kind, Some(&note))];
+                view.events.insert(1, events);
+            });
+        }
+    }
+    for (from, to) in [(None, Some(Status::Backlog)), (Some(Status::Done), None)] {
+        screens.item(format!("from {from:?} to {to:?}"), |view| {
+            let mut event = event(EventKind::Moved, None);
+            (event.from_status, event.to_status) = (from, to);
+            view.events.insert(1, vec![event]);
+        });
+    }
+}
+
+fn overlays(screens: &mut Screens) {
+    for modal in MODALS {
+        screens.overlay(modal, "as it opens", |_| {});
+        // Here it can be scrolled.
+        let mut view = board();
+        open(&mut view, modal);
+        view.retro = view.retro.map(|_| quiet_retro());
+        screens.sized(format!("{modal:?}, low"), view, (160, 14));
+    }
+    forms(screens);
+    dialogs(screens);
+    planner(screens);
+    charts(screens);
+    reports(screens);
+}
+
+fn forms(screens: &mut Screens) {
+    for sprint in [
+        SprintChoice::Auto,
+        SprintChoice::Current,
+        SprintChoice::Backlog,
+    ] {
+        screens.overlay(Modal::NewItem, sprint.label(), |view| {
+            let form = view.new_item.as_mut().unwrap();
+            form.sprint = sprint;
+            form.description = "第1行\n第2行".to_string();
+        });
+    }
+    for kind in ItemKind::ALL {
+        screens.overlay(Modal::NewItem, kind.as_str(), |view| {
+            view.new_item.as_mut().unwrap().kind = kind;
+        });
+    }
+    for field in [
+        NewItemField::Kind,
+        NewItemField::Priority,
+        NewItemField::Sprint,
+    ] {
+        screens.overlay(Modal::Dropdown, &format!("{field:?}"), |view| {
+            let form = NewItemForm {
+                field,
+                ..NewItemForm::default()
+            };
+            view.dropdown = form.dropdown();
+        });
+    }
+    screens.overlay(Modal::Dropdown, "agents", |view| {
+        view.dropdown = Some(Dropdown {
+            target: DropdownTarget::AgentKind,
+            title: "Agent",
+            options: AGENT_KINDS.map(str::to_string).into(),
+            selected: 0,
+            current: 1,
+        });
+    });
+    for (mode, count) in [
+        (StartMode::Start, 1),
+        (StartMode::Start, 2),
+        (StartMode::Review, 1),
+    ] {
+        screens.overlay(Modal::StartForm, &format!("{mode:?} {count}"), |view| {
+            let form = view.start_form.as_mut().unwrap();
+            form.mode = mode;
+            form.dry_run = count == 1;
+            form.item_keys = (1..=count).map(|id| format!("S-{id}")).collect();
+        });
+    }
+    // What Enter does depends on the field.
+    for field in [NewItemField::Kind, NewItemField::Create] {
+        screens.overlay(Modal::NewItem, &format!("{field:?}"), |view| {
+            view.new_item.as_mut().unwrap().field = field;
+        });
+    }
+    for field in [StartField::Agent, StartField::DryRun, StartField::Start] {
+        screens.overlay(Modal::StartForm, &format!("{field:?}"), |view| {
+            view.start_form.as_mut().unwrap().field = field;
+        });
+    }
+    screens.overlay(Modal::LinkForm, "Link", |view| {
+        view.link_form.as_mut().unwrap().field = LinkField::Link;
+    });
+    for field in [ReworkField::Reason, ReworkField::Send] {
+        screens.overlay(Modal::ReworkForm, &format!("{field:?}"), |view| {
+            view.rework_form.as_mut().unwrap().field = field;
+        });
+    }
+    for field in [SprintField::Mode, SprintField::Start] {
+        for mode in [SprintMode::StartNow, SprintMode::PlanOnly] {
+            let name = format!("{field:?}, {mode:?}");
+            screens.overlay(Modal::SprintForm, &name, |view| {
+                let form = view.sprint_form.as_mut().unwrap();
+                (form.field, form.mode) = (field, mode);
+            });
+        }
+    }
+    screens.overlay(Modal::SprintEditForm, "Save", |view| {
+        view.sprint_edit_form.as_mut().unwrap().field = SprintEditField::Save;
+    });
+    screens.overlay(Modal::ReworkForm, "to a running agent", |view| {
+        let form = view.rework_form.as_mut().unwrap();
+        form.running_agent = text("甲");
+        form.text = "缺少测试".to_string();
+    });
+    screens.overlay(Modal::NoteForm, "unblock", |view| {
+        view.note_form.as_mut().unwrap().action = NoteAction::Unblock;
+    });
+}
+
+fn dialogs(screens: &mut Screens) {
+    screens.overlay(Modal::PendingArchive, "many", |view| {
+        let active = Status::BOARD.map(|status| ("S-1".to_string(), status));
+        view.pending_archive.as_mut().unwrap().active = active.into();
+    });
+    screens.overlay(Modal::MovePicker, "every status", |view| {
+        let picker = view.move_picker.as_mut().unwrap();
+        picker.options = [&Status::BOARD[..], &[Status::Cancelled]].concat();
+    });
+    screens.overlay(Modal::SprintHistory, "every state", |view| {
+        for (id, state) in (2..).zip([
+            SprintState::Planned,
+            SprintState::Closed,
+            SprintState::Cancelled,
+        ]) {
+            let velocity_points = (state == SprintState::Closed).then_some(8);
+            view.sprints.push(Sprint {
+                velocity_points,
+                ..sprint(id, state)
+            });
+        }
+    });
+    for goal_met in [
+        Some(GoalOutcome::Yes),
+        Some(GoalOutcome::Partial),
+        Some(GoalOutcome::No),
+    ] {
+        screens.overlay(
+            Modal::PendingCloseSprint,
+            &format!("{goal_met:?}"),
+            |view| {
+                let preview = view.pending_close_sprint.as_mut().unwrap();
+                preview.goal_met = goal_met;
+                preview.goal_progress = GoalProgress { done: 1, total: 2 };
+            },
+        );
+    }
+    screens.overlay(Modal::EventPrompt, "after the review", |view| {
+        let prompt = view.event_prompt.as_mut().unwrap();
+        prompt.event = ScrumEvent::Retrospective;
+        prompt.wrote = text("docs/review/1.md");
+    });
+    let reported = Completion::Reported {
+        event_id: 9,
+        at: String::new(),
+        summary: "加了重试".to_string(),
+    };
+    for (name, completion, state, checks) in [
+        ("reported", Some(reported), None, CheckState::Passed),
+        (
+            "missing",
+            Some(Completion::Missing),
+            Some(ReviewState::Rejected),
+            CheckState::Running,
+        ),
+        (
+            "approved",
+            None,
+            Some(ReviewState::Approved),
+            CheckState::Failed,
+        ),
+    ] {
+        screens.overlay(Modal::PendingDone, name, |view| {
+            view.completions.extend(completion.map(|it| (1, it)));
+            view.reviews.extend(state.map(|state| (1, review(state))));
+            view.checks.insert(1, check_round(checks));
+            view.dod.insert(1, dod());
+            view.items[0].acceptance = text("- 会重试\n- 有记录");
+        });
+    }
+}
+
+fn planner(screens: &mut Screens) {
+    screens.overlay(Modal::Planner, "at work", |view| {
+        view.planner.busy = true;
+        view.planner.say(ChatRole::Assistant, "要重试几次？");
+    });
+    screens.overlay(Modal::PlannerPreview, "every kind", |view| {
+        let mut plan = parse_plan(r#"{"days":7,"items":[{"title":"一"}]}"#, 7).expect("plan");
+        plan.goal = text("上传可靠");
+        let first = plan.items.remove(0);
+        plan.items = ItemKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let mut item = first.clone();
+                item.kind = kind;
+                item.points = (kind != ItemKind::Spike).then_some(3);
+                item.existing_key = (kind == ItemKind::Bug).then(|| "S-2".to_string());
+                item.goal_item = kind == ItemKind::Story;
+                item
+            })
+            .collect();
+        view.planner_preview.as_mut().unwrap().plan = plan;
+    });
+}
+
+fn charts(screens: &mut Screens) {
+    for state in [
+        SprintState::Planned,
+        SprintState::Active,
+        SprintState::Closed,
+        SprintState::Cancelled,
+    ] {
+        screens.overlay(Modal::Burndown, &format!("{state}"), |view| {
+            let burndown = view.burndown.as_mut().unwrap();
+            burndown.sprint = sprint(1, state);
+            burndown.snapshots = (0..3)
+                .map(|offset| SprintSnapshot {
+                    sprint_id: 1,
+                    day: day(offset - 3),
+                    remaining_points: 8 - offset as u32,
+                    done_points: offset as u32,
+                })
+                .collect();
+        });
+        screens.overlay(Modal::Cfd, &format!("{state}"), |view| {
+            let cfd = view.cfd.as_mut().unwrap();
+            cfd.sprint = sprint(1, state);
+            cfd.points = vec![CfdPoint {
+                day: day(-3),
+                counts: Status::BOARD.map(|status| (status, 2)).into(),
+            }];
+        });
+    }
+    screens.overlay(Modal::Cfd, "no history", |view| {
+        view.cfd.as_mut().unwrap().points.clear();
+    });
+    for group in [
+        SwimlaneGroup::Kind,
+        SwimlaneGroup::Label,
+        SwimlaneGroup::Agent,
+    ] {
+        screens.overlay(Modal::Swimlane, &format!("{group:?}"), |view| {
+            let lane = view.swimlane.as_mut().unwrap();
+            lane.group_by = group;
+            lane.items = ItemKind::ALL
+                .map(|kind| Item {
+                    kind,
+                    agent_name: None,
+                    labels: Vec::new(),
+                    ..item(1, Status::Ready)
+                })
+                .into();
+        });
+    }
+    screens.overlay(Modal::Swimlane, "empty", |view| {
+        view.swimlane.as_mut().unwrap().items.clear();
+    });
+    for (name, size) in [("narrow", (50, 30)), ("low", (200, 12))] {
+        let mut view = board();
+        open(&mut view, Modal::Swimlane);
+        view.swimlane.as_mut().unwrap().items = ItemKind::ALL
+            .map(|kind| Item {
+                kind,
+                ..item(1, Status::Ready)
+            })
+            .into();
+        screens.sized(format!("Swimlane, {name}"), view, size);
+    }
+}
+
+fn reports(screens: &mut Screens) {
+    screens.overlay(Modal::Standup, "everything", |view| {
+        let entry = |id: i64, status: Status, block| StandupItem {
+            key: format!("S-{id}"),
+            title: "重试上传".to_string(),
+            status,
+            points: Some(3),
+            agent: text("甲"),
+            agent_status: text("working"),
+            note: block,
+        };
+        let blocks = [
+            (Some(BlockedBy::Human), Some(5), Some("没有账号")),
+            (Some(BlockedBy::Agent), Some(50), Some("agent blocked")),
+            (Some(BlockedBy::Human), None, None),
+            (None, None, None),
+        ];
+        let blocked = blocks.map(|(by, hours, reason)| {
+            let reason = reason.map(str::to_string);
+            entry(3, Status::Blocked, Some(Block { by, hours, reason }))
+        });
+        let blocked = Vec::from(blocked);
+        let report = &mut view.standup.as_mut().unwrap().report;
+        report.yesterday = vec![entry(1, Status::Done, None)];
+        report.today = vec![entry(2, Status::InProgress, None)];
+        report.sprint_goal = Some(StandupGoal {
+            sprint: "第1期".to_string(),
+            goal: text("上传可靠"),
+            done: 1,
+            total: 2,
+            open: blocked.clone(),
+        });
+        report.blockers = blocked;
+    });
+    for outcome in [GoalOutcome::Yes, GoalOutcome::Partial, GoalOutcome::No] {
+        screens.overlay(Modal::SprintReview, outcome.label(), |view| {
+            let review = &mut view.sprint_review.as_mut().unwrap().review;
+            review.sprint = Sprint {
+                goal_met: Some(outcome),
+                goal_note: text("还差一项"),
+                ..sprint(1, SprintState::Closed)
+            };
+            review.product_goal = text("人人都能上传");
+            review.goal_progress = GoalProgress { done: 1, total: 2 };
+            let entry = |branch: Option<&str>, commit: Option<&str>| IncrementEntry {
+                key: "S-1".to_string(),
+                title: "重试上传".to_string(),
+                kind: ItemKind::Story,
+                points: Some(3),
+                goal_item: true,
+                completed_at: None,
+                branch: branch.map(str::to_string),
+                merge_commit: commit.map(str::to_string),
+                dod: dod(),
+            };
+            review.increment = vec![
+                entry(Some("1/2"), Some("1234567")),
+                entry(Some("1/2"), None),
+                entry(None, Some("1234567")),
+                entry(None, None),
+            ];
+            let reasons = [
+                Message::new("Definition of Done not met: {}", ["测试通过".to_string()]),
+                Message::new(
+                    "accepted with --force; the Definition of Done was not checked",
+                    [],
+                ),
+            ];
+            review.excluded = reasons
+                .map(|reason| ExcludedEntry {
+                    entry: entry(None, None),
+                    reason,
+                })
+                .into();
+            review.unfinished = Status::BOARD
+                .map(|status| UnfinishedEntry {
+                    key: "S-2".to_string(),
+                    title: "记录日志".to_string(),
+                    status,
+                    points: Some(2),
+                })
+                .into();
+            review.feedback = vec![FeedbackEntry {
+                key: "S-3".to_string(),
+                title: "再快一点".to_string(),
+                status: Status::Backlog,
+            }];
+            review.tag = text("1.0");
+        });
+    }
+    screens.overlay(Modal::SprintReview, "feedback", |view| {
+        view.sprint_review.as_mut().unwrap().feedback_input = text("再快一点");
+    });
+    screens.overlay(Modal::SprintReview, "a document", |view| {
+        view.sprint_review.as_mut().unwrap().existing = text("docs/review/1.md");
+    });
+
+    for outcome in [None, Some(GoalOutcome::Partial)] {
+        screens.overlay(Modal::Retro, &format!("{outcome:?}"), |view| {
+            view.retro = Some(eventful_retro(outcome));
+        });
+    }
+    screens.overlay(Modal::Retro, "a document", |view| {
+        view.retro.as_mut().unwrap().existing = text("docs/retro/1.md");
+    });
+    screens.overlay(Modal::Retro, "drafting", |view| {
+        let work = &mut view.retro.as_mut().unwrap().work;
+        work.drafting = true;
+        work.notes.actions = vec![ProposedAction {
+            text: "先问清楚".to_string(),
+            selected: true,
+        }];
+    });
+}
+
+/// The Retrospective of a sprint in which nothing happened, with an action of its own
+/// and one of the sprint before.
+fn quiet_retro() -> RetroView {
+    let mut store = Store::open_in_memory().expect("store");
+    let board = store.get_or_create_board("1", "演示", None).unwrap();
+    let mut started = |name: &str| {
+        let sprint = store.start_sprint(board.id, name, 7, Some("上传可靠"));
+        let sprint = sprint.unwrap();
+        let action = NewAction {
+            text: "先问清楚".to_string(),
+            acceptance: None,
+            priority: 2,
+            points: None,
+        };
+        add_action(&mut store, &board, &sprint, action).unwrap();
+        store.close_sprint_with_goal(board.id, None, None).unwrap();
+        sprint
+    };
+    started("第1期");
+    let sprint = started("第2期");
+    RetroView {
+        retro: build_retro(&store, &board, &sprint).unwrap(),
+        ..retro_view()
+    }
+}
+
+/// The Retrospective of a sprint in which everything happened.
+fn eventful_retro(outcome: Option<GoalOutcome>) -> RetroView {
+    let mut view = quiet_retro();
+    let retro = &mut view.retro;
+    retro.sprint.goal_met = outcome;
+    retro.sprint.goal_note = text("还差一项");
+    retro.sprint.goal_progress = Some(GoalProgress { done: 1, total: 2 });
+    retro.sprint.capacity_points = Some(9);
+    retro.sprint.committed_points = outcome.map(|_| 8);
+    retro.remaining_points = Some(5);
+    retro.items = vec![item(1, Status::Done)];
+    retro.carryover = vec![(item(2, Status::Backlog), Status::InProgress)];
+    retro.reworks = [ReworkBy::Human, ReworkBy::AutomaticReview]
+        .map(|by| RetroRework {
+            key: "S-1".to_string(),
+            title: "重试上传".to_string(),
+            rework: Rework {
+                at: String::new(),
+                by,
+                reason: "缺少测试".to_string(),
+            },
+        })
+        .into();
+    retro.impediments = [(5, BlockedBy::Human, 0), (50, BlockedBy::Agent, 2)]
+        .map(|(hours, by, escalations)| Impediment {
+            key: "S-1".to_string(),
+            title: "重试上传".to_string(),
+            reason: text("没有账号"),
+            raised_by: by.as_str(),
+            from: String::new(),
+            to: None,
+            hours,
+            resolution: None,
+            escalations,
+        })
+        .into();
+    for (stage, minutes) in retro.stages.iter_mut().zip([30, 90, 3000, 0]) {
+        stage.items = 1;
+        stage.minutes = minutes;
+        stage.longest = (minutes > 0).then(|| ("S-1".to_string(), minutes));
+    }
+    view
+}
+
+/// The rows of the screen, and of the panel as if it were high enough for all in it.
+fn drawn(screen: &Screen) -> Vec<Vec<String>> {
+    let (width, height) = screen.size;
+    let mut rows = screen_cells(width, height, |frame| draw(frame, &screen.view));
+    if screen.view.show_details {
+        rows.extend(screen_cells(width, height, |frame| {
+            draw_details(frame, &screen.view, frame.area());
+        }));
+    }
+    rows
+}
+
+/// What stays as it is in Chinese: the names of keys and programs, and the terms that
+/// `README.zh-CN.md` leaves in English too. The names of the agents come on top.
+const KEPT: &[&str] = &[
+    "Agent",
+    "Backlog",
+    "Backspace",
+    "Ctrl",
+    "EDITOR",
+    "End",
+    "Enter",
+    "Esc",
+    "Home",
+    "Markdown",
+    "PgDn",
+    "PgUp",
+    "Product",
+    "Scrum",
+    "Shift",
+    "Space",
+    "Tab",
+    "WIP",
+    "herdr",
+    "hjkl",
+    "setup",
+    "tag",
+    "worktree",
+];
+
+/// The English words in a row, apart from commands, paths and what is [`KEPT`].
+fn english(row: &str) -> Vec<String> {
+    // Every other part is a command between backticks.
+    let text = row.split('`').step_by(2).collect::<Vec<_>>().join(" ");
+    let tokens = text.split(|it: char| !it.is_ascii_graphic());
+    let tokens = tokens.filter(|token| !token.starts_with("docs/") && !token.starts_with("--"));
+    let mut found = Vec::new();
+    for token in tokens {
+        let mut before = ' ';
+        for part in token.split_inclusive(|it: char| !it.is_ascii_alphabetic()) {
+            let word = part.trim_end_matches(|it: char| !it.is_ascii_alphabetic());
+            // A single letter is a key or belongs to `S-1`, but not in `5h`.
+            let is_word = word.len() > 1 || (word.len() == 1 && before.is_ascii_digit());
+            if is_word && !KEPT.contains(&word) && !AGENT_KINDS.contains(&word) {
+                found.push(word.to_string());
+            }
+            before = part.chars().last().unwrap_or(' ');
+        }
+    }
+    found
+}
+
+/// Fails with each English word on the Chinese screens, and a row that has it.
+fn assert_in_chinese(add: fn(&mut Screens)) {
+    TEST_LOCALE.set(Some(Locale::Zh));
+    let mut screens = Screens::default();
+    add(&mut screens);
+    let mut found = BTreeMap::new();
+    for screen in &screens.0 {
+        for row in drawn(screen).iter().map(|row| row.concat()) {
+            for word in english(&row) {
+                found.entry(word).or_insert_with(|| {
+                    let row = row.split_whitespace().collect::<Vec<_>>().join(" ");
+                    format!("{}: {row}", screen.name)
+                });
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "draw these with `tr` or `fill`, and add the Chinese to src/tui/ui/i18n.rs: {found:#?}"
+    );
+}
+
+#[test]
+fn the_board_has_no_english_in_chinese() {
+    assert_in_chinese(boards);
+}
+
+#[test]
+fn an_item_has_no_english_in_chinese() {
+    assert_in_chinese(items);
+}
+
+#[test]
+fn an_item_in_review_has_no_english_in_chinese() {
+    assert_in_chinese(items_in_review);
+}
+
+#[test]
+fn a_history_has_no_english_in_chinese() {
+    assert_in_chinese(histories);
+}
+
+#[test]
+fn an_overlay_has_no_english_in_chinese() {
+    assert_in_chinese(overlays);
+}
+
+#[test]
+fn english_is_told_from_what_stays_as_it_is() {
+    for (row, words) in [
+        ("│描述:  3点 · P2 · S-1│ Ctrl-G 生成 • Agent claude", vec![]),
+        ("运行 `herdr-scrum report`，写入 docs/review/1.md", vec![]),
+        ("用 --force 接受；按 h/l 和 j/k", vec![]),
+        ("description: 重试 5h", vec!["description", "h"]),
+        ("3pt · review · force", vec!["pt", "review", "force"]),
+    ] {
+        assert_eq!(english(row), words, "{row}");
+    }
+}
+
+/// An item with every field that the details have.
+fn item_with_all_fields() -> BoardView {
+    let mut view = board();
+    view.items[0].status = Status::Blocked;
+    view.items[0].blocked_by = Some(BlockedBy::Human);
+    view.selected_col = 3;
+    let reported = Completion::Reported {
+        event_id: 9,
+        at: String::new(),
+        summary: "加了重试".to_string(),
+    };
+    view.completions.insert(1, reported);
+    view.reviews.insert(1, review(ReviewState::Approved));
+    view.finalizes.insert(1, finalize(FinalizeState::Failed));
+    view.checks.insert(1, check_round(CheckState::Passed));
+    view.dod.insert(1, dod());
+    let accepted = event(EventKind::AutoAccepted, Some("甲"));
+    view.events.insert(1, vec![accepted]);
+    view.not_ready
+        .insert(1, vec![Message::new("no description", [])]);
+    let pending = PendingOperation {
+        kind: SpawnKind::Start,
+        step: None,
+    };
+    view.pending.insert("S-1".to_string(), pending);
+    view
+}
+
+/// Checks that the content of each field starts `width` columns after its name does.
+fn assert_aligned(rows: &[Vec<String>], left: usize, names: &[String], width: usize) {
+    for name in names {
+        let mut inside = rows.iter().filter_map(|row| row.get(left..));
+        let row = inside.find(|row| row.concat().starts_with(name.as_str()));
+        let row = row.unwrap_or_else(|| panic!("no {name}"));
+        let gap = &row[width - 1];
+        let first = &row[width];
+        assert!(gap == " " && !first.trim().is_empty(), "{}", row.concat());
+    }
+}
+
+#[test]
+fn the_fields_of_the_panel_are_aligned() {
+    let labels = [
+        "description",
+        "acceptance",
+        "report",
+        "review",
+        "accepted",
+        "finalize",
+        "checks",
+        "DoD",
+        "not ready",
+        "goal",
+        "pending",
+        "sprint",
+        "blocked by",
+        "blocks",
+        "parent",
+        "children",
+        "link",
+        "base branch",
+        "labels",
+        "due",
+        "time",
+        "blocked",
+    ];
+    let view = item_with_all_fields();
+    for locale in [Locale::En, Locale::Zh] {
+        TEST_LOCALE.set(Some(locale));
+        let rows = screen_cells(160, 70, |frame| draw_details(frame, &view, frame.area()));
+        let names = labels.map(|label| format!("{}:", tr(label)));
+        assert_aligned(&rows, 1, &names, 13);
+    }
+}
+
+#[test]
+fn the_fields_of_the_full_details_are_aligned_in_chinese() {
+    let labels = [
+        "sprint",
+        "labels",
+        "external_ref",
+        "link",
+        "base branch",
+        "accepted",
+        "blocked",
+        "created",
+        "updated",
+        "completed",
+    ];
+    TEST_LOCALE.set(Some(Locale::Zh));
+    let mut view = board();
+    change_overlay(&mut view, &item_with_all_fields());
+    let rows = screen_cells(ITEM.0, ITEM.1, |frame| draw(frame, &view));
+    let corners = rows.iter();
+    let left = corners.filter_map(|row| row.iter().position(|cell| cell == "╭"));
+    let left = left.min().expect("the overlay") + 1;
+    let names = labels.map(|label| format!("  {} ", tr(label)));
+    assert_aligned(&rows, left, &names, 15);
+}

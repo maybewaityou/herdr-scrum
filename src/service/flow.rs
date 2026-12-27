@@ -8,7 +8,9 @@ use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::Serialize;
 
 use crate::config::Config;
-use crate::domain::{BlockedBy, Board, EventKind, Item, ItemEvent, Sprint, SprintState, Status};
+use crate::domain::{
+    BlockedBy, Board, EventKind, Item, ItemEvent, Sprint, SprintState, Status, Wording,
+};
 use crate::store::{SprintCloseSummary, Store};
 
 // ---------------------------------------------------------------------------
@@ -192,18 +194,22 @@ pub fn wip_aging(
 }
 
 pub fn format_age(hours: i64) -> String {
+    age(hours, Wording::ENGLISH)
+}
+
+pub fn age(hours: i64, words: Wording) -> String {
     if hours >= 48 {
-        format!("{}d {}h", hours / 24, hours % 24)
+        words.say("{}d {}h", &[&(hours / 24), &(hours % 24)])
     } else {
-        format!("{hours}h")
+        words.say("{}h", &[&hours])
     }
 }
 
-pub fn format_minutes(minutes: i64) -> String {
+pub fn duration(minutes: i64, words: Wording) -> String {
     match minutes {
-        ..60 => format!("{minutes}m"),
-        60..2880 => format!("{}h {}m", minutes / 60, minutes % 60),
-        _ => format_age(minutes / 60),
+        ..60 => words.say("{}m", &[&minutes]),
+        60..2880 => words.say("{}h {}m", &[&(minutes / 60), &(minutes % 60)]),
+        _ => age(minutes / 60, words),
     }
 }
 
@@ -409,12 +415,20 @@ fn resolution(event: &ItemEvent) -> Option<String> {
     }
 }
 
+/// Why an item was blocked. If its agent waited for an approval, the sync wrote that.
+pub fn block_reason(reason: &str, words: Wording) -> String {
+    match EventKind::AgentSync.read_note(reason) {
+        Some(note) => words.message(&note),
+        None => reason.to_string(),
+    }
+}
+
 /// ` · escalated 2×`, or nothing when never escalated.
-pub fn escalation_suffix(escalations: u32) -> String {
+pub fn escalation_suffix(escalations: u32, words: Wording) -> String {
     if escalations == 0 {
         String::new()
     } else {
-        format!(" · escalated {escalations}×")
+        words.say(" · escalated {}×", &[&escalations])
     }
 }
 
@@ -448,7 +462,7 @@ pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> S
             item.from.get(..10).unwrap_or(&item.from),
             format_age(item.hours),
             if item.to.is_none() { " (open)" } else { "" },
-            escalation_suffix(item.escalations),
+            escalation_suffix(item.escalations, Wording::ENGLISH),
             item.reason.as_deref().unwrap_or("-"),
             item.resolution.as_deref().unwrap_or("-"),
         ));
@@ -654,6 +668,7 @@ mod tests {
                 ),
             ]
         );
+        let format_minutes = |minutes| duration(minutes, Wording::ENGLISH);
         assert_eq!(format_minutes(59), "59m");
         assert_eq!(format_minutes(60), "1h 0m");
         assert_eq!(format_minutes(50 * 60 + 5), "2d 2h");

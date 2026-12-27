@@ -8,10 +8,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
-use super::i18n::{Locale, fill, locale, status_label, tr};
+use super::i18n::{fill, status_label, tr, translate};
 use super::theme::{accent, gray, green, muted_text, red, yellow};
 use super::wrap::hanging;
-use super::{active_style, centered_rect, centered_rect_fixed, clear_popup};
+use super::{active_style, centered_rect, centered_rect_fixed, clear_popup, padded};
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
     ScrumEvent,
@@ -37,7 +37,7 @@ pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, ar
         .join(", ");
     let remaining = pending.active.len().saturating_sub(SHOWN);
     if remaining > 0 {
-        active.push_str(&format!(" +{remaining} more"));
+        active.push_str(&fill(" +{} more", &[remaining.to_string()]));
     }
     let text = Paragraph::new(vec![
         Line::from(tr("Confirm archiving the marked items?")),
@@ -88,11 +88,7 @@ pub(super) fn draw_done_modal(
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2)).max(1);
     let mut lines = vec![
-        Line::from(if locale() == Locale::En {
-            format!("Accept {key} as Done?")
-        } else {
-            format!("接受 {key} 为完成？")
-        }),
+        Line::from(fill("Accept {} as Done?", &[key])),
         Line::from(tr(if *agent_approved {
             "Agent review approved; verify the acceptance criteria."
         } else {
@@ -220,10 +216,10 @@ pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<
     let mut lines = hanging(mark, blank.clone(), &entry.text, Style::default(), width);
     let mut sources = Vec::new();
     if let Some(met) = entry.review {
-        sources.push(if met { "review ✓" } else { "review ✗" });
+        sources.push(tr(if met { "review ✓" } else { "review ✗" }));
     }
     if let Some(passed) = entry.check_passed {
-        sources.push(if passed { "check ✓" } else { "check ✗" });
+        sources.push(tr(if passed { "check ✓" } else { "check ✗" }));
     }
     if sources.is_empty() {
         return lines;
@@ -249,7 +245,8 @@ pub(super) fn check_failure_lines(
 ) -> Vec<Line<'static>> {
     let blank = Span::raw("      ");
     let red = Style::default().fg(red());
-    let mut lines = hanging(blank.clone(), blank, &failure.summary(), red, width);
+    let summary = translate(&failure.summary());
+    let mut lines = hanging(blank.clone(), blank, &summary, red, width);
     let gray = Style::default().fg(gray());
     let bar = Span::styled("      │ ", gray);
     for line in failure.last_lines(count) {
@@ -386,15 +383,15 @@ pub(super) fn draw_sprint_history(
         SprintView::All => tr("All items").to_string(),
         SprintView::Sprint(id) => match view.sprints.iter().find(|sprint| sprint.id == id) {
             Some(sprint) => format!(
-                "{:<20}  {:<7}  {} → {}  {} {}",
-                sprint.name,
-                tr(sprint.state.as_str()),
+                "{}  {}  {} → {}  {} {}",
+                padded(&sprint.name, 20),
+                padded(tr(sprint.state.as_str()), 7),
                 sprint.starts_on,
                 sprint.ends_on,
                 tr("velocity"),
                 sprint
                     .velocity_points
-                    .map(|points| format!("{points} pts"))
+                    .map(|points| fill("{} pts", &[points.to_string()]))
                     .unwrap_or_else(|| "-".to_string()),
             ),
             None => format!("#{id}"),
@@ -467,10 +464,9 @@ pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rec
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .title(format!(
+            .title(fill(
                 " Move {} · from {} ",
-                picker.item_key,
-                tr(picker.from.label())
+                &[picker.item_key.as_str(), tr(picker.from.label())],
             )),
     );
     frame.render_widget(list, popup);

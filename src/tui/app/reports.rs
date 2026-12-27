@@ -455,7 +455,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
     use jiff::ZonedDateTime;
 
-    use crate::domain::Status;
+    use crate::domain::{Status, Wording};
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ItemDetailView, SwimlaneGroup};
@@ -708,9 +708,10 @@ mod tests {
         assert_eq!(standup.report.today[0].key, working.key);
         assert_eq!(standup.report.blockers[0].key, blocked.key);
         // The impediment log adds how long the block has stood and why.
+        let block = standup.report.blockers[0].note.as_ref().expect("a note");
         assert_eq!(
-            standup.report.blockers[0].note.as_deref(),
-            Some("blocked by human for 0h: need API key")
+            block.text(Wording::ENGLISH),
+            "blocked by human for 0h: need API key"
         );
         assert!(!app.view.status_is_error);
     }

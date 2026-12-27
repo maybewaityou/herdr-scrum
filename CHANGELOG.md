@@ -508,6 +508,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   reload is in Chinese: in the header and in the standup, Sprint Review and
   Retrospective. Most of it was in English. The errors and warnings of the store, the
   services and Git that follow it stay in English, as in the CLI.
+- With `[ui] locale = "zh"`, all other fixed text of the TUI is in Chinese as well: the
+  names of the fields in the details, the kind of an item, the state of its agent, due
+  dates and points on the cards, the history with the notes that the board itself writes
+  into it, the headings and values of the forms, the hints of the planner, and the whole
+  standup, Sprint Review and Retrospective. The documents that are written to `docs/`
+  stay in English, like the CLI. The contents of the fields are aligned next to Chinese
+  names, and so are the columns of the sprint list (`V`) next to Chinese sprint names.
 - The board can be read in a light terminal without any settings. Its default colours were
   made for a dark background, and on a light one the footer almost disappeared. The board
   now asks the terminal for its background when it opens, also in a Herdr pane, and takes

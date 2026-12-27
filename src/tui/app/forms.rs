@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use super::input::Input;
 use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Status};
+use crate::tui::ui::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
@@ -642,7 +643,7 @@ impl NewItemForm {
             .field
             .options()?
             .into_iter()
-            .map(str::to_string)
+            .map(|option| tr(option).to_string())
             .collect();
 
         Some(Dropdown {

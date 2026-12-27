@@ -9,18 +9,21 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
-use super::i18n::{fill, tr};
+use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::hanging;
-use super::{centered_rect_fixed, clear_popup, pending_label};
+use super::{centered_rect_fixed, clear_popup, padded, pending_label, points_label};
 use crate::domain::{
-    AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ItemFinalize,
-    ItemReview, ReviewState, Status, automatic_acceptance,
+    AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
+    ItemFinalize, ItemReview, ReviewState, Status, automatic_acceptance,
 };
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
+
+/// For the longest name of a field with its colon and a blank.
+const PANEL_LABEL_WIDTH: usize = 13;
 
 pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut lines = Vec::new();
@@ -35,10 +38,10 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             Span::styled(
                 format!(
                     "[{}]  {}  ·  {}  ·  {}",
-                    item.kind.as_str(),
+                    tr(item.kind.as_str()),
                     tr(item.status.label()),
                     item.priority_label(),
-                    item.points_label()
+                    points_label(item.points)
                 ),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -48,39 +51,39 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(review) = view.auto_review(item) {
             let yellow = Style::default().fg(yellow());
             let text = auto_review_text(review);
-            lines.extend(panel_field("auto review:", &text, yellow, width));
+            lines.extend(panel_field("auto review", &text, yellow, width));
         }
         if let Some(finalize) = view.stopped_finalize(item) {
             let yellow = Style::default().fg(yellow());
             let text = stopped_finalize_text(finalize);
-            lines.extend(panel_field("finalize:", &text, yellow, width));
+            lines.extend(panel_field("finalize", &text, yellow, width));
         }
         if item.archived_at.is_some() {
             lines.push(Line::from(Span::styled(
-                "archived:    yes · Space + A restores",
+                panel_line("archived", tr("yes · Space + A restores")),
                 Style::default().fg(muted_text()),
             )));
         }
 
         if let Some(description) = &item.description {
             let style = Style::default();
-            lines.extend(panel_field("description:", description, style, width));
+            lines.extend(panel_field("description", description, style, width));
         }
         let acceptance = view.acceptance(item);
         if acceptance.is_judged() {
-            lines.push(Line::from(format!("acceptance:  {}", acceptance.summary())));
+            lines.push(Line::from(panel_line("acceptance", &acceptance.summary())));
             lines.extend(acceptance_lines(&acceptance, width));
         } else if let Some(acceptance) = &item.acceptance {
             let style = Style::default();
-            lines.extend(panel_field("acceptance:", acceptance, style, width));
+            lines.extend(panel_field("acceptance", acceptance, style, width));
         }
         match view.completions.get(&item.id) {
             Some(Completion::Reported { summary, .. }) => {
-                lines.extend(panel_field("report:", summary, Style::default(), width));
+                lines.extend(panel_field("report", summary, Style::default(), width));
             }
             Some(Completion::Missing) => {
                 lines.push(Line::from(Span::styled(
-                    format!("report:      ⚠ {}", tr(NO_REPORT)),
+                    panel_line("report", &format!("⚠ {}", tr(NO_REPORT))),
                     Style::default().fg(yellow()),
                 )));
             }
@@ -88,38 +91,34 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(outcome) = review_text(view, item.id) {
             let text = with_note(outcome);
-            lines.extend(panel_field("review:", &text, Style::default(), width));
+            lines.extend(panel_field("review", &text, Style::default(), width));
         }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
-            lines.extend(panel_field("accepted:", &accepted, Style::default(), width));
+            lines.extend(panel_field("accepted", &accepted, Style::default(), width));
         }
         if let Some(outcome) = finalize_text(view, item.id) {
             let text = with_note(outcome);
-            lines.extend(panel_field("finalize:", &text, Style::default(), width));
+            lines.extend(panel_field("finalize", &text, Style::default(), width));
         }
         if let Some(round) = view.checks.get(&item.id) {
             lines.push(Line::from(Span::styled(
-                format!("checks:      {}", check_text(round)),
+                panel_line("checks", &check_text(round)),
                 Style::default().fg(check_color(round.state)),
             )));
         }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
-            lines.push(Line::from(format!(
-                "{:<13}{}",
-                format!("{}:", tr("DoD")),
-                dod.summary()
-            )));
+            lines.push(Line::from(panel_line("DoD", &dod.summary())));
             push_dod_entries(&mut lines, dod, BoardView::FAILURE_LINES, width);
         }
         if let Some(problems) = view.not_ready.get(&item.id) {
             lines.push(Line::from(Span::styled(
-                format!("not ready:   {}", joined(problems, ", ")),
+                panel_line("not ready", &joined(problems, ", ")),
                 Style::default().fg(yellow()),
             )));
         }
         if item.goal_item {
             lines.push(Line::from(Span::styled(
-                format!("goal:        ◎ {}", tr("serves the Sprint Goal")),
+                panel_line("goal", &format!("◎ {}", tr("serves the Sprint Goal"))),
                 Style::default().fg(accent()),
             )));
         }
@@ -135,7 +134,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             };
             if !already_shown {
                 lines.push(Line::from(Span::styled(
-                    format!("pending:     {}", pending_label(pending)),
+                    panel_line("pending", &pending_label(pending)),
                     Style::default().fg(yellow()),
                 )));
             }
@@ -147,9 +146,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .find(|sprint| sprint.id == id)
                 .map(|sprint| sprint.name.clone())
                 .unwrap_or_else(|| format!("#{id}")),
-            None => "backlog".to_string(),
+            None => tr("backlog").to_string(),
         };
-        lines.push(Line::from(format!("sprint:      {sprint_label}")));
+        lines.push(Line::from(panel_line("sprint", &sprint_label)));
         let mut blocked_by: Vec<&str> = view
             .dependencies
             .get(&item.id)
@@ -160,7 +159,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if !blocked_by.is_empty() {
             blocked_by.sort_unstable();
             lines.push(Line::from(Span::styled(
-                format!("blocked by:  {}", blocked_by.join(", ")),
+                panel_line("blocked by", &blocked_by.join(", ")),
                 Style::default().fg(yellow()),
             )));
         }
@@ -172,7 +171,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             .collect();
         if !blocks.is_empty() {
             blocks.sort_unstable();
-            lines.push(Line::from(format!("blocks:      {}", blocks.join(", "))));
+            lines.push(Line::from(panel_line("blocks", &blocks.join(", "))));
         }
         if let Some(parent_id) = item.parent_id
             && let Some(parent) = view
@@ -180,7 +179,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .iter()
                 .find(|candidate| candidate.id == parent_id)
         {
-            lines.push(Line::from(format!("parent:      {}", parent.key)));
+            lines.push(Line::from(panel_line("parent", &parent.key)));
         }
         let children: Vec<&str> = view
             .items
@@ -189,49 +188,29 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             .map(|candidate| candidate.key.as_str())
             .collect();
         if !children.is_empty() {
-            lines.push(Line::from(format!("children:    {}", children.join(", "))));
+            lines.push(Line::from(panel_line("children", &children.join(", "))));
         }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
             || item.agent_name.is_some()
         {
-            let status = item
-                .pane_id
-                .as_ref()
-                .and_then(|pane_id| view.agent_status.get(pane_id))
-                .map(String::as_str)
-                .unwrap_or("-");
-            lines.push(Line::from(format!(
-                "link:        workspace={} tab={} pane={} agent={} ({status})",
-                item.workspace_id.as_deref().unwrap_or("-"),
-                item.tab_id.as_deref().unwrap_or("-"),
-                item.pane_id.as_deref().unwrap_or("-"),
-                item.agent_name.as_deref().unwrap_or("-"),
-            )));
+            lines.push(Line::from(panel_line("link", &link_text(view, item))));
         }
         if let Some(base) = &item.base_branch {
-            lines.push(Line::from(format!(
-                "{:<13}{base}",
-                format!("{}:", tr("base branch"))
-            )));
+            lines.push(Line::from(panel_line("base branch", base)));
         }
         if !item.labels.is_empty() {
-            lines.push(Line::from(format!(
-                "labels:      {}",
-                item.labels.join(", ")
-            )));
+            lines.push(Line::from(panel_line("labels", &item.labels.join(", "))));
         }
         if let Some(due) = &item.due_on {
             let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
             let overdue = due.as_str() < today.as_str()
                 && item.archived_at.is_none()
                 && !matches!(item.status, Status::Done | Status::Cancelled);
+            let suffix = if overdue { tr(" (overdue)") } else { "" };
             lines.push(Line::from(Span::styled(
-                format!(
-                    "due:         {due}{}",
-                    if overdue { " (overdue)" } else { "" }
-                ),
+                panel_line("due", &format!("{due}{suffix}")),
                 if overdue {
                     Style::default().fg(yellow())
                 } else {
@@ -240,20 +219,14 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             )));
         }
         if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
-            lines.push(Line::from(format!(
-                "time:        estimate {} min · spent {} min",
-                item.estimate_minutes
-                    .map(|minutes| minutes.to_string())
-                    .unwrap_or_else(|| "-".to_string()),
-                item.spent_minutes
-                    .map(|minutes| minutes.to_string())
-                    .unwrap_or_else(|| "-".to_string()),
-            )));
+            let minutes = [item.estimate_minutes, item.spent_minutes]
+                .map(|minutes| minutes.map_or("-".to_string(), |minutes| minutes.to_string()));
+            let time = fill("estimate {} min · spent {} min", &minutes);
+            lines.push(Line::from(panel_line("time", &time)));
         }
         if item.status == Status::Blocked {
-            let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
             lines.push(Line::from(Span::styled(
-                format!("blocked:     by {by}"),
+                panel_line("blocked", &blocked_by_text(item)),
                 Style::default().fg(yellow()),
             )));
         }
@@ -261,7 +234,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         let events = view.events_for_selected();
         if events.is_empty() {
             lines.push(Line::from(Span::styled(
-                "events:      (none)",
+                panel_line("events", tr("(none)")),
                 Style::default().fg(muted_text()),
             )));
         } else {
@@ -271,7 +244,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
     } else {
         lines.push(Line::from(Span::styled(
-            "No item selected. Use h/l and j/k to navigate.",
+            tr("No item selected. Use h/l and j/k to navigate."),
             Style::default().fg(muted_text()),
         )));
     }
@@ -324,10 +297,10 @@ pub(super) fn draw_item_detail(
         Span::styled(
             format!(
                 "[{}]  {}  ·  {}  ·  {}",
-                item.kind.as_str(),
+                tr(item.kind.as_str()),
                 tr(item.status.label()),
                 item.priority_label(),
-                item.points_label()
+                points_label(item.points)
             ),
             Style::default().add_modifier(Modifier::BOLD),
         ),
@@ -410,7 +383,7 @@ pub(super) fn draw_item_detail(
             .find(|sprint| sprint.id == id)
             .map(|sprint| sprint.name.clone())
             .unwrap_or_else(|| format!("#{id}")),
-        None => "backlog".to_string(),
+        None => tr("backlog").to_string(),
     };
     lines.push(detail_field("sprint", &sprint_label));
     if !item.labels.is_empty() {
@@ -424,22 +397,7 @@ pub(super) fn draw_item_detail(
         || item.pane_id.is_some()
         || item.agent_name.is_some()
     {
-        let status = item
-            .pane_id
-            .as_ref()
-            .and_then(|pane_id| view.agent_status.get(pane_id))
-            .map(String::as_str)
-            .unwrap_or("-");
-        lines.push(detail_field(
-            "link",
-            &format!(
-                "workspace={} tab={} pane={} agent={} ({status})",
-                item.workspace_id.as_deref().unwrap_or("-"),
-                item.tab_id.as_deref().unwrap_or("-"),
-                item.pane_id.as_deref().unwrap_or("-"),
-                item.agent_name.as_deref().unwrap_or("-"),
-            ),
-        ));
+        lines.push(detail_field("link", &link_text(view, item)));
     }
     if let Some(base) = &item.base_branch {
         lines.push(detail_field("base branch", base));
@@ -448,10 +406,9 @@ pub(super) fn draw_item_detail(
         lines.push(detail_field("accepted", &accepted));
     }
     if item.status == Status::Blocked {
-        let by = item.blocked_by.map(|by| by.as_str()).unwrap_or("-");
         lines.push(Line::from(vec![
-            Span::styled("  blocked_by  ", Style::default().fg(gray())),
-            Span::styled(format!("by {by}"), Style::default().fg(yellow())),
+            Span::styled(tr("  blocked_by  "), Style::default().fg(gray())),
+            Span::styled(blocked_by_text(item), Style::default().fg(yellow())),
         ]));
     }
     lines.push(detail_field("created", &format_timestamp(&item.created_at)));
@@ -463,7 +420,7 @@ pub(super) fn draw_item_detail(
     detail_section(&mut lines, "History");
     if detail.events.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  (none)",
+            format!("  {}", tr("(none)")),
             Style::default().fg(muted_text()),
         )));
     } else {
@@ -558,7 +515,8 @@ fn with_note((outcome, note): (String, Option<&str>)) -> String {
 /// For an item that was accepted without the human.
 fn accepted_text(events: &[ItemEvent]) -> Option<String> {
     let event = automatic_acceptance(events)?;
-    let grounds = event.note.as_deref().map(|note| format!(" · {note}"));
+    let grounds = event.note.as_deref();
+    let grounds = grounds.map(|note| format!(" · {}", note_text(event, note)));
     Some(format!(
         "{}{}",
         tr("automatically"),
@@ -592,16 +550,53 @@ fn format_timestamp(value: &str) -> String {
 }
 
 fn detail_field(label: &'static str, value: &str) -> Line<'static> {
+    let label = format!("  {} ", padded(tr(label), 12));
     Line::from(vec![
-        Span::styled(format!("  {:<12} ", tr(label)), Style::default().fg(gray())),
+        Span::styled(label, Style::default().fg(gray())),
         Span::raw(value.to_string()),
     ])
 }
 
+/// Where the agent of an item is, and how it is doing.
+fn link_text(view: &BoardView, item: &Item) -> String {
+    let status = item.pane_id.as_ref();
+    let status = status.and_then(|pane_id| view.agent_status.get(pane_id));
+    let part = |id: &Option<String>| id.clone().unwrap_or_else(|| "-".to_string());
+    fill(
+        "workspace={} tab={} pane={} agent={} ({})",
+        &[
+            part(&item.workspace_id),
+            part(&item.tab_id),
+            part(&item.pane_id),
+            part(&item.agent_name),
+            status
+                .map_or("-", |status| agent_status_label(status))
+                .to_string(),
+        ],
+    )
+}
+
+fn blocked_by_text(item: &Item) -> String {
+    match item.blocked_by {
+        Some(by) => fill("by {}", &[tr(by.as_str())]),
+        None => tr("by -").to_string(),
+    }
+}
+
+/// The name of a field of the panel, in a column of its own.
+fn panel_label(label: &'static str) -> String {
+    padded(&format!("{}:", tr(label)), PANEL_LABEL_WIDTH)
+}
+
+/// A field of the panel whose text has one line.
+fn panel_line(label: &'static str, text: &str) -> String {
+    panel_label(label) + text
+}
+
 /// A field of the panel, with its further lines aligned.
-fn panel_field(label: &str, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
-    let label = Span::styled(format!("{label:<13}"), style);
-    let blank = Span::raw(" ".repeat(13));
+fn panel_field(label: &'static str, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
+    let label = Span::styled(panel_label(label), style);
+    let blank = Span::raw(" ".repeat(PANEL_LABEL_WIDTH));
     hanging(label, blank, text.trim_end(), style, width)
 }
 
@@ -617,19 +612,39 @@ fn push_event(lines: &mut Vec<Line<'static>>, view: &BoardView, event: &ItemEven
     if let Some(note) = view.history_note(event) {
         let blank = Span::raw("    ");
         let yellow = Style::default().fg(yellow());
-        lines.extend(hanging(blank.clone(), blank, note, yellow, width));
+        let note = note_text(event, note);
+        lines.extend(hanging(blank.clone(), blank, &note, yellow, width));
     }
 }
 
+/// The note of an event. What the program wrote itself is in the language of the TUI.
+fn note_text(event: &ItemEvent, note: &str) -> String {
+    let message = event.event_kind().and_then(|kind| kind.read_note(note));
+    let Some(mut message) = message else {
+        return note.to_string();
+    };
+    if event.is(EventKind::AutoReviewStopped) {
+        // Its value can be such a note as well: why the item could not be accepted.
+        for value in &mut message.values {
+            if let Some(cause) = EventKind::AutoDoneFailed.read_note(value) {
+                *value = translate(&cause);
+            }
+        }
+    }
+    translate(&message)
+}
+
 fn event_line(event: &ItemEvent) -> Line<'static> {
-    let transition = match (event.from_status, event.to_status) {
+    let status = |status: Option<Status>| status.map(history_status);
+    let transition = match (status(event.from_status), status(event.to_status)) {
         (Some(from), Some(to)) => format!("{from} -> {to}"),
         (None, Some(to)) => format!("-> {to}"),
         (Some(from), None) => format!("{from} ->"),
         (None, None) => String::new(),
     };
 
-    Line::from(format!("  {}  {:<14} {}", event.at, event.kind, transition))
+    let kind = padded(event_label(event), 14);
+    Line::from(format!("  {}  {kind} {transition}", event.at))
 }
 
 #[cfg(test)]
@@ -637,7 +652,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::{auto_review_text, draw_details, draw_item_detail};
+    use super::{auto_review_text, draw_details, draw_item_detail, panel_label};
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
         DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
@@ -931,7 +946,7 @@ mod tests {
             let (rows, overlay) = screens(&mut view);
             let squeeze = |text: &str| text.replace(' ', "");
             // Why it needs the human comes first.
-            assert!(rows[2].starts_with("finalize:"), "{rows:#?}");
+            assert!(rows[2].starts_with(&panel_label("finalize")), "{rows:#?}");
             assert!(squeeze(&rows[2]).contains(&squeeze(text)), "{rows:#?}");
             assert!(squeeze(&overlay).contains(&squeeze(text)), "{overlay}");
             for shown in [&rows.concat(), &overlay] {

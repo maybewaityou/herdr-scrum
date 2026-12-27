@@ -7,9 +7,10 @@
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
-use crate::domain::{BlockedBy, GoalProgress, Item, ItemEvent, Sprint, Status};
+use super::flow::{age, block_reason};
+use crate::domain::{BlockedBy, GoalProgress, Item, ItemEvent, Sprint, Status, Wording};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StandupItem {
@@ -19,7 +20,48 @@ pub struct StandupItem {
     pub points: Option<u32>,
     pub agent: Option<String>,
     pub agent_status: Option<String>,
-    pub note: Option<String>,
+    pub note: Option<Block>,
+}
+
+/// Why an item cannot go on. In JSON it is the English text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub by: Option<BlockedBy>,
+    /// How long it has lasted.
+    pub hours: Option<i64>,
+    pub reason: Option<String>,
+}
+
+impl Block {
+    fn by(by: Option<BlockedBy>) -> Self {
+        Self {
+            by,
+            hours: None,
+            reason: None,
+        }
+    }
+
+    pub fn text(&self, words: Wording) -> String {
+        let by = match self.by {
+            Some(BlockedBy::Human) => "blocked by human",
+            Some(BlockedBy::Agent) => "blocked by agent",
+            None => "blocked",
+        };
+        let mut text = words.say(by, &[]);
+        if let Some(hours) = self.hours {
+            text = words.say("{} for {}", &[&text, &age(hours, words)]);
+        }
+        match &self.reason {
+            Some(reason) => words.say("{}: {}", &[&text, &block_reason(reason, words)]),
+            None => text,
+        }
+    }
+}
+
+impl Serialize for Block {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text(Wording::ENGLISH))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,12 +118,8 @@ pub fn attach_sprint_goal(
                 && !matches!(item.status, Status::Done | Status::Cancelled)
         })
         .map(|item| {
-            let note = match (item.status, item.blocked_by) {
-                (Status::Blocked, Some(BlockedBy::Human)) => Some("blocked by human".to_string()),
-                (Status::Blocked, Some(BlockedBy::Agent)) => Some("blocked by agent".to_string()),
-                (Status::Blocked, None) => Some("blocked".to_string()),
-                _ => None,
-            };
+            let blocked = item.status == Status::Blocked;
+            let note = blocked.then(|| Block::by(item.blocked_by));
             standup_item(item, agent_status, note)
         })
         .collect();
@@ -149,28 +187,16 @@ pub fn build_standup_report(
         .iter()
         .filter(|item| item.status == Status::Blocked)
         .map(|item| {
-            let by = match item.blocked_by {
-                Some(BlockedBy::Human) => Some("blocked by human"),
-                Some(BlockedBy::Agent) => Some("blocked by agent"),
-                None => None,
-            };
             let open = open_impediments
                 .iter()
                 .find(|impediment| impediment.key == item.key && impediment.to.is_none());
-            let note = match (by, open) {
-                (by, Some(open)) => {
-                    let mut note = format!(
-                        "{} for {}",
-                        by.unwrap_or("blocked"),
-                        super::flow::format_age(open.hours)
-                    );
-                    if let Some(reason) = &open.reason {
-                        note.push_str(&format!(": {reason}"));
-                    }
-                    Some(note)
-                }
-                (Some(by), None) => Some(by.to_string()),
-                (None, None) => None,
+            let note = match open {
+                Some(open) => Some(Block {
+                    by: item.blocked_by,
+                    hours: Some(open.hours),
+                    reason: open.reason.clone(),
+                }),
+                None => item.blocked_by.map(|by| Block::by(Some(by))),
             };
             standup_item(item, agent_status, note)
         })
@@ -245,7 +271,7 @@ fn section(out: &mut String, title: &str, items: &[StandupItem]) {
         let note = item
             .note
             .as_ref()
-            .map(|note| format!(" — {note}"))
+            .map(|note| format!(" — {}", note.text(Wording::ENGLISH)))
             .unwrap_or_default();
         out.push_str(&format!(
             "- **{}** {} — {}{}{}{}\n",
@@ -269,7 +295,7 @@ fn in_window(at: &str, cutoff: Timestamp) -> bool {
 fn standup_item(
     item: &Item,
     agent_status: &HashMap<String, String>,
-    note: Option<String>,
+    note: Option<Block>,
 ) -> StandupItem {
     StandupItem {
         key: item.key.clone(),
@@ -326,7 +352,10 @@ mod tests {
         assert_eq!(report.today.len(), 1);
         assert_eq!(report.today[0].key, "S-2");
         assert_eq!(report.blockers.len(), 1);
-        assert_eq!(report.blockers[0].note.as_deref(), Some("blocked by human"));
+        assert_eq!(
+            report.blockers[0].note,
+            Some(Block::by(Some(BlockedBy::Human)))
+        );
     }
 
     #[test]

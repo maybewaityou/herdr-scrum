@@ -2,8 +2,10 @@
 
 use std::fmt;
 
+use serde::{Serialize, Serializer};
+
 /// A text that the TUI translates: each `{}` in the template stands for the next
-/// value. Displaying it gives the English text.
+/// value. Displaying or serializing it gives the English text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub template: &'static str,
@@ -35,5 +37,36 @@ impl fmt::Display for Message {
             f.write_str(text)?;
         }
         Ok(())
+    }
+}
+
+impl Serialize for Message {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// The language of a report. Documents and the CLI are in English; the TUI shows the
+/// same reports in its own language.
+#[derive(Debug, Clone, Copy)]
+pub struct Wording(fn(&Message) -> String);
+
+impl Wording {
+    pub const ENGLISH: Self = Self(Message::to_string);
+
+    pub const fn new(translate: fn(&Message) -> String) -> Self {
+        Self(translate)
+    }
+
+    /// Fill the `{}` in the template with the values, which are in this language already.
+    pub fn say(self, template: &'static str, values: &[&dyn fmt::Display]) -> String {
+        self.message(&Message {
+            template,
+            values: values.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    pub fn message(self, message: &Message) -> String {
+        (self.0)(message)
     }
 }

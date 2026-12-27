@@ -5,19 +5,21 @@
 //! through the human's hands, and only the actions the human selected become
 //! Product Backlog items (ADR 0001).
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
-use super::flow::{Impediment, StageTime, format_age, format_minutes};
+use super::flow::{Impediment, StageTime, age, block_reason, duration, escalation_suffix};
+use super::increment::{goal_outcome, points_suffix};
 use super::planner::{extract_json, new_session_id, run_turn};
 use super::sprint_events::{DocumentOutcome, file_stem, write_document};
 use crate::config::{AgentLanguage, SprintPlannerConfig};
 use crate::domain::{
     Board, EventKind, GoalProgress, Item, ItemKind, NewItem, Rework, ReworkBy, ScrumEvent, Sprint,
-    SprintState, Status,
+    SprintState, Status, Wording,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
 
@@ -26,9 +28,11 @@ pub const RETRO_REF_PREFIX: &str = "retro:";
 /// Priority of an action item unless the human picks another.
 pub const ACTION_PRIORITY: u8 = 2;
 
-const WENT_WELL: &str = "## What went well";
-const TO_IMPROVE: &str = "## What to improve";
-const ACTION_ITEMS: &str = "## Action items";
+/// The headings of the human's notes. They are read again, so documents and the editor
+/// always have them in English.
+const WENT_WELL: &str = "What went well";
+const TO_IMPROVE: &str = "What to improve";
+const ACTION_ITEMS: &str = "Action items";
 /// Starts the line that a document without action items ends with.
 const RECORD_HINT: &str = "Record each action with `herdr-scrum retro add-action";
 
@@ -315,7 +319,7 @@ enum Section {
 
 impl Section {
     fn of_heading(line: &str) -> Option<Self> {
-        let line = line.trim();
+        let line = line.trim().strip_prefix("## ")?;
         [
             (WENT_WELL, Self::WentWell),
             (TO_IMPROVE, Self::ToImprove),
@@ -332,8 +336,8 @@ impl RetroNotes {
     /// [`RetroNotes::parse`] leaves out again.
     pub fn to_markdown(&self, hint: &str) -> String {
         let mut out = format!("<!--\n{hint}\n-->\n\n");
-        out.push_str(&self.reflection());
-        out.push_str(&format!("\n{ACTION_ITEMS}\n\n"));
+        out.push_str(&self.reflection(Wording::ENGLISH));
+        out.push_str(&format!("\n## {ACTION_ITEMS}\n\n"));
         for action in &self.actions {
             let mark = if action.selected { "x" } else { " " };
             out.push_str(&format!("- [{mark}] {}\n", action.text));
@@ -345,13 +349,13 @@ impl RetroNotes {
     }
 
     /// The first two sections.
-    pub fn reflection(&self) -> String {
-        let body = |text: &str| if text.is_empty() { "-" } else { text }.to_string();
-        format!(
-            "{WENT_WELL}\n\n{}\n\n{TO_IMPROVE}\n\n{}\n",
-            body(&self.went_well),
-            body(&self.to_improve)
-        )
+    pub fn reflection(&self, words: Wording) -> String {
+        let section = |heading, text: &str| {
+            let text = if text.is_empty() { "-" } else { text };
+            format!("## {}\n\n{text}\n", words.say(heading, &[]))
+        };
+        let went_well = section(WENT_WELL, &self.went_well);
+        went_well + "\n" + &section(TO_IMPROVE, &self.to_improve)
     }
 
     /// Read edited notes, or those in a Retrospective document. Text outside of
@@ -517,7 +521,7 @@ pub fn draft_system_prompt(
          Board: {}\n\n\
          ## Record of the sprint\n\n{}",
         board.name,
-        render_data(retro)
+        render_data(retro, Wording::ENGLISH)
     );
     if !retro.reports.is_empty() {
         prompt.push_str("\n## Completion Reports of the agents\n\n");
@@ -663,7 +667,7 @@ fn title(sprint: &Sprint) -> String {
 }
 
 /// The data that the Retrospective starts from: everything before the notes.
-pub fn render_data(retro: &Retro) -> String {
+pub fn render_data(retro: &Retro, words: Wording) -> String {
     let sprint = &retro.sprint;
     let done: Vec<&Item> = retro
         .items
@@ -673,111 +677,110 @@ pub fn render_data(retro: &Retro) -> String {
     let done_points: u32 = done.iter().filter_map(|item| item.points).sum();
 
     let mut out = format!("{}\n\n", title(sprint));
-    out.push_str(&format!(
-        "- Dates: {} → {}\n",
-        sprint.starts_on, sprint.ends_on
-    ));
-    out.push_str(&format!("- State: {}\n", sprint.state));
+    let mut fact = |template, values: &[&dyn Display]| {
+        out.push_str(&format!("- {}\n", words.say(template, values)));
+    };
+    fact("Dates: {} → {}", &[&sprint.starts_on, &sprint.ends_on]);
+    fact("State: {}", &[&words.say(sprint.state.as_str(), &[])]);
     if let Some(goal) = &sprint.goal {
-        out.push_str(&format!("- Goal: {goal}\n"));
+        fact("Goal: {}", &[goal]);
     }
-    let progress = sprint
+    let GoalProgress { done: met, total } = sprint
         .goal_progress
         .unwrap_or_else(|| GoalProgress::of(&retro.items));
-    if progress.total > 0 {
-        out.push_str(&format!(
-            "- Goal items done: {}/{}\n",
-            progress.done, progress.total
-        ));
+    if total > 0 {
+        fact("Goal items done: {}/{}", &[&met, &total]);
     }
     match sprint.goal_met {
         Some(outcome) => {
-            let note = sprint
-                .goal_note
-                .as_deref()
-                .map(|note| format!(" — {note}"))
-                .unwrap_or_default();
-            out.push_str(&format!("- Goal outcome: {}{note}\n", outcome.label()));
+            let outcome = goal_outcome(outcome, sprint.goal_note.as_deref(), words);
+            fact("Goal outcome: {}", &[&outcome]);
         }
         None if sprint.goal.is_some() && sprint.state == SprintState::Closed => {
-            out.push_str("- Goal outcome: not recorded\n");
+            fact("Goal outcome: {}", &[&words.say("not recorded", &[])]);
         }
         None => {}
     }
     if let Some(capacity) = sprint.capacity_points {
-        out.push_str(&format!("- Capacity: {capacity} points\n"));
+        fact("Capacity: {} points", &[&capacity]);
     }
     match sprint.committed_points {
-        Some(points) => out.push_str(&format!("- Committed: {points} points\n")),
-        None => out.push_str("- Committed: -\n"),
+        Some(points) => fact("Committed: {} points", &[&points]),
+        None => fact("Committed: -", &[]),
     }
-    out.push_str(&format!(
-        "- Velocity: {} points ({})\n",
-        sprint.velocity_points.unwrap_or(done_points),
-        done.len()
-    ));
+    let velocity = sprint.velocity_points.unwrap_or(done_points);
+    fact("Velocity: {} points ({})", &[&velocity, &done.len()]);
     if let Some(remaining) = retro.remaining_points {
-        out.push_str(&format!("- Remaining at close: {remaining} points\n"));
+        fact("Remaining at close: {} points", &[&remaining]);
     }
-    out.push_str("- Completed items:\n");
+    fact("Completed items:", &[]);
     if done.is_empty() {
-        out.push_str("  - (none)\n");
+        out.push_str(&format!("  - {}\n", words.say("(none)", &[])));
     } else {
         for item in done {
-            out.push_str(&format!("  - {}\n", item_line(item)));
+            out.push_str(&format!("  - {}\n", item_line(item, words)));
         }
     }
     if !retro.carryover.is_empty() {
-        out.push_str("- Returned to the Product Backlog when the sprint ended:\n");
+        let returned = words.say(
+            "Returned to the Product Backlog when the sprint ended:",
+            &[],
+        );
+        out.push_str(&format!("- {returned}\n"));
         for (item, status) in &retro.carryover {
+            let status = words.say(status.label(), &[]);
             out.push_str(&format!(
-                "  - {} — was {}\n",
-                item_line(item),
-                status.label()
+                "  - {}\n",
+                words.say("{} — was {}", &[&item_line(item, words), &status])
             ));
         }
     }
 
-    out.push_str(&render_reworks(&retro.reworks));
-    out.push_str(&render_impediments(&retro.impediments));
-    out.push_str("\n## Time in each stage\n\n");
+    out.push_str(&render_reworks(&retro.reworks, words));
+    out.push_str(&render_impediments(&retro.impediments, words));
+    let time = words.say("Time in each stage", &[]);
+    out.push_str(&format!("\n## {time}\n\n"));
     for stage in &retro.stages {
-        out.push_str(&format!("- {}: ", stage.status.label()));
-        match &stage.longest {
-            Some((key, minutes)) => out.push_str(&format!(
-                "{} across {} item(s), longest {key} ({})\n",
-                format_minutes(stage.minutes),
-                stage.items,
-                format_minutes(*minutes)
-            )),
-            None => out.push_str("-\n"),
-        }
+        let spent = match &stage.longest {
+            Some((key, longest)) => words.say(
+                "{} across {} item(s), longest {} ({})",
+                &[
+                    &duration(stage.minutes, words),
+                    &stage.items,
+                    key,
+                    &duration(*longest, words),
+                ],
+            ),
+            None => "-".to_string(),
+        };
+        let status = words.say(stage.status.label(), &[]);
+        out.push_str(&format!("- {}\n", words.say("{}: {}", &[&status, &spent])));
     }
 
     // Close the loop: earlier actions still open are reviewed first.
     let earlier = retro.earlier_actions();
     if !earlier.is_empty() {
-        out.push_str("\n## Open action items from earlier retrospectives\n\n");
+        let open = words.say("Open action items from earlier retrospectives", &[]);
+        out.push_str(&format!("\n## {open}\n\n"));
         for action in earlier {
-            let origin = action_origin(action)
-                .map(|origin| format!(" (from {origin})"))
-                .unwrap_or_default();
-            out.push_str(&format!("{}{origin}\n", action_line(action)));
+            let origin = action_origin(action).map(|origin| words.say(" (from {})", &[&origin]));
+            out.push_str(&format!(
+                "{}{}\n",
+                action_line(action, words),
+                origin.unwrap_or_default()
+            ));
         }
     }
     out
 }
 
-fn item_line(item: &Item) -> String {
-    let points = item
-        .points
-        .map(|points| format!(" ({points} pts)"))
-        .unwrap_or_default();
+fn item_line(item: &Item, words: Wording) -> String {
+    let points = points_suffix(item.points, words);
     format!("{} {}{points}", item.key, item.title)
 }
 
 /// An action item that the board tracks.
-pub fn action_line(action: &Item) -> String {
+pub fn action_line(action: &Item, words: Wording) -> String {
     let mark = if action.status == Status::Done {
         "x"
     } else {
@@ -787,57 +790,62 @@ pub fn action_line(action: &Item) -> String {
         "- [{mark}] {} {} — {}",
         action.key,
         action.title,
-        action.status.label()
+        words.say(action.status.label(), &[])
     )
 }
 
-fn render_reworks(reworks: &[RetroRework]) -> String {
-    let mut out = "\n## Rework\n\n".to_string();
+fn render_reworks(reworks: &[RetroRework], words: Wording) -> String {
+    let mut out = format!("\n## {}\n\n", words.say("Rework", &[]));
     if reworks.is_empty() {
-        out.push_str("Nothing was returned from Review.\n");
+        let none = words.say("Nothing was returned from Review.", &[]);
+        out.push_str(&format!("{none}\n"));
         return out;
     }
-    out.push_str(&format!("{} return(s) from Review:\n\n", reworks.len()));
+    let count = words.say("{} return(s) from Review:", &[&reworks.len()]);
+    out.push_str(&format!("{count}\n\n"));
     for entry in reworks {
         let by = match entry.rework.by {
             ReworkBy::Human => "human",
             ReworkBy::AutomaticReview => "Automatic Review",
         };
         out.push_str(&format!(
-            "- {} {} — by {by}: {}\n",
+            "- {} {} — {}\n",
             entry.key,
             entry.title,
-            quote(&entry.rework.reason)
+            words.say(
+                "by {}: {}",
+                &[&words.say(by, &[]), &quote(&entry.rework.reason)]
+            )
         ));
     }
     out
 }
 
-fn render_impediments(impediments: &[Impediment]) -> String {
-    let mut out = "\n## Impediments\n\n".to_string();
+fn render_impediments(impediments: &[Impediment], words: Wording) -> String {
+    let mut out = format!("\n## {}\n\n", words.say("Impediments", &[]));
     if impediments.is_empty() {
-        out.push_str("Nothing was blocked.\n");
+        let none = words.say("Nothing was blocked.", &[]);
+        out.push_str(&format!("{none}\n"));
         return out;
     }
     let total: i64 = impediments.iter().map(|item| item.hours).sum();
-    out.push_str(&format!(
-        "{} blocked period(s), {} in total:\n\n",
-        impediments.len(),
-        format_age(total)
-    ));
+    let count = words.say(
+        "{} blocked period(s), {} in total:",
+        &[&impediments.len(), &age(total, words)],
+    );
+    out.push_str(&format!("{count}\n\n"));
     for impediment in impediments {
+        let raised_by = words.say(impediment.raised_by, &[]);
+        let mut block = words.say("{} by {}", &[&age(impediment.hours, words), &raised_by]);
+        if let Some(reason) = &impediment.reason {
+            let reason = quote(&block_reason(reason, words));
+            block = words.say("{}: {}", &[&block, &reason]);
+        }
         out.push_str(&format!(
-            "- {} {} — {} by {}{}{}\n",
+            "- {} {} — {block}{}\n",
             impediment.key,
             impediment.title,
-            format_age(impediment.hours),
-            impediment.raised_by,
-            impediment
-                .reason
-                .as_deref()
-                .map(|reason| format!(": {}", quote(reason)))
-                .unwrap_or_default(),
-            super::flow::escalation_suffix(impediment.escalations)
+            escalation_suffix(impediment.escalations, words)
         ));
     }
     out
@@ -846,10 +854,11 @@ fn render_impediments(impediments: &[Impediment]) -> String {
 /// The whole document. Actions that are not in the Product Backlog have no key
 /// and no checkbox, because nothing would ever check it.
 pub fn render_retro_markdown(retro: &Retro, notes: &RetroNotes) -> String {
-    let mut out = render_data(retro);
+    let words = Wording::ENGLISH;
+    let mut out = render_data(retro, words);
     out.push('\n');
-    out.push_str(&notes.reflection());
-    out.push_str(&format!("\n{ACTION_ITEMS}\n\n"));
+    out.push_str(&notes.reflection(words));
+    out.push_str(&format!("\n## {ACTION_ITEMS}\n\n"));
 
     let own: Vec<&Item> = retro.own_actions().collect();
     let proposed: Vec<&ProposedAction> = notes
@@ -858,7 +867,7 @@ pub fn render_retro_markdown(retro: &Retro, notes: &RetroNotes) -> String {
         .filter(|action| !own.iter().any(|own| own.title == action.text))
         .collect();
     for action in &own {
-        out.push_str(&format!("{}\n", action_line(action)));
+        out.push_str(&format!("{}\n", action_line(action, words)));
     }
     for action in &proposed {
         out.push_str(&format!("- {}\n", action.text));
@@ -974,7 +983,7 @@ mod tests {
     fn the_data_covers_rework_blocks_and_unfinished_items() {
         let fixture = closed_sprint();
         let retro = build_retro(&fixture.store, &fixture.board, &fixture.sprint).expect("retro");
-        let data = render_data(&retro);
+        let data = render_data(&retro, Wording::ENGLISH);
 
         for line in [
             "# Retrospective · s1",

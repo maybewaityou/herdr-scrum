@@ -18,7 +18,7 @@ use crate::domain::{
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
-use crate::tui::ui::StatusText;
+use crate::tui::ui::{StatusText, status_text};
 
 /// Which slice of items the board is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -71,7 +71,11 @@ impl Default for PlannerView {
             session: new_planner_session(),
             messages: vec![ChatMessage {
                 role: ChatRole::Assistant,
-                text: "Describe what this sprint should achieve. I will ask clarifying questions. Once they are answered, generate the plan.".to_string(),
+                text: status_text!(
+                    "Describe what this sprint should achieve. I will ask clarifying questions. \
+                     Once they are answered, generate the plan."
+                )
+                .to_string(),
             }],
             input: String::new(),
             busy: false,
@@ -81,7 +85,13 @@ impl Default for PlannerView {
 }
 
 impl PlannerView {
-    pub fn note(&mut self, role: ChatRole, text: impl Into<String>) {
+    /// What the board itself has to say.
+    pub fn note(&mut self, role: ChatRole, text: StatusText) {
+        self.say(role, text.to_string());
+    }
+
+    /// What the human or the planner says.
+    pub fn say(&mut self, role: ChatRole, text: impl Into<String>) {
         self.messages.push(ChatMessage {
             role,
             text: text.into(),

@@ -19,8 +19,8 @@ use super::transitions::move_reviewed;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemReview, ReworkBy, StopCause,
-    automatic_reworks, short_commit,
+    AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemReview, Message, ReworkBy,
+    StopCause, automatic_reworks, event_note, short_commit,
 };
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
@@ -305,13 +305,13 @@ pub(super) fn accepted_by(
     guard_dependencies(tx, item)?;
     let reviewer = reviewer.unwrap_or_default();
     let note = match &commit {
-        Some(commit) => format!(
-            "reviewer {reviewer} approved commit {}",
-            short_commit(commit)
+        Some(commit) => Message::new(
+            event_note::APPROVED_COMMIT,
+            [reviewer, short_commit(commit).to_string()],
         ),
-        None => format!("reviewer {reviewer} approved it"),
+        None => Message::new(event_note::APPROVED, [reviewer]),
     };
-    Ok((commit, note))
+    Ok((commit, note.to_string()))
 }
 
 /// Cancel the Reviewer that the current Automatic Review of an item started, if
@@ -386,7 +386,7 @@ impl Store {
     ) -> Result<AutoReview, StoreError> {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
-        cancel_its_review(&tx, item_id, "the item was reported again")?;
+        cancel_its_review(&tx, item_id, event_note::REPORTED_AGAIN)?;
         // It was about something else.
         forget_approval(&tx, item_id)?;
         tx.execute(
@@ -535,7 +535,7 @@ impl Store {
             return Ok(TakeOver::Merging { finalizer });
         }
         if blocking_review(&tx, item_id)?.is_none() {
-            cancel_its_review(&tx, item_id, "a human went on without its verdict")?;
+            cancel_its_review(&tx, item_id, event_note::TAKEN_OVER)?;
         }
         let taken_over = tx.execute(
             "UPDATE auto_review SET step = 'approved', opened_at = NULL
