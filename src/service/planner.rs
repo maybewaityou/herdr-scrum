@@ -1,13 +1,14 @@
-use std::io::{BufRead, Read};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::str::FromStr;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use jiff::civil::Date;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
 use crate::domain::{Board, Item, ItemKind, NewItem, Status};
+use crate::process::output_within;
 use crate::service::skills::SkillWorkflow;
 
 /// Sent as the final user message when the board asks for a structured plan.
@@ -634,74 +635,17 @@ fn run_process(
     reply_file: Option<&Path>,
 ) -> Result<String, PlannerError> {
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .arg(message)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args).arg(message).current_dir(cwd);
+    let output = output_within(&mut command, timeout)
+        .map_err(|source| PlannerError::Spawn {
+            command: program.to_string(),
+            source,
+        })?
+        .ok_or(PlannerError::Timeout(timeout.as_secs()))?;
 
-    let mut child = command.spawn().map_err(|source| PlannerError::Spawn {
-        command: program.to_string(),
-        source,
-    })?;
-
-    let stdout = child.stdout.take().ok_or_else(|| PlannerError::Spawn {
-        command: program.to_string(),
-        source: std::io::Error::other("planner stdout pipe was not captured"),
-    })?;
-    let stderr = child.stderr.take().ok_or_else(|| PlannerError::Spawn {
-        command: program.to_string(),
-        source: std::io::Error::other("planner stderr pipe was not captured"),
-    })?;
-
-    // Drain both pipes concurrently. A child that writes more than the OS pipe
-    // buffer must never block on write while we are waiting for it to exit.
-    let stdout_reader = std::thread::spawn(move || read_all(stdout));
-    let stderr_reader = std::thread::spawn(move || read_all(stderr));
-
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    // Do not join here: a grandchild could still hold the write
-                    // end. Dropping the handles detaches the readers; they exit
-                    // when the pipes close, and the timeout still returns.
-                    drop(stdout_reader);
-                    drop(stderr_reader);
-                    return Err(PlannerError::Timeout(timeout.as_secs()));
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(source) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                drop(stdout_reader);
-                drop(stderr_reader);
-                return Err(PlannerError::Spawn {
-                    command: program.to_string(),
-                    source,
-                });
-            }
-        }
-    };
-
-    let stdout = join_reader(stdout_reader, program)?;
-    let stderr = join_reader(stderr_reader, program)?;
-    let output = std::process::Output {
-        status,
-        stdout,
-        stderr,
-    };
-
-    if !status.success() {
+    if !output.status.success() {
         return Err(PlannerError::Command {
-            status: status.to_string(),
+            status: output.status.to_string(),
             message: truncate(&String::from_utf8_lossy(&output.stderr), 800),
         });
     }
@@ -721,29 +665,6 @@ fn run_process(
         return Err(PlannerError::Empty);
     }
     Ok(text)
-}
-
-fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
-    let mut buffer = Vec::new();
-    pipe.read_to_end(&mut buffer)?;
-    Ok(buffer)
-}
-
-fn join_reader(
-    handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>,
-    program: &str,
-) -> Result<Vec<u8>, PlannerError> {
-    match handle.join() {
-        Ok(Ok(buffer)) => Ok(buffer),
-        Ok(Err(source)) => Err(PlannerError::Spawn {
-            command: program.to_string(),
-            source,
-        }),
-        Err(_) => Err(PlannerError::Spawn {
-            command: program.to_string(),
-            source: std::io::Error::other("planner output reader thread panicked"),
-        }),
-    }
 }
 
 fn run_claude(
@@ -1514,7 +1435,7 @@ mod tests {
 
     #[test]
     fn run_process_times_out_a_hung_child() {
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let error = run_process(
             "sh",
             &["-c".to_string(), "sleep 30".to_string()],
