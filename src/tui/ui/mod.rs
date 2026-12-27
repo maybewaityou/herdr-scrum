@@ -280,7 +280,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 draw_unplan_modal(frame, pending, area);
             }
         }
-        Modal::Help => return draw_help(frame, &view.help_scroll, area),
+        Modal::Help => return draw_help(frame, view, area),
     }
     false
 }

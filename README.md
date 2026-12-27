@@ -1510,9 +1510,11 @@ board that is open, never the config file.
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
-most useful ones stay, and `?` and `q` are always there; `?` lists every key with
-its default. While a form or another overlay is open, the footer shows the keys of
-that instead, and the one that closes it is always there. The line above the columns
+most useful ones stay, and `?` and `q` are always there. `?` lists all keys as
+`[keys]` binds them, in two columns from 116 columns on; `no key` stands for an action
+that is bound to something no key sends, such as a tab. While you type a filter, or a
+form or another overlay is open, the footer shows the keys for that instead, and the one
+that ends or closes it is always there. The line above the columns
 shows what an action came to, or why a key did nothing, until you press the next
 key. What a background start or merge reports while a form or another overlay is
 open appears once that is closed.

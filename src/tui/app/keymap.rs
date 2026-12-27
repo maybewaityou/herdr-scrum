@@ -218,6 +218,12 @@ impl Keymap {
         keymap
     }
 
+    /// All actions that `[keys]` can change, with their names there.
+    #[cfg(test)]
+    pub fn configurable() -> &'static [(&'static str, KeyAction)] {
+        KEY_NAMES
+    }
+
     pub fn action_for(&self, character: char) -> Option<KeyAction> {
         KEY_NAMES
             .iter()
@@ -271,6 +277,12 @@ impl Keymap {
             KeyAction::Depend => self.depend,
             KeyAction::FollowUps => self.follow_ups,
         }
+    }
+
+    /// The key of an action. `None` if it is bound to what no key sends, such as a tab:
+    /// that arrives as a key of its own and not as a character.
+    pub fn key(&self, action: KeyAction) -> Option<String> {
+        (!self.get(action).is_control()).then(|| self.label(action))
     }
 
     /// The key of an action, as texts name it.
