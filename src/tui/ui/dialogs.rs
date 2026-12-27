@@ -6,14 +6,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
 use super::i18n::{Locale, fill, locale, status_label, tr};
 use super::theme::{accent, hint_text, muted_text};
 use super::wrap::hanging;
-use super::{active_style, centered_rect, centered_rect_fixed};
+use super::{active_style, centered_rect, centered_rect_fixed, clear_popup};
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
     ScrumEvent,
@@ -25,7 +23,7 @@ use crate::tui::app::{
 
 pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
     let popup = centered_rect_fixed(76, 12, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     // Keep the dialog predictable: long mark batches would otherwise push the
     // key hints out of a fixed-height popup.
@@ -152,7 +150,7 @@ pub(super) fn draw_done_modal(
     // The borders, and the keys below a blank line.
     let height = total.saturating_add(4).min(area.height);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .title(format!(" {} ", tr("Confirm Done")));
@@ -324,7 +322,7 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
 
     let height = (lines.len() as u16 + 2).min(area.height);
     let popup = centered_rect_fixed(66, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
         Block::default()
             .borders(Borders::ALL)
@@ -380,7 +378,7 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
     let rows = text.line_count(width.saturating_sub(2).max(1));
     let height = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -399,7 +397,7 @@ pub(super) fn draw_sprint_history(
     let max_height = area.height.saturating_sub(2).max(5);
     let height = u16::try_from(count + 3).unwrap_or(u16::MAX).min(max_height);
     let popup = centered_rect_fixed(90, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let label = |entry: SprintView| match entry {
         SprintView::CurrentWork => tr("Current work").to_string(),
@@ -463,7 +461,7 @@ pub(super) fn draw_sprint_history(
 pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
     let height = picker.options.len() as u16 + 2;
     let popup = centered_rect_fixed(36, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let items = picker
         .options
@@ -500,7 +498,7 @@ pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rec
 pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rect) {
     let height = picker.options.len() as u16 + 2;
     let popup = centered_rect_fixed(46, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let items = picker
         .options
@@ -538,7 +536,7 @@ pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker
 
 pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
     let popup = centered_rect_fixed(52, 7, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let text = Paragraph::new(vec![
         Line::from(fill("Unlink {}?", &[key.to_string()])),
@@ -557,7 +555,7 @@ pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
 
 pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, area: Rect) {
     let popup = centered_rect(80, 82, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let block = Block::default()
         .borders(Borders::ALL)

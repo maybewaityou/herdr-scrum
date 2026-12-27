@@ -5,9 +5,11 @@
 //! here.
 
 use ratatui::Frame;
+use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Clear;
 
 use crate::domain::{CheckState, ReviewState};
 use crate::service::PreparationStep;
@@ -275,6 +277,26 @@ fn active_style() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// Clear the place of a popup before it is drawn. Every overlay goes through here.
+///
+/// A wide character that starts just left of the popup reaches into it. ratatui
+/// never writes the cell behind a wide character to the terminal, so the border
+/// of the popup would be missing there: such a character becomes a space.
+fn clear_popup(frame: &mut Frame, popup: Rect) {
+    frame.render_widget(Clear, popup);
+    let Some(left) = popup.x.checked_sub(1) else {
+        return;
+    };
+    let buffer = frame.buffer_mut();
+    for y in popup.top()..popup.bottom() {
+        if let Some(cell) = buffer.cell_mut((left, y))
+            && cell.cell_width() > 1
+        {
+            cell.set_symbol(" ");
+        }
+    }
+}
+
 fn centered_rect_fixed(width: u16, height: u16, area: Rect) -> Rect {
     let vertical = Layout::default()
         .direction(Direction::Vertical)
@@ -321,4 +343,163 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
         ])
         .split(vertical[1]);
     horizontal[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::draw;
+    use super::test_support::*;
+    use crate::domain::Status;
+    use crate::tui::app::{BoardView, BurndownView, ItemDetailView, NewItemForm, PromptPreview};
+
+    /// A board full of Chinese titles. They start at even and at odd columns.
+    fn chinese_board() -> BoardView {
+        let mut view = sample_view();
+        let item = view.items.remove(0);
+        for status in Status::ALL {
+            for title in ["弹窗盖住中文标题时边框保持完整", "a弹窗盖住中文标题时边框"]
+            {
+                let mut item = item.clone();
+                item.id = view.items.len() as i64 + 1;
+                item.key = format!("S-{}", item.id);
+                item.title = title.repeat(4);
+                item.status = status;
+                view.items.push(item);
+            }
+        }
+        view
+    }
+
+    /// The Chinese board under popups of different widths. The text in them is
+    /// short: this is about what they cover, not about how they wrap their own.
+    fn popups_over_chinese() -> [(&'static str, BoardView); 6] {
+        let opened = |open: fn(&mut BoardView)| {
+            let mut view = chinese_board();
+            open(&mut view);
+            view
+        };
+        [
+            ("help", opened(|view| view.help_open = true)),
+            (
+                "unlink",
+                opened(|view| view.pending_unlink = Some("S-1".to_string())),
+            ),
+            (
+                "new item",
+                opened(|view| view.new_item = Some(NewItemForm::default())),
+            ),
+            (
+                "item detail",
+                opened(|view| {
+                    view.item_detail = Some(ItemDetailView {
+                        item: sample_view().items.remove(0),
+                        events: Vec::new(),
+                        scroll: 0,
+                    });
+                }),
+            ),
+            (
+                "prompt preview",
+                opened(|view| {
+                    view.prompt_preview = Some(PromptPreview {
+                        text: "brief".to_string(),
+                        scroll: 0,
+                    });
+                }),
+            ),
+            (
+                "burndown",
+                opened(|view| {
+                    view.burndown = Some(BurndownView {
+                        sprint: burndown_sprint(),
+                        snapshots: Vec::new(),
+                    });
+                }),
+            ),
+        ]
+    }
+
+    /// The column and row where `symbol` is first on the screen.
+    fn position(cells: &[Vec<String>], symbol: &str) -> Option<(usize, usize)> {
+        cells.iter().enumerate().find_map(|(y, row)| {
+            let x = row.iter().position(|cell| cell == symbol)?;
+            Some((x, y))
+        })
+    }
+
+    #[test]
+    fn popups_keep_their_border_over_wide_characters() {
+        let board = chinese_board();
+        let popups = popups_over_chinese();
+        let (mut cut_left, mut cut_right, mut at_the_left_edge) = (0, 0, 0);
+        for width in 40..=160 {
+            for (name, view) in &popups {
+                let place = format!("{name}, {width} columns");
+                let mut terminal = Terminal::new(TestBackend::new(width, 30)).expect("terminal");
+                terminal.draw(|frame| draw(frame, &board)).expect("draw");
+                let before = terminal_cells(&terminal);
+                // Only popups have round corners.
+                assert_eq!(position(&before, "╭"), None);
+                terminal.draw(|frame| draw(frame, view)).expect("draw");
+                let after = terminal_cells(&terminal);
+
+                let corner = |symbol| {
+                    position(&after, symbol).unwrap_or_else(|| panic!("{place}: no {symbol}"))
+                };
+                let (left, top) = corner("╭");
+                let (right, bottom) = corner("╯");
+                assert_eq!(corner("╮"), (right, top), "{place}");
+                assert_eq!(corner("╰"), (left, bottom), "{place}");
+                for (y, row) in after.iter().enumerate().take(bottom).skip(top + 1) {
+                    assert_eq!(row[left], "│", "{place}, row {y}");
+                    assert_eq!(row[right], "│", "{place}, row {y}");
+                }
+                let below = &after[bottom][left + 1..right];
+                assert!(below.iter().all(|cell| cell == "─"), "{place}");
+                at_the_left_edge += usize::from(left == 0);
+
+                for (y, row) in before.iter().enumerate() {
+                    let beside = (top..=bottom).contains(&y);
+                    for (x, cell) in row.iter().enumerate() {
+                        if beside && (left..=right).contains(&x) {
+                            continue;
+                        }
+                        // The second half of a wide character is empty.
+                        let expected = if beside && x + 1 == left && row[left].is_empty() {
+                            cut_left += 1;
+                            " "
+                        } else if beside && x == right + 1 && cell.is_empty() {
+                            cut_right += 1;
+                            " "
+                        } else {
+                            cell
+                        };
+                        assert_eq!(after[y][x], expected, "{place}, row {y}, column {x}");
+                    }
+                }
+
+                // Without the popup everything is back.
+                terminal.draw(|frame| draw(frame, &board)).expect("draw");
+                assert_eq!(terminal_cells(&terminal), before, "{place}");
+            }
+        }
+        assert!(cut_left > 0 && cut_right > 0 && at_the_left_edge > 0);
+    }
+
+    /// A popup that is cleared in another way can lose its left border.
+    #[test]
+    fn only_clear_popup_uses_the_clear_widget() {
+        let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/ui");
+        for entry in std::fs::read_dir(directory).expect("directory") {
+            let path = entry.expect("entry").path();
+            if path.ends_with("mod.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("source");
+            assert!(!source.contains("Clear,"), "{}", path.display());
+        }
+    }
 }
