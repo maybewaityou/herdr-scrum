@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 
-use super::{CheckRound, EventKind, ItemEvent, ItemReview};
+use super::{Assignment, CheckRound, EventKind, ItemEvent, ItemReview, Waiting};
 
 /// What happens to the item now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -170,7 +170,10 @@ impl AutoReview {
     pub const DOD_UNMET: &str = "it does not meet the Definition of Done: {}";
     pub const REPORTED_AGAIN: &str = "it was reported again after its review";
     pub const OPEN_DEPENDENCIES: &str = "it depends on unfinished items: {}";
-    const NOTES: [&str; 15] = [
+    const NOTES: [&str; 18] = [
+        Assignment::Review.waiting(),
+        Assignment::Rework.waiting(),
+        Assignment::Finalize.waiting(),
         Self::CHECKS_FAILED,
         Self::NOT_STARTED,
         Self::ASKING_INTERRUPTED,
@@ -236,6 +239,13 @@ impl AutoReview {
             .find_map(|template| Some((template, values_in(template, note)?)))
     }
 
+    /// The agent that has kept it from going on, by waiting for the human instead
+    /// of taking its brief.
+    pub fn waiting_agent(&self) -> Option<Waiting> {
+        self.stop_cause?;
+        Waiting::parse(self.note.as_deref()?)
+    }
+
     /// Why it stopped, in one sentence.
     pub fn stopped_because(&self) -> String {
         let (template, note) = self.detail().unwrap_or_default();
@@ -263,7 +273,7 @@ pub fn automatic_acceptance(events: &[ItemEvent]) -> Option<&ItemEvent> {
 }
 
 /// What stands for each `{}` when `text` was made of `template`.
-fn values_in(template: &str, text: &str) -> Option<Vec<String>> {
+pub(super) fn values_in(template: &str, text: &str) -> Option<Vec<String>> {
     let mut parts = template.split("{}");
     let mut rest = text.strip_prefix(parts.next()?)?;
     let mut values = Vec::new();
@@ -296,6 +306,11 @@ mod tests {
             (
                 "cannot start a Reviewer: x rejected it: y",
                 Some(vec!["x rejected it: y"]),
+            ),
+            (
+                "the Reviewer codex is Waiting for Approval in ~/demo; \
+                 answer it (`f` on the board), then start the review again (`v`)",
+                Some(vec!["codex", "~/demo"]),
             ),
             (CheckRound::NEVER_RAN, Some(vec![])),
             (AutoReview::UNCOMMITTED, Some(vec![])),

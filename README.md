@@ -742,6 +742,36 @@ agent = ""           # this board accepts into Done without a finalizer
   wins over a global one.
 - `doctor` warns about an override whose slug matches no board.
 
+### When an agent asks something at its start
+
+An agent can have a question of its own before it takes any work. Codex, for example,
+asks whether you trust the folder the first time it runs in a repository. Only you
+answer that: the brief is not sent, and the board stops with a message such as:
+
+> S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it
+> (`f` on the board), then start the review again (`v`)
+
+1. Press `f` on the item, or run `herdr-scrum item focus S-1`, to get to the agent,
+   whose tab is still open. Answer it there.
+2. Start it again with the key in the message. That closes the old tab and starts a new
+   agent, which gets the brief:
+
+| Who asked | The item stays in | Start it again |
+|---|---|---|
+| The Reviewer, also that of [Automatic Review](#automatic-review) | Review | `v`, or `item review start S-1` |
+| The Developer Agent of an item you started | Ready | `s`, or `item start S-1` |
+| A new Developer Agent for a [Rework](#rework) | Review | `w`, or `item rework S-1 "reason"` |
+| The Finalizer | Review | `d`, or `item move S-1 done` |
+
+Codex remembers its answer for the whole repository, including the worktrees of all its
+items, so this happens once per repository. The item's history keeps the message. You
+are only [notified](#notifications) when nobody had asked for the agent just then, as
+with Automatic Review; otherwise the command or the board shows it.
+
+To notice such a question, every start watches a new agent for five more seconds before
+it sends the brief. When an agent does not start for another reason, the message says
+which, and its tab is closed.
+
 ### Completion Report
 
 An agent that stops is not necessarily finished: it may be asking a question. The
@@ -926,6 +956,8 @@ you`, `item show` and the top of the details say why, and with
   That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
   returned, for example because its agent is Waiting for Approval.
+- The Reviewer [has a question at its start](#when-an-agent-asks-something-at-its-start).
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
 
 Good to know:
 
@@ -1489,11 +1521,13 @@ opens the same prompt form.
 
 `item focus`, or `f` in the TUI, jumps to where an item is being worked on: to
 the Finalizer while a merge is under way, to the Reviewer during a review, and
-otherwise to the Developer Agent. If that agent is not running, it goes to the
-tab the agent was in, then to its workspace. If the workspace is closed as well
-but the item's worktree still exists, the worktree is opened again. When there
-is nowhere to go, the message says why: the item has not been started, for
-example, or its worktree was removed after the merge.
+otherwise to the Developer Agent. An agent that
+[has a question at its start](#when-an-agent-asks-something-at-its-start) comes
+before all of them. If the agent is not running, it goes to the tab the agent was
+in, then to its workspace. If the workspace is closed as well but the item's
+worktree still exists, the worktree is opened again. When there is nowhere to go,
+the message says why: the item has not been started, for example, or its worktree
+was removed after the merge.
 
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,

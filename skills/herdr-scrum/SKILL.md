@@ -80,7 +80,9 @@ to see each board's `slug` and `repo_root`.
    `item move ... in-progress`. The same applies to `item review start`,
    `item finalize start` and `item rework`: they spawn or instruct another agent,
    so run them only when the user explicitly asks. If the user asks you to start several items, pass all
-   keys to one `item start S-1 S-2`; the agents start in parallel.
+   keys to one `item start S-1 S-2`; the agents start in parallel. If a command
+   says that the new agent is Waiting for Approval, tell the user and wait: only they
+   may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`

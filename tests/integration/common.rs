@@ -74,7 +74,8 @@ new_pane_id() { # WORKSPACE
 pane_json() {
   tab=$(tab_of "$1")
   if [ "$1" = "$(cat "$state/focus" 2>/dev/null)" ]; then focused=true; else focused=false; fi
-  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"tokens":{%s}}' "$1" "$tab" "${tab%%:*}" "$focused" "$(cat "$state/panes/$1")"
+  status=$(cat "$state/pane_status" 2>/dev/null || echo unknown)
+  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"agent_status":"%s","tokens":{%s}}' "$1" "$tab" "${tab%%:*}" "$focused" "$status" "$(cat "$state/panes/$1")"
 }
 layout_json() { # TAB
   ids=""
@@ -340,6 +341,20 @@ case "$1" in
           echo '{"error":{"code":"agent_failed","message":"agent did not boot"}}' >&2
           exit 1
         fi
+        # An agent that has a question before it can be briefed. Herdr notices that
+        # while it starts, or a moment later ("late").
+        if [ "$2" = start ] && [ -f "$state/agents_waiting" ]; then
+          pane=$(flag_value --pane "$@")
+          put_pane "$pane" "${pane%:p*}:t${pane##*:p}"
+          if [ "$(cat "$state/agents_waiting")" != late ]; then
+            echo "{\"error\":{\"code\":\"agent_not_ready\",\"message\":\"agent $3 is blocked during startup and is not ready for prompts\"}}" >&2
+            exit 1
+          fi
+        fi
+        if [ "$2" = prompt ] && [ -f "$state/prompt_broken" ]; then
+          echo '{"error":{"code":"agent_prompt_failed","message":"the pane is gone"}}' >&2
+          exit 1
+        fi
         if [ "$2" = prompt ] && [ -f "$state/prompt_blocked" ]; then
           echo '{"error":{"code":"agent_blocked","message":"agent is waiting for input"}}' >&2
           exit 1
@@ -347,6 +362,14 @@ case "$1" in
         while [ "$2" = start ] && [ -f "$state/agents_slow" ]; do sleep 0.05; done
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
+        ;;
+      wait)
+        # Herdr waits for as long as it is told to; that would only slow tests down.
+        if [ ! -f "$state/agents_waiting" ]; then
+          echo '{"error":{"code":"timeout","message":"timed out waiting for agent status"}}' >&2
+          exit 1
+        fi
+        printf '{"id":"cli:agent:wait","result":{"agent":{"agent":"claude","name":"%s","agent_status":"blocked"}}}\n' "$3"
         ;;
       read)
         printf 'recent output for %s\n' "$3"

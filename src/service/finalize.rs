@@ -7,9 +7,10 @@ use anyhow::{Context, anyhow};
 use serde::Serialize;
 
 use crate::config::{AgentLanguage, FinalizeSettings};
-use crate::domain::{AutoReview, Board, Item, ItemFinalize, Status, short_commit};
+use crate::domain::{Assignment, AutoReview, Board, Item, ItemFinalize, Status, short_commit};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
+use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::changes;
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
@@ -164,6 +165,9 @@ pub fn request_finalize(
 
     let label = format!("{} · finalize", item_label(item));
     let token = agent_token();
+    if !options.dry_run {
+        close_waiting(&herdr, board, item);
+    }
     let agent = unique_agent_name(&agent_name_base("finalize", board, item), &herdr)?;
     let approved = match options.auto_review {
         Some(id) => store.current_auto_review(item.id)?.filter(|it| it.id == id),
@@ -236,25 +240,24 @@ pub fn request_finalize(
         }
     };
 
-    if let Err(error) = herdr.agent_start(
-        &agent,
-        &options.agent_kind,
-        &spawn.pane_id,
-        &options.agent_args,
-    ) {
-        let _ = store.cancel_finalize(board.id, &item.key, Some("finalizer agent failed to start"));
-        close_start_target(&herdr, &spawn);
-        return Err(error).with_context(|| format!("start finalizer agent {agent}"));
-    }
-
-    if let Err(error) = herdr.agent_prompt(&agent, &prompt) {
-        let _ = store.cancel_finalize(
-            board.id,
-            &item.key,
-            Some("finalizer prompt delivery failed"),
-        );
-        close_start_target(&herdr, &spawn);
-        return Err(error).with_context(|| format!("send the finalize brief to agent {agent}"));
+    let boot = Boot {
+        herdr: &herdr,
+        board,
+        item,
+        assignment: Assignment::Finalize,
+        kind: &options.agent_kind,
+        args: &options.agent_args,
+        name: &agent,
+        target: &spawn,
+    };
+    if let Err(error) = boot.start().and_then(|()| boot.brief(&prompt)) {
+        if is_waiting(&error) {
+            // The tab of a finished round is closed.
+            let _ = store.clear_finalize_tab(round.id);
+        }
+        let _ = store.cancel_finalize(board.id, &item.key, Some(&error.to_string()));
+        boot.give_up(&error);
+        return Err(error);
     }
     // It is at work. Without this the board only takes longer to notice that it stops.
     let _ = store.finalizer_is_briefed(round.id);

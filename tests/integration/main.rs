@@ -32,4 +32,5 @@ mod sprints;
 mod start;
 mod stopped_finalizer;
 mod sync;
+mod waiting_at_start;
 mod watch;

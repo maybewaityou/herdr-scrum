@@ -45,6 +45,9 @@ pub enum EventKind {
     /// An item's worktree could not be prepared, so no agent was started; the
     /// note says why.
     PreparationFailed,
+    /// No Developer Agent has begun with the item, although its worktree was ready;
+    /// the note says why.
+    StartFailed,
     Linked,
     Unlinked,
     Ranked,
@@ -98,7 +101,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 47] = [
+    pub const ALL: [EventKind; 48] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -109,6 +112,7 @@ impl EventKind {
         EventKind::SprintCancelled,
         EventKind::Started,
         EventKind::PreparationFailed,
+        EventKind::StartFailed,
         EventKind::Linked,
         EventKind::Unlinked,
         EventKind::Ranked,
@@ -160,6 +164,7 @@ impl EventKind {
             EventKind::SprintCancelled => "sprint_cancelled",
             EventKind::Started => "started",
             EventKind::PreparationFailed => "preparation_failed",
+            EventKind::StartFailed => "start_failed",
             EventKind::Linked => "linked",
             EventKind::Unlinked => "unlinked",
             EventKind::Ranked => "ranked",

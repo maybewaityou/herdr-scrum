@@ -498,8 +498,19 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
     let review = view.auto_review(item);
     if let Some(review) = review {
         let mark = if review.needs_process() { "" } else { "⚠ " };
+        let text = match review.waiting_agent() {
+            Some(waiting) => fill(
+                "{} waits for you in {}: f, then {}",
+                &[
+                    waiting.agent.as_str(),
+                    waiting.repo_name(),
+                    waiting.assignment.key(),
+                ],
+            ),
+            None => tr(review.step.label()).to_string(),
+        };
         lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{mark}{}", tr(review.step.label())),
+            format!("{CARD_GUTTER}{mark}{text}"),
             Style::default().fg(Color::Yellow),
         )));
     }
@@ -612,7 +623,9 @@ mod tests {
 
     use std::time::Instant;
 
-    use crate::domain::{AutoReviewStep, ReviewState, SprintState, Status, StopCause};
+    use crate::domain::{
+        Assignment, AutoReviewStep, ReviewState, SprintState, Status, StopCause, Waiting,
+    };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::draw;
@@ -962,6 +975,33 @@ mod tests {
                 assert!(card_text(&card[lines..]).starts_with(text), "{step:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_card_says_who_waits_for_an_answer_and_where() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.stop_cause = Some(StopCause::Failed);
+        let waiting = Waiting {
+            assignment: Assignment::Review,
+            agent: "codex".to_string(),
+            repo: "~/work/demo".to_string(),
+        };
+        review.note = Some(waiting.to_string());
+        view.auto_reviews.insert(1, review);
+        let card = card_text(&card_lines_for(&view, 4, 0, &view.items[0]));
+        assert!(
+            card.contains("⚠ codex waits for you in demo: f, then v"),
+            "{card}"
+        );
+
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let card = card_text(&card_lines_for(&view, 4, 0, &view.items[0]));
+        assert!(
+            card.contains("⚠ codex 在 demo 等你确认：先按 f，再按 v"),
+            "{card}"
+        );
     }
 
     #[test]

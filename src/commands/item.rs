@@ -927,7 +927,7 @@ fn print_start(outcome: &StartOutcome) {
     println!("tab:       {}", outcome.tab_id.as_deref().unwrap_or("-"));
     println!("pane:      {}", outcome.pane_id.as_deref().unwrap_or("-"));
     if let Some(error) = &outcome.prompt_error {
-        println!("warning: prompt was not delivered: {error}");
+        println!("warning: {error}");
     }
 }
 

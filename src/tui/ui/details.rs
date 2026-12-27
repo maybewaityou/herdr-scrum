@@ -653,14 +653,14 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::{draw_details, draw_item_detail};
+    use super::{auto_review_text, draw_details, draw_item_detail};
     use crate::domain::{
-        AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-        DodStatus, Enforce, ItemEvent, ReviewState, Status, StopCause,
+        Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
+        DodItem, DodStatus, Enforce, ItemEvent, ReviewState, Status, StopCause, Waiting,
     };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill};
     use crate::tui::ui::test_support::*;
 
     /// Everything in the panel, as if it were high enough.
@@ -843,6 +843,40 @@ mod tests {
         });
         let overlay = render(&view, 60);
         assert!(overlay.contains(accepted), "{overlay}");
+    }
+
+    #[test]
+    fn an_agent_that_waits_at_its_start_is_named_with_what_to_do() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        for (assignment, cause, before) in [
+            (Assignment::Review, StopCause::Failed, "needs you · "),
+            (
+                Assignment::Finalize,
+                StopCause::NotAccepted,
+                "needs you · approved, but it could not be accepted: ",
+            ),
+        ] {
+            let waiting = Waiting {
+                assignment,
+                agent: "codex".to_string(),
+                repo: "~/demo".to_string(),
+            };
+            review.stop_cause = Some(cause);
+            review.note = Some(waiting.to_string());
+            assert_eq!(auto_review_text(&review), format!("{before}{waiting}"));
+        }
+        view.auto_reviews.insert(1, review);
+        assert!(panel(&view)[2].starts_with("auto review: needs you · "));
+
+        TEST_LOCALE.set(Some(Locale::Zh));
+        for assignment in Assignment::ALL {
+            let text = fill(assignment.waiting(), &["codex", "~/demo"]);
+            assert!(text.contains("codex 正在 ~/demo 等待你确认"), "{text}");
+            let key = format!("（`{}`）", assignment.key());
+            assert!(text.ends_with(&key), "{text}");
+        }
     }
 
     #[test]

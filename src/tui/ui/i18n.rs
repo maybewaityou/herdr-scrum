@@ -253,6 +253,23 @@ pub fn tr(text: &'static str) -> &'static str {
         "{} rejected it: {}" => "{} 驳回：{}",
         "{} rejected it" => "{} 已驳回",
         "cannot start a Reviewer: {}" => "无法启动审核者：{}",
+        "the Developer Agent {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then start the item again (`s`)" => {
+            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新启动工作项（`s`）"
+        }
+        "the Developer Agent {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then return the item again (`w`)" => {
+            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新退回工作项（`w`）"
+        }
+        "the Reviewer {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then start the review again (`v`)" => {
+            "审核者 {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新开始审核（`v`）"
+        }
+        "the Finalizer {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then accept the item again (`d`)" => {
+            "Finalizer {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
+        }
+        "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
         "approved, but it could not be accepted: {}" => "已通过，但无法接受：{}",
