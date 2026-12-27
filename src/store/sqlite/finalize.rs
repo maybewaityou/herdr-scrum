@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::agents::{AgentStateUpdate, clear_link, on_this_server, this_server};
+use super::auto_review::end_without_verdict;
 use super::error::StoreError;
 use super::items::query_item;
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
@@ -143,6 +144,7 @@ impl Store {
             ],
         )?;
         let finalize_id = tx.last_insert_rowid();
+        end_without_verdict(&tx, item.id)?;
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'finalize_requested', 'review', 'review', ?3)",

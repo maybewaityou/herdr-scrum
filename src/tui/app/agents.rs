@@ -233,7 +233,7 @@ impl App {
     }
 
     /// Open the same agent form for an independent review. The item must be in
-    /// Review, and a pending reviewer already owns the next finish call.
+    /// Review, and a reviewer at work already owns the next finish call.
     pub(super) fn open_review_form(&mut self) {
         if self.guard_read_only() {
             return;
@@ -250,15 +250,15 @@ impl App {
             ));
             return;
         }
-        match self.store.current_review(item.id) {
-            Ok(Some(review)) if review.is_pending() => {
+        match self.store.blocking_review(item.id) {
+            Ok(Some(review)) => {
                 self.view.error(format!(
                     "{key} already has a pending review by {}; run `herdr-scrum item review cancel {key}` first",
                     review.reviewer_agent
                 ));
                 return;
             }
-            Ok(_) => {}
+            Ok(None) => {}
             Err(error) => {
                 self.view.error(format!("review: {error}"));
                 return;

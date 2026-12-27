@@ -126,7 +126,8 @@ reason and `--from-file`, or neither, is an error.
   human has to answer it (`herdr agent focus <agent>`) before the item can be
   returned.
 - It also fails, and the item stays in Review, if the item is not in Review, has a
-  pending review or finalize, has open dependencies (`--force` skips this), or if
+  pending review (see [Agent review](#agent-review) for the exception) or finalize, has
+  open dependencies (`--force` skips this), or if
   the reason cannot be delivered or the new agent does not start.
 
 The event is `rework_requested`, with the whole reason as its note.
@@ -631,7 +632,8 @@ for the human.
 - `item move <key> review` and `item review finish` print what happens next, such as
   `running the DoD checks in tab ID`, `starting a Reviewer from tab ID` or `returning it
   for Rework from tab ID`. `the next sync ... (REASON)` means that Herdr cannot be
-  reached, for example from a sandbox, and `<key> needs you: ...` that it is the human's
+  reached, for example from a sandbox, or that the item's agent runs in another Herdr
+  session, whose sync does it. `<key> needs you: ...` means that it is the human's
   turn. With `--json` that goes to stderr.
 - A move that `sync` makes because the agent stopped does not start it. Nothing follows
   from a review that a human starts, nor from `item check`, unless Automatic Review is
@@ -681,6 +683,11 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - A pending review whose reviewer exits without a verdict is cancelled by
   `sync` / TUI reload after a short grace period. `item review cancel` clears
   it explicitly.
+- While a review is pending, `item rework`, `item review start` and, with a finalizer,
+  `item move <key> done` fail. The exception is one that Automatic Review has given up
+  on (`auto_review.stop_cause` is `no_verdict`): these commands cancel it and go on.
+  Until then its reviewer can still record a verdict; afterwards `item review finish`
+  fails.
 - A pending review is also cancelled when the item leaves Review (accepted,
   blocked, moved back, or cancelled).
 

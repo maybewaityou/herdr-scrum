@@ -540,12 +540,23 @@ impl BoardView {
         }
     }
 
+    /// The review round of an item, unless Automatic Review has given up on it:
+    /// that needs the human then, and says so itself.
+    pub fn review(&self, item_id: i64) -> Option<&ItemReview> {
+        let given_up = |round: &ItemReview| {
+            let review = self.auto_reviews.get(&item_id);
+            review.is_some_and(|review| review.gave_up_on(round))
+        };
+        self.reviews.get(&item_id).filter(|round| !given_up(round))
+    }
+
     /// The Automatic Review of an item, while it says more than the checks and
-    /// the review that belong to it.
-    pub fn auto_review(&self, item_id: i64) -> Option<&AutoReview> {
-        self.auto_reviews
-            .get(&item_id)
-            .filter(|review| review.needs_process() || review.step == AutoReviewStep::Stopped)
+    /// the review that belong to it. It does not need a human who is at it.
+    pub fn auto_review(&self, item: &Item) -> Option<&AutoReview> {
+        self.auto_reviews.get(&item.id).filter(|review| {
+            review.needs_process()
+                || review.step == AutoReviewStep::Stopped && !self.pending.contains_key(&item.key)
+        })
     }
 
     pub fn details_line_count(&self) -> usize {
@@ -575,7 +586,7 @@ impl BoardView {
         if self.checks.contains_key(&item.id) {
             lines += 1;
         }
-        if self.auto_review(item.id).is_some() {
+        if self.auto_review(item).is_some() {
             lines += 1;
         }
         if let Some(dod) = self.dod.get(&item.id).filter(|dod| !dod.is_empty()) {

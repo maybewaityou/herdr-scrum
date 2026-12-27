@@ -68,7 +68,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
-        if let Some(review) = view.reviews.get(&item.id)
+        if let Some(review) = view.review(item.id)
             && review.state != ReviewState::Cancelled
         {
             let note = review
@@ -104,7 +104,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Style::default().fg(check_color(round.state)),
             )));
         }
-        if let Some(review) = view.auto_review(item.id) {
+        if let Some(review) = view.auto_review(item) {
             lines.push(Line::from(Span::styled(
                 format!("auto review: {}", auto_review_text(review)),
                 Style::default().fg(Color::Yellow),
@@ -137,8 +137,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                     .get(&item.id)
                     .is_some_and(|finalize| finalize.state == FinalizeState::Pending),
                 SpawnKind::Review => view
-                    .reviews
-                    .get(&item.id)
+                    .review(item.id)
                     .is_some_and(|review| review.state == ReviewState::Pending),
                 SpawnKind::Start | SpawnKind::Rework => false,
             };
@@ -397,7 +396,7 @@ pub(super) fn draw_item_detail(
     if let Some(dod) = dod {
         push_dod_entries(&mut lines, dod, usize::MAX);
     }
-    if let Some(review) = view.auto_review(item.id) {
+    if let Some(review) = view.auto_review(item) {
         detail_section(&mut lines, "Automatic Review");
         lines.push(Line::from(Span::styled(
             format!("  {}", auto_review_text(review)),

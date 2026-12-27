@@ -438,7 +438,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
     let mut lines = card_lines(
         item,
         agent_status,
-        view.reviews.get(&item.id),
+        view.review(item.id),
         view.finalizes.get(&item.id),
         view.pending.get(&item.key),
         selected,
@@ -467,7 +467,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             Style::default().fg(check_color(round.state)),
         )));
     }
-    if let Some(review) = view.auto_review(item.id) {
+    if let Some(review) = view.auto_review(item) {
         let mark = if review.needs_process() { "" } else { "⚠ " };
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{mark}{}", tr(review.step.label())),
@@ -575,7 +575,7 @@ mod tests {
 
     use std::time::Instant;
 
-    use crate::domain::{AutoReviewStep, ReviewState, SprintState, Status};
+    use crate::domain::{AutoReviewStep, ReviewState, SprintState, Status, StopCause};
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardView, SpawnKind, SprintView};
     use crate::tui::ui::draw;
@@ -881,6 +881,33 @@ mod tests {
                 assert!(card_text(&card[lines..]).starts_with(text), "{step:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_card_does_not_say_reviewing_when_it_needs_the_human() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.reviews
+            .insert(1, finished_review(ReviewState::Pending));
+        let card = |view: &BoardView| card_text(&card_lines_for(view, 4, 0, &view.items[0]));
+        let mut review = auto_review(1, AutoReviewStep::Reviewing);
+        review.review_id = Some(1);
+        view.auto_reviews.insert(1, review.clone());
+        assert!(card(&view).contains("  reviewing"));
+
+        review.step = AutoReviewStep::Stopped;
+        review.stop_cause = Some(StopCause::NoVerdict);
+        view.auto_reviews.insert(1, review);
+        let text = card(&view);
+        assert!(text.contains("⚠ needs you"), "{text}");
+        assert!(!text.contains("reviewing"), "{text}");
+
+        // The human has just asked for another Reviewer.
+        view.pending
+            .insert("S-1".to_string(), SpawnKind::Review.into());
+        let text = card(&view);
+        assert!(!text.contains("needs you"), "{text}");
+        assert_eq!(text.matches("reviewing").count(), 1, "{text}");
     }
 
     #[test]

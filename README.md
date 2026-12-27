@@ -819,8 +819,9 @@ reason from a file, `-` from stdin.
 - If it is Waiting for Approval, nothing happens: answer it first, then return
   the item again. A second agent would work on the same files.
 
-The item also stays in Review while a review or finalize is pending, and when the
-reason cannot be delivered or the new agent does not start. An open dependency
+The item also stays in Review while a review or finalize is pending (unless
+[Automatic Review](#automatic-review) stopped without a verdict), and when the reason
+cannot be delivered or the new agent does not start. An open dependency
 stops a Rework like it stops a start; `--force` skips that check.
 
 In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
@@ -906,7 +907,8 @@ told once:
   uncommitted changes count as new work.
 - The Reviewer exited or stopped without a verdict. No other one is started, and it
   does not count as a Rework. If it only had a question, answer it: its verdict still
-  counts.
+  counts. Or go on without it: return the item, accept it or ask for another review.
+  That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
   returned, for example because its agent is Waiting for Approval.
 
@@ -1291,7 +1293,8 @@ agents caused since its previous poll, including those the hook or the TUI got t
 first.
 
 A sync only judges the agents of the Herdr session it runs in. Items whose agent
-was started in another session stay as they are until something syncs there.
+was started in another session stay as they are until something syncs there, and so
+does their Automatic Review. The board shows the state of all of them.
 
 `notifications.enabled = true` sends a desktop notification when an item reaches
 Review or Blocked, also from the hook. `sync --watch --notify` does it without
