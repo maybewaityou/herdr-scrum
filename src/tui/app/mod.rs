@@ -34,6 +34,8 @@ mod items;
 mod keymap;
 mod keys;
 mod planner;
+#[cfg(test)]
+mod refusal_tests;
 mod reports;
 mod retro;
 mod rework;

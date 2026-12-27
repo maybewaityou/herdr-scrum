@@ -668,7 +668,7 @@ fi
 
 [自动审核](#自动审核automatic-review)也这样退回工作项,历史中记为 `auto_rework_requested` 事件。因为[合并失败](#unmerged)而退回时,事件和发给 Agent 的消息都会写明。
 
-还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#finalizer-stopped)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,`--force` 可跳过该检查。
+还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#finalizer-stopped)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,在 CLI 中可用 `--force` 跳过该检查。
 
 在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
 
@@ -694,7 +694,7 @@ enforce = "block"
 
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
-- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
+- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](#path-of-setup-and-checks)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
@@ -723,7 +723,7 @@ enforce = "block"
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
-- 校验正在运行的工作项不能接受,除非加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
+- 校验正在运行的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
 - 你自己用 `item review start` 请的审核者驳回后,由你决定下一步。
 - 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
 
@@ -880,7 +880,7 @@ require_points = true
 enforce = "warn"                     # off | warn(默认)| block
 ```
 
-未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;`--force` 可绕过并记录 `dor_bypassed` 事件。
+未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;在 CLI 中可用 `--force` 绕过并记录 `dor_bypassed` 事件。
 
 `item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点,并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅)。采纳后验收标准与点数会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
 
@@ -1048,6 +1048,8 @@ TUI 的工作项操作与 CLI 对应:
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
 | `report cfd` | `F`(活跃冲刺或最近关闭冲刺的累积流图) |
 | — | `W`(按类型/标签/Agent 分组的泳道图,`g` 切换维度) |
+
+移动、启动、退回返工和接受的规则两边相同。被规则拒绝时,TUI 会说明在看板里能做什么。TUI 没有 `--force`,需要强制时请用 CLI。
 
 启动、评审和收尾都在后台 worker 中执行。确认后卡片会立即显示 `starting…`、
 `reviewing…` 或 `finalizing…`,无需等待 Herdr 创建 tab 或启动 Agent;同一工作项

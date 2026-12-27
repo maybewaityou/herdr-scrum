@@ -37,7 +37,7 @@ impl App {
         let recipient = match rework_recipient(&self.store, &self.board, &item, false) {
             Ok(recipient) => recipient,
             Err(error) => {
-                self.view.error(shortened(&format!("{error:#}")));
+                self.view.error(shortened(&self.explain(&error)));
                 return;
             }
         };
@@ -114,6 +114,7 @@ impl App {
         let tx = self.start_tx.clone();
         let board = self.board.clone();
         let config = self.config.clone();
+        let keymap = self.view.keymap.clone();
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<ReworkOutcome> {
                 let mut store = Store::open_default()?;
@@ -137,7 +138,9 @@ impl App {
                     },
                 )
             })();
-            let result = result.map(Box::new).map_err(|error| format!("{error:#}"));
+            let result = result
+                .map(Box::new)
+                .map_err(|error| ui::explain(&error, &keymap));
             let _ = tx.send(WorkerUpdate::Reworked { key, result });
         });
     }

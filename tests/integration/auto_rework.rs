@@ -947,3 +947,22 @@ fn two_processes_do_not_do_the_same_step() {
     assert_eq!(board.step(), "reviewing");
     assert_eq!(board.prompts(REVIEWER).len(), 1);
 }
+
+/// The note stands on the card and in the details, where there is no `--force`.
+#[test]
+fn an_item_with_open_dependencies_is_not_returned() {
+    let board = under_review(&format!("{AUTO}{CHECKS}"));
+    board.ok(&["item", "new", "needed first"]);
+    board.ok(&["item", "depend", "S-1", "--on", "S-2"]);
+
+    let verdict = board.verdict("rejected", "no test").output();
+    succeeded(verdict.expect("finish"));
+    succeeded(board.run_tab());
+
+    assert_eq!(
+        (status(&board), board.step()),
+        ("review".into(), "stopped".into())
+    );
+    let note = &board.show()["auto_review"]["note"];
+    assert_eq!(note, "it depends on unfinished items: S-2");
+}

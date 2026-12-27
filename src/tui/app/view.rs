@@ -11,7 +11,7 @@ use super::forms::{
 use super::keymap::Keymap;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item,
-    ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
+    ItemEvent, ItemFinalize, ItemReview, Message, ScrumEvent, Sprint, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -308,7 +308,7 @@ pub struct BoardView {
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
-    pub not_ready: HashMap<i64, Vec<String>>,
+    pub not_ready: HashMap<i64, Vec<Message>>,
     /// Item key -> operation currently being spawned in the background.
     ///
     /// Unlike `reviews`/`finalizes` (which only appear after the worker has

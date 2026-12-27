@@ -258,6 +258,14 @@ impl Keymap {
         }
     }
 
+    /// The key of an action, as texts name it.
+    pub fn label(&self, action: KeyAction) -> String {
+        match self.get(action) {
+            ' ' => "Space".to_string(),
+            character => character.to_string(),
+        }
+    }
+
     fn set(&mut self, action: KeyAction, character: char) {
         match action {
             KeyAction::NewItem => self.new_item = character,

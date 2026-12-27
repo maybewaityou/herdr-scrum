@@ -642,8 +642,8 @@ mod tests {
     use std::time::Instant;
 
     use crate::domain::{
-        Assignment, AutoReviewStep, ItemFinalize, ReviewState, SprintState, Status, StopCause,
-        Waiting,
+        Assignment, AutoReviewStep, ItemFinalize, Message, ReviewState, SprintState, Status,
+        StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -1251,7 +1251,8 @@ mod tests {
         review.note = Some(waiting.to_string());
         view.auto_reviews.insert(1, review);
         view.completions.insert(1, Completion::Missing);
-        view.not_ready.insert(1, vec!["points".to_string()]);
+        view.not_ready
+            .insert(1, vec![Message::new("not estimated", [])]);
         view.reviews
             .insert(1, finished_review(ReviewState::Rejected));
         let failed = ItemFinalize {

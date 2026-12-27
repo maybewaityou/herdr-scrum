@@ -24,6 +24,7 @@ mod help;
 mod i18n;
 mod modal_hints;
 mod planner;
+mod refusal;
 mod reports;
 mod theme;
 mod wrap;
@@ -32,7 +33,10 @@ mod wrap;
 mod test_support;
 
 pub use self::board::{hit_test, sprint_view_label};
+#[cfg(test)]
+pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, set_locale, status_label, tr, translate};
+pub use self::refusal::explain;
 pub use self::theme::set_theme;
 
 use self::board::{board_layout, draw_columns, draw_header};

@@ -17,10 +17,7 @@ use crate::tui::app::{BoardView, KeyAction, Modal};
 pub(super) type Hint = (String, &'static str);
 
 pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
-    match view.keymap.get(action) {
-        ' ' => "Space".to_string(),
-        character => character.to_string(),
-    }
+    view.keymap.label(action)
 }
 
 fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {

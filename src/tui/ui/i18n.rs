@@ -1,7 +1,6 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::{ItemFinalize, Status};
-use crate::service::focus::Message;
+use crate::domain::{ItemFinalize, Message, Status};
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -10,9 +9,13 @@ pub fn status_label(status: Status) -> &'static str {
 
 /// Fill `{}` placeholders in a translated template, left to right.
 pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
-    let mut output = tr(template).to_string();
-    for value in values {
-        output = output.replacen("{}", value.as_ref(), 1);
+    // In one pass: a value, such as a command, may contain `{}` itself.
+    let mut parts = tr(template).split("{}");
+    let mut output = parts.next().unwrap_or_default().to_string();
+    let mut values = values.iter();
+    for part in parts {
+        output.push_str(values.next().map_or("{}", AsRef::as_ref));
+        output.push_str(part);
     }
     output
 }
@@ -52,6 +55,15 @@ thread_local! {
     /// The language of one test: `LOCALE` is shared by all of them.
     pub(super) static TEST_LOCALE: std::cell::Cell<Option<Locale>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// Do something with the TUI in Chinese, for tests outside of the drawing.
+#[cfg(test)]
+pub fn in_chinese<T>(run: impl FnOnce() -> T) -> T {
+    let before = TEST_LOCALE.replace(Some(Locale::Zh));
+    let result = run();
+    TEST_LOCALE.set(before);
+    result
 }
 
 /// Translate a fixed TUI string. Unknown strings fall back to English.
@@ -547,6 +559,40 @@ pub fn tr(text: &'static str) -> &'static str {
         }
         "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
         "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
+        // Refused operations
+        "{} is blocked by {}; finish or cancel those first" => {
+            "{} 依赖的 {} 还没有完成；请先完成或取消它们"
+        }
+        "{} is not ready: {}; fix that first ({} edits the item)" => {
+            "{} 未就绪：{}；请先解决这些问题（按 {} 编辑工作项）"
+        }
+        "{} does not meet the Definition of Done ({} returns it for Rework): {}" => {
+            "{} 不满足完成定义（按 {} 退回返工）：{}"
+        }
+        "the DoD checks of {} are running in tab {}; \
+         wait for them or stop them there, then accept it again" => {
+            "{} 的完成定义校验正在标签页 {} 中运行；请等它们结束，或到那里停止它们，再重新接受"
+        }
+        "the DoD checks of {} are running; accept it once they are done" => {
+            "{} 的完成定义校验正在运行；请等它们结束后再接受"
+        }
+        "bulk Done is disabled while [finalize] is enabled; \
+         accept the items one at a time ({})" => {
+            "启用 [finalize] 时不能批量移到完成；请逐个接受（按 {}）"
+        }
+        "batch Done is disabled while Definition of Done checks are enabled; \
+         accept Review items one at a time (or use the CLI)" => {
+            "启用完成定义校验时不能批量移到完成；请逐个接受（或使用 CLI）"
+        }
+        "no acceptance criteria" => "没有验收标准",
+        "no description" => "没有描述",
+        "not estimated" => "没有估点",
+        "{} points is above {}; split it" => "{} 点超过上限 {}，请拆分",
+        "{} open dependency" | "{} open dependencies" => "{} 个依赖未完成",
+        "{} (reviewer: {})" => "{}（审核者：{}）",
+        "{} (reviewer marked it unmet)" => "{}（审核者认为未满足）",
+        "{} (`{}` exit {}){}" => "{}（`{}` 退出码 {}）{}",
+        "{} (`{}` did not finish){}" => "{}（`{}` 没有运行完）{}",
         // Misc
         "yes" => "是",
         "no" => "否",
