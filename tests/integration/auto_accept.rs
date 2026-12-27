@@ -130,8 +130,8 @@ fn a_reported_item_is_checked_reviewed_and_merged_without_a_human() {
     assert_eq!(finalizer(&board)["reviewed_commit"], commit);
 
     // Herdr kills it together with its workspace.
-    finalize(&board, "finish", "merged");
-    assert_eq!(status(&board), "done");
+    let output = finalize(&board, "finish", "merged");
+    assert_eq!(status(&board), "done", "{output:?}");
     let main = git(&board.project, &["log", "--format=%H", "main"]);
     assert!(main.contains(&commit), "{main}");
     let grounds = format!("reviewer {REVIEWER} approved commit {}", &commit[..7]);
