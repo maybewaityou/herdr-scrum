@@ -353,6 +353,7 @@ case "$1" in
             exit 1
           fi
         fi
+        while [ "$2" = prompt ] && [ -f "$state/prompt_slow" ]; do sleep 0.05; done
         if [ "$2" = prompt ] && [ -f "$state/prompt_broken" ]; then
           echo '{"error":{"code":"agent_prompt_failed","message":"the pane is gone"}}' >&2
           exit 1

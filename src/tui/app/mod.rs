@@ -18,9 +18,10 @@ use crate::service::auto_review;
 use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
-    PreparationStep, ReworkOutcome, RunningBuild, StartOutcome, Undelivered, agent_status_by_pane,
-    announce, cleanup_finished_rounds, clear_item_badges, refresh_changed_badges,
-    refresh_workspace_summary, release_managed_tab, sync_agents, your_turns,
+    PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
+    agent_status_by_pane, announce, cleanup_finished_rounds, clear_item_badges,
+    refresh_changed_badges, refresh_workspace_summary, release_managed_tab, sync_agents,
+    your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -75,6 +76,7 @@ pub enum SpawnKind {
     Review,
     Finalize,
     Rework,
+    Prompt,
 }
 
 impl SpawnKind {
@@ -86,6 +88,7 @@ impl SpawnKind {
             SpawnKind::Review => "reviewing",
             SpawnKind::Finalize => "finalizing",
             SpawnKind::Rework => "returning",
+            SpawnKind::Prompt => "messaging",
         }
     }
 }
@@ -115,6 +118,10 @@ enum WorkerUpdate {
     Reworked {
         key: String,
         result: Result<Box<ReworkOutcome>, String>,
+    },
+    Prompted {
+        key: String,
+        result: anyhow::Result<PromptOutcome>,
     },
     RetroDrafted {
         sprint_id: i64,
@@ -177,6 +184,8 @@ pub struct App {
     start_report: StartReport,
     /// Item key -> the reason of a Rework that is under way or failed.
     rework_drafts: HashMap<String, ReworkDraft>,
+    /// Item key -> a message to its agent that is being sent or did not arrive.
+    prompt_drafts: HashMap<String, String>,
     /// Sprint id -> work on its Retrospective that is not in the document yet,
     /// while the overlay is closed.
     retro_work: HashMap<i64, RetroWork>,
@@ -231,6 +240,7 @@ impl App {
             waiting_reports: Vec::new(),
             start_report: StartReport::default(),
             rework_drafts: HashMap::new(),
+            prompt_drafts: HashMap::new(),
             retro_work: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),

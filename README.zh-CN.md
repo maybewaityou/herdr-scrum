@@ -974,7 +974,7 @@ auto_done = false   # true:审核通过后自动接受,不需要你操作(自动
 # merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
 ```
 
-`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
 `item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
 
@@ -1068,9 +1068,10 @@ TUI 的工作项操作与 CLI 对应:
 
 移动、启动、退回返工和接受的规则两边相同。被规则拒绝时,TUI 会说明在看板里能做什么。TUI 没有 `--force`,需要强制时请用 CLI。
 
-启动、评审和收尾都在后台 worker 中执行。确认后卡片会立即显示 `starting…`、
-`reviewing…` 或 `finalizing…`,无需等待 Herdr 创建 tab 或启动 Agent;同一工作项
-在运行期间再次触发会被拒绝。收尾 Agent 优先在事项自己的专用工作区
+启动、评审、返工、收尾和给 Agent 发消息都在后台 worker 中执行。确认后卡片会立即显示
+`starting…`、`reviewing…`、`returning…`、`finalizing…` 或 `messaging…`,无需等待 Herdr
+创建 tab、启动 Agent 或送达消息;同一工作项在运行期间再次触发这类操作会被拒绝。退出看板
+不会等它们结束:正在发送的消息可能已经送达,却没有记入工作项历史。收尾 Agent 优先在事项自己的专用工作区
 (per-item / worktree 模式)中新建 tab;若该工作区是共享的或已经关闭,则回落到
 看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾
 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
