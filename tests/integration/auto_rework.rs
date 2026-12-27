@@ -610,26 +610,14 @@ fn a_reviewer_at_work_or_asked_by_a_human_is_not_passed_over() {
         board.age("item_review", "requested_at", 60);
         board.age("auto_review", "opened_at", 60);
         board.ok(&["sync"]);
-        for (args, refusal) in [
-            (
-                &["item", "rework", "S-1", "add tests"][..],
-                "is being reviewed by",
-            ),
-            (
-                &["item", "move", "S-1", "done"],
-                "has a pending agent review",
-            ),
-            (
-                &["item", "finalize", "start", "S-1"],
-                "has a pending agent review",
-            ),
-            (
-                &["item", "review", "start", "S-1"],
-                "already has a pending review",
-            ),
+        for args in [
+            &["item", "rework", "S-1", "add tests"][..],
+            &["item", "move", "S-1", "done"],
+            &["item", "finalize", "start", "S-1"],
+            &["item", "review", "start", "S-1"],
         ] {
             let error = board.fails(args);
-            assert!(error.contains(refusal), "{args:?}: {error}");
+            assert!(error.contains("is being reviewed by"), "{args:?}: {error}");
         }
         assert_eq!(board.review()["state"], "pending");
         assert_eq!(status(&board), "review");

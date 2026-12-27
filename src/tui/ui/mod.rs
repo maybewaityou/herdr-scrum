@@ -56,7 +56,7 @@ use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
     draw_dependencies, draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview,
-    draw_sprint_history, draw_unlink_modal, draw_unplan_modal,
+    draw_round_dialog, draw_sprint_history, draw_unlink_modal, draw_unplan_modal,
 };
 use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
@@ -249,6 +249,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                         .is_some_and(|round| round.state == CheckState::Running),
                 };
                 return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
+            }
+        }
+        Modal::Round => {
+            if let Some(dialog) = &view.round_dialog {
+                draw_round_dialog(frame, view, dialog, area);
             }
         }
         Modal::PendingArchive => {

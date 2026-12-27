@@ -3,6 +3,7 @@
 
 use super::help::{Hint, key_label};
 use crate::domain::ScrumEvent;
+use crate::service::Round;
 use crate::tui::app::{
     BoardView, KeyAction, LinkField, Modal, NewItemField, NoteAction, ReworkField, SprintEditField,
     SprintField, SprintMode, StartField,
@@ -46,6 +47,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         ),
         Modal::ItemDetail => (vec![SCROLL, (&reload, "Refresh")], CLOSE),
         Modal::PendingDone => (vec![("y", "Accept"), SCROLL], NO),
+        Modal::Round => round_keys(view),
         Modal::PendingArchive => (vec![("y", "Archive")], NO),
         Modal::PendingUnplan => (vec![("y", "To backlog")], NO),
         Modal::PromptPreview => (vec![SCROLL], CLOSE),
@@ -160,6 +162,21 @@ fn form_keys(enter: Option<&'static str>) -> Vec<Key<'static>> {
     }
 }
 
+fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+    let dialog = view.round_dialog.as_ref();
+    let Some(dialog) = dialog.filter(|dialog| dialog.round.is_pending()) else {
+        return (Vec::new(), CLOSE);
+    };
+    let cancel = match dialog.round {
+        Round::Review(_) => "Cancel the review",
+        Round::Merge(_) => "Cancel the merge",
+    };
+    if dialog.confirms {
+        return (vec![("y", cancel)], ("n/Esc", "Back"));
+    }
+    (vec![("c", cancel), ("f", "Focus")], CLOSE)
+}
+
 /// While the human decides about a document that exists already.
 fn existing_document_keys() -> (Vec<Key<'static>>, Key<'static>) {
     let keys = vec![("y", "Overwrite"), ("k", "Keep, counts as held")];
@@ -203,7 +220,9 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::domain::{CfdPoint, GoalProgress, Sprint, SprintSnapshot, Status};
+    use crate::domain::{
+        CfdPoint, GoalProgress, ItemReview, ReviewState, Sprint, SprintSnapshot, Status,
+    };
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::service::{ScopeChange, StandupReport};
@@ -211,15 +230,16 @@ pub(super) mod tests {
         BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, DependencyPicker,
         ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive,
         PendingUnplan, PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm,
-        SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
-        StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        RoundDialog, SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory,
+        SprintReviewView, SprintView, StandupView, StartForm, StartMode, SwimlaneGroup,
+        SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 31] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 32] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -231,6 +251,7 @@ pub(super) mod tests {
         Modal::Standup,
         Modal::ItemDetail,
         Modal::PendingDone,
+        Modal::Round,
         Modal::PendingArchive,
         Modal::PendingUnplan,
         Modal::PromptPreview,
@@ -365,6 +386,17 @@ pub(super) mod tests {
                 view.items[0].acceptance = Some("- 会重试\n".repeat(6));
                 view.pending_done = Some(key());
                 "y Accept  • n/Esc Cancel"
+            }
+            Modal::Round => {
+                view.round_dialog = Some(RoundDialog {
+                    item_key: key(),
+                    round: Round::Review(ItemReview {
+                        reviewer_agent: "甲".to_string(),
+                        ..finished_review(ReviewState::Pending)
+                    }),
+                    confirms: false,
+                });
+                "c Cancel the review  • f Focus  • Esc Close"
             }
             Modal::PendingArchive => {
                 view.pending_archive = Some(PendingArchive {
@@ -715,6 +747,28 @@ pub(super) mod tests {
             &|view| view.dependency_picker.as_mut().unwrap().filter = "x".to_string(),
             "Space Add / remove  • ↑/↓ Choose  • Ctrl-U Clear filter  • ⏎/Esc Close",
         );
+        let round = |round: Round, confirms| {
+            move |view: &mut BoardView| {
+                let dialog = view.round_dialog.as_mut().unwrap();
+                (dialog.round, dialog.confirms) = (round.clone(), confirms);
+            }
+        };
+        let review = |state| Round::Review(finished_review(state));
+        let merge = || Round::Merge(pending_finalize(1));
+        for (round, expected) in [
+            (
+                round(review(ReviewState::Pending), true),
+                "y Cancel the review  • n/Esc Back",
+            ),
+            (
+                round(merge(), false),
+                "c Cancel the merge  • f Focus  • Esc Close",
+            ),
+            (round(merge(), true), "y Cancel the merge  • n/Esc Back"),
+            (round(review(ReviewState::Approved), false), "Esc Close"),
+        ] {
+            check(Modal::Round, &round, expected);
+        }
 
         // The only key in an overlay that `[keys]` changes.
         let reload = [("reload".to_string(), "o".to_string())];

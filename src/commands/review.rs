@@ -8,12 +8,15 @@ use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewState, ReviewVerdict, complete_verdicts,
-    hanging, parse_dod_verdicts, short_commit,
+    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewVerdict, complete_verdicts, hanging,
+    parse_dod_verdicts, short_commit,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
-use crate::service::{ReviewOptions, Undelivered, announce, refresh_item_badges, request_review};
+use crate::service::{
+    CancelledReview, ReviewOptions, Undelivered, announce, cancel_review, refresh_item_badges,
+    request_review,
+};
 use crate::store::{EntryVerdicts, Store, TakeOver};
 
 pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -275,36 +278,23 @@ fn dod_coverage_problem(
 fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    if let Some(item) = store.get_item(board.id, &args.key)?
-        && let Some(approved) = store.current_review(item.id)?
-        && approved.state == ReviewState::Approved
-    {
-        let kept = auto_review::cancel_after_approval(&mut store, &item)?;
-        if kept != TakeOver::Nothing {
-            print_kept(&item.key, &kept, &approved, args.json)?;
-            return Ok(());
-        }
-    }
-    let caller_pane = own_pane_id();
-    let review = store.cancel_review(
-        board.id,
-        &args.key,
-        args.note.as_deref(),
-        caller_pane.as_deref(),
-    )?;
-    let progress = auto_review::after_cancelled_review(
+    let (cancelled, progress) = cancel_review(
         &mut store,
-        &Herdr::new(),
         &board,
         ctx.config,
         &args.key,
-        &review,
-        caller_pane.as_deref(),
+        args.note.as_deref(),
+        own_pane_id().as_deref(),
     )?;
-    let undelivered = announce(&store, &board, ctx.config, Undelivered::LeaveToSync);
-    for warning in progress.warnings.iter().chain(&undelivered) {
+    for warning in &progress.warnings {
         eprintln!("warning: {warning}");
     }
+    let review = match cancelled {
+        CancelledReview::Round(review) => review,
+        CancelledReview::Kept { kept, approved } => {
+            return print_kept(&args.key, &kept, &approved, args.json);
+        }
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&review)?);

@@ -11,7 +11,7 @@ use super::PendingOperation;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
     NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm, ReworkForm,
-    SprintEditForm, SprintForm, StartForm,
+    RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
 use crate::domain::{
@@ -414,6 +414,8 @@ pub struct BoardView {
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
     pub done_scroll: Cell<u16>,
+    /// The review or merge that `v` or `d` found under way.
+    pub round_dialog: Option<RoundDialog>,
     pub pending_archive: Option<PendingArchive>,
     pub pending_unplan: Option<PendingUnplan>,
     pub pending_unlink: Option<String>,
@@ -502,6 +504,7 @@ pub enum Modal {
     Standup,
     ItemDetail,
     PendingDone,
+    Round,
     PendingArchive,
     PendingUnplan,
     PromptPreview,
@@ -545,6 +548,7 @@ impl BoardView {
             (self.standup.is_some(), Modal::Standup),
             (self.item_detail.is_some(), Modal::ItemDetail),
             (self.pending_done.is_some(), Modal::PendingDone),
+            (self.round_dialog.is_some(), Modal::Round),
             (self.pending_archive.is_some(), Modal::PendingArchive),
             (self.pending_unplan.is_some(), Modal::PendingUnplan),
             (self.prompt_preview.is_some(), Modal::PromptPreview),

@@ -191,6 +191,7 @@ impl App {
             Some(Modal::Standup) => self.key_standup(code),
             Some(Modal::ItemDetail) => self.key_item_detail(code, modifiers),
             Some(Modal::PendingDone) => self.key_pending_done(code),
+            Some(Modal::Round) => self.key_round(code),
             Some(Modal::PendingArchive) => self.key_pending_archive(code),
             Some(Modal::PendingUnplan) => self.key_pending_unplan(code),
             Some(Modal::PromptPreview) => self.key_prompt_preview(code),

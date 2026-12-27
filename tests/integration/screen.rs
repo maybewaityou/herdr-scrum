@@ -183,6 +183,22 @@ impl Screen {
     }
 }
 
+/// Something that the fake herdr does for as long as its file exists.
+pub struct Switch(PathBuf);
+
+impl Switch {
+    pub fn on(board: &Screen, name: &str) -> Self {
+        let state = PathBuf::from(format!("{}.state", board.herdr_log().display()));
+        let file = state.join(name);
+        fs::write(&file, "").expect("switch it on");
+        Self(file)
+    }
+
+    pub fn off(self) {
+        fs::remove_file(self.0).expect("switch it off");
+    }
+}
+
 impl Drop for Screen {
     /// A test that failed leaves the board open.
     fn drop(&mut self) {

@@ -399,24 +399,19 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some((key, status)) = self
-            .view
-            .selected_item()
-            .map(|item| (item.key.clone(), item.status))
-        else {
+        let Some(item) = self.view.selected_item().cloned() else {
             self.view.error(status_text!("no item selected"));
             return;
         };
-
-        if status == Status::Review {
-            self.view.pending_done = Some(key);
-            self.view.done_scroll.set(0);
-        } else {
+        if item.status != Status::Review {
             self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
-                key,
-                ui::status_label(status)
+                item.key,
+                ui::status_label(item.status)
             ));
+        } else if !self.show_merge(&item) {
+            self.view.pending_done = Some(item.key);
+            self.view.done_scroll.set(0);
         }
     }
 }

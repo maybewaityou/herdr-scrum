@@ -130,17 +130,13 @@ pub enum StoreError {
     #[error("{key} is {}; only an item in Review can be returned for Rework", .status.label())]
     ReworkOutsideReview { key: String, status: Status },
 
-    #[error(
-        "{key} is being reviewed by {agent}; wait for the verdict, or run \
-         `item review cancel {key}` first"
-    )]
-    PendingReviewBlocksRework { key: String, agent: String },
+    /// The CLI and the board each add how to cancel that.
+    #[error("{key} is being reviewed by {agent}")]
+    UnderReview { key: String, agent: String },
 
-    #[error(
-        "{key} is being merged by {agent}; wait for the result, or run \
-         `item finalize cancel {key}` first"
-    )]
-    PendingFinalizeBlocksRework { key: String, agent: String },
+    /// Likewise.
+    #[error("{key} is being merged by {agent}")]
+    BeingMerged { key: String, agent: String },
 
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),

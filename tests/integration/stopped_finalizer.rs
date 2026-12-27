@@ -226,7 +226,7 @@ fn an_answer_sends_a_finalizer_back_to_work() {
     everybody_syncs(&board);
     assert!(finalizer(&board)["stopped_at"].is_null());
     let error = board.fails(&["item", "move", "S-1", "done"]);
-    assert!(error.contains("pending finalize"), "{error}");
+    assert!(error.contains("is being merged by"), "{error}");
     assert_eq!(sent(&board), [STOPPED]);
 
     finalizer_is(&board, "done");
