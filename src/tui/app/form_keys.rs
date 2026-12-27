@@ -56,6 +56,22 @@ impl App {
         }
     }
 
+    pub(super) fn key_pending_unplan(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
+                if let Some(pending) = self.view.pending_unplan.take() {
+                    self.apply_scope_change(&pending.sprint, &pending.change);
+                }
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                self.view.pending_unplan = None;
+                self.view
+                    .info(status_text!("return to the backlog cancelled · marks kept"));
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn key_pending_unlink(&mut self, code: KeyCode) {
         let Some(item_key) = self.view.pending_unlink.clone() else {
             return;

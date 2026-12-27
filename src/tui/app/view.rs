@@ -9,9 +9,9 @@ use ratatui::layout::Size;
 
 use super::PendingOperation;
 use super::forms::{
-    BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
-    PendingArchive, PromptForm, RenameForm, ReworkForm, RoundDialog, SprintEditForm, SprintForm,
-    StartForm,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
+    NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm, ReworkForm,
+    RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
 use crate::domain::{
@@ -417,6 +417,7 @@ pub struct BoardView {
     /// The review or merge that `v` or `d` found under way.
     pub round_dialog: Option<RoundDialog>,
     pub pending_archive: Option<PendingArchive>,
+    pub pending_unplan: Option<PendingUnplan>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
     pub rework_form: Option<ReworkForm>,
@@ -431,6 +432,7 @@ pub struct BoardView {
     pub sprint_history: Option<SprintHistory>,
     pub move_picker: Option<MovePicker>,
     pub batch_move: Option<BatchMovePicker>,
+    pub dependency_picker: Option<DependencyPicker>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
@@ -504,10 +506,12 @@ pub enum Modal {
     PendingDone,
     Round,
     PendingArchive,
+    PendingUnplan,
     PromptPreview,
     PendingUnlink,
     BatchMove,
     MovePicker,
+    Dependencies,
     Dropdown,
     StartForm,
     LinkForm,
@@ -546,10 +550,12 @@ impl BoardView {
             (self.pending_done.is_some(), Modal::PendingDone),
             (self.round_dialog.is_some(), Modal::Round),
             (self.pending_archive.is_some(), Modal::PendingArchive),
+            (self.pending_unplan.is_some(), Modal::PendingUnplan),
             (self.prompt_preview.is_some(), Modal::PromptPreview),
             (self.pending_unlink.is_some(), Modal::PendingUnlink),
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
+            (self.dependency_picker.is_some(), Modal::Dependencies),
             // The dropdown sits above every form so its keys are captured
             // while a form (new item or start) is open behind it.
             (self.dropdown.is_some(), Modal::Dropdown),
@@ -614,7 +620,8 @@ impl BoardView {
                 .sprint_edit_form
                 .as_ref()
                 .is_some_and(SprintEditForm::is_changed),
-            // The rest has no input. A test goes through all overlays that take text.
+            // The rest has no input, or only a filter. A test goes through all overlays
+            // that take text.
             _ => false,
         }
     }
@@ -678,6 +685,12 @@ impl BoardView {
                 .is_none_or(|sprint| sprint.state.is_finished()),
             SprintView::CurrentWork | SprintView::All => false,
         }
+    }
+
+    /// Whether an item depends on the other one directly.
+    pub fn depends_on(&self, item_id: i64, blocker_id: i64) -> bool {
+        let blockers = self.dependencies.get(&item_id);
+        blockers.is_some_and(|blockers| blockers.contains(&blocker_id))
     }
 
     /// The review round of an item, unless Automatic Review has given up on it:

@@ -506,7 +506,9 @@ The board can run the whole sprint loop without the CLI:
   goal)
 - `X` asks for confirmation, then closes the sprint (shows done points, how
   many unfinished items return to the backlog, and how many stay archived)
-- `P` toggles the selected item between the active sprint and the backlog
+- `P` toggles the selected item between the active sprint and the backlog. With
+  marked items it moves [all of them](#marked-items)
+- `a` chooses what the selected item [depends on](#dependencies)
 - `V` chooses what the board shows: **Current work**, **All items** or one
   sprint (newest first). ↑/↓ selects, Enter switches, Esc closes. The board stays
   with your choice until you choose again or start a sprint on it. Closed sprints
@@ -1371,6 +1373,7 @@ excluded from `item list --ready`. Boards archive the same way: an archived
 board is skipped by repository auto-resolution (use `--board <slug>` or
 `boards unarchive` to reach it).
 
+<a id="dependencies"></a>
 `item depend` records a static blocker relationship between two items. Moving
 an item to In Progress or starting it is refused while any blocker is not Done or
 Cancelled; `--force` overrides the guard in the CLI. You can still accept such an
@@ -1381,6 +1384,13 @@ status: a dependency is a planning relationship, not an agent or human block. `i
 show` reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
 directions in the details panel, and refuses the `m` move to In Progress while
 a blocker is open.
+
+In the TUI, `a` does the same for the selected item. It lists the other items of the
+board with key, status and title: first what the item depends on already, then the
+unfinished ones. Type to filter by key or title, choose with ↑/↓ and press `Space` to
+add or remove the dependency; it is saved at once. A choice that would close a cycle is
+refused, and the list names the item that already waits for this one. `Ctrl-U` clears the
+filter, Enter or `Esc` closes the list.
 
 `item transfer` copies or moves an item to another board. The new item starts
 in the target board's product backlog and keeps kind, title, description,
@@ -1405,7 +1415,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `toggle_details`, `burndown`, `cfd`,
-`swimlane`, `your_turn`. A character already used by another action is ignored; arrows, Enter,
+`swimlane`, `your_turn`, `depend`. A character already used by another action is ignored; arrows, Enter,
 Esc, Ctrl-* and the detail scroll keys stay fixed.
 
 The board opens without the Details panel, so that the columns have the whole
@@ -1456,6 +1466,7 @@ CLI) has written, and then reloads within about 250 ms. What is written while it
 reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
 
+<a id="marked-items"></a>
 In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows
 how many are marked, and the footer the keys for them. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
@@ -1464,7 +1475,11 @@ item, while `m` to In Progress only changes the status. `A` archives all marked 
 releases their managed tabs/badges; on an archived card it restores instead.
 Archiving a card that already entered the flow (Ready, In Progress, Blocked or
 Review) asks for confirmation, because it removes the item from sprint
-accounting. `Esc` clears the marks first, then the filter, one at a time, and only
+accounting. `P` moves all marked items into the active sprint, or back to the backlog if
+they are all in it already. Items that are Done, Cancelled, archived or already in the
+sprint are skipped; the message says how many were moved, and how many were skipped and
+why. As with `A`, items that already entered the flow only leave the sprint after a
+confirmation. `Esc` clears the marks first, then the filter, one at a time, and only
 quits when there is neither.
 
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
@@ -1895,6 +1910,8 @@ TUI item actions mirror the CLI:
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
+| `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
+| — | `P` (into the active sprint or back to the backlog, also for all marked items) |
 | `item rank` | `[` / `]` (within the same priority group; not in Done) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |

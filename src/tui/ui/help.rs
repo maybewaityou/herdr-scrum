@@ -12,7 +12,8 @@ use super::i18n::tr;
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
 use super::{centered_rect_fixed, clear_popup, keep_in_range, padded};
-use crate::domain::{Item, Status};
+use crate::domain::{Item, Sprint, Status};
+use crate::service::ScopeChange;
 use crate::tui::app::{BoardView, KeyAction, Modal};
 
 /// A key as the footer shows it, and what it does.
@@ -38,7 +39,8 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         .collect();
     let batch = !marked.is_empty() && !view.read_only();
     if batch {
-        hints.extend(batch_actions(&marked).into_iter().map(bound));
+        let actions = batch_actions(&marked, view.sprint.as_ref());
+        hints.extend(actions.into_iter().map(bound));
     }
     if let Some(description) = esc_clears(view) {
         hints.push(("Esc".to_string(), description));
@@ -81,7 +83,7 @@ fn esc_clears(view: &BoardView) -> Option<&'static str> {
     }
 }
 
-fn batch_actions(marked: &[&Item]) -> Vec<(KeyAction, &'static str)> {
+fn batch_actions(marked: &[&Item], active: Option<&Sprint>) -> Vec<(KeyAction, &'static str)> {
     if marked.iter().any(|item| item.archived_at.is_some()) {
         return vec![(KeyAction::Archive, "Restore")];
     }
@@ -89,7 +91,17 @@ fn batch_actions(marked: &[&Item]) -> Vec<(KeyAction, &'static str)> {
     if marked.iter().all(|item| item.status == Status::Ready) {
         actions.push((KeyAction::Start, "Start"));
     }
-    actions.extend([(KeyAction::Move, "Move"), (KeyAction::Archive, "Archive")]);
+    actions.push((KeyAction::Move, "Move"));
+    let change = active.map(|sprint| ScopeChange::of(marked.iter().copied(), sprint));
+    if let Some(change) = change.filter(|change| !change.items.is_empty()) {
+        let to = if change.to_sprint {
+            "To sprint"
+        } else {
+            "To backlog"
+        };
+        actions.push((KeyAction::Plan, to));
+    }
+    actions.push((KeyAction::Archive, "Archive"));
     actions
 }
 
@@ -98,8 +110,13 @@ fn item_actions(item: &Item, read_only: bool) -> Vec<(KeyAction, &'static str)> 
     use KeyAction::*;
 
     let mut actions = match item.status {
-        Status::Backlog => vec![(Move, "Move"), (Edit, "Edit")],
-        Status::Ready => vec![(Start, "Start"), (Move, "Move"), (Edit, "Edit")],
+        Status::Backlog => vec![(Move, "Move"), (Edit, "Edit"), (Depend, "Dependencies")],
+        Status::Ready => vec![
+            (Start, "Start"),
+            (Move, "Move"),
+            (Edit, "Edit"),
+            (Depend, "Dependencies"),
+        ],
         Status::InProgress => vec![
             (Diff, "Changes"),
             (Focus, "Focus"),
@@ -238,7 +255,8 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("R", "rename item"),
             ("L / U", "link workspace/tab/pane/agent / unlink"),
             ("f", "jump to the item's agent, tab or worktree"),
-            ("P", "plan selected item"),
+            ("a", "choose what the item depends on"),
+            ("P", "into sprint / back to backlog (or marked items)"),
         ],
     },
     HelpSection {
@@ -325,6 +343,16 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("PgUp / PgDn", "scroll faster"),
             ("Home / End", "top / bottom"),
             ("Esc / q / Enter", "close"),
+        ],
+    },
+    HelpSection {
+        title: "Dependencies (a)",
+        keys: &[
+            ("type", "filter by key, title"),
+            ("↑ / ↓", "choose item"),
+            ("Space", "add / remove the dependency, saved at once"),
+            ("Backspace / Ctrl-U", "delete character / clear"),
+            ("Enter / Esc", "close"),
         ],
     },
     HelpSection {
@@ -428,8 +456,11 @@ mod tests {
     #[test]
     fn the_footer_has_the_keys_for_the_selected_item() {
         for (status, keys) in [
-            (Status::Backlog, "m Move  • e Edit  • "),
-            (Status::Ready, "s Start  • m Move  • e Edit  • "),
+            (Status::Backlog, "m Move  • e Edit  • a Dependencies  • "),
+            (
+                Status::Ready,
+                "s Start  • m Move  • e Edit  • a Dependencies  • ",
+            ),
             (
                 Status::InProgress,
                 "D Changes  • f Focus  • p Prompt  • m Move  • b Block  • ",
@@ -531,6 +562,25 @@ mod tests {
     }
 
     #[test]
+    fn marks_bring_the_key_that_plans_them_in_its_direction() {
+        for (locale, to_sprint, to_backlog) in [
+            (Locale::En, "P To sprint", "P To backlog"),
+            (Locale::Zh, "P 加入冲刺", "P 移回 Backlog"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::Ready);
+            view.marked.insert("S-1".to_string());
+            assert!(!footer(&view, 200).contains(" P "), "no active sprint");
+            view.sprint = Some(burndown_sprint());
+            assert!(footer(&view, 80).contains(&format!("  • {to_sprint}  • ")));
+            view.items[0].sprint_id = Some(burndown_sprint().id);
+            assert!(footer(&view, 80).contains(&format!("  • {to_backlog}  • ")));
+            view.items[0].status = Status::Done;
+            assert!(!footer(&view, 200).contains(" P "), "nothing to plan");
+        }
+    }
+
+    #[test]
     fn a_filter_brings_the_key_that_clears_it() {
         for (locale, clear_filter, clear_both) in [
             (Locale::En, "Esc Clear filter", "Esc Clear marks, filter"),
@@ -566,7 +616,7 @@ mod tests {
         let mut view = view_of(Status::Review);
         let keys = [
             ("diff", "x"),
-            ("done", "a"),
+            ("done", "z"),
             ("mark", "+"),
             ("filter", " "),
             ("toggle_details", "o"),
@@ -575,7 +625,7 @@ mod tests {
         view.keymap = Keymap::from_config(&keys.into());
         let line = footer(&view, 200);
         assert!(
-            line.starts_with("x Changes  • w Rework  • v Agent review  • a Accept  • "),
+            line.starts_with("x Changes  • w Rework  • v Agent review  • z Accept  • "),
             "{line}"
         );
         assert!(line.contains("Space Filter"), "{line}");
