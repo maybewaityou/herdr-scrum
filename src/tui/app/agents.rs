@@ -1,4 +1,5 @@
-//! Starting agents on items in the background and collecting the results.
+//! Starting agents on items and sending them messages in the background, and
+//! collecting the results.
 
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
@@ -9,9 +10,9 @@ use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    MoveOptions, MoveOutcome, PreparationStep, ReviewOptions, StartOptions, StartOutcome,
-    StartUpdate, move_one, prompt_item, refresh_item_badges, request_review, start_item,
-    start_items, startable_items,
+    MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome, ReviewOptions,
+    StartOptions, StartOutcome, StartUpdate, move_one, prompt_item, refresh_item_badges,
+    request_review, start_item, start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -129,12 +130,23 @@ impl App {
         }
     }
 
+    /// Refuse a second operation on an item while a worker is busy with it.
+    pub(super) fn guard_busy(&mut self, key: &str) -> bool {
+        let Some(kind) = self.starting.get(key) else {
+            return false;
+        };
+        let label = ui::tr(kind.label());
+        self.view.error(status_text!("{}: {}…", key, label));
+        true
+    }
+
     /// Drain results from background starts and fold them into the board.
     pub fn poll_start_results(&mut self) {
         loop {
             match self.start_rx.try_recv() {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
+                Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
                 Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
                     self.finish_retro_draft(sprint_id, result);
                 }
@@ -431,12 +443,7 @@ impl App {
             return;
         }
 
-        if let Some(item) = items
-            .iter()
-            .find(|item| self.starting.contains_key(&item.key))
-        {
-            self.view
-                .error(status_text!("{} is already starting", item.key));
+        if items.iter().any(|item| self.guard_busy(&item.key)) {
             return;
         }
 
@@ -539,8 +546,7 @@ impl App {
             ));
             return;
         }
-        if self.starting.contains_key(&key) {
-            self.view.error(status_text!("{} is already starting", key));
+        if self.guard_busy(&key) {
             return;
         }
 
@@ -585,6 +591,9 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
+        if self.guard_busy(&key) {
+            return;
+        }
 
         if agent.is_none() {
             self.view.error(status_text!(
@@ -594,31 +603,76 @@ impl App {
             return;
         }
 
+        let text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
         self.view.prompt_form = Some(PromptForm {
             item_key: key,
-            text: String::new(),
+            text,
         });
         self.view.info(status_text!("prompt: type a message"));
     }
 
     pub(super) fn submit_prompt(&mut self) {
-        let Some(form) = self.view.prompt_form.clone() else {
+        let Some(form) = &self.view.prompt_form else {
             return;
         };
-        let board = self.board.clone();
+        if form.text.trim().is_empty() {
+            self.view
+                .error(status_text!("prompt: a message is required"));
+            return;
+        }
+        let key = form.item_key.clone();
+        if self.guard_busy(&key) {
+            return;
+        }
+        let Some(form) = self.view.prompt_form.take() else {
+            return;
+        };
+        self.prompt_drafts.insert(key.clone(), form.text.clone());
 
-        match prompt_item(&mut self.store, &board, &form.item_key, &form.text, None) {
+        // It can take Herdr up to 90s to say whether the message arrived.
+        self.starting.insert(key.clone(), SpawnKind::Prompt);
+        self.view
+            .pending
+            .insert(key.clone(), SpawnKind::Prompt.into());
+        self.view
+            .info(status_text!("sending the message for {}…", key));
+
+        let tx = self.start_tx.clone();
+        let board = self.board.clone();
+        std::thread::spawn(move || {
+            let result = Store::open_default()
+                .map_err(anyhow::Error::from)
+                .and_then(|mut store| prompt_item(&mut store, &board, &key, &form.text, None));
+            let _ = tx.send(WorkerUpdate::Prompted { key, result });
+        });
+    }
+
+    /// Show whether a message arrived. If it did not, `p` brings it back.
+    fn finish_prompt(&mut self, key: String, result: anyhow::Result<PromptOutcome>) {
+        self.starting.remove(&key);
+        self.view.pending.remove(&key);
+        self.reload_requested = true;
+        let arrived = match &result {
+            Ok(_) => true,
+            Err(error) => error.is::<PromptNotRecorded>(),
+        };
+        if arrived {
+            self.prompt_drafts.remove(&key);
+        }
+        match result {
             Ok(outcome) => {
-                self.view.info(status_text!(
+                let status = status_text!(
                     "sent {} chars to {} ({})",
                     outcome.chars,
                     outcome.agent_name,
                     outcome.key
-                ));
-                self.view.prompt_form = None;
-                self.reload_requested = true;
+                );
+                self.report(status, false);
             }
-            Err(error) => self.view.error(status_text!("prompt: {}", error)),
+            Err(error) => {
+                let why = shortened(&self.explain(&error));
+                self.report(status_text!("prompt {}: {}", key, why), true);
+            }
         }
     }
 }
@@ -632,7 +686,8 @@ mod tests {
     use super::shortened;
     use crate::config::Config;
     use crate::domain::{EventKind, Status};
-    use crate::service::PreparationStep;
+    use crate::service::{PreparationStep, PromptOutcome, prompt_item};
+    use crate::store::Store;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
     use crate::tui::app::{App, SpawnKind, StartResult, WorkerUpdate};
@@ -801,6 +856,155 @@ mod tests {
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.prompt_form.is_none());
         assert!(!app.should_quit);
+    }
+
+    /// S-1 is selected and has an agent.
+    fn app_with_an_agent() -> App {
+        let mut app = app_with_ready_items();
+        give_an_agent(&mut app);
+        app
+    }
+
+    fn give_an_agent(app: &mut App) {
+        app.store
+            .start_item_link(app.board.id, "S-1", "w1", "w1:p1", None, "dev")
+            .expect("link");
+        load_all_items(app);
+        app.select_item("S-1");
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(code, KeyModifiers::NONE);
+    }
+
+    /// What `submit_prompt` leaves behind, without its worker, and how it ends.
+    fn send(app: &mut App, text: &str, result: anyhow::Result<PromptOutcome>) {
+        let key = "S-1".to_string();
+        app.prompt_drafts.insert(key.clone(), text.to_string());
+        app.starting.insert(key.clone(), SpawnKind::Prompt);
+        app.view
+            .pending
+            .insert(key.clone(), SpawnKind::Prompt.into());
+        app.start_tx
+            .send(WorkerUpdate::Prompted { key, result })
+            .unwrap();
+        app.poll_start_results();
+        assert!(app.starting.is_empty() && app.view.pending.is_empty());
+    }
+
+    /// The message that `p` starts from.
+    fn draft(app: &mut App) -> String {
+        press(app, KeyCode::Char('p'));
+        let form = app.view.prompt_form.clone().expect("prompt form");
+        press(app, KeyCode::Esc);
+        form.text
+    }
+
+    #[test]
+    fn a_message_comes_back_until_the_agent_has_it() {
+        let mut app = app_with_an_agent();
+        let failed = || Err(anyhow::anyhow!("herdr did not answer within 90s"));
+        send(&mut app, "hello", failed());
+        assert_eq!(
+            app.view.status,
+            "prompt S-1: herdr did not answer within 90s"
+        );
+        assert!(app.view.status_is_error);
+        assert_eq!(draft(&mut app), "hello");
+        assert_eq!(draft(&mut app), "hello", "cancelling the form keeps it");
+
+        let outcome = PromptOutcome {
+            key: "S-1".to_string(),
+            agent_name: "dev".to_string(),
+            chars: 5,
+            preview: "hello".to_string(),
+            captured: None,
+            capture_error: None,
+        };
+        send(&mut app, "hello", Ok(outcome));
+        assert_eq!(app.view.status, "sent 5 chars to dev (S-1)");
+        assert!(!app.view.status_is_error && app.reload_requested);
+        assert_eq!(draft(&mut app), "");
+    }
+
+    #[test]
+    fn a_message_that_arrived_does_not_come_back_even_if_that_is_not_recorded() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        app.store
+            .create_item(app.board.id, &sample_new_item("first"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        give_an_agent(&mut app);
+        let agent = r#"{"result":{"agent":{"agent":"claude","name":"dev"}}}"#;
+        herdr_running(dir.path(), &format!("echo '{agent}'"));
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON item_event
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )
+            .unwrap();
+        let result = prompt_item(&mut app.store, &app.board, "S-1", "hello", None);
+
+        send(&mut app, "hello", result);
+
+        let status = &app.view.status;
+        assert!(status.contains("was delivered to dev"), "{status}");
+        assert!(app.view.status_is_error);
+        assert_eq!(draft(&mut app), "");
+    }
+
+    #[test]
+    fn an_empty_message_is_not_sent() {
+        let mut app = app_with_an_agent();
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.status, "prompt: a message is required");
+        assert!(app.view.prompt_form.is_some() && app.starting.is_empty());
+    }
+
+    #[test]
+    fn an_item_gets_one_message_at_a_time_and_nothing_else_meanwhile() {
+        let mut app = app_with_an_agent();
+        // The form was open before.
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('!'));
+        app.starting.insert("S-1".to_string(), SpawnKind::Prompt);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.status, "S-1: messaging…");
+        assert_eq!(app.view.prompt_form.as_ref().unwrap().text, "!");
+        press(&mut app, KeyCode::Esc);
+
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(app.view.status, "S-1: messaging…");
+        assert!(app.view.prompt_form.is_none());
+
+        app.store
+            .move_item(app.board.id, "S-1", Status::Review)
+            .expect("review");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        for (key, confirm) in [('v', KeyCode::Tab), ('d', KeyCode::Char('y'))] {
+            press(&mut app, KeyCode::Char(key));
+            press(&mut app, confirm);
+            if let Some(form) = &mut app.view.start_form {
+                form.field = StartField::Start;
+                press(&mut app, KeyCode::Enter);
+            }
+            assert_eq!(app.view.status, "S-1: messaging…", "{key}");
+            app.view.start_form = None;
+        }
+        assert_eq!(app.starting.len(), 1);
     }
 
     #[test]
