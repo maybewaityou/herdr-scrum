@@ -4,6 +4,8 @@
 //! keys that work now. Each overlay family lives in its own child module. Layout
 //! helpers shared by the overlays stay here.
 
+use std::cell::Cell;
+
 use ratatui::Frame;
 use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -30,6 +32,8 @@ mod status_text;
 mod theme;
 mod wrap;
 
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod language_tests;
 #[cfg(test)]
@@ -244,7 +248,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 draw_archive_modal(frame, pending, area);
             }
         }
-        Modal::Help => return draw_help(frame, view.help_scroll, area),
+        Modal::Help => return draw_help(frame, &view.help_scroll, area),
     }
     false
 }
@@ -314,6 +318,20 @@ fn fit_count(name: &str, count: usize, width: usize) -> String {
     let name = fit_line(Line::from(name.to_string()), room);
     // Marked as cut if not even the count fits: part of a number would be wrong.
     fit_line(Line::from(format!("{name}{count}")), width).to_string()
+}
+
+/// How far down text can be scrolled that is shown in `height` rows.
+fn max_scroll(lines: &[Line<'_>], height: u16) -> u16 {
+    let hidden = lines.len().saturating_sub(usize::from(height));
+    u16::try_from(hidden).unwrap_or(u16::MAX)
+}
+
+/// The offset to draw at. What is stored goes back into range as well, or the keys
+/// that went past the end would have to be taken back before anything moves again.
+fn keep_in_range(scroll: &Cell<u16>, max_scroll: u16) -> u16 {
+    let offset = scroll.get().min(max_scroll);
+    scroll.set(offset);
+    offset
 }
 
 fn active_style() -> Style {
@@ -444,7 +462,7 @@ mod tests {
                     view.item_detail = Some(ItemDetailView {
                         item: sample_view().items.remove(0),
                         events: Vec::new(),
-                        scroll: 0,
+                        scroll: Default::default(),
                     });
                 }),
             ),
@@ -453,7 +471,7 @@ mod tests {
                 opened(|view| {
                     view.prompt_preview = Some(PromptPreview {
                         text: "brief".to_string(),
-                        scroll: 0,
+                        scroll: Default::default(),
                     });
                 }),
             ),
@@ -537,17 +555,28 @@ mod tests {
         assert!(cut_left > 0 && cut_right > 0 && at_the_left_edge > 0);
     }
 
-    /// A popup that is cleared in another way can lose its left border.
-    #[test]
-    fn only_clear_popup_uses_the_clear_widget() {
+    /// Fails for every file but this one and `home` that contains `code`.
+    fn assert_only_in(home: &str, code: &str) {
         let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/ui");
         for entry in std::fs::read_dir(directory).expect("directory") {
             let path = entry.expect("entry").path();
-            if path.ends_with("mod.rs") {
+            if path.ends_with("mod.rs") || path.ends_with(home) {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("source");
-            assert!(!source.contains("Clear,"), "{}", path.display());
+            assert!(!source.contains(code), "{}", path.display());
         }
+    }
+
+    /// A popup that is cleared in another way can lose its left border.
+    #[test]
+    fn only_clear_popup_uses_the_clear_widget() {
+        assert_only_in("mod.rs", "Clear,");
+    }
+
+    /// Chinese text that ratatui wraps can cover the right border.
+    #[test]
+    fn only_the_wrap_module_breaks_text_into_lines() {
+        assert_only_in("wrap.rs", "Wrap {");
     }
 }

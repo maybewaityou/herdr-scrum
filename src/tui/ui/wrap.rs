@@ -1,8 +1,13 @@
-//! Breaking the text of an entry into lines that fit the terminal.
+//! Breaking text into lines that fit the terminal. All text of the TUI that can be
+//! longer than a line goes through here.
 //!
 //! Ratatui's own wrapping starts every further line at the left edge, and takes
-//! Chinese, which is written without blanks, for one long word.
+//! Chinese, which is written without blanks, for one long word. It also lets a wide
+//! character at the end of a line reach one column too far, over the border.
 
+use std::{mem, slice};
+
+use ratatui::buffer::CellWidth;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -10,6 +15,16 @@ use super::fit_line;
 
 /// The least room for text, whatever stands before it: one wide character.
 const MIN_ROOM: usize = 2;
+
+/// `lines` in lines of at most `width` columns. Those that continue one are
+/// indented like it.
+pub(super) fn wrapped<'a>(
+    lines: impl IntoIterator<Item = Line<'a>>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let lines = lines.into_iter();
+    lines.flat_map(|line| wrap(&line, width)).collect()
+}
 
 /// `text` behind `first`, in lines of at most `width` columns. `further` stands
 /// before every line but the first; as wide as `first`, it keeps them aligned.
@@ -20,16 +35,30 @@ pub(super) fn hanging(
     style: Style,
     width: usize,
 ) -> Vec<Line<'static>> {
-    let room = width.saturating_sub(first.width());
-    // A terminal cell cannot hold a tab.
-    let text = text.replace('\t', "    ");
-    let rows = text.split('\n').flat_map(|line| wrap(line, room));
+    let lines = text.split('\n');
+    let lines = lines.map(|line| Line::from(Span::styled(line, style)));
+    hanging_lines(first, further, lines, width)
+}
+
+/// Like [`hanging`], for text in more than one style.
+pub(super) fn hanging_lines<'a>(
+    first: Span<'static>,
+    further: Span<'static>,
+    lines: impl IntoIterator<Item = Line<'a>>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut rows = wrapped(lines, width.saturating_sub(first.width()));
     let mut before = first;
-    rows.map(|row| {
-        let before = std::mem::replace(&mut before, further.clone());
-        Line::from(vec![before, Span::styled(row, style)])
-    })
-    .collect()
+    for row in &mut rows {
+        let before = mem::replace(&mut before, further.clone());
+        row.spans.insert(0, before);
+    }
+    rows
+}
+
+/// Blanks that are as wide as `first`, for the lines after it.
+pub(super) fn blanks(first: &Span<'_>) -> Span<'static> {
+    Span::raw(" ".repeat(first.width()))
 }
 
 /// `text` as one paragraph in at most `max_rows` lines, with `before` in front of
@@ -43,110 +72,200 @@ pub(super) fn clamped(
 ) -> Vec<Line<'static>> {
     let room = width.saturating_sub(before.width());
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = Line::from(Span::styled(text, style));
     let rows = wrap_into(&text, room, max_rows).into_iter();
-    rows.map(|row| {
-        let line = Line::from(vec![before.clone(), Span::styled(row, style)]);
-        fit_line(line, width)
+    rows.map(|mut row| {
+        row.spans.insert(0, before.clone());
+        fit_line(row, width)
     })
     .collect()
 }
 
 /// One line of text in rows of at most `width` columns, all indented like it.
-fn wrap(line: &str, width: usize) -> Vec<String> {
+fn wrap(line: &Line<'_>, width: usize) -> Vec<Line<'static>> {
     wrap_into(line, width, usize::MAX)
 }
 
 /// Like [`wrap`], but the last of `max_rows` rows takes all that is left, however
 /// long it is.
-fn wrap_into(line: &str, width: usize, max_rows: usize) -> Vec<String> {
-    let text = line.trim_start();
-    let indent = columns(&line[..line.len() - text.len()]).min(width / 2);
+fn wrap_into(line: &Line<'_>, width: usize, max_rows: usize) -> Vec<Line<'static>> {
+    // A terminal cell cannot hold a tab.
+    let spans = line.spans.iter();
+    let spans: Vec<Span<'_>> = spans
+        .map(|span| Span::styled(span.content.replace('\t', "    "), span.style))
+        .collect();
+    let symbols: Vec<Symbol<'_>> = spans.iter().flat_map(symbols).collect();
+
+    let mut start = Line {
+        style: line.style,
+        alignment: line.alignment,
+        spans: Vec::new(),
+    };
+    if columns(&symbols) <= width {
+        push(&mut start, &symbols);
+        return vec![start];
+    }
+
+    let words = words(&symbols);
+    let before = words.first().map_or(&[][..], |word| word.gap);
+    let indent = columns(before).min(width / 2);
+    if let Some(blank) = before.first() {
+        start.push_span(Span::styled(" ".repeat(indent), blank.style));
+    }
     let room = (width - indent).max(MIN_ROOM);
-    let mut rows = vec![" ".repeat(indent)];
+    let mut row = start.clone();
+    let mut rows = Vec::new();
     let mut used = 0;
-    // `Span` has the same idea of a character as the buffer it is drawn to.
-    let span = Span::raw(text);
-    let symbols = span.styled_graphemes(Style::default());
-    for word in words(symbols.map(|it| (it.symbol, columns(it.symbol)))) {
-        let gap = if used == 0 { 0 } else { word.gap };
-        let fits = used + gap + word.width <= room || rows.len() == max_rows;
+    for word in words {
+        let gap = if used == 0 { &[] } else { word.gap };
+        let (before, width) = (columns(gap), columns(word.symbols));
+        let fits = used + before + width <= room || rows.len() + 1 == max_rows;
         // One that is too long for any row does not need a new one.
-        if fits || word.width > room && used + gap < room {
-            push(&mut rows, &" ".repeat(gap));
-            used += gap;
+        if fits || width > room && used + before < room {
+            push(&mut row, gap);
+            used += before;
         } else {
-            rows.push(" ".repeat(indent));
+            rows.push(mem::replace(&mut row, start.clone()));
             used = 0;
         }
-        for (symbol, width) in word.symbols {
-            if used + width > room && used > 0 && rows.len() < max_rows {
-                rows.push(" ".repeat(indent));
+        for symbol in word.symbols {
+            if used + symbol.width > room && used > 0 && rows.len() + 1 < max_rows {
+                rows.push(mem::replace(&mut row, start.clone()));
                 used = 0;
             }
-            push(&mut rows, symbol);
-            used += width;
+            push(&mut row, slice::from_ref(symbol));
+            used += symbol.width;
         }
     }
+    rows.push(row);
     rows
 }
 
-fn push(rows: &mut [String], text: &str) {
-    if let Some(row) = rows.last_mut() {
-        row.push_str(text);
+/// What the terminal shows as one character, and the columns it takes there.
+struct Symbol<'a> {
+    text: &'a str,
+    style: Style,
+    width: usize,
+}
+
+fn symbols<'a>(span: &'a Span<'_>) -> impl Iterator<Item = Symbol<'a>> {
+    // The same characters and widths as in the buffer that they are drawn to.
+    let graphemes = span.styled_graphemes(Style::default());
+    graphemes.map(|it| Symbol {
+        text: it.symbol,
+        style: it.style,
+        width: usize::from(it.symbol.cell_width()),
+    })
+}
+
+fn columns(symbols: &[Symbol<'_>]) -> usize {
+    symbols.iter().map(|symbol| symbol.width).sum()
+}
+
+/// Add `symbols` to the end of a row.
+fn push(row: &mut Line<'static>, symbols: &[Symbol<'_>]) {
+    for Symbol { text, style, .. } in symbols {
+        match row.spans.last_mut() {
+            Some(last) if last.style == *style => last.content.to_mut().push_str(text),
+            _ => row.push_span(Span::styled(text.to_string(), *style)),
+        }
     }
 }
 
 /// What stays on one row if it can.
-#[derive(Default)]
 struct Word<'a> {
-    /// The blank columns before it.
-    gap: usize,
-    symbols: Vec<(&'a str, usize)>,
-    width: usize,
+    /// The blanks before it.
+    gap: &'a [Symbol<'a>],
+    symbols: &'a [Symbol<'a>],
 }
 
-fn words<'a>(symbols: impl Iterator<Item = (&'a str, usize)>) -> Vec<Word<'a>> {
-    let mut words: Vec<Word<'a>> = Vec::new();
-    let mut gap = 0;
-    let mut before = "";
-    for (symbol, width) in symbols {
-        if symbol.chars().all(char::is_whitespace) {
-            gap += width;
-            continue;
-        }
-        if words.is_empty() || gap > 0 || can_break(before, symbol) {
-            words.push(Word {
-                gap,
-                ..Word::default()
-            });
-        }
-        if let Some(word) = words.last_mut() {
-            word.symbols.push((symbol, width));
-            word.width += width;
-        }
-        gap = 0;
-        before = symbol;
+fn words<'a>(symbols: &'a [Symbol<'a>]) -> Vec<Word<'a>> {
+    let is_blank = |symbol: &Symbol<'_>| symbol.text.chars().all(char::is_whitespace);
+    let mut words = Vec::new();
+    let mut rest = symbols;
+    while let Some(start) = rest.iter().position(|symbol| !is_blank(symbol)) {
+        let (gap, text) = rest.split_at(start);
+        let ends = |at: &usize| is_blank(&text[*at]) || can_break(&text[at - 1], &text[*at]);
+        let end = (1..text.len()).find(ends).unwrap_or(text.len());
+        let (symbols, after) = text.split_at(end);
+        words.push(Word { gap, symbols });
+        rest = after;
     }
     words
 }
 
 /// Whether a row may end between two characters without a blank between them:
 /// next to a wide one, except that punctuation stays with what it belongs to.
-fn can_break(before: &str, after: &str) -> bool {
+fn can_break(before: &Symbol<'_>, after: &Symbol<'_>) -> bool {
     const OPENING: &str = "（【《〈「『“‘([{";
     const CLOSING: &str = "，。、；：！？）】》〉」』”’…—,.;:!?)]}%";
-    (columns(before) > 1 || columns(after) > 1)
-        && !OPENING.contains(before)
-        && !CLOSING.contains(after)
-}
-
-fn columns(text: &str) -> usize {
-    Span::raw(text).width()
+    (before.width > 1 || after.width > 1)
+        && !OPENING.contains(before.text)
+        && !CLOSING.contains(after.text)
 }
 
 #[cfg(test)]
 mod tests {
+    use ratatui::buffer::{Buffer, Cell};
+    use ratatui::layout::Rect;
+    use ratatui::widgets::{Paragraph, Widget, Wrap};
+
     use super::*;
+
+    /// The rows of a text without styles.
+    fn wrap(line: &str, width: usize) -> Vec<String> {
+        let rows = wrapped([Line::raw(line)], width);
+        rows.iter().map(Line::to_string).collect()
+    }
+
+    /// The same by ratatui, whose wrapping is only right for narrow characters.
+    fn wrap_by_ratatui(line: &str, width: u16) -> Vec<String> {
+        let text = Paragraph::new(line).wrap(Wrap { trim: false });
+        let height = u16::try_from(text.line_count(width)).expect("a height");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
+        text.render(buffer.area, &mut buffer);
+        let rows = buffer.content().chunks(usize::from(width));
+        let text = |row: &[Cell]| row.iter().map(Cell::symbol).collect::<String>();
+        rows.map(|row| text(row).trim_end().to_string()).collect()
+    }
+
+    #[test]
+    fn english_is_wrapped_as_by_ratatui() {
+        let text = "The forms for a message to an agent, a block reason and an unblock note \
+                    grow with their text (and wrap it); `cargo test --locked` still passes.";
+        for width in 12..=140 {
+            let rows = wrap(text, width);
+            assert_eq!(rows, wrap_by_ratatui(text, width as u16), "{width} columns");
+        }
+    }
+
+    #[test]
+    fn no_row_is_too_wide() {
+        // Behind a blank, ratatui gives a wide character one column too many.
+        let text = "- 边框 在行尾a的汉字 也不会 盖住它，3 个👍🏽 表情";
+        for width in 2..60 {
+            for row in wrapped([Line::raw(text)], width) {
+                let columns: u16 = row.spans.iter().map(|it| it.content.cell_width()).sum();
+                assert!(usize::from(columns) <= width, "{width} columns: {row}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_keeps_its_styles() {
+        let (bold, plain) = (Style::new().bold(), Style::new());
+        let line = Line::from(vec![
+            Span::styled("one two", bold),
+            Span::styled(" three", plain),
+        ]);
+        let rows = hanging_lines(Span::raw("- "), Span::raw("  "), [line.clone()], 9);
+        let expected = [
+            Line::from(vec![Span::raw("- "), Span::styled("one two", bold)]),
+            Line::from(vec![Span::raw("  "), Span::styled("three", plain)]),
+        ];
+        assert_eq!(rows, expected);
+        assert_eq!(wrapped([line.clone()], 13), [line], "nothing to do");
+    }
 
     #[test]
     fn chinese_breaks_anywhere_but_before_punctuation() {

@@ -46,7 +46,7 @@ mod status_tests;
 mod view;
 
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,

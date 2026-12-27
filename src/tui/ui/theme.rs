@@ -510,7 +510,7 @@ mod tests {
             item_detail: Some(ItemDetailView {
                 item: board.items[0].clone(),
                 events: Vec::new(),
-                scroll: 0,
+                scroll: Default::default(),
             }),
             ..sample_view()
         };
