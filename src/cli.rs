@@ -1252,7 +1252,8 @@ pub struct SyncArgs {
     #[arg(long, value_name = "DURATION")]
     pub interval: Option<String>,
 
-    /// Send a desktop notification when an item reaches Review or Blocked
+    /// Send a desktop notification when an item needs you, as
+    /// `[notifications] enabled` does
     #[arg(long)]
     pub notify: bool,
 
@@ -1260,7 +1261,7 @@ pub struct SyncArgs {
     #[arg(long)]
     pub capture: bool,
 
-    /// Sync every board instead of the current one; notifications name the board
+    /// Sync every board instead of the current one
     #[arg(long)]
     pub all_boards: bool,
 

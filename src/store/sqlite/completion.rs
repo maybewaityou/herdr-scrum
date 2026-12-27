@@ -1,12 +1,37 @@
 //! Completion Reports, kept as `completion_reported` item events.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
+use super::agents::is_own_agent;
 use super::error::StoreError;
 use super::items::query_item;
 use super::transitions::move_in_tx;
+use super::turns::mark_known;
 use super::{Store, now_rfc3339};
 use crate::domain::{Completion, EventKind, Item, Status};
+
+/// The last Completion Report on the item's current work.
+fn latest_report(conn: &Connection, item_id: i64) -> Result<Option<Completion>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT id, at, note FROM item_event
+             WHERE item_id = ?1 AND kind = ?2
+               AND id > COALESCE((
+                 SELECT MAX(id) FROM item_event
+                 WHERE item_id = ?1 AND to_status = 'in_progress'
+               ), 0)
+             ORDER BY id DESC LIMIT 1",
+            params![item_id, EventKind::CompletionReported.as_str()],
+            |row| {
+                Ok(Completion::Reported {
+                    event_id: row.get(0)?,
+                    at: row.get(1)?,
+                    summary: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                })
+            },
+        )
+        .optional()?)
+}
 
 impl Store {
     /// Record a Completion Report and move the item to Review.
@@ -14,11 +39,16 @@ impl Store {
     /// An item that is already in Review only gets the report: an agent that
     /// stopped to ask a question is there before it finishes, and a finished
     /// one may correct its summary.
+    ///
+    /// `caller_pane` is the Herdr pane the report comes from. The human has to be
+    /// notified of the first report on the current work, if it is that of the
+    /// item's own agent.
     pub fn report_completion(
         &mut self,
         board_id: i64,
         key: &str,
         summary: &str,
+        caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -26,6 +56,7 @@ impl Store {
         if item.status != Status::Review {
             move_in_tx(&tx, board_id, key, Status::Review)?;
         }
+        let corrects = latest_report(&tx, item.id)?.is_some();
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
             params![
@@ -35,6 +66,9 @@ impl Store {
                 summary
             ],
         )?;
+        if corrects || !is_own_agent(&item, caller_pane) {
+            mark_known(&tx, tx.last_insert_rowid())?;
+        }
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -47,26 +81,7 @@ impl Store {
         if !matches!(item.status, Status::Review | Status::Blocked | Status::Done) {
             return Ok(None);
         }
-        let report = self
-            .conn
-            .query_row(
-                "SELECT id, at, note FROM item_event
-                 WHERE item_id = ?1 AND kind = ?2
-                   AND id > COALESCE((
-                     SELECT MAX(id) FROM item_event
-                     WHERE item_id = ?1 AND to_status = 'in_progress'
-                   ), 0)
-                 ORDER BY id DESC LIMIT 1",
-                params![item.id, EventKind::CompletionReported.as_str()],
-                |row| {
-                    Ok(Completion::Reported {
-                        event_id: row.get(0)?,
-                        at: row.get(1)?,
-                        summary: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    })
-                },
-            )
-            .optional()?;
+        let report = latest_report(&self.conn, item.id)?;
         if report.is_some() || item.status != Status::Review {
             return Ok(report);
         }
@@ -142,7 +157,7 @@ mod tests {
         assert_eq!(completion(&store, &board, &key), None);
 
         let item = store
-            .report_completion(board.id, &key, "added the retry\ntests pass")
+            .report_completion(board.id, &key, "added the retry\ntests pass", None)
             .expect("report");
         assert_eq!(item.status, Status::Review);
 
@@ -167,7 +182,7 @@ mod tests {
 
         // It had asked a question, got its answer and is finished now.
         store
-            .report_completion(board.id, &key, "done after the answer")
+            .report_completion(board.id, &key, "done after the answer", None)
             .expect("report from Review");
         assert_eq!(
             summary(&store, &board, &key).as_deref(),
@@ -185,7 +200,9 @@ mod tests {
     #[test]
     fn rework_leaves_the_old_report_in_the_history_only() {
         let (mut store, board, key) = started();
-        store.report_completion(board.id, &key, "first").unwrap();
+        store
+            .report_completion(board.id, &key, "first", None)
+            .unwrap();
         store.move_item(board.id, &key, Status::InProgress).unwrap();
         assert_eq!(completion(&store, &board, &key), None);
 
@@ -193,7 +210,9 @@ mod tests {
         sync(&mut store, &board, AgentStatus::Done);
         assert_eq!(completion(&store, &board, &key), Some(Completion::Missing));
 
-        store.report_completion(board.id, &key, "second").unwrap();
+        store
+            .report_completion(board.id, &key, "second", None)
+            .unwrap();
         assert_eq!(summary(&store, &board, &key).as_deref(), Some("second"));
 
         let item = store.get_item(board.id, &key).unwrap().unwrap();
@@ -216,7 +235,7 @@ mod tests {
             .unwrap();
         assert!(
             store
-                .report_completion(board.id, &item.key, "done")
+                .report_completion(board.id, &item.key, "done", None)
                 .is_err()
         );
         let events = store.events_for_item(item.id).unwrap();

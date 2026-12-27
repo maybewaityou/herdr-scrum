@@ -699,7 +699,7 @@ mod tests {
             .move_item(app.board.id, &blocked.key, Status::InProgress)
             .unwrap();
         app.store
-            .block_item(app.board.id, &blocked.key, Some("need API key"))
+            .block_item(app.board.id, &blocked.key, Some("need API key"), None)
             .unwrap();
 
         app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);

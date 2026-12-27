@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 24;
+pub const SCHEMA_VERSION: i64 = 25;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -144,6 +144,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 24 {
         add_columns(conn, SCHEMA_V24_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 24)?;
+    }
+
+    if version < 25 {
+        add_columns(conn, SCHEMA_V25_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V25)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -668,3 +674,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_current_auto_review
 /// to those on the Definition of Done. Like the rest of a review round, they are
 /// not backed up or restored.
 const SCHEMA_V24_COLUMNS: &[(&str, &str, &str)] = &[("item_review", "criteria_json", "TEXT")];
+
+/// v25 (M14) lets one process at a time claim to notify the human of an event,
+/// and records since when a Reviewer or Finalizer is Waiting for Approval.
+///
+/// `item_event.announced_at` is when the human was notified of an event, or when
+/// it happened if they knew of it anyway. It takes over from the column of that
+/// name in `auto_review`, which is not used any more. What happened before the
+/// upgrade is no news. A backup has the events without it, and those count as
+/// known after a restore. Review and finalize rounds are not in a backup.
+const SCHEMA_V25_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_event", "announced_at", "TEXT"),
+    ("item_review", "waiting_since", "TEXT"),
+    ("item_finalize", "waiting_since", "TEXT"),
+];
+
+const SCHEMA_V25: &str = "UPDATE item_event SET announced_at = at WHERE announced_at IS NULL;";

@@ -209,6 +209,17 @@ impl Sprint {
         Some((start, end))
     }
 
+    /// Days the sprint has run past its last day (`None` while within its
+    /// timebox or when it is not active).
+    pub fn days_overdue(&self, today: Date) -> Option<i64> {
+        if self.state != SprintState::Active {
+            return None;
+        }
+        let (_, end) = self.date_range()?;
+        let days = i64::from((today - end).get_days());
+        (days > 0).then_some(days)
+    }
+
     /// The sprint's local days as UTC timestamps (`%Y-%m-%dT%H:%M:%SZ`, the
     /// stored format): from the start of its first day to the last second of
     /// its last day in `tz`. Sprint days are local dates while event times

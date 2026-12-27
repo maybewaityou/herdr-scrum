@@ -296,3 +296,68 @@ fn a_restarted_watcher_does_not_repeat_that_a_sprint_is_overdue() {
         .expect("age the reminder");
     assert!(is_reminded(&watch), "an hour has passed");
 }
+
+#[test]
+fn an_overdue_sprint_is_announced_once_a_day_until_it_is_over() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    let notifications = temp.path().join("notifications");
+    let command = notifier(temp.path(), &notifications);
+    let settings = format!(
+        "[notifications]\ncommand = \"{command}\"\n\
+         [facilitator]\nenabled = true\nstandup_at = \"\"\n"
+    );
+    write_config(&config, &settings);
+    let start = |name: &str| {
+        let args = ["sprint", "start", "--name", name, "--days", "1", "--json"];
+        scrum_json(&state, &config, &project, &args);
+        let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+        database
+            .execute_batch(
+                "UPDATE sprint SET starts_on = '2026-01-01', ends_on = '2026-01-02'
+                 WHERE state = 'active'",
+            )
+            .expect("age the sprint");
+        database
+    };
+    let database = start("s1");
+    let (herdr, log) = fake_herdr(temp.path());
+    let sync = || {
+        let args = ["sync", "--all-boards"];
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args);
+        assert!(output.status.success(), "{output:?}");
+        let sent = fs::read_to_string(&notifications).unwrap_or_default();
+        sent.matches("herdr-scrum · demo|sprint s1 ended ").count()
+    };
+    let next_day = || {
+        database
+            .execute(
+                "UPDATE facilitator_mark SET value = '2026-12-01' WHERE key = 'sprint_overdue'",
+                [],
+            )
+            .expect("another day");
+    };
+    assert_eq!([sync(), sync()], [1, 1]);
+    next_day();
+    std::thread::scope(|scope| {
+        let syncs: Vec<_> = (0..4).map(|_| scope.spawn(sync)).collect();
+        for sync in syncs {
+            sync.join().expect("sync");
+        }
+    });
+    assert_eq!(sync(), 2);
+
+    next_day();
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    assert_eq!(sync(), 2, "it is over");
+
+    // A sync closes it, so there is nothing to do for the human.
+    write_config(&config, &format!("{settings}[sprint]\nauto_close = true\n"));
+    start("s2");
+    sync();
+    let sent = fs::read_to_string(&notifications).expect("notifications");
+    assert!(!sent.contains("sprint s2 ended"), "{sent}");
+}

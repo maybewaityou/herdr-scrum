@@ -773,7 +773,8 @@ timestamped full-board backup once the interval elapses, keeping the newest
 `keep` files.
 
 The last step of every `sync` is the Facilitator, on boards that have it on: it may
-notify the human and record `escalated` events. With `--json` its lines go to stderr.
+notify the human and record `escalated` events, also about a Reviewer or Finalizer that
+is waiting for approval. With `--json` its lines go to stderr.
 A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are.
 
@@ -781,13 +782,16 @@ started in another session stay as they are.
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
-TUI applied first. `--notify` announces the Review/Blocked transitions among
-them. With `notifications.enabled`, `sync` and the event hook announce those they
-apply themselves, and `item move KEY review --summary` and `item block` announce
-theirs when the item's own agent runs them; a failed notification is only a
-warning on stderr. `--capture` records recent agent output for every item whose
+TUI applied first. `--capture` records recent agent output for every item whose
 status changed (`agent_output` event, 2 KB cap). Agents should not run `--watch`
 and should not poll `sync` in a loop.
+
+With `notifications.enabled`, the human gets a desktop notification when an item needs
+them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the
+merge failed; and when it was reported, if Automatic Review is off. Whichever command or
+sync finds out first sends it, once. `sync --notify` does the same without that setting.
+A failed notification is only a warning on stderr; the next sync sends it if your command
+could not, so do not repeat the command.
 
 ### `watch`
 
@@ -824,7 +828,7 @@ interval_hours = 24
 keep = 7
 
 [notifications]
-enabled = true
+enabled = true            # when an item needs the human
 command = "my-notifier"   # optional; defaults to osascript/notify-send
 
 [start]

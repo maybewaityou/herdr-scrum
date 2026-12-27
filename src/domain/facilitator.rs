@@ -27,7 +27,7 @@ pub const ACTIVE_BOARD_DAYS: i64 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscalationKind {
-    /// A Developer Agent halted at an approval or question prompt.
+    /// An agent halted at an approval or question prompt.
     WaitingForApproval,
     /// A blocker someone declared with `item block`.
     Impediment,
@@ -96,13 +96,7 @@ pub fn escalation_due(
         return None;
     }
 
-    let last_escalation = events
-        .iter()
-        .filter(|event| event.is(EventKind::Escalated))
-        .filter_map(|event| event.at.parse::<Timestamp>().ok())
-        .filter(|at| *at >= since)
-        .max();
-    let due = match (kind, last_escalation) {
+    let due = match (kind, last_escalation(events, since)) {
         (_, None) => true,
         (EscalationKind::WaitingForApproval, Some(_)) => false,
         (EscalationKind::Impediment, Some(at)) => now.duration_since(at) >= IMPEDIMENT_REPEAT_EVERY,
@@ -115,6 +109,33 @@ pub fn escalation_due(
             .and_then(|event| event.note.clone())
             .filter(|note| !note.trim().is_empty() && kind == EscalationKind::Impediment),
     })
+}
+
+/// How long the Reviewer or Finalizer of an item has been Waiting for Approval,
+/// if that needs an Escalation now. As for a Developer Agent, each wait is
+/// escalated once.
+///
+/// The item stays in Review meanwhile, so its events do not say that it began.
+pub fn approval_escalation_due(
+    since: Timestamp,
+    events: &[ItemEvent],
+    now: Timestamp,
+    thresholds: &EscalationThresholds,
+) -> Option<SignedDuration> {
+    let lasted = now.duration_since(since);
+    (lasted >= thresholds.approval_after && last_escalation(events, since).is_none())
+        .then_some(lasted)
+}
+
+/// When an item was last escalated, if that was not before `since`. An item in
+/// Review cannot be Blocked as well, so this is about the same wait.
+fn last_escalation(events: &[ItemEvent], since: Timestamp) -> Option<Timestamp> {
+    events
+        .iter()
+        .filter(|event| event.is(EventKind::Escalated))
+        .filter_map(|event| event.at.parse::<Timestamp>().ok())
+        .filter(|at| *at >= since)
+        .max()
 }
 
 /// `12m`, `4h`, `4h 30m`, `2d 3h`.
@@ -163,6 +184,8 @@ pub fn standup_due(
 pub enum Reminder {
     /// The active sprint ends tomorrow (or today, when the day before was missed).
     SprintEndsSoon { sprint: String, ends_today: bool },
+    /// The active sprint should have been closed `days` ago.
+    SprintOverdue { sprint: String, days: i64 },
     /// A finished sprint still lacks its Review and/or Retrospective.
     HoldSprintEvents {
         sprint: String,
@@ -187,6 +210,8 @@ pub struct CadenceInput<'a> {
     pub today: Date,
     pub tz: &'a TimeZone,
     pub active: Option<&'a Sprint>,
+    /// `[sprint] auto_close`: a sync closes the active sprint after its last day.
+    pub auto_close: bool,
     /// The most recently closed or cancelled sprint.
     pub last_finished: Option<&'a Sprint>,
     /// The latest item activity on the board (excluding escalations).
@@ -194,12 +219,15 @@ pub struct CadenceInput<'a> {
 }
 
 const SPRINT_ENDING_MARK: &str = "sprint_ending";
+const SPRINT_OVERDUE_MARK: &str = "sprint_overdue";
 const SPRINT_EVENTS_MARK: &str = "sprint_events";
 const NO_SPRINT_MARK: &str = "no_sprint";
 
 /// The Sprint event reminders due now, given what was already sent (`marks`).
 ///
 /// - The active sprint's end is announced once, the day before its last day.
+/// - After its last day it is reminded about once a day, until it is closed or
+///   cancelled, unless a sync closes it (`auto_close`).
 /// - From the day after a sprint closes, its missing Review and Retrospective
 ///   are reminded about once a day (a cancelled sprint only needs the Retro),
 ///   until they are held or the next sprint starts.
@@ -214,9 +242,19 @@ pub fn cadence_due(input: &CadenceInput<'_>, marks: &HashMap<String, String>) ->
     let mut due = Vec::new();
 
     if let Some(sprint) = input.active {
-        if let Some((_, ends_on)) = sprint.date_range()
+        if let Some(days) = sprint.days_overdue(input.today) {
+            if !input.auto_close && !already(SPRINT_OVERDUE_MARK, &today) {
+                due.push(DueReminder {
+                    reminder: Reminder::SprintOverdue {
+                        sprint: sprint.name.clone(),
+                        days,
+                    },
+                    mark_key: SPRINT_OVERDUE_MARK,
+                    mark_value: today,
+                });
+            }
+        } else if let Some((_, ends_on)) = sprint.date_range()
             && input.today >= ends_on.yesterday().unwrap_or(ends_on)
-            && input.today <= ends_on
             && !already(SPRINT_ENDING_MARK, &sprint.id.to_string())
         {
             due.push(DueReminder {
@@ -400,6 +438,24 @@ mod tests {
     }
 
     #[test]
+    fn a_reviewer_or_finalizer_that_waits_is_escalated_once_per_wait() {
+        let due = |since: &str, events: &[ItemEvent], now: &str| {
+            approval_escalation_due(ts(since), events, ts(now), &THRESHOLDS)
+        };
+        let first = "2026-12-11T10:00:00Z";
+        assert_eq!(due(first, &[], "2026-12-11T10:09:59Z"), None);
+        assert_eq!(
+            due(first, &[], "2026-12-11T10:12:00Z"),
+            Some(SignedDuration::from_mins(12))
+        );
+        let events = [escalated_at("2026-12-11T10:12:00Z")];
+        assert_eq!(due(first, &events, "2026-12-12T10:00:00Z"), None);
+        let next = "2026-12-11T11:00:00Z";
+        assert_eq!(due(next, &events, "2026-12-11T11:09:00Z"), None);
+        assert!(due(next, &events, "2026-12-11T11:10:00Z").is_some());
+    }
+
+    #[test]
     fn impediments_escalate_after_four_hours_then_at_most_daily() {
         let item = blocked_item(BlockedBy::Human);
         let mut events = vec![blocked_at(
@@ -556,6 +612,7 @@ mod tests {
             today: today.parse().unwrap(),
             tz: &TimeZone::UTC,
             active,
+            auto_close: false,
             last_finished,
             last_activity: last_activity.map(ts),
         };
@@ -587,10 +644,39 @@ mod tests {
         );
         let sent = marks(&[(SPRINT_ENDING_MARK, "7")]);
         assert!(reminders("2026-12-14", Some(&active), None, None, &sent).is_empty());
-        assert!(
-            reminders("2026-12-15", Some(&active), None, None, &none).is_empty(),
-            "overdue sprints are the timebox warning's job"
-        );
+    }
+
+    #[test]
+    fn an_overdue_sprint_is_reminded_about_once_a_day() {
+        let active = sprint(SprintState::Active, "2026-12-14", None);
+        // The last activity does not matter: the sprint still has to be closed.
+        let overdue = |today: &str, sent: &[(&str, &str)]| {
+            reminders(today, Some(&active), None, None, &marks(sent))
+        };
+        let ended = |days| {
+            vec![Reminder::SprintOverdue {
+                sprint: "S7".to_string(),
+                days,
+            }]
+        };
+        assert_eq!(overdue("2026-12-15", &[]), ended(1));
+        let sent = [
+            (SPRINT_ENDING_MARK, "7"),
+            (SPRINT_OVERDUE_MARK, "2026-12-15"),
+        ];
+        assert_eq!(overdue("2026-12-15", &sent), []);
+        assert_eq!(overdue("2026-12-16", &sent), ended(2));
+        assert_eq!(overdue("2027-01-14", &sent), ended(31));
+
+        let input = CadenceInput {
+            today: "2026-12-15".parse().unwrap(),
+            tz: &TimeZone::UTC,
+            active: Some(&active),
+            auto_close: true,
+            last_finished: None,
+            last_activity: None,
+        };
+        assert_eq!(cadence_due(&input, &marks(&[])), []);
     }
 
     #[test]

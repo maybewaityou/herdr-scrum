@@ -21,11 +21,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as having no Completion Report: on the card, in the details, the Done dialog,
   `item show` (`completion_report.state` is `missing`), the review brief, `sync`
   and its notifications. The agent may only have asked a question.
-- With `notifications.enabled = true`, `item move KEY review --summary` and
-  `item block` send the notification themselves when the item's own agent runs
-  them, because `sync` only announces moves it makes. `sync --notify` alone does
-  not cover these two.
-
 - Worktrees are prepared before the agent starts, because a new one lacks
   everything Git ignores. If the main checkout has a `.worktreeinclude` (in the
   syntax of `.gitignore`), the ignored files it names are copied, without
@@ -39,9 +34,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the TUI nor `sync --watch` runs. The plugin has an event hook for Herdr's
   `pane.agent_status_changed`. Agents that do not work on a board cause no
   write, even if they have the pane id of a linked agent in another Herdr
-  session. Simultaneous events apply and announce a change only once. With
-  `notifications.enabled = true` the hook sends the notification. Herdr reports
-  no change when the pane of a working agent is closed; the next sync notices.
+  session. Simultaneous events apply a change only once. Herdr reports no change
+  when the pane of a working agent is closed; the next sync notices.
 - `item rework KEY "reason"` (or `--from-file FILE`, `-` for stdin) returns an
   item from Review for Rework in one step: it moves the item to In Progress,
   tells the Developer Agent why and keeps the reason in the item's history. If
@@ -121,6 +115,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `sync --watch` that you had to keep open. Plugin updates move the timer to the new
   version, so it is installed only once. `watch status` shows whether it works and
   when it last ran, and `watch uninstall` removes it.
+- With `[notifications] enabled = true` you are also notified when an item was approved
+  and waits for you to accept it, when a review that you started ends with a rejection
+  or without a verdict, when a merge fails, and when `auto_done` could not accept an
+  approved item (a new `auto_done_failed` event in the history). When an agent reports
+  completion, without Automatic Review, or runs `item block`, that command notifies you.
+- The Facilitator also escalates a Reviewer or Finalizer that has been Waiting for
+  Approval for too long. Their items stay in Review meanwhile, so nothing showed it.
+- The Facilitator notifies you once a day that the active sprint is overdue, until you
+  close or cancel it. With `[sprint] auto_close = true` it does not.
 - `doctor` shows the state of the background timer. It warns when the Facilitator is
   on for a board while neither the timer nor a `sync --watch` runs it.
 - The Retrospective document has new sections: *Rework* with the reasons, *Time in
@@ -129,6 +132,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- You are only notified when an item needs you, and only once, whether the event hook,
+  the background timer, a TUI or a `sync` notices it first. Before, `sync` announced
+  every item that it moved to Review or Blocked, and nobody did when an open TUI was
+  faster. With Automatic Review on, an item that enters Review is no longer announced.
+  With the Facilitator on, a Waiting for Approval is only announced once it has lasted.
+  The README has a table of what is announced and which setting turns it on.
+- Notifications say what is needed, such as `S-1 needs you: approved and waiting to be
+  accepted`, and are always titled `herdr-scrum · <board>`. `sync --notify` covers all
+  that `[notifications] enabled` does.
 - The board opens with the new view *Current work*: every unfinished item, and the
   Done and Cancelled ones of the active sprint. Before, it opened with the active
   sprint alone, which hid the Product Backlog, or without one with all items. The
@@ -163,8 +175,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that the item has not been started or that its worktree went with the merge.
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
-  checkout, or after a change of the check's command, they run as before. The
-  database moves to schema v24.
+  checkout, or after a change of the check's command, they run as before.
+- The database moves to schema v25.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in
   the full details (`Enter`) before the description. Verdicts and other long text no

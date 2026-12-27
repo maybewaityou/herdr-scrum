@@ -15,17 +15,6 @@ use crate::store::{SprintCloseSummary, Store};
 // Timebox
 // ---------------------------------------------------------------------------
 
-/// Days the sprint has run past its last day (`None` while within its
-/// timebox or when it is not active).
-pub fn days_overdue(sprint: &Sprint, today: Date) -> Option<i64> {
-    if sprint.state != SprintState::Active {
-        return None;
-    }
-    let (_, end) = sprint.date_range()?;
-    let days = i64::from((today - end).get_days());
-    (days > 0).then_some(days)
-}
-
 pub enum TimeboxOutcome {
     /// The active sprint ran past its end date.
     Overdue { sprint: String, days: i64 },
@@ -36,16 +25,21 @@ pub enum TimeboxOutcome {
 impl TimeboxOutcome {
     pub fn message(&self) -> String {
         match self {
-            TimeboxOutcome::Overdue { sprint, days } => format!(
-                "sprint {sprint} ended {days} day(s) ago; hold the Sprint Review and close it \
-                 (`herdr-scrum sprint close`)"
-            ),
+            TimeboxOutcome::Overdue { sprint, days } => overdue_message(sprint, *days),
             TimeboxOutcome::Closed(summary) => format!(
                 "sprint {} passed its timebox and was closed automatically ({} done, {} returned to the backlog)",
                 summary.sprint.name, summary.done_count, summary.carryover_count
             ),
         }
     }
+}
+
+/// The Facilitator notifies the human of an overdue sprint in the same words.
+pub(super) fn overdue_message(sprint: &str, days: i64) -> String {
+    format!(
+        "sprint {sprint} ended {days} day(s) ago; hold the Sprint Review and close it \
+         (`herdr-scrum sprint close`)"
+    )
 }
 
 /// Check the active sprint's timebox; with `[sprint] auto_close = true` an
@@ -59,7 +53,7 @@ pub fn enforce_timebox(
     let Some(sprint) = store.current_sprint(board.id)? else {
         return Ok(None);
     };
-    let Some(days) = days_overdue(&sprint, today) else {
+    let Some(days) = sprint.days_overdue(today) else {
         return Ok(None);
     };
     if config.sprint.auto_close {
@@ -725,10 +719,7 @@ mod tests {
 
         let mut active = sprint(SprintState::Active, None);
         active.ends_on = "2026-12-10".to_string();
-        assert_eq!(
-            days_overdue(&active, "2026-12-12".parse().unwrap()),
-            Some(2)
-        );
-        assert_eq!(days_overdue(&active, "2026-12-10".parse().unwrap()), None);
+        assert_eq!(active.days_overdue("2026-12-12".parse().unwrap()), Some(2));
+        assert_eq!(active.days_overdue("2026-12-10".parse().unwrap()), None);
     }
 }
