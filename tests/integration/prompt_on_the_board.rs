@@ -6,7 +6,7 @@ use crate::common::list_agent;
 use crate::screen::{Screen, Switch};
 
 /// S-1 has an agent.
-fn board() -> Screen {
+pub fn board() -> Screen {
     let board = Screen::open("");
     list_agent(&board.herdr_log(), "dev", "w1:p1", "working");
     let link = ["item", "link", "S-1", "--pane", "w1:p1", "--agent", "dev"];

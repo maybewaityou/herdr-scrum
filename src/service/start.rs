@@ -1546,11 +1546,19 @@ fn ensure_shared_workspace(
         store.set_board_workspace(board.id, None)?;
     }
 
-    // Reuse a workspace left by an earlier start whose DB write was lost.
+    // Reuse a workspace left by an earlier start whose DB write was lost. The one of
+    // another board with the same name has the same label.
+    let boards = store.list_boards()?;
+    let is_free = |id: &str| {
+        let mut bound = boards.iter().filter_map(|it| it.workspace_id.as_deref());
+        bound.all(|other| other != id)
+    };
     if let Some(workspace_id) = workspaces
         .workspaces
         .iter()
-        .find(|workspace| workspace.label.as_deref() == Some(label.as_str()))
+        .find(|workspace| {
+            workspace.label.as_deref() == Some(label.as_str()) && is_free(&workspace.workspace_id)
+        })
         .map(|workspace| workspace.workspace_id.clone())
     {
         if store.claim_board_workspace(board.id, &workspace_id)? {

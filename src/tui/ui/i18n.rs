@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
+use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -40,6 +41,20 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "idle" => "空闲",
         "unknown" => "未知",
         _ => status,
+    }
+}
+
+/// How long something has lasted, such as `12m`. For cards, which are narrow: the
+/// Chinese has no blank before the unit, as in `3点`.
+pub(super) fn lasted_label(lasted: Lasted) -> String {
+    let (count, english, chinese) = match lasted {
+        Lasted::Minutes(minutes) => (minutes, "m", "分钟"),
+        Lasted::Hours(hours) => (hours, "h", "小时"),
+        Lasted::Days(days) => (days, "d", "天"),
+    };
+    match locale() {
+        Locale::En => format!("{count}{english}"),
+        Locale::Zh => format!("{count}{chinese}"),
     }
 }
 
@@ -957,6 +972,8 @@ translations! {
         "rename board: type a name" => "重命名看板：请输入名称",
         "rename: name is required" => "重命名：必须填写名称",
         "board renamed to {}" => "看板已重命名为 {}",
+        "this board has followed its repository here from {}"
+            => "看板已随仓库移到这里，原位置：{}",
         "rename: {}" => "重命名：{}",
         "{} has no link to clear" => "{} 没有可解除的关联",
         "link: provide at least one field" => "关联：请至少填写一个字段",
@@ -990,6 +1007,9 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "Done is sorted by completion time; its items cannot be reordered" => {
+            "“完成”列按完成时间排序，不能调整其中工作项的顺序"
+        }
         "{} moved (rank {})" => "已移动 {}（排序值 {}）",
         "rank: {}" => "排序：{}",
         "{} has no available transitions" => "{} 没有合法的流转",

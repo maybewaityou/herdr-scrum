@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
-use crate::common::{git, list_agent, list_agents};
+use crate::common::{PATIENCE, git, list_agent, list_agents};
 
 const REVIEWER: &str = "review-demo-s-1";
 /// The Reviewer that comes while `REVIEWER` is still there.
@@ -525,7 +525,7 @@ fn a_verdict_does_not_count_while_the_human_accepts_the_item() {
     fs::write(&hold, "").expect("write");
     let mut accept = board.command(&["item", "move", "S-1", "done"]);
     let accept = accept.stdout(Stdio::piped()).spawn().expect("accept");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while board.ran() != "test test" {
         assert!(Instant::now() < deadline, "the check does not run");
         std::thread::sleep(Duration::from_millis(20));
@@ -838,7 +838,7 @@ fn a_new_report_replaces_a_reviewer_that_is_still_booting() {
     fs::write(&slow, "").expect("slow agents down");
     board.report();
     let tab = board.tab().stdout(Stdio::piped()).spawn().expect("run");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while board.review().is_null() {
         assert!(Instant::now() < deadline, "no review");
         std::thread::sleep(Duration::from_millis(20));
@@ -925,7 +925,7 @@ fn two_processes_do_not_do_the_same_step() {
             tab.spawn().expect("run the tab's command")
         })
         .collect();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + PATIENCE;
     for tab in &mut tabs {
         while tab.try_wait().expect("wait").is_none() {
             assert!(Instant::now() < deadline, "a tab hangs");

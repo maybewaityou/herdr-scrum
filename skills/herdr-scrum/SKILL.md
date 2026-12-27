@@ -50,9 +50,10 @@ herdr-scrum item show S-12 --json
 
 ## Choose the board
 
-Without `--board`, the CLI resolves the board from the current git repository
-root and creates a board the first time it sees that repo. Use `boards --json`
-to see each board's `slug` and `repo_root`.
+Without `--board`, the CLI uses the board of the current git repository, by its
+path, and creates one the first time something is changed there; reading does not.
+Use `boards --json` to see each board's `slug` and `repo_root`. The slug can differ
+from the folder name: a second repository called `api` has the board `api-2`.
 
 - `--board` is a **global** flag and must come before the subcommand:
   `herdr-scrum --board demo item list --json`.

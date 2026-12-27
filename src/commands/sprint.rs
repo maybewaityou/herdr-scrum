@@ -7,7 +7,7 @@ use crate::cli::{
     SprintArgs, SprintCancelArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs,
     SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, resolve_board};
 use crate::commands::item::warn_left_open;
 use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
@@ -78,8 +78,7 @@ fn release_carryover(
 }
 
 fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (mut store, board) = look_up_board(ctx)?;
     let config = ctx.config;
     let sprint = event_sprint(&store, board.id, args.sprint.as_deref())?;
 
@@ -321,8 +320,7 @@ fn edit(args: SprintEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn current(args: SprintCurrentArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let last_sprint = store.last_closed_sprint(board.id)?;
     let next_sprint = store.next_planned_sprint(board.id)?;
     let Some(sprint) = store.current_sprint(board.id)? else {

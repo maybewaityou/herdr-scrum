@@ -66,6 +66,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
   points as the burndown and `sprint close`. A sprint without any points counts its items:
   `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
+- Cards in In Progress, Blocked and Review show for how long the current step has gone on,
+  such as `12m`, `3h` or `2d`: since the last change of the status, or since the start of
+  the checks, the review or the merge that is under way. It goes on by itself. A column
+  that is too narrow leaves it out, and keeps the key, the points and the priority.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -198,6 +202,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   while the dialog is open, nothing is cancelled. The TUI used to send you to the command
   line for this.
 
+- `boards` marks a board whose directory no longer exists with `(missing)`
+  (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
+
 ### Changed
 
 - The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
@@ -234,12 +241,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the sprint. The days left are translated into Chinese now.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
+- The board is only drawn when something on it changes, no longer four times a second. With
+  many items that took some CPU time even while nothing happened.
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
   the marks, the points and the priority, in a shorter form if the column is narrow. The
   title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles
   fill a line before they go on to the next. The agent has a line with its status, such
   as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
   below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
+- The Done column of the TUI has the items completed last on top, and so has Done in the
+  swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
+  and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
@@ -369,6 +381,26 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Repositories with the same folder name no longer share a board. Boards were only told
+  apart by that name, so the items of `client-a/api` and `client-b/api` were mixed, and
+  agents started in the repository that had come first. Now the path counts: the second
+  repository gets the board `api-2`. Existing boards keep their slugs, so `--board`,
+  `default_board` and `[boards.<slug>]` work as before. If two of your repositories
+  shared a board, it stays with the one whose path it has (`herdr-scrum boards`); in the
+  other, create an item to get its new board and move its items there with
+  `herdr-scrum --board api item transfer S-1 --to-board api-2`.
+- Folders whose names are all Chinese no longer share the board `default`. Each has its
+  own, `default-2` and so on, and the board shows the name of the folder.
+- The board of a repository that you moved follows it even if its slug is not the folder
+  name, and its agents start in the new place. Before, the old path stayed on the board,
+  so no item could be started. One line says that the board has followed. That goes for
+  a board that you select with `--board` or `default_board` as well. Only a folder with
+  exactly the same name counts: `foo-bar` no longer gets the board of `foo.bar`.
+- `item list`, `sprint current`, `standup` and all other commands that only read no longer
+  create a board in a directory without one, nor the database before its first use.
+  Neither do dry runs.
+- Automatic backups of a board no longer delete those of another one whose slug starts
+  the same, such as `api` and `api-client`, or take them for its own and skip a backup.
 - What you write in your editor is no longer lost when it cannot be saved. If a field is
   wrong, the title is empty, the database refuses the item or the editor exits with an
   error, `item edit` and `e` in the TUI keep the text. They say which fields are wrong
