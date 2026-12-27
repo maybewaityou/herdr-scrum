@@ -269,6 +269,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   knows its own agents, and such an agent looked as if it had exited. Automatic Review
   goes on in the session of the item's agent; the board shows its state, and that of the
   checks, in every session.
+- The TUI no longer misses what another process writes while it reloads. Such a
+  change, for example a verdict or a move by an agent, only appeared with the next
+  periodic reload, up to `[ui] refresh_secs` (default 10 seconds) later.
 - Processes that run the Facilitator at the same time no longer send a reminder twice.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.

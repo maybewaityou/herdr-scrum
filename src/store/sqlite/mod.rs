@@ -177,6 +177,15 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
+    /// A number that changes once another connection has committed a write. The
+    /// writes of this store leave it as it is. Only values from the same store can
+    /// be compared.
+    pub fn data_version(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     /// Path of the on-disk database, or `None` for in-memory stores.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()

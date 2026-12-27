@@ -1184,8 +1184,9 @@ Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set
 `[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
 last single-item move while its state has not changed (batch moves are not
-undone). The board also watches the SQLite database and `-wal` mtime and
-reloads within about 250 ms when another process (for example the CLI) writes.
+undone). The board also asks SQLite whether another process (for example the
+CLI) has written, and then reloads within about 250 ms. What is written while it
+reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
 
 In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows
