@@ -14,7 +14,7 @@ use crate::service::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one, prompt_item,
     refresh_item_badges, request_review, start_item, start_items, startable_items,
 };
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
 /// What a group of simultaneous starts came to.
@@ -508,7 +508,7 @@ impl App {
             .map(|key| {
                 self.store
                     .get_item(self.board.id, key)?
-                    .ok_or_else(|| anyhow::anyhow!("item not found"))
+                    .ok_or_else(|| StoreError::ItemNotFound(key.clone()).into())
             })
             .collect()
     }

@@ -71,7 +71,7 @@ pub fn move_one(
 ) -> anyhow::Result<MoveOutcome> {
     let before = store
         .get_item(board.id, key)?
-        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     let unguarded = options.force || options.undo;
     guard_blockers(store, board, &before.key, target, unguarded)?;
 
@@ -309,7 +309,7 @@ pub fn move_many(
     for key in &unique {
         let item = store
             .get_item(board.id, key)?
-            .ok_or_else(|| anyhow!("item not found: {key}"))?;
+            .ok_or_else(|| StoreError::ItemNotFound(key.clone()))?;
         guard_blockers(store, board, &item.key, target, options.force)?;
         before.push(item);
     }

@@ -1,14 +1,15 @@
 //! Errors in the words of the board.
 
-use super::i18n::translate;
+use super::i18n::{status_label, translate};
 use super::status_text::{StatusText, status_text};
-use crate::domain::Message;
+use crate::domain::{Message, TransitionError, Waiting};
 use crate::service::{NotStartable, Refusal};
 use crate::store::StoreError;
 use crate::tui::app::{KeyAction, Keymap};
 
-/// An error for the status line. If a guard refused something, it says what can be
-/// done about that on the board, which has no way to force it.
+/// An error for the status line. If the board refused something, this says why in the
+/// language of the TUI, and what can be done about it there, where nothing can be forced.
+/// What failed, such as a command, stays in its own words.
 pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
     if let Some(NotStartable(problems)) = error.downcast_ref() {
         let lines: Vec<String> = problems
@@ -18,29 +19,151 @@ pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
         return lines.join("\n");
     }
     if let Some(refusal) = error.downcast_ref::<Refusal>() {
-        return refused(refusal, keymap).to_string();
+        // Only `AgentUnknown` has one.
+        let cause = error.chain().nth(1).map(ToString::to_string);
+        return refused(refusal, &cause.unwrap_or_default(), keymap).to_string();
     }
-    match error.downcast_ref::<StoreError>() {
-        Some(StoreError::UnderReview { key, agent }) => status_text!(
+    if let Some(waiting) = error.downcast_ref::<Waiting>() {
+        let values = [waiting.agent.clone(), waiting.repo.clone()];
+        return translate(&Message::new(waiting.assignment.waiting(), values));
+    }
+    let by_store = error.downcast_ref::<StoreError>();
+    match by_store.and_then(|error| refused_by_store(error, keymap)) {
+        Some(text) => text.to_string(),
+        None => format!("{error:#}"),
+    }
+}
+
+/// Why the store does not let an item be started, reviewed, returned or accepted; `None`
+/// for its other errors.
+///
+/// Those are listed one by one, so that a new error does not compile until somebody has
+/// decided whether it needs a translation here.
+fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
+    let text = match error {
+        StoreError::UnderReview { key, agent } => status_text!(
             "{} is being reviewed by {}; wait for the verdict, or press {} to cancel the review",
             key,
             agent,
             keymap.label(KeyAction::Review)
-        )
-        .to_string(),
-        Some(StoreError::BeingMerged { key, agent }) => status_text!(
+        ),
+        StoreError::BeingMerged { key, agent } => status_text!(
             "{} is being merged by {}; wait for the result, or press {} to cancel the merge",
             key,
             agent,
             keymap.label(KeyAction::Done)
-        )
-        .to_string(),
-        _ => format!("{error:#}"),
-    }
+        ),
+        StoreError::ReviewAlreadyPending(key) | StoreError::PendingReviewBlocksFinalize(key) => {
+            status_text!(
+                "{} is being reviewed already; wait for the verdict, \
+                 or press {} to cancel the review",
+                key,
+                keymap.label(KeyAction::Review)
+            )
+        }
+        StoreError::FinalizeAlreadyPending(key) | StoreError::PendingFinalizeBlocksReview(key) => {
+            status_text!(
+                "{} is being merged already; wait for the result, \
+                 or press {} to cancel the merge",
+                key,
+                keymap.label(KeyAction::Done)
+            )
+        }
+        StoreError::ReviewSelfAgent(key) => {
+            status_text!("{} cannot be reviewed by the agent that implements it", key)
+        }
+        StoreError::ReworkOutsideReview { key, status } => status_text!(
+            "{} is {}; only an item in Review can be returned for Rework",
+            key,
+            status_label(*status)
+        ),
+        StoreError::ItemNotReady(status) => status_text!(
+            "the item is {} now; only Ready items can be started",
+            status_label(*status)
+        ),
+        StoreError::ItemNotInReview(status) => status_text!(
+            "the item is {} now; only Review items can be reviewed or accepted",
+            status_label(*status)
+        ),
+        StoreError::Transition(TransitionError::Invalid { from, to }) => status_text!(
+            "the item is {} now and cannot go to {}",
+            status_label(*from),
+            status_label(*to)
+        ),
+        StoreError::ItemArchived(key) => archived(key),
+        StoreError::ItemNotFound(key) => status_text!("item not found: {}", key),
+
+        // Only Automatic Review comes across these two.
+        StoreError::AutoReviewOver(_) | StoreError::OpenDependencies(_) => return None,
+        // The verdict of a Reviewer or the result of a Finalizer.
+        StoreError::ReviewNotFound(_)
+        | StoreError::ReviewTokenMismatch(_)
+        | StoreError::FinalizeNotFound(_)
+        | StoreError::FinalizeTokenMismatch(_) => return None,
+        // The database, and boards as a whole.
+        StoreError::Sqlite(_)
+        | StoreError::Json(_)
+        | StoreError::Io(_)
+        | StoreError::LiveBoardInDebugBuild(_)
+        | StoreError::UpgradeBackupFailed { .. }
+        | StoreError::BoardNotFound(_)
+        | StoreError::BoardSlugExists(_)
+        | StoreError::BoardArchived(_)
+        | StoreError::EmptyBoardName
+        | StoreError::ActiveProductGoalExists(_)
+        | StoreError::NoActiveProductGoal => return None,
+        // Backups.
+        StoreError::UnsupportedBackupVersion(_)
+        | StoreError::EmptyBackup
+        | StoreError::DuplicateItemKey(_)
+        | StoreError::UnknownSprintReference { .. }
+        | StoreError::UnknownEventItem(_)
+        | StoreError::MultipleActiveSprints
+        | StoreError::DuplicateSprintId(_)
+        | StoreError::UnknownParentReference { .. }
+        | StoreError::BackupParentCycle(_)
+        | StoreError::UnknownDependencyItem(_)
+        | StoreError::UnknownFollowUpItem(_)
+        | StoreError::InconsistentFollowUp(_)
+        | StoreError::DuplicateDependency(..) => return None,
+        // Other changes to an item.
+        StoreError::Domain(_)
+        | StoreError::FollowUpNotFound(_)
+        | StoreError::FollowUpFiled { .. }
+        | StoreError::ItemNotBlocked(_)
+        | StoreError::ItemNotPlannable(_)
+        | StoreError::NoItemsToMove
+        | StoreError::RankMismatch(..)
+        | StoreError::RankAnchorMissing(_)
+        | StoreError::ParentSelf(_)
+        | StoreError::ParentCycle(..)
+        | StoreError::InvalidDueDate(_)
+        | StoreError::SameBoardTransfer
+        | StoreError::DependencySelf(_)
+        | StoreError::DependencyCycle(..)
+        | StoreError::DependencyNotFound(..) => return None,
+        // Sprints.
+        StoreError::CancelReasonRequired
+        | StoreError::NoActiveSprint(_)
+        | StoreError::ActiveSprintExists(_)
+        | StoreError::InvalidSprintDays(_)
+        | StoreError::InvalidSprintDates(_)
+        | StoreError::SprintNotFound(_)
+        | StoreError::SprintClosed(_)
+        | StoreError::SprintNotPlanned(..)
+        | StoreError::SprintNameExists(_)
+        | StoreError::EmptySprintName
+        | StoreError::EmptySprintPlan => return None,
+    };
+    Some(text)
+}
+
+fn archived(key: &str) -> StatusText {
+    status_text!("{} is archived; restore it first (Space · A)", key)
 }
 
 /// The status line loses its end first, so what may get long comes last.
-fn refused(refusal: &Refusal, keymap: &Keymap) -> StatusText {
+fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
     match refusal {
         Refusal::OpenDependencies { key, blockers } => status_text!(
             "{} is blocked by {}; finish or cancel those first",
@@ -82,6 +205,104 @@ fn refused(refusal: &Refusal, keymap: &Keymap) -> StatusText {
             key,
             session
         ),
+        Refusal::StartArchived { key } | Refusal::ReviewArchived { key } => archived(key),
+        Refusal::StartOutsideReady { key, status } => status_text!(
+            "{} is {}; move it to Ready before starting",
+            key,
+            status_label(*status)
+        ),
+        Refusal::ReviewOutsideReview { key, status } => status_text!(
+            "{} is {}; only Review items can be reviewed",
+            key,
+            status_label(*status)
+        ),
+        Refusal::FinalizeOutsideReview { key, status } => status_text!(
+            "{} is {}; Done can only be accepted from Review",
+            key,
+            status_label(*status)
+        ),
+        Refusal::AlreadyLinked { key, agent, pane } => status_text!(
+            "{} is already linked to agent {} (pane {}); unlink it first ({})",
+            key,
+            agent,
+            pane,
+            keymap.label(KeyAction::Unlink)
+        ),
+        Refusal::AgentWaiting { key, agent } => status_text!(
+            "{} stays in Review: {} is Waiting for Approval; \
+             answer it first ({}), then return the item again",
+            key,
+            agent,
+            keymap.label(KeyAction::Focus)
+        ),
+        Refusal::AgentUnknown { key } => status_text!(
+            "{} stays in Review: cannot tell whether its agent is still running: {}",
+            key,
+            cause
+        ),
+        Refusal::OwnReviewer { key, agent } => status_text!(
+            "{} cannot be reviewed by its own implementing agent {}",
+            key,
+            agent
+        ),
+        Refusal::NoFreeAgentName { base } => status_text!(
+            "cannot find a free agent name (tried {}, {}-2..{}-20)",
+            base,
+            base,
+            base
+        ),
+        Refusal::ReviewCancelled { key } => status_text!(
+            "the review of {} was cancelled while its reviewer started",
+            key
+        ),
+        Refusal::MergeCancelled { key } => status_text!(
+            "the merge of {} was cancelled while its finalizer started",
+            key
+        ),
+        Refusal::BeingPrepared { worktree } => {
+            status_text!("another start is preparing the worktree now: {}", worktree)
+        }
+        Refusal::NoRepository { board } => status_text!(
+            "board {} has no repo_root; open it from a repository",
+            board
+        ),
+        Refusal::RepositoryGone { repo } => {
+            status_text!("repository path does not exist: {}", repo)
+        }
+        Refusal::NotGit { repo } => status_text!(
+            "worktree mode needs a Git repository; use a Git-backed board, \
+             or set workspace_mode = \"shared\" or \"per-item\"; this is not one: {}",
+            repo
+        ),
+        Refusal::NoBaseBranch { repo } => status_text!(
+            "no base branch: the main checkout is not on a branch; \
+             set [worktree] base_branch: {}",
+            repo
+        ),
+        Refusal::BaseBranchMissing { base, repo } => status_text!(
+            "base branch {} does not exist or has no commit yet; create it, \
+             or set [worktree] base_branch to another local branch: {}",
+            base,
+            repo
+        ),
+        Refusal::BaseBranchGone { key, base, branch } => status_text!(
+            "{} was started from {}, which no longer exists; restore that branch, \
+             or remove the item's worktree and its branch {} to start over",
+            key,
+            base,
+            branch
+        ),
+        Refusal::InMainCheckout {
+            key,
+            branch,
+            checkout,
+        } => status_text!(
+            "branch {} is checked out in the main checkout; \
+             switch it away before starting {}: {}",
+            branch,
+            key,
+            checkout
+        ),
     }
 }
 
@@ -89,4 +310,305 @@ fn refused(refusal: &Refusal, keymap: &Keymap) -> StatusText {
 pub(super) fn joined(messages: &[Message], separator: &str) -> String {
     let texts: Vec<String> = messages.iter().map(translate).collect();
     texts.join(separator)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Assignment, Status};
+    use crate::tui::ui::in_chinese;
+
+    /// What the board says about each error, in English and in Chinese.
+    #[track_caller]
+    fn check(cases: impl IntoIterator<Item = (anyhow::Error, &'static str, &'static str)>) {
+        let keymap = Keymap::default();
+        for (error, english, chinese) in cases {
+            assert_eq!(explain(&error, &keymap), english);
+            assert_eq!(in_chinese(|| explain(&error, &keymap)), chinese);
+        }
+    }
+
+    /// The others are in `tui::app::refusal_tests` and `another_session_tests`.
+    #[test]
+    fn what_a_guard_refuses() {
+        let key = || "S-1".to_string();
+        let agent = || "dev".to_string();
+        let repo = || "/demo".to_string();
+        let base = || "develop".to_string();
+        let branch = || "scrum/demo/s-1".to_string();
+        let archived = [
+            "S-1 is archived; restore it first (Space · A)",
+            "S-1 已归档；请先恢复它（Space · A）",
+        ];
+        let cases = [
+            (
+                Refusal::StartArchived { key: key() },
+                archived[0],
+                archived[1],
+            ),
+            (
+                Refusal::ReviewArchived { key: key() },
+                archived[0],
+                archived[1],
+            ),
+            (
+                Refusal::StartOutsideReady {
+                    key: key(),
+                    status: Status::Backlog,
+                },
+                "S-1 is Backlog; move it to Ready before starting",
+                "S-1 处于“待办”状态；请先把它移到“就绪”，再启动",
+            ),
+            (
+                Refusal::ReviewOutsideReview {
+                    key: key(),
+                    status: Status::InProgress,
+                },
+                "S-1 is In Progress; only Review items can be reviewed",
+                "S-1 处于“进行中”状态；只有“评审”状态的工作项可以审核",
+            ),
+            (
+                Refusal::FinalizeOutsideReview {
+                    key: key(),
+                    status: Status::Blocked,
+                },
+                "S-1 is Blocked; Done can only be accepted from Review",
+                "S-1 处于“阻塞”状态；只有“评审”状态的工作项可以接受为“完成”",
+            ),
+            (
+                Refusal::AlreadyLinked {
+                    key: key(),
+                    agent: agent(),
+                    pane: "w1:p1".to_string(),
+                },
+                "S-1 is already linked to agent dev (pane w1:p1); unlink it first (U)",
+                "S-1 已关联 Agent dev（窗格 w1:p1），它还在运行；请先解除关联（按 U）",
+            ),
+            (
+                Refusal::AgentWaiting {
+                    key: key(),
+                    agent: agent(),
+                },
+                "S-1 stays in Review: dev is Waiting for Approval; \
+                 answer it first (f), then return the item again",
+                "S-1 留在“评审”：dev 正在等待你确认；请先回答它（按 f），再重新退回工作项",
+            ),
+            (
+                Refusal::OwnReviewer {
+                    key: key(),
+                    agent: agent(),
+                },
+                "S-1 cannot be reviewed by its own implementing agent dev",
+                "S-1 不能由实现它的 Agent dev 审核",
+            ),
+            (
+                Refusal::NoFreeAgentName { base: agent() },
+                "cannot find a free agent name (tried dev, dev-2..dev-20)",
+                "找不到可用的 Agent 名称（已试过 dev、dev-2 到 dev-20）",
+            ),
+            (
+                Refusal::ReviewCancelled { key: key() },
+                "the review of S-1 was cancelled while its reviewer started",
+                "S-1 的审核在审核者启动期间被取消",
+            ),
+            (
+                Refusal::MergeCancelled { key: key() },
+                "the merge of S-1 was cancelled while its finalizer started",
+                "S-1 的合并在收尾 Agent 启动期间被取消",
+            ),
+            (
+                Refusal::BeingPrepared { worktree: repo() },
+                "another start is preparing the worktree now: /demo",
+                "另一次启动正在准备这个 worktree：/demo",
+            ),
+            (
+                Refusal::NoRepository {
+                    board: "demo".to_string(),
+                },
+                "board demo has no repo_root; open it from a repository",
+                "看板 demo 没有仓库根目录（repo_root）；请在仓库里打开它",
+            ),
+            (
+                Refusal::RepositoryGone { repo: repo() },
+                "repository path does not exist: /demo",
+                "仓库路径不存在：/demo",
+            ),
+            (
+                Refusal::NotGit { repo: repo() },
+                "worktree mode needs a Git repository; use a Git-backed board, or set \
+                 workspace_mode = \"shared\" or \"per-item\"; this is not one: /demo",
+                "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，或设置 \
+                 workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：/demo",
+            ),
+            (
+                Refusal::NoBaseBranch { repo: repo() },
+                "no base branch: the main checkout is not on a branch; \
+                 set [worktree] base_branch: /demo",
+                "没有基础分支：主检出不在任何分支上；请设置 [worktree] base_branch：/demo",
+            ),
+            (
+                Refusal::BaseBranchMissing {
+                    base: base(),
+                    repo: repo(),
+                },
+                "base branch develop does not exist or has no commit yet; create it, \
+                 or set [worktree] base_branch to another local branch: /demo",
+                "基础分支 develop 不存在或还没有提交；请创建它，\
+                 或把 [worktree] base_branch 设为另一个本地分支：/demo",
+            ),
+            (
+                Refusal::BaseBranchGone {
+                    key: key(),
+                    base: base(),
+                    branch: branch(),
+                },
+                "S-1 was started from develop, which no longer exists; restore that branch, \
+                 or remove the item's worktree and its branch scrum/demo/s-1 to start over",
+                "S-1 启动时的基础分支 develop 已不存在；请恢复该分支，\
+                 或删除工作项的 worktree 和分支 scrum/demo/s-1 后重新开始",
+            ),
+            (
+                Refusal::InMainCheckout {
+                    key: key(),
+                    branch: branch(),
+                    checkout: repo(),
+                },
+                "branch scrum/demo/s-1 is checked out in the main checkout; \
+                 switch it away before starting S-1: /demo",
+                "分支 scrum/demo/s-1 正在主检出里使用；\
+                 请先把主检出切到别的分支，再启动 S-1：/demo",
+            ),
+        ];
+        check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));
+    }
+
+    #[test]
+    fn what_the_store_refuses() {
+        let key = || "S-1".to_string();
+        let agent = || "dev".to_string();
+        let reviewed = [
+            "S-1 is being reviewed already; wait for the verdict, or press v to cancel the review",
+            "S-1 已经在审核；请等待结论，或按 v 取消审核",
+        ];
+        let merged = [
+            "S-1 is being merged already; wait for the result, or press d to cancel the merge",
+            "S-1 已经在合并；请等待结果，或按 d 取消合并",
+        ];
+        let cases = [
+            (
+                StoreError::UnderReview {
+                    key: key(),
+                    agent: agent(),
+                },
+                "S-1 is being reviewed by dev; wait for the verdict, \
+                 or press v to cancel the review",
+                "S-1 正由审核者 dev 审核；请等待结论，或按 v 取消审核",
+            ),
+            (
+                StoreError::BeingMerged {
+                    key: key(),
+                    agent: agent(),
+                },
+                "S-1 is being merged by dev; wait for the result, or press d to cancel the merge",
+                "S-1 正由收尾 Agent dev 合并；请等待结果，或按 d 取消合并",
+            ),
+            (
+                StoreError::ReviewAlreadyPending(key()),
+                reviewed[0],
+                reviewed[1],
+            ),
+            (
+                StoreError::PendingReviewBlocksFinalize(key()),
+                reviewed[0],
+                reviewed[1],
+            ),
+            (
+                StoreError::FinalizeAlreadyPending(key()),
+                merged[0],
+                merged[1],
+            ),
+            (
+                StoreError::PendingFinalizeBlocksReview(key()),
+                merged[0],
+                merged[1],
+            ),
+            (
+                StoreError::ReviewSelfAgent(key()),
+                "S-1 cannot be reviewed by the agent that implements it",
+                "S-1 不能由实现它的 Agent 审核",
+            ),
+            (
+                StoreError::ReworkOutsideReview {
+                    key: key(),
+                    status: Status::Done,
+                },
+                "S-1 is Done; only an item in Review can be returned for Rework",
+                "S-1 处于“完成”状态；只有“评审”状态的工作项可以退回返工",
+            ),
+            (
+                StoreError::ItemNotReady(Status::Cancelled),
+                "the item is Cancelled now; only Ready items can be started",
+                "工作项现在处于“已取消”状态；只有“就绪”状态的工作项可以启动",
+            ),
+            (
+                StoreError::ItemNotInReview(Status::InProgress),
+                "the item is In Progress now; only Review items can be reviewed or accepted",
+                "工作项现在处于“进行中”状态；只有“评审”状态的工作项可以审核或接受",
+            ),
+            (
+                StoreError::Transition(TransitionError::Invalid {
+                    from: Status::Blocked,
+                    to: Status::Done,
+                }),
+                "the item is Blocked now and cannot go to Done",
+                "工作项现在处于“阻塞”状态，不能移到“完成”",
+            ),
+            (
+                StoreError::ItemArchived(key()),
+                "S-1 is archived; restore it first (Space · A)",
+                "S-1 已归档；请先恢复它（Space · A）",
+            ),
+            (
+                StoreError::ItemNotFound(key()),
+                "item not found: S-1",
+                "找不到工作项 S-1",
+            ),
+        ];
+        check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));
+    }
+
+    /// It is asked while it starts, whatever it is started for.
+    #[test]
+    fn an_agent_that_waits_before_it_gets_its_work() {
+        for assignment in Assignment::ALL {
+            let waiting = Waiting {
+                assignment,
+                agent: "codex".to_string(),
+                repo: "~/demo".to_string(),
+            };
+            let english = waiting.to_string();
+            let error = anyhow::Error::new(waiting);
+            assert_eq!(explain(&error, &Keymap::default()), english);
+            let chinese = in_chinese(|| explain(&error, &Keymap::default()));
+            assert!(
+                chinese.contains("codex 正在 ~/demo 等待你确认"),
+                "{chinese}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_failed_stays_in_its_own_words() {
+        let failed = anyhow::anyhow!("no space left").context("create worktree");
+        let failures = [failed, StoreError::EmptyBoardName.into()];
+        check(
+            failures
+                .into_iter()
+                .zip([
+                    "create worktree: no space left",
+                    "board name must not be empty",
+                ])
+                .map(|(error, text)| (error, text, text)),
+        );
+    }
 }
