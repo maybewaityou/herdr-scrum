@@ -1,6 +1,7 @@
 //! Backups and restore.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -593,4 +594,68 @@ fn backup_round_trips_the_base_branch() {
     assert_eq!(backup["items"][0]["base_branch"], "main");
     let restored = run(&["--board", "restored", "item", "show", "S-1", "--json"]);
     assert_eq!(restored["item"]["base_branch"], "main");
+}
+
+/// Put a database of the first version into the state directory.
+fn old_database(state: &Path) -> PathBuf {
+    fs::create_dir_all(state).expect("state dir");
+    let path = state.join("scrum.db");
+    rusqlite::Connection::open(&path)
+        .and_then(|conn| conn.execute_batch(include_str!("../fixtures/scrum-v1.sql")))
+        .expect("old database");
+    path
+}
+
+fn upgrade_backups(state: &Path) -> Vec<PathBuf> {
+    fs::read_dir(state)
+        .expect("state dir")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| name.starts_with("scrum-v1-") && name.ends_with(".db"))
+        })
+        .collect()
+}
+
+#[test]
+fn commands_that_find_an_old_database_back_it_up_once() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    old_database(&state);
+
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                let boards = scrum_json(&state, &config, temp.path(), &["boards", "--json"]);
+                assert_eq!(boards[0]["slug"], "demo");
+            });
+        }
+    });
+
+    let backups = upgrade_backups(&state);
+    assert_eq!(backups.len(), 1, "{backups:?}");
+}
+
+#[test]
+fn a_command_explains_why_it_did_not_upgrade_the_database() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let database = old_database(&state);
+    let before = fs::read(&database).expect("read");
+    // A directory in its place keeps the backup from being written.
+    fs::create_dir(state.join("scrum.backup.tmp")).expect("obstacle");
+
+    let output = scrum(&state, &config, temp.path(), &["boards", "--json"]);
+
+    assert!(!output.status.success(), "must fail: {output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("the database was not upgraded from schema v1")
+            && stderr.contains("could not be backed up"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(fs::read(&database).expect("read"), before);
+    assert!(upgrade_backups(&state).is_empty());
 }
