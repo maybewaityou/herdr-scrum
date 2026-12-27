@@ -429,6 +429,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
   no longer takes the place of the keys.
 - The form to link an item (`L`) shows the field for the agent, which was cut off.
+- `Esc` in a form no longer discards what you entered without asking. If you changed
+  something, the first `Esc` keeps the form and says so, the second one closes it, and
+  any other key goes on with the form. That also holds for the feedback in the Sprint
+  Review and for the message in the sprint planner, which is discarded then; the
+  conversation is kept as before. The footer shows `Esc Esc Discard` while there is
+  something to lose. A form without changes still closes right away.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.

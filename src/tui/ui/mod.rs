@@ -33,6 +33,8 @@ mod theme;
 mod wrap;
 
 #[cfg(test)]
+mod discard_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod language_tests;
@@ -63,7 +65,7 @@ use self::forms::{
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
-use self::theme::{accent, on_accent, text};
+use self::theme::{accent, on_accent, text, yellow};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     // For all that is drawn without a colour of its own.
@@ -99,8 +101,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
 
 /// Whether there is more text than fits into the overlay, so that it scrolls.
 fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> bool {
+    let asks = view.asks_to_discard && view.active_modal() == Some(modal);
     match modal {
-        Modal::Planner => return draw_planner(frame, view, area),
+        Modal::Planner => return draw_planner(frame, view, asks, area),
         Modal::PlannerPreview => {
             if let Some(preview) = &view.planner_preview {
                 return draw_planner_preview(frame, view, preview, area);
@@ -138,37 +141,37 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::LinkForm => {
             if let Some(form) = &view.link_form {
-                draw_link_form(frame, form, area);
+                draw_link_form(frame, form, asks, area);
             }
         }
         Modal::NoteForm => {
             if let Some(form) = &view.note_form {
-                draw_note_form(frame, form, area);
+                draw_note_form(frame, form, asks, area);
             }
         }
         Modal::ReworkForm => {
             if let Some(form) = &view.rework_form {
-                return draw_rework_form(frame, form, area);
+                return draw_rework_form(frame, form, asks, area);
             }
         }
         Modal::PromptForm => {
             if let Some(form) = &view.prompt_form {
-                draw_prompt_form(frame, form, area);
+                draw_prompt_form(frame, form, asks, area);
             }
         }
         Modal::RenameForm => {
             if let Some(form) = &view.rename_form {
-                draw_rename_form(frame, form, area);
+                draw_rename_form(frame, form, asks, area);
             }
         }
         Modal::SprintForm => {
             if let Some(form) = &view.sprint_form {
-                draw_sprint_form(frame, form, area);
+                draw_sprint_form(frame, form, asks, area);
             }
         }
         Modal::SprintEditForm => {
             if let Some(form) = &view.sprint_edit_form {
-                draw_sprint_edit_form(frame, form, area);
+                draw_sprint_edit_form(frame, form, asks, area);
             }
         }
         Modal::PendingCloseSprint => {
@@ -183,7 +186,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::NewItem => {
             if let Some(form) = &view.new_item {
-                draw_new_item_modal(frame, form, area);
+                draw_new_item_modal(frame, form, asks, area);
             }
         }
         Modal::Dropdown => {
@@ -198,7 +201,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::SprintReview => {
             if let Some(review) = &view.sprint_review {
-                return draw_sprint_review(frame, review, area);
+                return draw_sprint_review(frame, review, asks, area);
             }
         }
         Modal::Retro => {
@@ -332,6 +335,17 @@ fn keep_in_range(scroll: &Cell<u16>, max_scroll: u16) -> u16 {
     let offset = scroll.get().min(max_scroll);
     scroll.set(offset);
     offset
+}
+
+/// On the lower side of a form while the next Esc discards what was entered in it.
+/// Which key that is stands in the footer.
+fn discard_question(asks: bool) -> Line<'static> {
+    if !asks {
+        return Line::default();
+    }
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
+    let question = tr("Press again to discard what you entered");
+    Line::styled(format!(" {question} "), style)
 }
 
 fn active_style() -> Style {

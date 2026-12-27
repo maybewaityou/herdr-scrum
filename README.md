@@ -505,7 +505,8 @@ preview opens with the goal, timebox and work items.
   transaction**, so a bad plan cannot leave an empty sprint behind
 - `n` / Esc returns to the conversation to refine it
 - `Ctrl+L` clears the whole conversation and starts a fresh headless session
-- Esc closes the planner but keeps the conversation; `G` reopens it
+- Esc closes the planner but keeps the conversation; `G` reopens it. A message
+  that you have not sent yet is discarded, so Esc [asks first](#esc-in-a-form)
 
 The planner refuses to generate while a sprint is already active; close it
 with `X` first. It does not start Herdr agents: each turn runs the selected
@@ -1837,6 +1838,15 @@ Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
 form. Enter on Create submits and Esc cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned.
+
+<a id="esc-in-a-form"></a>
+`Esc` closes a form right away only if you have not changed anything in it.
+Otherwise the first `Esc` keeps the form and says
+`Press again to discard what you entered`; a second one closes it, and any other key
+goes on with the form. This holds for every form with a text input, the feedback in the
+Sprint Review and the message in the sprint planner. A form that opens with values, such
+as the length of a sprint or the name of the board, only asks if they differ from those.
+While there is something to lose, the footer shows `Esc Esc Discard`.
 
 Pasted text goes into the current input as a whole: it never submits a form or
 triggers a shortcut, and without an input nothing happens. Messages to an agent,
