@@ -21,12 +21,23 @@ pub fn notify_change(
     }
 
     let body = format!(
-        "{}: {} -> {}",
+        "{}: {} -> {}{}",
         change.key,
         change.from.label(),
-        change.to.label()
+        change.to.label(),
+        no_report_suffix(change)
     );
     notify(config, &notification_title(board), &body)
+}
+
+/// The sync only moves an item to Review when its agent stopped without a
+/// Completion Report; a reader must not take that for finished work.
+pub fn no_report_suffix(change: &AgentSyncChange) -> &'static str {
+    if change.to == Status::Review {
+        " · no Completion Report"
+    } else {
+        ""
+    }
 }
 
 /// `herdr-scrum`, or `herdr-scrum · <board>`.
@@ -139,7 +150,7 @@ mod tests {
         let calls = fs::read_to_string(&log).expect("read log");
         assert_eq!(
             calls,
-            "herdr-scrum|S-1: In Progress -> Review\nherdr-scrum|S-1: In Progress -> Blocked\n"
+            "herdr-scrum|S-1: In Progress -> Review · no Completion Report\nherdr-scrum|S-1: In Progress -> Blocked\n"
         );
     }
 

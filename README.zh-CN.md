@@ -14,6 +14,7 @@
 - 将工作项作为标签页启动到看板的共享 Herdr 工作区 + 编码 Agent
   (默认每个看板一个工作区;`per-item` 为每个工作项创建独立工作区,
   `worktree` 则为每个工作项提供独立的 Git 检出)
+- Agent 完工时附上总结报告;只是停下的工作项会被标明
 - Agent 状态会回传到看板,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
@@ -128,6 +129,8 @@ herdr-scrum item show S-1
 herdr-scrum item move S-1 ready
 herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
+herdr-scrum item move S-1 review --summary "加了重试;测试通过"   # Completion Report
+herdr-scrum item move S-1 review --summary-file -   # 从标准输入读取总结
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
@@ -408,7 +411,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 # prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
-可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`,以及 `{commit_instructions}`(`worktree` 模式下展开为提交步骤,`shared`/`per-item` 模式下为空)。`worktree` 模式下的自定义简报若省略该占位符,仍会自动追加提交步骤,避免 finalize 合并漏掉未提交的改动。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{definition_of_done}`、`{commit_instructions}`(`worktree` 模式下展开为提交步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加提交步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
 任意工作项都可以作为另一个工作项的父项(不新增 `kind`)。`item new --parent KEY` 与 `item edit --parent KEY` / `--clear-parent` 设置或清除关联;自引用与循环会被拒绝。`item show --json` 返回 `"hierarchy": {"parent": "...", "children": [...]}`,TUI 详情面板会列出所选工作项的 `parent` / `children`。归档父项不会连带归档子项。
 
@@ -432,11 +435,11 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。
 
-`sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才被视为完成,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
+`sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](#完工报告completion-report)。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `[worktree] base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。收尾 Agent 的任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `[worktree] base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
 
 ### 看板级设置
 
@@ -460,6 +463,18 @@ agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
 - 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`base_branch = ""` 表示源检出的当前分支。
 - `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
 - 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
+
+### 完工报告(Completion Report)
+
+Agent 停下不等于完工:它可能只是在提问。因此任务简报要求它明确报告,最后一步是运行:
+
+```bash
+herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试通过"
+```
+
+这条命令把工作项移到 Review 并保存总结(较长时用 `--summary-file FILE`,`-` 表示标准输入)。`item show`、TUI 详情和审核简报都会显示这份报告。Agent 受阻时,先运行 `item block S-12 --reason "..."` 再提问,得到答复后运行 `item unblock S-12`。简报里的命令写明了看板,并指向生成简报的那个版本。
+
+没有报告就停下的工作项仍会进入 Review,以免无人注意,但会被标明:卡片上显示 `⚠ no report`(中文界面为 `⚠ 未报告完工`),详情、Done 确认框、`item show`、审核简报和通知里也有说明。如果 Agent 只是有问题,答复它即可;它在 Review 中也能补交报告,标记随之消失。工作项回到 In Progress 后,旧报告只保留在历史里。
 
 ### 完成定义(Definition of Done)
 

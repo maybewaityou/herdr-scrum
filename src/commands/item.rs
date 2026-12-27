@@ -10,15 +10,15 @@ use crate::cli::{
     ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
-use crate::domain::{Item, ItemEvent, ItemKind, NewItem};
-use crate::herdr::{Herdr, PluginContext};
+use crate::domain::{Completion, Item, ItemEvent, ItemKind, NewItem, Status};
+use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
     MoveOptions, StartOptions, StartOutcome, clear_item_badges, edit_item_interactive, move_many,
     move_one, prompt_item, refresh_item_badges, refresh_workspace_summary, release_managed_tab,
-    start_items, startable_items,
+    report_completion, start_items, startable_items,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -67,7 +67,7 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = ctx.config;
 
     let refinement = match args.from.as_deref() {
-        Some(path) => refine::parse_refinement(&read_prompt_file(path)?)?,
+        Some(path) => refine::parse_refinement(&read_text_file(path)?)?,
         None => {
             let product_goal = store.active_product_goal(board.id)?.map(|goal| goal.text);
             let system = refine::refine_system_prompt(
@@ -417,6 +417,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let config = ctx.config;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
+    let completion = store.completion(&item)?;
     let dor = if config.dor_for(&board.slug).is_active() {
         let problems = readiness_problems(&store, &board, config, &item)?;
         Some(serde_json::json!({ "ready": problems.is_empty(), "problems": problems }))
@@ -427,6 +428,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.json {
         let payload = serde_json::json!({
             "item": item,
+            "completion_report": completion,
             "dod": dod,
             "dor": dor,
             "events": events,
@@ -535,11 +537,32 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
 
+    let mut current_report = None;
+    match &completion {
+        Some(Completion::Reported {
+            event_id,
+            at,
+            summary,
+        }) => {
+            current_report = Some(*event_id);
+            println!("  completion report ({at}):");
+            println!("{}", indent(summary));
+        }
+        Some(Completion::Missing) => {
+            println!("  completion report: none; the agent stopped without reporting completion");
+        }
+        None => {}
+    }
+
     println!("  events:");
     if events.is_empty() {
         println!("    (none)");
     } else {
-        for event in events {
+        for mut event in events {
+            if Some(event.id) == current_report {
+                // Printed in full above.
+                event.note = None;
+            }
             print_event(&event);
         }
     }
@@ -547,7 +570,25 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The Completion Report that `item move` carries, if any.
+fn completion_summary(args: &ItemMoveArgs) -> anyhow::Result<Option<String>> {
+    if args.summary.is_none() && args.summary_file.is_none() {
+        return Ok(None);
+    }
+    // Check this before reading: stdin may not even be piped.
+    if args.key.is_none() || args.status.map(Status::from) != Some(Status::Review) {
+        return Err(anyhow!(
+            "a Completion Report belongs to one item in Review; use `item move KEY review --summary \"...\"`"
+        ));
+    }
+    match &args.summary_file {
+        Some(path) => read_text_file(path).map(Some),
+        None => Ok(args.summary.clone()),
+    }
+}
+
 fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let summary = completion_summary(&args)?;
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let config = ctx.config;
@@ -557,9 +598,10 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     let outcome = match (&args.key, args.status, args.to) {
-        (Some(key), Some(status), None) if args.keys.is_empty() => {
-            move_one(&mut store, &board, config, key, status.into(), options)?
-        }
+        (Some(key), Some(status), None) if args.keys.is_empty() => match &summary {
+            Some(summary) => report_completion(&mut store, &board, config, key, summary, options)?,
+            None => move_one(&mut store, &board, config, key, status.into(), options)?,
+        },
         (None, None, Some(to)) if !args.keys.is_empty() => {
             move_many(&mut store, &board, config, &args.keys, to.into(), options)?
         }
@@ -606,7 +648,11 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("{key}: {passed}/{} DoD checks passed", results.len());
         }
         for item in &outcome.items {
-            println!("{} moved to {}", item.key, item.status.label());
+            if summary.is_some() {
+                println!("{} is in Review; Completion Report saved", item.key);
+            } else {
+                println!("{} moved to {}", item.key, item.status.label());
+            }
         }
     }
     Ok(())
@@ -740,7 +786,7 @@ fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             return Err(anyhow!("provide either MESSAGE or --from-file, not both"));
         }
         (Some(message), None) => message,
-        (None, Some(path)) => read_prompt_file(&path)?,
+        (None, Some(path)) => read_text_file(&path)?,
         (None, None) => return Err(anyhow!("provide MESSAGE or --from-file")),
     };
 
@@ -778,9 +824,9 @@ fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_prompt_file(path: &str) -> anyhow::Result<String> {
+fn read_text_file(path: &str) -> anyhow::Result<String> {
     if path == "-" {
-        std::io::read_to_string(std::io::stdin()).context("read prompt from stdin")
+        std::io::read_to_string(std::io::stdin()).context("read stdin")
     } else {
         std::fs::read_to_string(path).with_context(|| format!("read {path}"))
     }
@@ -1139,7 +1185,12 @@ fn depend(args: ItemDependArgs, ctx: Ctx<'_>, add: bool) -> anyhow::Result<()> {
 fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let item = store.unblock_item(board.id, &args.key, args.note.as_deref())?;
+    let item = store.unblock_item(
+        board.id,
+        &args.key,
+        args.note.as_deref(),
+        own_pane_id().as_deref(),
+    )?;
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, &store, &item, mode);
@@ -1178,7 +1229,7 @@ fn print_event(event: &ItemEvent) {
         (None, None) => String::new(),
     };
     println!("    {}  {:<14} {}", event.at, event.kind, transition);
-    if let Some(note) = &event.note {
-        println!("      {note}");
+    for line in event.note.iter().flat_map(|note| note.lines()) {
+        println!("      {line}");
     }
 }

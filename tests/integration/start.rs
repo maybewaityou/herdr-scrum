@@ -793,7 +793,11 @@ fn m7_start_uses_a_configured_prompt_template() {
         &project,
         &["item", "start", "S-1", "--dry-run", "--json"],
     );
-    assert_eq!(outcome["prompt"], "BRIEF S-1: custom brief [{nope}]");
+    let brief = outcome["prompt"].as_str().expect("prompt");
+    assert!(
+        brief.starts_with("BRIEF S-1: custom brief [{nope}]\nReporting:\n"),
+        "{brief}"
+    );
 }
 
 #[test]

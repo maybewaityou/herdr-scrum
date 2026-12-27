@@ -4,6 +4,11 @@ pub mod dto;
 pub use client::Herdr;
 pub use dto::*;
 
+/// The Herdr pane this process runs in, if any.
+pub fn own_pane_id() -> Option<String> {
+    std::env::var("HERDR_PANE_ID").ok()
+}
+
 /// Agent kinds accepted by `herdr agent start --kind` (Herdr 0.9.5).
 pub const AGENT_KINDS: [&str; 24] = [
     "pi",

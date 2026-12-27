@@ -348,7 +348,10 @@ fn m7_sync_runs_the_configured_notification_command() {
     assert_eq!(changes[0]["to"], "review");
 
     let calls = fs::read_to_string(&notification_log).expect("read notification log");
-    assert_eq!(calls, "herdr-scrum|S-1: In Progress -> Review\n");
+    assert_eq!(
+        calls,
+        "herdr-scrum|S-1: In Progress -> Review · no Completion Report\n"
+    );
 
     let shown = scrum_json(
         &state,

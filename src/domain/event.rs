@@ -55,6 +55,8 @@ pub enum EventKind {
     Unblocked,
     AgentSync,
     AgentOutput,
+    /// A Developer Agent's Completion Report; the note is its summary.
+    CompletionReported,
     Prompted,
     ReviewRequested,
     ReviewApproved,
@@ -76,7 +78,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 38] = [
+    pub const ALL: [EventKind; 39] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -99,6 +101,7 @@ impl EventKind {
         EventKind::Unblocked,
         EventKind::AgentSync,
         EventKind::AgentOutput,
+        EventKind::CompletionReported,
         EventKind::Prompted,
         EventKind::ReviewRequested,
         EventKind::ReviewApproved,
@@ -141,6 +144,7 @@ impl EventKind {
             EventKind::Unblocked => "unblocked",
             EventKind::AgentSync => "agent_sync",
             EventKind::AgentOutput => "agent_output",
+            EventKind::CompletionReported => "completion_reported",
             EventKind::Prompted => "prompted",
             EventKind::ReviewRequested => "review_requested",
             EventKind::ReviewApproved => "review_approved",

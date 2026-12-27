@@ -191,8 +191,9 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                 let approved = item
                     .and_then(|item| view.reviews.get(&item.id))
                     .is_some_and(|review| review.state == ReviewState::Approved);
+                let completion = item.and_then(|item| view.completions.get(&item.id));
                 let dod = item.and_then(|item| view.dod.get(&item.id));
-                draw_done_modal(frame, key, approved, dod, area);
+                draw_done_modal(frame, key, approved, completion, dod, area);
             }
         }
         Modal::PendingArchive => {

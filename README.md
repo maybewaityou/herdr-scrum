@@ -20,6 +20,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 - Start an item as a tab in the board's shared Herdr workspace + coding agent
   (one workspace per board by default; `per-item` creates a dedicated
   workspace per item and `worktree` gives each item its own Git checkout)
+- Agents report finished work with a summary, and an item whose agent merely
+  stopped is marked as such
 - Agent status flows back to the board, but **Done requires human confirmation**
   by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
@@ -151,6 +153,8 @@ herdr-scrum item show S-1
 herdr-scrum item move S-1 ready
 herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
+herdr-scrum item move S-1 review --summary "Added a retry; tests pass"   # Completion Report
+herdr-scrum item move S-1 review --summary-file -   # read the summary from stdin
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
@@ -557,12 +561,14 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`,
 `{repo_root}`, `{description}`, `{acceptance}`, `{definition_of_done}` (see
-[Definition of Done](#definition-of-done)), and
+[Definition of Done](#definition-of-done)),
 `{commit_instructions}` (a commit step in `worktree` mode, empty in `shared`
-and `per-item`). A custom `worktree` brief that omits the placeholder still
-gets the commit step appended, so the finalize merge cannot silently miss
-uncommitted work. Unset fields render as `(none)`. The built-in template is
-used when neither field is set.
+and `per-item`), and `{report_instructions}` (the commands to report completion
+or a blocker, see [Completion Report](#completion-report)). A custom `worktree`
+brief that omits `{commit_instructions}` still gets the commit step appended, so
+the finalize merge cannot silently miss uncommitted work;
+`{report_instructions}` is appended to every brief that omits it. Unset fields
+render as `(none)`. The built-in template is used when neither field is set.
 
 An agent review is human-confirmed by default. `[review] agent` selects the
 reviewer kind pre-selected by the TUI `v` form and `item review start`; it
@@ -617,6 +623,28 @@ agent = ""           # this board accepts into Done without a finalizer
   per board. If both sections set it, `[worktree]` wins; a board's setting always
   wins over a global one.
 - `doctor` warns about an override whose slug matches no board.
+
+### Completion Report
+
+An agent that stops is not necessarily finished: it may be asking a question. The
+task brief therefore asks it to say so. Its last step is
+
+```bash
+herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; tests pass"
+```
+
+which moves the item to Review and stores the summary (`--summary-file FILE`, or
+`-` for stdin, for longer ones). `item show`, the TUI details and the review brief
+show this Completion Report. An agent that is stuck runs `item block S-12
+--reason "..."` before it asks, and `item unblock S-12` once it has its answer.
+The commands in the brief name the board and run the build that wrote it.
+
+An agent that stops without a report still lands in Review, so that nothing waits
+unseen, but the item is marked: `⚠ no report` on the card, and a note in the
+details, the Done dialog, `item show`, the review brief and the notification. If
+it only had a question, answer it; the agent can report from Review as well,
+which removes the mark. When an item goes back to In Progress, its report stays
+in the history only.
 
 ### Definition of Done
 
@@ -902,10 +930,11 @@ named `board-<slug>-<YYYYMMDD-HHMMSS>.json`, use the same format as `backup`,
 and the newest `keep` files are retained.
 
 `sync` maps agent states onto linked items: `working → In Progress`,
-`blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle is only
-treated as completion after a short grace period, so the initial idle state
-right after `start` is not mistaken for a finished run). Linked work whose
-agent or pane disappeared is also returned to Review. A human-set block is
+`blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle only counts
+after a short grace period, so the initial idle state right after `start` is not
+mistaken for the end of a run). Linked work whose agent or pane disappeared is
+also returned to Review. Either way the item is marked as having no
+[Completion Report](#completion-report). A human-set block is
 never cleared automatically. **Done must be accepted from Review** by default;
 the TUI `d` key opens a confirmation dialog.
 
@@ -936,8 +965,8 @@ workspace/tab/agent last. A failed merge leaves the item in Review with a
 uncommitted changes, which Git refuses to remove. `item move ... done --force`
 bypasses the gate, and bulk Done is rejected while the gate is enabled. The TUI
 `d` confirmation runs the same background flow; cards show `finalizing` /
-`finalize failed`. The finalizer's brief calls `herdr-scrum` by name if that
-leads to the running build, and by its full path otherwise.
+`finalize failed`. Agent briefs call `herdr-scrum` by name if that leads to the
+running build, and by its full path otherwise.
 
 `sync --watch` keeps syncing on an interval without the TUI open, so agent
 state still lands in the database when the board is closed. `--notify` (or
