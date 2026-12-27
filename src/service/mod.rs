@@ -3,6 +3,7 @@ pub mod backup;
 pub mod badges;
 pub mod board_pane;
 mod boot;
+pub mod cancel;
 pub mod cleanup;
 mod command_path;
 mod completion;
@@ -41,6 +42,7 @@ pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
 pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
+pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round};
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
 pub use edit::edit_item_interactive;

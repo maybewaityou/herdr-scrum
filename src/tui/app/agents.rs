@@ -283,12 +283,12 @@ impl App {
     }
 
     /// Open the same agent form for an independent review. The item must be in
-    /// Review, and a reviewer at work already owns the next finish call.
+    /// Review. If it is being reviewed already, show that instead.
     pub(super) fn open_review_form(&mut self) {
         if self.guard_read_only() {
             return;
         }
-        let Some(item) = self.view.selected_item() else {
+        let Some(item) = self.view.selected_item().cloned() else {
             self.view.error(status_text!("no item selected"));
             return;
         };
@@ -301,37 +301,13 @@ impl App {
             ));
             return;
         }
-        match self.store.blocking_review(item.id) {
-            Ok(Some(review)) => {
-                self.view.error(status_text!(
-                    "{} already has a pending review by {}; \
-                     run `herdr-scrum item review cancel {}` first",
-                    key,
-                    review.reviewer_agent,
-                    key
-                ));
-                return;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.view.error(status_text!("review: {}", error));
-                return;
-            }
+        if self.show_review(&item) {
+            return;
         }
-        match self.store.blocking_finalize(item.id) {
-            Ok(Some(finalize)) => {
-                self.view.error(status_text!(
-                    "{} has a pending finalize by {}; wait for it or cancel it first",
-                    key,
-                    finalize.agent
-                ));
-                return;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.view.error(status_text!("review: {}", error));
-                return;
-            }
+        if let Err(error) = self.store.guard_unattended(&item) {
+            let why = self.explain(&error.into());
+            self.view.error(StatusText::verbatim(why));
+            return;
         }
 
         let config = self.config.clone();

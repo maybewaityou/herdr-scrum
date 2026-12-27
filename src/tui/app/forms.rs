@@ -5,6 +5,7 @@ use std::cell::Cell;
 use super::input::Input;
 use super::view::scroll_by;
 use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Sprint, Status};
+use crate::service::Round;
 use crate::tui::ui::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +340,15 @@ impl ReworkForm {
             ReworkField::Send => ReworkField::Reason,
         };
     }
+}
+
+/// The review or merge that goes on for an item, and what the human may do about it.
+#[derive(Debug, Clone)]
+pub struct RoundDialog {
+    pub item_key: String,
+    pub round: Round,
+    /// Whether it asks if the round really is to be cancelled.
+    pub confirms: bool,
 }
 
 #[derive(Debug, Clone)]

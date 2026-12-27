@@ -2,13 +2,14 @@
 
 use std::cell::Cell;
 
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
 
-use super::i18n::{fill, status_label, tr, translate};
+use super::i18n::{WORDING, fill, status_label, tr, translate};
 use super::theme::{accent, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
@@ -19,9 +20,11 @@ use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
     ScrumEvent,
 };
+use crate::service::Round;
+use crate::service::flow::duration;
 use crate::tui::app::{
     BatchMovePicker, BoardView, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
-    SprintEventPrompt, SprintHistory, SprintView,
+    RoundDialog, SprintEventPrompt, SprintHistory, SprintView,
 };
 
 pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
@@ -157,6 +160,103 @@ pub(super) fn draw_done_modal(
     frame.render_widget(block, popup);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
+}
+
+/// What goes on for an item, who does it and for how long. The footer says what can be
+/// done about it.
+pub(super) fn draw_round_dialog(
+    frame: &mut Frame,
+    view: &BoardView,
+    dialog: &RoundDialog,
+    area: Rect,
+) {
+    let RoundDialog {
+        item_key, round, ..
+    } = dialog;
+    let is_pending = round.is_pending();
+    let (title, agent, question) = match (round, is_pending) {
+        (Round::Review(_), true) => ("Review in progress", "Reviewer", "Cancel the review?"),
+        (Round::Review(_), false) => ("Review is over", "Reviewer", ""),
+        (Round::Merge(_), true) => ("Merge in progress", "Finalizer", "Cancel the merge?"),
+        (Round::Merge(_), false) => ("Merge is over", "Finalizer", ""),
+    };
+    let width = area.width.saturating_sub(4).min(72);
+    let inner_width = usize::from(width.saturating_sub(2));
+
+    let item = view.items.iter().find(|item| &item.key == item_key);
+    let key = Span::raw(format!("{item_key} "));
+    let item_title = item.map_or("", |item| item.title.as_str());
+    let mut lines = hanging(
+        key.clone(),
+        blanks(&key),
+        item_title,
+        Style::default(),
+        inner_width,
+    );
+    lines.push(Line::from(""));
+
+    let state = if is_pending {
+        ("Running for", time_since(round.requested_at()))
+    } else {
+        ("Outcome", tr(round.state_label()).to_string())
+    };
+    let fields = [(agent, round.agent().to_string()), state];
+    let labels = fields.each_ref().map(|(label, _)| Span::raw(tr(label)));
+    let label_width = labels.iter().map(Span::width).max().unwrap_or_default();
+    for (label, value) in &fields {
+        let label = Span::styled(
+            format!("{}  ", padded(tr(label), label_width)),
+            Style::default().fg(gray()),
+        );
+        let blank = blanks(&label);
+        let style = Style::default();
+        lines.extend(hanging(label, blank, value, style, inner_width));
+    }
+    lines.push(Line::from(""));
+
+    if is_pending {
+        lines.push(Line::from(tr(
+            "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it.",
+        )));
+        let automatic = item.and_then(|item| view.auto_reviews.get(&item.id));
+        if let Round::Review(review) = round
+            && automatic.is_some_and(|it| it.review_id == Some(review.id))
+        {
+            lines.push(Line::from(tr(
+                "Automatic Review leaves the item to you then.",
+            )));
+        }
+    } else {
+        lines.push(Line::from(tr("There is nothing to cancel any more.")));
+    }
+    if dialog.confirms {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            tr(question),
+            Style::default().fg(yellow()).add_modifier(Modifier::BOLD),
+        )));
+    }
+
+    let lines = wrapped(lines, inner_width);
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
+    clear_popup(frame, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr(title)));
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// How long ago a stored time was.
+fn time_since(at: &str) -> String {
+    let Ok(at) = at.parse::<Timestamp>() else {
+        return "-".to_string();
+    };
+    match Timestamp::now().duration_since(at).as_mins() {
+        ..1 => tr("less than a minute").to_string(),
+        minutes => duration(minutes, WORDING),
+    }
 }
 
 /// How far down an overlay is scrolled, for its title. Empty if everything fits.

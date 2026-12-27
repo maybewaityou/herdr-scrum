@@ -1,26 +1,9 @@
 //! `p` on the board while Herdr takes its time with the message.
 
 use std::fs;
-use std::path::PathBuf;
 
 use crate::common::list_agent;
-use crate::screen::Screen;
-
-/// Something that the fake herdr does for as long as its file exists.
-struct Switch(PathBuf);
-
-impl Switch {
-    fn on(board: &Screen, name: &str) -> Self {
-        let state = PathBuf::from(format!("{}.state", board.herdr_log().display()));
-        let file = state.join(name);
-        fs::write(&file, "").expect("switch it on");
-        Self(file)
-    }
-
-    fn off(self) {
-        fs::remove_file(self.0).expect("switch it off");
-    }
-}
+use crate::screen::{Screen, Switch};
 
 /// S-1 has an agent.
 fn board() -> Screen {

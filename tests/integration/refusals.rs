@@ -7,7 +7,7 @@ use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::auto_review::{Board, succeeded};
+use crate::auto_review::{Board, PANE, succeeded};
 
 /// A board with S-1 in Ready and S-2 in the backlog.
 fn board(config: &str) -> Board {
@@ -119,6 +119,41 @@ items = [{ text = "slow", check = "for i in $(seq 600); do test -f go && exit; s
 
     fs::write(board.project.join("go"), "").expect("let them end");
     succeeded(running.wait_with_output().expect("wait for the checks"));
+}
+
+#[test]
+fn a_review_or_a_merge_that_goes_on() {
+    let board = board("[finalize]\nagent = \"claude\"\n");
+    to_review(&board);
+    // Without an agent, there would be nothing to merge.
+    board.ok(&["item", "link", "S-1", "--pane", PANE, "--agent", "dev"]);
+    let commands: [&[&str]; 4] = [
+        &["item", "review", "start", "S-1"],
+        &["item", "move", "S-1", "done"],
+        &["item", "finalize", "start", "S-1"],
+        &["item", "rework", "S-1", "once more"],
+    ];
+
+    board.ok(&["item", "review", "start", "S-1"]);
+    for args in commands {
+        assert_eq!(
+            refused(&board, args),
+            "S-1 is being reviewed by review-demo-s-1; wait for the verdict, \
+             or run `item review cancel S-1` first"
+        );
+    }
+    board.ok(&["item", "review", "cancel", "S-1"]);
+
+    board.ok(&["item", "move", "S-1", "done"]);
+    for args in commands {
+        assert_eq!(
+            refused(&board, args),
+            "S-1 is being merged by finalize-demo-s-1; wait for the result, \
+             or run `item finalize cancel S-1` first"
+        );
+    }
+    board.ok(&["item", "finalize", "cancel", "S-1"]);
+    board.ok(&["item", "review", "start", "S-1"]);
 }
 
 #[test]

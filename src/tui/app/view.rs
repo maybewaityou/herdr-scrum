@@ -9,7 +9,8 @@ use ratatui::layout::Size;
 use super::PendingOperation;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
-    PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
+    PendingArchive, PromptForm, RenameForm, ReworkForm, RoundDialog, SprintEditForm, SprintForm,
+    StartForm,
 };
 use super::keymap::Keymap;
 use crate::domain::{
@@ -372,6 +373,8 @@ pub struct BoardView {
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
     pub done_scroll: Cell<u16>,
+    /// The review or merge that `v` or `d` found under way.
+    pub round_dialog: Option<RoundDialog>,
     pub pending_archive: Option<PendingArchive>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
@@ -458,6 +461,7 @@ pub enum Modal {
     Standup,
     ItemDetail,
     PendingDone,
+    Round,
     PendingArchive,
     PromptPreview,
     PendingUnlink,
@@ -499,6 +503,7 @@ impl BoardView {
             (self.standup.is_some(), Modal::Standup),
             (self.item_detail.is_some(), Modal::ItemDetail),
             (self.pending_done.is_some(), Modal::PendingDone),
+            (self.round_dialog.is_some(), Modal::Round),
             (self.pending_archive.is_some(), Modal::PendingArchive),
             (self.prompt_preview.is_some(), Modal::PromptPreview),
             (self.pending_unlink.is_some(), Modal::PendingUnlink),

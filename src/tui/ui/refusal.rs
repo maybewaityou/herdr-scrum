@@ -4,6 +4,7 @@ use super::i18n::translate;
 use super::status_text::{StatusText, status_text};
 use crate::domain::Message;
 use crate::service::{NotStartable, Refusal};
+use crate::store::StoreError;
 use crate::tui::app::{KeyAction, Keymap};
 
 /// An error for the status line. If a guard refused something, it says what can be
@@ -16,9 +17,25 @@ pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
             .collect();
         return lines.join("\n");
     }
-    match error.downcast_ref::<Refusal>() {
-        Some(refusal) => refused(refusal, keymap).to_string(),
-        None => format!("{error:#}"),
+    if let Some(refusal) = error.downcast_ref::<Refusal>() {
+        return refused(refusal, keymap).to_string();
+    }
+    match error.downcast_ref::<StoreError>() {
+        Some(StoreError::UnderReview { key, agent }) => status_text!(
+            "{} is being reviewed by {}; wait for the verdict, or press {} to cancel the review",
+            key,
+            agent,
+            keymap.label(KeyAction::Review)
+        )
+        .to_string(),
+        Some(StoreError::BeingMerged { key, agent }) => status_text!(
+            "{} is being merged by {}; wait for the result, or press {} to cancel the merge",
+            key,
+            agent,
+            keymap.label(KeyAction::Done)
+        )
+        .to_string(),
+        _ => format!("{error:#}"),
     }
 }
 

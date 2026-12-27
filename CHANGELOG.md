@@ -189,6 +189,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   with the old version until then, and never quits by itself. A narrow pane shows a
   shorter text. Builds that Herdr did not install do not show it, and installing the same
   commit again does not count as an update.
+- A review or a merge that goes on can be cancelled in the TUI. While an item is being
+  reviewed, `v` shows who the Reviewer is and for how long it has been at work; while it
+  is being merged, `d` does the same for the finalizer. `c` cancels it once you have
+  confirmed that with `y`, and `f` goes to the agent. The result is the same as with
+  `item review cancel` and `item finalize cancel`: the item stays in Review, and you can
+  have it reviewed again, accept it or return it right away. If the review or merge ends
+  while the dialog is open, nothing is cancelled. The TUI used to send you to the command
+  line for this.
 
 ### Changed
 
@@ -600,6 +608,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   a light variant of Tokyo Night if that suits it. Without a quick answer it is dark, as
   before, and nothing changes in dark terminals. `[ui] theme = "light"` or `"dark"`
   decides it for good; `"default"` and `"mono"` still work.
+- `item finalize cancel` works while the finalizer is still starting. The finalizer got
+  its brief all the same, and an item that was accepted automatically could be announced
+  as one that could not be accepted.
 
 ## [0.3.0] - 2026-12-26
 

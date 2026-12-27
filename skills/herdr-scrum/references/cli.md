@@ -838,7 +838,8 @@ and its workspace open. `item move <key> done --force` skips the gate and keeps 
 item's worktree and branch; bulk Done is rejected while it is enabled.
 [Automatic Acceptance](#automatic-acceptance) also goes through the finalizer, which may
 then only add merges with the Base Branch to the reviewed commit. `sync` / TUI reload
-cancels a pending finalize whose agent exited.
+cancels a pending finalize whose agent exited. `item finalize cancel` clears it
+explicitly, also while its agent is still starting; the item stays in Review.
 
 If the agent is still there but has ended its turn without `finish` or `fail`, the item
 needs the human:

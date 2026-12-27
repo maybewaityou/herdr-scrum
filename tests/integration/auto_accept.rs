@@ -571,12 +571,13 @@ fn an_item_that_a_finalizer_has_taken_over_is_not_kept_by_cancelling_its_review(
         fs::remove_file(&slow).expect("let it boot");
         assert!(tab.wait().expect("wait").success());
         assert_eq!(board.step(), "");
-        if !cancelled {
+        if cancelled {
+            assert!(board.prompts(FINALIZER).is_empty(), "nobody merges it");
+        } else {
             refused(&board);
+            let finished = finalize(&board, "finish", "merged");
+            assert!(finished.status.success(), "{finished:?}");
         }
-
-        let finished = finalize(&board, "finish", "merged");
-        assert_eq!(finished.status.success(), !cancelled, "{finished:?}");
         everybody_syncs(&board);
         assert_eq!(status(&board), if cancelled { "review" } else { "done" });
         assert_eq!(sent(&board), [""; 0]);

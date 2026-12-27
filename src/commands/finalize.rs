@@ -14,8 +14,8 @@ use crate::domain::{AutoReviewStep, Board, ItemFinalize};
 use crate::herdr::Herdr;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
-    FinalizeOptions, Undelivered, announce, close_workspace, finish_finalize, refresh_item_badges,
-    refresh_workspace_summary, request_finalize,
+    FinalizeOptions, Undelivered, announce, cancel_merge, close_workspace, finish_finalize,
+    refresh_item_badges, refresh_workspace_summary, request_finalize,
 };
 use crate::store::Store;
 
@@ -218,7 +218,7 @@ fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn cancel(args: FinalizeCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let finalize = store.cancel_finalize(board.id, &args.key, args.note.as_deref())?;
+    let finalize = cancel_merge(&mut store, &board, &args.key, args.note.as_deref())?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&finalize)?);
         return Ok(());

@@ -416,7 +416,7 @@ pub fn awaits_verdict(
 /// Go on with an item whose review was cancelled. `caller_pane` is the Herdr pane
 /// the request comes from: the Reviewer may have given up, and otherwise it was
 /// the human, who takes over.
-pub fn after_cancelled_review(
+pub(super) fn after_cancelled_review(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
@@ -506,7 +506,7 @@ pub fn fail_merge(
 /// Leave an item to the human after all that a Reviewer has approved, and that was
 /// about to be accepted, or returned because it could not be merged. Says which of
 /// them it was, and is an error when it is too late.
-pub fn cancel_after_approval(store: &mut Store, item: &Item) -> anyhow::Result<TakeOver> {
+pub(super) fn cancel_after_approval(store: &mut Store, item: &Item) -> anyhow::Result<TakeOver> {
     match store.take_over_review(item.id)? {
         TakeOver::Merging { finalizer } => Err(anyhow!(
             "{key} is already accepted and being merged by {finalizer}; run \
