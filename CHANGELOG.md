@@ -53,6 +53,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- Follow-ups: a Reviewer or a Developer Agent can leave what is worth handling later but
+  does not stand in the way of accepting the item, such as a suggestion or a known
+  limitation, with `--follow-up "..."` (repeatable) on `item review finish` with an
+  approval and on `item move KEY review --summary`. The task and review briefs say when to
+  use it. Until now this was only in notes, which nobody reads once items are accepted
+  automatically.
+- `item show` (`follow_ups` and `follow_up_of` in `--json`) and the TUI details show the
+  follow-ups of an item with who left them and what became of them. The Sprint Review
+  lists those of the sprint that nobody has decided about.
+- `O` in the TUI, and `follow-up list`, list the open follow-ups of the board. `n` or
+  `follow-up file ID` puts one into the Product Backlog as an item that says where it is
+  from, once at most; `x` or `follow-up dismiss ID` marks it as not to be done. Only you
+  do that: nothing is created by itself, and a follow-up never counts as your turn.
+- The database moves to schema v31 for the follow-ups. Backups carry them, and older
+  backups can still be restored.
 - The TUI header shows how many items wait for you, such as `⚠ your turn: 3 (y)`, at any
   width and whatever is on screen. `y` selects the next one, in another column if
   necessary, and clears a filter that hides it. It goes by the same rules as the
@@ -192,6 +207,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The review brief has the Reviewer record a problem below the bar for a rejection as a
+  follow-up, if it is worth handling later, and no longer as a suggestion in the note.
+- `[keys]` has a new action `follow_ups` on `O`. If you have another action on `O`, that
+  entry is ignored now; choose another character, or give `follow_ups` one.
 - The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
   Herdr needs about 2 ms, and one operation often makes several. The board now goes on as
   soon as `herdr` has answered. The same goes for checks, the setup of a worktree and the
@@ -361,6 +380,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Product Backlog item for feedback of several lines from a Sprint Review has the
+  first line as its title. It could take the first 97 characters with their line breaks.
 - What you write in your editor is no longer lost when it cannot be saved. If a field is
   wrong, the title is empty, the database refuses the item or the editor exits with an
   error, `item edit` and `e` in the TUI keep the text. They say which fields are wrong

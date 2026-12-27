@@ -21,6 +21,7 @@ mod board;
 mod charts;
 mod details;
 mod dialogs;
+mod follow_ups;
 mod forms;
 mod help;
 mod i18n;
@@ -58,6 +59,7 @@ use self::dialogs::{
     draw_done_modal, draw_event_prompt, draw_move_picker, draw_prompt_preview, draw_sprint_history,
     draw_unlink_modal,
 };
+use self::follow_ups::draw_follow_ups;
 use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
@@ -207,6 +209,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Retro => {
             if let Some(retro) = &view.retro {
                 return draw_retro(frame, retro, area);
+            }
+        }
+        Modal::FollowUps => {
+            if let Some(list) = &view.follow_up_list {
+                return draw_follow_ups(frame, view, list, area);
             }
         }
         Modal::EventPrompt => {

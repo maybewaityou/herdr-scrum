@@ -184,6 +184,16 @@ impl NewItem {
         Ok(())
     }
 
+    /// The title of an item that is made of `text`: its first line, cut if that is long.
+    pub fn title_of(text: &str) -> String {
+        const LONGEST: usize = 100;
+        let line = text.trim().lines().next().unwrap_or_default().trim_end();
+        if line.chars().count() <= LONGEST {
+            return line.to_string();
+        }
+        line.chars().take(LONGEST - 3).collect::<String>() + "..."
+    }
+
     /// Whether it says where in Herdr somebody works on the item.
     pub fn is_linked(&self) -> bool {
         self.workspace_id.is_some()

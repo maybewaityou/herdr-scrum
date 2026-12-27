@@ -118,6 +118,7 @@ impl App {
                 | Modal::Cfd
                 | Modal::Swimlane
                 | Modal::Retro
+                | Modal::FollowUps
                 | Modal::Standup
                 | Modal::ItemDetail
                 | Modal::PendingDone

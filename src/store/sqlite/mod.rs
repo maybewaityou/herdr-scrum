@@ -21,6 +21,7 @@ mod error;
 mod events;
 mod facilitator;
 mod finalize;
+mod follow_ups;
 mod goals;
 mod items;
 mod metrics;
@@ -41,6 +42,7 @@ mod test_support;
 
 pub use self::agents::{AgentStateUpdate, AgentSyncChange};
 pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
+pub use self::completion::NewReport;
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
@@ -221,6 +223,7 @@ mod tests {
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),
+            include_str!("follow_ups.rs"),
             include_str!("goals.rs"),
             include_str!("items.rs"),
             include_str!("metrics.rs"),

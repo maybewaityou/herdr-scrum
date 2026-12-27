@@ -5,7 +5,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use crate::cli::RestoreArgs;
-use crate::domain::{Item, ItemEvent, ProductGoal, Sprint};
+use crate::domain::{FollowUp, Item, ItemEvent, ProductGoal, Sprint};
 use crate::store::{ItemDependency, ItemFilter, RestorePayload, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Deserialize)]
@@ -22,6 +22,8 @@ struct BackupFile {
     dependencies: Vec<ItemDependency>,
     #[serde(default)]
     product_goals: Vec<ProductGoal>,
+    #[serde(default)]
+    follow_ups: Vec<FollowUp>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +53,7 @@ fn parse_backup(
         events_by_human: backup.events_by_human,
         dependencies: backup.dependencies,
         product_goals: backup.product_goals,
+        follow_ups: backup.follow_ups,
     })
 }
 
@@ -72,15 +75,17 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
                 "items": payload.items.len(),
                 "events": event_count,
                 "dependencies": dependency_count,
+                "follow_ups": payload.follow_ups.len(),
             });
             println!("{}", serde_json::to_string_pretty(&summary)?);
         } else {
             println!(
-                "would restore {} sprint(s), {} item(s), {} event(s), {} dependency chain(s) into board \"{}\"",
+                "would restore {} sprint(s), {} item(s), {} event(s), {} dependency chain(s), {} follow-up(s) into board \"{}\"",
                 payload.sprints.len(),
                 payload.items.len(),
                 event_count,
                 dependency_count,
+                payload.follow_ups.len(),
                 payload.board_slug
             );
         }
@@ -107,12 +112,13 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
         println!(
-            "restored board \"{}\" ({} sprint(s), {} item(s), {} event(s), {} dependency chain(s))",
+            "restored board \"{}\" ({} sprint(s), {} item(s), {} event(s), {} dependency chain(s), {} follow-up(s))",
             board.slug,
             sprints.len(),
             items.len(),
             event_count,
-            dependency_count
+            dependency_count,
+            payload.follow_ups.len()
         );
     }
 
@@ -136,8 +142,8 @@ mod tests {
     use super::*;
 
     use crate::domain::{Automation, Board, ItemKind, NewItem, Status};
-    use crate::service::build_backup;
-    use crate::store::NewReview;
+    use crate::service::{build_backup, file_follow_up};
+    use crate::store::{NewReport, NewReview};
 
     const AGENT: Option<&str> = Some("w9:p1");
     const HUMAN: Option<&str> = None;
@@ -243,5 +249,66 @@ mod tests {
         let payload = parse_backup(&old.to_string(), "old".to_string(), None).expect("parse");
         let restored = store.restore_board(&payload).expect("restore");
         assert_eq!(your_turns(&store, &restored), ["S-3", "S-4", "S-6", "S-7"]);
+    }
+
+    #[test]
+    fn follow_ups_survive_a_restore() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let key = in_progress(&mut store, &board);
+        let follow_ups = ["no limit", "slow", "rename it"].map(str::to_string);
+        let report = NewReport {
+            summary: "done",
+            follow_ups: &follow_ups,
+        };
+        store
+            .report_completion(board.id, &key, report, AGENT)
+            .expect("report");
+        let ids = store.follow_ups(board.id).expect("follow-ups");
+        file_follow_up(&mut store, &board, ids[0].id).expect("file");
+        store
+            .dismiss_follow_up(board.id, ids[1].id)
+            .expect("dismiss");
+        let without_ids = |store: &Store, board: &Board| {
+            let follow_ups = store.follow_ups(board.id).expect("follow-ups");
+            let without_id = |it: FollowUp| FollowUp { id: 0, ..it };
+            follow_ups.into_iter().map(without_id).collect::<Vec<_>>()
+        };
+
+        let backup = build_backup(&store, &board).expect("backup");
+        let payload = parse_backup(&backup, "restored".to_string(), None).expect("parse");
+        let restored = store.restore_board(&payload).expect("restore");
+        let kept = without_ids(&store, &restored);
+        assert_eq!(kept, without_ids(&store, &board));
+        let filed: Vec<_> = kept.iter().map(|it| it.filed_as.as_deref()).collect();
+        assert_eq!(filed, [Some("S-2"), None, None]);
+        // It still happens only once.
+        let first = store.follow_ups(restored.id).expect("follow-ups")[0].id;
+        file_follow_up(&mut store, &restored, first).expect_err("filed already");
+
+        // A backup from before there were any has no such field.
+        let json: serde_json::Value = serde_json::from_str(&backup).expect("json");
+        let mut old = json.clone();
+        let fields = old.as_object_mut().expect("object");
+        assert!(fields.remove("follow_ups").is_some());
+        let payload = parse_backup(&old.to_string(), "old".to_string(), None).expect("parse");
+        let restored = store.restore_board(&payload).expect("restore");
+        assert_eq!(store.follow_ups(restored.id).expect("follow-ups"), []);
+
+        for (field, value, problem) in [
+            ("item", "S-9", "S-9"),
+            ("filed_as", "S-9", "S-9"),
+            ("state", "open", "follow-up"),
+        ] {
+            let mut broken = json.clone();
+            broken["follow_ups"][0][field] = value.into();
+            let name = format!("broken-{field}");
+            let payload = parse_backup(&broken.to_string(), name.clone(), None).expect("parse");
+            let error = store.restore_board(&payload).expect_err(field).to_string();
+            assert!(error.contains(problem), "{error}");
+            assert!(store.board_by_slug(&name).expect("board").is_none());
+        }
     }
 }

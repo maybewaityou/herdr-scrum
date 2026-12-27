@@ -38,6 +38,8 @@ pub enum Command {
     Report(ReportArgs),
     /// Hold a Sprint Retrospective and track its action items
     Retro(RetroArgs),
+    /// List what agents left for later, and decide what becomes of it
+    FollowUp(FollowUpArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
     /// Let launchd or systemd sync all boards every minute and run the Facilitator
@@ -146,7 +148,7 @@ pub enum ItemCommand {
     Finalize(ItemFinalizeArgs),
     /// Return a Review item to In Progress and tell its agent why
     Rework(ItemReworkArgs),
-    /// Send a follow-up prompt to the item's linked agent
+    /// Send a prompt to the item's linked agent
     Prompt(ItemPromptArgs),
     /// Jump in Herdr to the agent working on an item, or to its tab,
     /// workspace or worktree when that agent is not running
@@ -362,6 +364,11 @@ pub struct ItemMoveArgs {
     #[arg(long, value_name = "FILE", conflicts_with = "summary")]
     pub summary_file: Option<String>,
 
+    /// Something worth handling later that does not stand in the way of accepting
+    /// the item (repeatable). Only with a Completion Report
+    #[arg(long = "follow-up", value_name = "TEXT", allow_hyphen_values = true)]
+    pub follow_ups: Vec<String>,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -470,6 +477,11 @@ pub struct ReviewFinishArgs {
     /// '[{"text":"Tests pass","met":true,"note":"cargo test ok"}]'
     #[arg(long, value_name = "JSON")]
     pub dod_json: Option<String>,
+
+    /// Something worth handling later that does not stand in the way of this
+    /// approval (repeatable). Not with a rejection
+    #[arg(long = "follow-up", value_name = "TEXT", allow_hyphen_values = true)]
+    pub follow_ups: Vec<String>,
 
     #[arg(long)]
     pub json: bool,
@@ -1006,6 +1018,45 @@ pub struct ReportBurndownArgs {
 pub enum ReportFormat {
     Md,
     Json,
+}
+
+#[derive(Debug, Args)]
+pub struct FollowUpArgs {
+    #[command(subcommand)]
+    pub command: FollowUpCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FollowUpCommand {
+    /// List the follow-ups that nobody has decided about yet
+    List(FollowUpListArgs),
+    /// Put a follow-up into the Product Backlog as an item of its own
+    File(FollowUpDecideArgs),
+    /// Mark a follow-up as not to be done; it can still be filed later
+    Dismiss(FollowUpDecideArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FollowUpListArgs {
+    /// Include those that were filed or dismissed
+    #[arg(long)]
+    pub all: bool,
+
+    /// Only those found on this item, for example S-12
+    #[arg(long, value_name = "KEY")]
+    pub item: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FollowUpDecideArgs {
+    /// Number of the follow-up, as `follow-up list` and `item show` print it
+    pub id: i64,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

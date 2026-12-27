@@ -10,12 +10,13 @@ use super::agents::{AgentStateUpdate, round_on_this_server, this_server};
 use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
+use super::follow_ups::record_follow_ups;
 use super::items::query_item;
 use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    EntryVerdict, EventKind, Item, ItemReview, Message, ReviewState, ReviewVerdict, Status,
-    event_note,
+    EntryVerdict, EventKind, FollowUp, FollowUpSource, Item, ItemReview, Message, ReviewState,
+    ReviewVerdict, Status, event_note,
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
@@ -48,13 +49,15 @@ pub struct NewReview<'a> {
     pub settled: &'a [EntryVerdict],
 }
 
-/// The verdicts on single entries that come with the verdict on the item.
+/// What comes with the verdict on the item: those on single entries, and Follow-ups.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EntryVerdicts<'a> {
     /// The acceptance criteria.
     pub criteria: &'a [EntryVerdict],
     /// The Definition of Done.
     pub dod: &'a [EntryVerdict],
+    /// What is worth handling later, one text for each Follow-up.
+    pub follow_ups: &'a [String],
 }
 
 impl EntryVerdicts<'_> {
@@ -71,6 +74,8 @@ impl EntryVerdicts<'_> {
 pub struct ReviewOutcome {
     pub review: ItemReview,
     pub item: Item,
+    /// All that there are on the item.
+    pub follow_ups: Vec<FollowUp>,
 }
 
 /// A reviewer that has not checked in yet is protected from the stale-review
@@ -358,6 +363,13 @@ impl Store {
              VALUES (?1, ?2, ?3, 'review', 'review', ?4)",
             params![item.id, now, kind.as_str(), event_note],
         )?;
+        record_follow_ups(
+            &tx,
+            item.id,
+            FollowUpSource::Reviewer,
+            Some(&review.reviewer_agent),
+            entries.follow_ups,
+        )?;
         if verdict == ReviewVerdict::Approved && auto_done {
             accept_next(&tx, &review)?;
         }
@@ -369,7 +381,12 @@ impl Store {
         let item = self
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        Ok(ReviewOutcome { review, item })
+        let follow_ups = self.follow_ups_of_item(item.id)?;
+        Ok(ReviewOutcome {
+            review,
+            item,
+            follow_ups,
+        })
     }
 
     /// Cancel a pending review without a verdict. `caller_pane` is the Herdr pane

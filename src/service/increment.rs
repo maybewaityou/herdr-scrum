@@ -4,6 +4,7 @@
 //! Increment, so Done items whose DoD failed (or was bypassed with `--force`)
 //! are listed separately instead of being presented.
 
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,8 +14,8 @@ use serde::Serialize;
 
 use crate::config::{Config, SprintReviewConfig};
 use crate::domain::{
-    Board, DodStatus, EventKind, FinalizeState, GoalOutcome, GoalProgress, Item, ItemKind, Message,
-    NewItem, Sprint, SprintState, Status, Wording,
+    Board, DodStatus, EventKind, FinalizeState, FollowUp, GoalOutcome, GoalProgress, Item,
+    ItemKind, Message, NewItem, Sprint, SprintState, Status, Wording, hanging,
 };
 use crate::store::Store;
 
@@ -75,6 +76,9 @@ pub struct SprintReview {
     pub unfinished: Vec<UnfinishedEntry>,
     /// Backlog items created from this review's feedback.
     pub feedback: Vec<FeedbackEntry>,
+    /// What agents left for later on the items of the sprint. The document lists those
+    /// that nobody has decided about.
+    pub follow_ups: Vec<FollowUp>,
     /// The `sprint/<name>` tag, when it exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
@@ -134,6 +138,10 @@ pub fn build_sprint_review(
         })
         .collect();
 
+    let keys: HashSet<&str> = items.iter().map(|item| item.key.as_str()).collect();
+    let mut follow_ups = store.follow_ups(board.id)?;
+    follow_ups.retain(|follow_up| keys.contains(follow_up.item.as_str()));
+
     let goal_progress = sprint
         .goal_progress
         .unwrap_or_else(|| GoalProgress::of(&items));
@@ -152,6 +160,7 @@ pub fn build_sprint_review(
         excluded,
         unfinished,
         feedback,
+        follow_ups,
         tag,
     })
 }
@@ -238,14 +247,9 @@ pub fn add_feedback(
     if text.is_empty() {
         return Err(anyhow!("feedback must not be empty"));
     }
-    let title: String = if text.chars().count() > 100 {
-        text.chars().take(97).collect::<String>() + "..."
-    } else {
-        text.lines().next().unwrap_or(text).to_string()
-    };
     let new = NewItem {
         kind: ItemKind::Story,
-        title,
+        title: NewItem::title_of(text),
         description: Some(format!(
             "Feedback from the Sprint Review of {}:\n\n{text}",
             sprint.name
@@ -370,6 +374,31 @@ pub fn render_sprint_review(review: &SprintReview, words: Wording) -> String {
             status(item.status)
         ));
     }
+    out.push_str(&follow_up_section(&review.follow_ups, words));
+    out
+}
+
+/// What the human still has to decide about, and how much of it they have dealt with.
+/// Nothing if no agent left anything.
+fn follow_up_section(follow_ups: &[FollowUp], words: Wording) -> String {
+    if follow_ups.is_empty() {
+        return String::new();
+    }
+    let (open, settled): (Vec<_>, Vec<_>) = follow_ups.iter().partition(|it| it.is_open());
+    let counts: [&dyn Display; 2] = [&open.len(), &settled.len()];
+    let mut out = format!(
+        "\n## {}\n\n{}\n",
+        words.say("Follow-ups", &[]),
+        words.say("{} open, {} dealt with.", &counts)
+    );
+    if !open.is_empty() {
+        out.push('\n');
+    }
+    for follow_up in open {
+        let text = hanging(&follow_up.text, 2);
+        let author = follow_up.author(words);
+        out.push_str(&format!("- {} {text} — {author}\n", follow_up.item));
+    }
     out
 }
 
@@ -491,6 +520,7 @@ mod tests {
     use crate::config::DodConfig;
     use crate::domain::{DodItem, Enforce};
     use crate::service::moves::{MoveOptions, move_one};
+    use crate::store::NewReport;
 
     fn new_item(title: &str, points: u32) -> NewItem {
         NewItem {
@@ -617,5 +647,59 @@ mod tests {
         assert_eq!(tag_name(&config, &sprint), "sprint/Sprint-12--login");
         sprint.name = "..".to_string();
         assert_eq!(tag_name(&config, &sprint), "sprint/sprint");
+    }
+
+    #[test]
+    fn the_document_lists_the_open_follow_ups_of_the_sprint() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        let config = Config::default();
+        let document = |store: &Store| {
+            let review = build_sprint_review(store, &config, &board, &sprint).unwrap();
+            render_sprint_review_markdown(&review)
+        };
+        // One in the sprint, and one that is not.
+        for (title, sprint_id) in [("upload", Some(sprint.id)), ("elsewhere", None)] {
+            let new = new_item(title, 1);
+            let key = store.create_item(board.id, &new, sprint_id).unwrap().key;
+            for status in [Status::Ready, Status::InProgress] {
+                store.move_item(board.id, &key, status).unwrap();
+            }
+        }
+        assert!(!document(&store).contains("Follow-ups"));
+        for key in ["S-1", "S-2"] {
+            let report = NewReport {
+                summary: "done",
+                follow_ups: &["no limit\nfor retries", "slow"].map(|it| format!("{key}: {it}")),
+            };
+            store
+                .report_completion(board.id, key, report, None)
+                .unwrap();
+        }
+
+        let written = document(&store);
+        let section = "\n## Follow-ups\n\n2 open, 0 dealt with.\n\n\
+                       - S-1 S-1: no limit\n  for retries — Completion Report\n\
+                       - S-1 S-1: slow — Completion Report\n";
+        assert!(written.ends_with(section), "{written}");
+
+        for follow_up in store.follow_ups(board.id).unwrap() {
+            store.dismiss_follow_up(board.id, follow_up.id).unwrap();
+        }
+        let written = document(&store);
+        let section = "\n## Follow-ups\n\n0 open, 2 dealt with.\n";
+        assert!(written.ends_with(section), "{written}");
+    }
+
+    #[test]
+    fn feedback_of_several_lines_has_its_first_one_as_the_title() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        let text = format!("make it faster\n{}", "x".repeat(200));
+        let item = add_feedback(&mut store, &board, &sprint, &text).unwrap();
+        assert_eq!(item.title, "make it faster");
+        assert!(item.description.unwrap().contains(&text));
     }
 }

@@ -11,6 +11,7 @@ use crate::cli::{
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::refusal::with_advice;
 use crate::commands::sync::print_notices;
 use crate::domain::{
@@ -28,7 +29,7 @@ use crate::service::{
     refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
     start_items, startable_items, unblock_item,
 };
-use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
+use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
 pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let result = match args.command {
@@ -424,6 +425,8 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let finalize = store.current_finalize(item.id)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
+    let follow_ups = store.follow_ups_of_item(item.id)?;
+    let origin = store.origin_of_item(item.id)?;
     let verdicts = review.as_ref().map(|review| review.criteria.as_slice());
     let acceptance = Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default());
     let dor = if config.dor_for(&board.slug).is_active() {
@@ -445,6 +448,8 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "auto_review": auto_review,
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
+            "follow_ups": follow_ups,
+            "follow_up_of": origin,
             "dor": dor,
             "events": events,
             "dependencies": {
@@ -526,6 +531,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(parent) = &parent {
         println!("  parent:      {}", parent.key);
+    }
+    if let Some(origin) = &origin {
+        println!("  from:        follow-up #{} of {}", origin.id, origin.item);
     }
     if !children.is_empty() {
         println!(
@@ -615,6 +623,12 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("{}", indent(note));
         }
     }
+    if !follow_ups.is_empty() {
+        println!("  follow-ups:");
+        for follow_up in &follow_ups {
+            print_follow_up(follow_up, 4);
+        }
+    }
 
     println!("  events:");
     if events.is_empty() {
@@ -651,6 +665,12 @@ fn print_acceptance_part(part: &AcceptancePart) {
 /// The Completion Report that `item move` carries, if any.
 fn completion_summary(args: &ItemMoveArgs) -> anyhow::Result<Option<String>> {
     if args.summary.is_none() && args.summary_file.is_none() {
+        if !args.follow_ups.is_empty() {
+            return Err(anyhow!(
+                "--follow-up goes with a Completion Report; use \
+                 `item move KEY review --summary \"...\" --follow-up \"...\"`"
+            ));
+        }
         return Ok(None);
     }
     // Check this before reading: stdin may not even be piped.
@@ -682,7 +702,10 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 &board,
                 config,
                 key,
-                summary,
+                NewReport {
+                    summary,
+                    follow_ups: &args.follow_ups,
+                },
                 options,
                 own_pane_id().as_deref(),
             )?,
@@ -737,6 +760,9 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         for item in &outcome.items {
             if summary.is_some() {
                 println!("{} is in Review; Completion Report saved", item.key);
+                if !args.follow_ups.is_empty() {
+                    print_recorded(&item.key, &store.follow_ups_of_item(item.id)?);
+                }
             } else {
                 println!("{} moved to {}", item.key, item.status.label());
             }

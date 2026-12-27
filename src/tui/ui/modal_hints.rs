@@ -40,6 +40,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::Swimlane => (vec![("g", "Change grouping")], CLOSE),
         Modal::SprintReview => sprint_review_keys(view),
         Modal::Retro => retro_keys(view),
+        Modal::FollowUps => follow_up_keys(view),
         Modal::Standup => (
             vec![("w", "Write Markdown"), SCROLL, ("r", "Refresh")],
             CLOSE,
@@ -191,6 +192,17 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     (keys, CLOSE)
 }
 
+fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+    let mut keys = Vec::new();
+    if view.selected_follow_up().is_some() {
+        keys = vec![("n", "New item from it"), ("x", "Dismiss"), CHOOSE];
+    }
+    let all = view.follow_up_list.as_ref().is_some_and(|list| list.all);
+    let show = if all { "Open only" } else { "Show all" };
+    keys.push(("a", show));
+    (keys, CLOSE)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -199,18 +211,18 @@ pub(super) mod tests {
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::tui::app::{
-        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, ItemDetailView,
-        Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive, PlannerPreview,
-        PromptForm, PromptPreview, RenameForm, ReworkForm, SprintEditForm, SprintEventPrompt,
-        SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView, StartForm, StartMode,
-        SwimlaneGroup, SwimlaneView,
+        BatchMovePicker, BurndownView, CfdView, ChatRole, CloseSprintPreview, FollowUpsView,
+        ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm, NoteForm, PendingArchive,
+        PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm, SprintEditForm,
+        SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView,
+        StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 29] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 30] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -219,6 +231,7 @@ pub(super) mod tests {
         Modal::Swimlane,
         Modal::SprintReview,
         Modal::Retro,
+        Modal::FollowUps,
         Modal::Standup,
         Modal::ItemDetail,
         Modal::PendingDone,
@@ -313,6 +326,7 @@ pub(super) mod tests {
                         excluded: Vec::new(),
                         unfinished: Vec::new(),
                         feedback: Vec::new(),
+                        follow_ups: Vec::new(),
                         tag: None,
                     },
                     scroll: Default::default(),
@@ -326,6 +340,11 @@ pub(super) mod tests {
             Modal::Retro => {
                 view.retro = Some(retro_view());
                 "d Draft  • e Edit  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close"
+            }
+            Modal::FollowUps => {
+                view.follow_ups = vec![follow_up(1, "S-1", "重试没有上限")];
+                view.follow_up_list = Some(FollowUpsView::default());
+                "n New item from it  • x Dismiss  • ↑/↓ Choose  • a Show all  • Esc Close"
             }
             Modal::Standup => {
                 view.standup = Some(StandupView {

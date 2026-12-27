@@ -142,6 +142,12 @@ pub enum StoreError {
     )]
     PendingFinalizeBlocksRework { key: String, agent: String },
 
+    #[error("follow-up not found: #{0}")]
+    FollowUpNotFound(i64),
+
+    #[error("follow-up #{id} is already filed as {key}")]
+    FollowUpFiled { id: i64, key: String },
+
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),
 
@@ -192,6 +198,12 @@ pub enum StoreError {
 
     #[error("backup dependency references an unknown item: {0}")]
     UnknownDependencyItem(String),
+
+    #[error("backup follow-up references an unknown item: {0}")]
+    UnknownFollowUpItem(String),
+
+    #[error("backup follow-up #{0} does not say which item was made of it, or should not")]
+    InconsistentFollowUp(i64),
 
     #[error("duplicate dependency in backup: {0} -> {1}")]
     DuplicateDependency(String, String),

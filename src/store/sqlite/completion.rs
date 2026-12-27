@@ -4,11 +4,29 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::is_own_agent;
 use super::error::StoreError;
+use super::follow_ups::record_follow_ups;
 use super::items::query_item;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
-use crate::domain::{Completion, EventKind, Item, Status};
+use crate::domain::{Completion, EventKind, FollowUpSource, Item, Status};
+
+/// What a Completion Report says. A summary alone is one as well.
+#[derive(Debug, Clone, Copy)]
+pub struct NewReport<'a> {
+    pub summary: &'a str,
+    /// What is worth handling later, one text for each Follow-up.
+    pub follow_ups: &'a [String],
+}
+
+impl<'a> From<&'a str> for NewReport<'a> {
+    fn from(summary: &'a str) -> Self {
+        Self {
+            summary,
+            follow_ups: &[],
+        }
+    }
+}
 
 /// The last Completion Report on the item's current work.
 fn latest_report(conn: &Connection, item_id: i64) -> Result<Option<Completion>, StoreError> {
@@ -43,13 +61,17 @@ impl Store {
     /// `caller_pane` is the Herdr pane the report comes from. The human has to be
     /// notified of the first report on the current work, if it is that of the
     /// item's own agent.
-    pub fn report_completion(
+    pub fn report_completion<'a>(
         &mut self,
         board_id: i64,
         key: &str,
-        summary: &str,
+        report: impl Into<NewReport<'a>>,
         caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
+        let NewReport {
+            summary,
+            follow_ups,
+        } = report.into();
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
@@ -66,11 +88,15 @@ impl Store {
                 summary
             ],
         )?;
-        if !is_own_agent(&item, caller_pane) {
+        let by_agent = is_own_agent(&item, caller_pane);
+        if !by_agent {
             mark_own(&tx, tx.last_insert_rowid())?;
         } else if corrects {
             mark_known(&tx, tx.last_insert_rowid())?;
         }
+        let agent = item.agent_name.as_deref().filter(|_| by_agent);
+        let source = FollowUpSource::Developer;
+        record_follow_ups(&tx, item.id, source, agent, follow_ups)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
