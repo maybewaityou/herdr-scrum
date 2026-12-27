@@ -542,9 +542,10 @@ Review → Done gate removes the worktree and the item's branch after the merge.
 Otherwise this mode never removes either: finish with `herdr worktree remove
 --workspace <id>` (or `git worktree remove <path>`) and `git branch -d <branch>`
 once the work is merged.
-When running
-`herdr-scrum` from inside a worktree, pin `--board <slug>` or set
-`default_board`, because board resolution uses the worktree's git root. If the
+Inside a worktree, `herdr-scrum` and the board shortcut use the board of the main
+checkout. Only if there is none, or if the worktree already has a board of its own
+from an earlier version, do they use one named after the worktree; archive that one
+with `herdr-scrum boards archive <slug>` to get the repository's board. If the
 board's `repo_root` is not inside a Git work tree (for example a workspace
 directory holding several repositories), the start falls back to the default
 `shared` mode and reports a warning instead of failing.

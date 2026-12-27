@@ -6,6 +6,7 @@ use anyhow::anyhow;
 use crate::config::Config;
 use crate::domain::Board;
 use crate::herdr::PluginContext;
+use crate::service::worktree::main_checkout;
 use crate::store::Store;
 
 pub struct ResolvedBoard {
@@ -43,12 +44,20 @@ pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<Resolved
     }
 
     let cwd = current_cwd();
-    let root = git_root(&cwd).unwrap_or_else(|| cwd.clone());
-    let name = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("scrum")
-        .to_string();
+    let mut root = git_root(&cwd).unwrap_or(cwd);
+    // A repository has one board, also in the worktrees of its items. One that
+    // was made for a worktree earlier stays in use there until it is archived.
+    if store
+        .board_by_slug(&slugify(&folder_name(&root)))?
+        .is_none_or(|board| board.archived_at.is_some())
+        && let Some(main) = main_checkout(&root)
+        && store
+            .board_by_slug(&slugify(&folder_name(&main)))?
+            .is_some()
+    {
+        root = main;
+    }
+    let name = folder_name(&root);
     let slug = slugify(&name);
     let board = store.get_or_create_board(&slug, &name, Some(&root))?;
     if board.archived_at.is_some() {
@@ -94,6 +103,13 @@ fn git_root(cwd: &Path) -> Option<PathBuf> {
 
     let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (!value.is_empty()).then(|| PathBuf::from(value))
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("scrum")
+        .to_string()
 }
 
 fn slugify(name: &str) -> String {

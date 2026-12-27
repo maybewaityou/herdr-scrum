@@ -22,12 +22,14 @@ unless a command is marked otherwise. All commands accept the global flag
 2. Otherwise `default_board` from `config.toml` wins when it exists.
 3. Otherwise the CLI takes the current git root (`git rev-parse
    --show-toplevel`, falling back to the current directory), uses its folder
-   name as the board name, slugifies it, and creates the board on first use.
+   name as the board name, slugifies it, and creates the board on first use. In a
+   linked worktree without a board of its own, or with an archived one, it takes
+   the main checkout's board if that exists.
 
 Consequences for agents:
 
-- Running in a linked worktree creates a board named after the worktree. Use
-  the main checkout or pin `--board`.
+- Running in a linked worktree creates a board named after the worktree only if
+  the repository has none yet. Use the main checkout or pin `--board`.
 - Running outside a repository creates or uses a board named after the current
   directory.
 - `boards --json` lists `id`, `slug`, `name`, `repo_root`, `workspace_id`,

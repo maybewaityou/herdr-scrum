@@ -281,6 +281,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Closing the tab or workspace of an item no longer closes a board in it, for
   example when the item's merge is finished. The board moves to a tab of its own
   first; if it cannot, the tab or workspace stays open.
+- In the worktree of an item, the board shortcut and the CLI use the board of the
+  repository. They used to create a second one, named after the worktree. A
+  worktree that already has such a board keeps it until you archive it.
 - Processes that run the Facilitator at the same time no longer send a reminder twice.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.

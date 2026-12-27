@@ -304,6 +304,33 @@ fn every_board_has_its_own_pane() {
     );
 }
 
+/// The worktree of an item is one more place to work on the same repository.
+#[test]
+fn a_worktree_shows_the_board_of_its_repository() {
+    let desk = Desk::new();
+    let project = desk.root.path().join("alpha");
+    fs::create_dir(&project).expect("project dir");
+    git_init(&project);
+    for worktree in ["alpha-s-1", "alpha-s-2"] {
+        let path = desk.root.path().join(worktree);
+        let path = path.to_str().expect("utf-8");
+        git_run(&project, &["worktree", "add", "--quiet", path]);
+    }
+    desk.add_pane("w4:p1", "w4:t1");
+
+    // Without a board of the repository, the worktree gets its own.
+    desk.press("alpha-s-2");
+    desk.press("alpha");
+    assert_eq!(desk.calls("plugin pane open"), 2);
+
+    desk.go_to("w4:t1");
+    let said = desk.press("alpha-s-1");
+    assert!(said.contains("moved alpha here"), "{said}");
+    // One that a worktree already has stays in use.
+    let said = desk.press("alpha-s-2");
+    assert!(said.contains("moved alpha-s-2 here"), "{said}");
+}
+
 #[test]
 fn quick_presses_open_one_board() {
     let desk = Desk::new();
