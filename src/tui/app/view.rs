@@ -8,6 +8,7 @@ use super::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
     PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
 };
+use super::keymap::Keymap;
 use crate::domain::{
     CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview,
     ScrumEvent, Sprint, SprintSnapshot, Status,
@@ -18,15 +19,20 @@ use crate::service::{SprintPlan, StandupReport};
 /// Which slice of items the board is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SprintView {
+    /// Every unfinished item and what the active sprint has finished. It names
+    /// no sprint, so each reload follows whichever is active by then.
     #[default]
+    CurrentWork,
     All,
     Sprint(i64),
 }
 
+/// The list to choose a [`SprintView`] from.
 #[derive(Debug, Clone)]
 pub struct SprintHistory {
-    /// 0 = "All items"; 1..=sprints.len() selects `sprints[selected - 1]`.
-    pub selected: usize,
+    /// The view itself rather than its position, because a sprint that starts
+    /// while the list is open moves the others down.
+    pub selected: SprintView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,9 +371,16 @@ pub struct BoardView {
     pub help_open: bool,
     /// Vertical offset of the help overlay, in rendered lines.
     pub help_scroll: u16,
+    /// What the last action came to; empty from the next key on. A reload
+    /// leaves it alone.
     pub status: String,
     /// Whether `status` is an error, so the header can colour it.
     pub status_is_error: bool,
+    /// What the last reload has to say: its problems, or else the columns over
+    /// their WIP limit.
+    pub notice: String,
+    pub notice_is_error: bool,
+    pub keymap: Keymap,
     pub herdr_version: String,
     /// Vertical offset of the Details panel, in rendered lines.
     pub details_scroll: u16,
@@ -473,26 +486,54 @@ impl BoardView {
 
     /// Show an informational status line (default colour).
     pub fn info(&mut self, message: impl Into<String>) {
-        self.status = message.into();
-        self.status_is_error = false;
+        self.set_status(message.into(), false);
     }
 
     /// Show an error status line (rendered in a warning colour).
     pub fn error(&mut self, message: impl Into<String>) {
-        self.status = message.into();
-        self.status_is_error = true;
+        self.set_status(message.into(), true);
+    }
+
+    pub(super) fn set_status(&mut self, message: String, is_error: bool) {
+        self.status = message;
+        self.status_is_error = is_error;
+    }
+
+    /// The views to choose from, in the order they are listed.
+    pub fn sprint_views(&self) -> Vec<SprintView> {
+        let sprints = self.sprints.iter();
+        [SprintView::CurrentWork, SprintView::All]
+            .into_iter()
+            .chain(sprints.map(|sprint| SprintView::Sprint(sprint.id)))
+            .collect()
+    }
+
+    /// The sprint on screen: the chosen one, or else the active one.
+    pub fn viewed_sprint(&self) -> Option<&Sprint> {
+        match self.sprint_view {
+            SprintView::Sprint(id) => self.sprints.iter().find(|sprint| sprint.id == id),
+            SprintView::CurrentWork | SprintView::All => self.sprint.as_ref(),
+        }
+    }
+
+    /// Whether the card should say that this item is in the active sprint. The
+    /// Backlog column mixes such items with the rest of the Product Backlog.
+    pub fn marks_sprint(&self, item: &Item) -> bool {
+        !matches!(self.sprint_view, SprintView::Sprint(_))
+            && item.status == Status::Backlog
+            && self
+                .sprint
+                .as_ref()
+                .is_some_and(|sprint| item.sprint_id == Some(sprint.id))
     }
 
     /// A closed sprint is shown read-only so history cannot be rewritten.
     pub fn read_only(&self) -> bool {
         match self.sprint_view {
-            SprintView::Sprint(id) => self
-                .sprints
-                .iter()
-                .find(|sprint| sprint.id == id)
-                .map(|sprint| sprint.state.is_finished())
-                .unwrap_or(true),
-            SprintView::All => false,
+            SprintView::Sprint(_) => self
+                .viewed_sprint()
+                .is_none_or(|sprint| sprint.state.is_finished()),
+            SprintView::CurrentWork | SprintView::All => false,
         }
     }
 

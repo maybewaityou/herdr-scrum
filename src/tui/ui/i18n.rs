@@ -40,7 +40,18 @@ pub fn set_locale(name: &str) {
 }
 
 pub(super) fn locale() -> Locale {
+    #[cfg(test)]
+    if let Some(locale) = TEST_LOCALE.get() {
+        return locale;
+    }
     *LOCALE.get_or_init(|| Locale::En)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The language of one test: `LOCALE` is shared by all of them.
+    pub(super) static TEST_LOCALE: std::cell::Cell<Option<Locale>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Translate a fixed TUI string. Unknown strings fall back to English.
@@ -71,6 +82,13 @@ pub fn tr(text: &'static str) -> &'static str {
         "Reload" => "刷新",
         "Help" => "帮助",
         "Quit" => "退出",
+        "Edit" => "编辑",
+        "Changes" => "改动",
+        "Agent review" => "审核",
+        "Accept" => "接受",
+        "Archive" => "归档",
+        "Restore" => "恢复",
+        "Clear" => "清除标记",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -111,7 +129,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "jump to the item's agent, tab or worktree" => "跳到工作项的 Agent、标签页或 worktree",
         "plan selected item" => "把选中项加入冲刺",
         "start or plan a sprint" => "开始或计划冲刺",
-        "edit the viewed active/planned sprint" => "编辑当前查看的活跃/计划冲刺",
+        "edit the active sprint, or the viewed one" => "编辑活跃冲刺,或正在查看的冲刺",
         "close sprint" => "关闭冲刺",
         "Confirm archive" => "确认归档",
         "Confirm archiving the marked items?" => "确认归档已标记项?",
@@ -124,7 +142,7 @@ pub fn tr(text: &'static str) -> &'static str {
         }
         "[y] archive   [n] cancel" => "[y] 归档   [n] 取消",
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
-        "sprint history / all items" => "冲刺历史 / 全部工作项",
+        "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
         "request an independent agent review" => "请求独立的 Agent 审核",
         "show the item's changes in a pane" => "在窗格中查看工作项的改动",
         "starting" => "启动中",
@@ -369,11 +387,16 @@ pub fn tr(text: &'static str) -> &'static str {
         "{} done item(s) · {} points counted as velocity" => "{} 个已完成项 · {} 点计入速率",
         "{} unfinished item(s) return to the backlog" => "{} 个未完成项返回 Backlog",
         "{} archived item(s) stay archived ({} points)" => "{} 个已归档项保持归档({} 点)",
+        "Current work" => "当前工作",
         "All items" => "全部工作项",
+        "Sprint {} ({})" => "冲刺 {}（{}）",
+        "viewing: {}" => "正在查看：{}",
+        "this sprint" => "本次冲刺",
         "velocity" => "速率",
         "active" => "活跃",
         "closed" => "已关闭",
         "planned" => "计划中",
+        "cancelled" => "已取消",
         "Reason" => "原因",
         "Note" => "备注",
         "Board name:" => "看板名称:",
@@ -439,6 +462,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "{}: its agent, tab and workspace are closed" => {
             "{} 的 Agent 已退出，标签页和工作区也已关闭"
         }
+        "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
         "diff opened in a pane" => "已在窗格中打开改动",
@@ -455,6 +479,7 @@ pub fn tr(text: &'static str) -> &'static str {
         }
         "batch move cancelled" => "已取消批量移动",
         "no active sprint" => "无活跃冲刺",
+        "no active sprint · V selects a planned one" => "无活跃冲刺 · 按 V 选择计划中的冲刺",
         "no active or closed sprint" => "没有活跃或已关闭的冲刺",
         "burndown closed" => "已关闭燃尽图",
         "cfd closed" => "已关闭累积流图",
@@ -465,7 +490,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "archived column shown" => "已显示已归档列",
         "archived column hidden" => "已隐藏已归档列",
         "historical sprint is read-only · V → All items to edit" => {
-            "历史冲刺为只读 · 按 V 选择 All items 再编辑"
+            "历史冲刺为只读 · 按 V 选择“全部工作项”再编辑"
         }
         "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
         "the marked items have no legal move in common" => "已标记项没有共同的合法流转",

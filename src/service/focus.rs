@@ -67,7 +67,7 @@ pub enum Nowhere {
 }
 
 impl Nowhere {
-    /// Kept short: the TUI shows it on what is left of the header line.
+    /// Kept short: the TUI has one line for it.
     pub fn message(&self) -> Message {
         match self {
             Self::NotStarted { key } => Message::new("{} has not been started yet", [key.clone()]),

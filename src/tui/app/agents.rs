@@ -81,6 +81,32 @@ fn one_line(error: &str) -> String {
 }
 
 impl App {
+    /// Show what a worker or a reload came to. The next key clears the status
+    /// line, so while the human types into an overlay it has to wait.
+    pub(super) fn report(&mut self, message: String, failed: bool) {
+        if self.has_modal() {
+            self.waiting_reports.push((message, failed));
+        } else {
+            self.view.set_status(message, failed);
+        }
+    }
+
+    /// Show the reports that waited for the overlay to close, after what
+    /// closing it came to.
+    pub(super) fn show_waiting_reports(&mut self) {
+        if self.has_modal() {
+            return;
+        }
+        for (message, failed) in std::mem::take(&mut self.waiting_reports) {
+            let view = &mut self.view;
+            if !view.status.is_empty() {
+                view.status.push_str(" · ");
+            }
+            view.status.push_str(&message);
+            view.status_is_error |= failed;
+        }
+    }
+
     /// Drain results from background starts and fold them into the board.
     pub fn poll_start_results(&mut self) {
         loop {
@@ -117,7 +143,7 @@ impl App {
                                 status.push_str(&format!(" · {warning}"));
                             }
                             status.push_str(&warning_suffix);
-                            self.pending_status = Some(status);
+                            self.report(status, false);
                             self.pending_select = Some(outcome.key);
                             self.reload_requested = true;
                         }
@@ -131,13 +157,15 @@ impl App {
                                     self.workspace_mode(),
                                 );
                             }
-                            self.pending_status =
-                                Some(format!("{} accepted as Done{warning_suffix}", result.key));
+                            self.report(
+                                format!("{} accepted as Done{warning_suffix}", result.key),
+                                false,
+                            );
                             self.pending_select = Some(result.key);
                             self.reload_requested = true;
                         }
                         Err(error) => {
-                            self.view.error(format!("{}: {error}", result.kind.verb()));
+                            self.report(format!("{}: {error}", result.kind.verb()), true);
                         }
                     }
                 }
@@ -169,8 +197,7 @@ impl App {
         if let [(key, _)] = report.started.as_slice() {
             self.pending_select = Some(key.clone());
         }
-        self.pending_status = Some(report.message());
-        self.pending_failed = failed;
+        self.report(report.message(), failed);
     }
 
     /// Ask how to start the marked items, or the selected one without marks.
@@ -697,15 +724,15 @@ mod tests {
 
         finish(&mut app, "S-2", Err("herdr timed out".to_string()));
         finish(&mut app, "S-3", Ok(Some(outcome("S-3"))));
-        assert!(app.pending_status.is_none(), "S-1 is still starting");
+        assert!(app.view.status.is_empty(), "S-1 is still starting");
         assert!(app.reload_requested, "S-3 moves without waiting for S-1");
 
         finish(&mut app, "S-1", Ok(Some(outcome("S-1"))));
         assert_eq!(
-            app.pending_status.as_deref(),
-            Some("start S-2: herdr timed out · started S-1, S-3")
+            app.view.status,
+            "start S-2: herdr timed out · started S-1, S-3"
         );
-        assert!(app.pending_failed);
+        assert!(app.view.status_is_error);
     }
 
     #[test]
@@ -757,10 +784,7 @@ mod tests {
         assert!(app.starting.is_empty());
         assert_eq!(app.pending_select.as_deref(), Some("S-1"));
         assert!(app.reload_requested);
-        assert_eq!(
-            app.pending_status.as_deref(),
-            Some("started S-1 as scrum-s-1")
-        );
+        assert_eq!(app.view.status, "started S-1 as scrum-s-1");
     }
 
     #[test]
@@ -778,10 +802,7 @@ mod tests {
 
         app.poll_start_results();
 
-        assert_eq!(
-            app.pending_status.as_deref(),
-            Some("review started for S-1 as scrum-s-1")
-        );
+        assert_eq!(app.view.status, "review started for S-1 as scrum-s-1");
     }
 
     #[test]
@@ -802,7 +823,7 @@ mod tests {
         assert!(app.starting.is_empty());
         assert!(app.reload_requested);
         assert_eq!(app.pending_select.as_deref(), Some("S-1"));
-        assert_eq!(app.pending_status.as_deref(), Some("S-1 accepted as Done"));
+        assert_eq!(app.view.status, "S-1 accepted as Done");
     }
 
     #[test]
@@ -827,8 +848,8 @@ mod tests {
         assert!(app.view.status_is_error);
     }
 
-    /// The worker has just added the failure to the item's history, and the
-    /// reload for that must not replace the message with the item count.
+    /// The worker has just added the failure to the item's history, which causes
+    /// a reload.
     #[test]
     fn a_failed_setup_is_shown_on_one_line_and_kept_in_the_history() {
         let mut app = app_with_ready_items();
@@ -895,9 +916,8 @@ mod tests {
         app.select_item("S-1");
         app.handle_key(KeyCode::Char('j'), KeyModifiers::NONE);
         assert_eq!(app.view.selected_item().expect("item").key, "S-2");
-        app.reload();
-        let status = &app.view.status;
-        assert!(status.contains("starting S-1 (running setup)"), "{status}");
+        let screen = self::screen(&app);
+        assert!(screen.contains("starting S-1 (running setup)"), "{screen}");
 
         let screen = card(&mut app, PreparationStep::Done);
         assert!(screen.contains("starting…"), "{screen}");

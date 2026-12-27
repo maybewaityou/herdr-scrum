@@ -9,36 +9,115 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use super::centered_rect_fixed;
 use super::i18n::tr;
 use super::theme::{accent, hint_key, hint_text};
+use crate::domain::{Item, Status};
+use crate::tui::app::{BoardView, KeyAction};
 
-/// A key, what it does and its rank: a footer that is too narrow loses the hint
-/// with the highest rank first.
-type Hint = (&'static str, &'static str, u8);
+/// A key as the footer shows it, and what it does.
+type Hint = (String, &'static str);
 
-// Footer hints follow the lazyssh/lazytmux convention: navigation and the
-// main workflow first, utilities next, then help, with quit always last.
-const FOOTER: &[Hint] = &[
-    ("hjkl", "Navigate", 1),
-    ("⏎", "Details", 8),
-    ("n", "New", 7),
-    ("m", "Move", 5),
-    ("s", "Start", 2),
-    ("f", "Focus", 4),
-    ("p", "Prompt", 9),
-    ("d", "Done", 6),
-    ("/", "Filter", 3),
-    ("r", "Reload", 10),
-    ("?", "Help", 0),
-    ("q", "Quit", 0),
-];
+fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {
+    let key = match view.keymap.get(action) {
+        ' ' => "Space".to_string(),
+        character => character.to_string(),
+    };
+    (key, description)
+}
 
-/// The hints up to `rank`.
-fn hint_line(rank: u8) -> Line<'static> {
-    let mut spans = Vec::with_capacity(FOOTER.len() * 3);
-    for (key, description, _) in FOOTER.iter().filter(|hint| hint.2 <= rank) {
+/// What helps most with the selected item comes first: a narrow footer loses its
+/// hints from the end.
+fn hints(view: &BoardView) -> Vec<Hint> {
+    let mut hints = Vec::new();
+    let bound = |(action, description)| hint(view, action, description);
+    let marked: Vec<&Item> = view
+        .items
+        .iter()
+        .filter(|item| view.marked.contains(&item.key))
+        .collect();
+    let batch = !marked.is_empty() && !view.read_only();
+    if batch {
+        hints.extend(batch_actions(&marked).into_iter().map(bound));
+        hints.push(("Esc".to_string(), "Clear"));
+    }
+    if let Some(item) = view.selected_item() {
+        let mut own = item_actions(item, view.read_only());
+        if batch {
+            // These two are about the marked items now.
+            own.retain(|(action, _)| !matches!(action, KeyAction::Start | KeyAction::Move));
+        }
+        hints.extend(own.into_iter().map(bound));
+        hints.push(("⏎".to_string(), "Details"));
+    }
+    if !view.read_only() {
+        hints.push(hint(view, KeyAction::NewItem, "New"));
+    }
+    hints.push(hint(view, KeyAction::Filter, "Filter"));
+    hints.push(("hjkl".to_string(), "Navigate"));
+    hints.push(hint(view, KeyAction::Reload, "Reload"));
+    hints
+}
+
+fn batch_actions(marked: &[&Item]) -> Vec<(KeyAction, &'static str)> {
+    if marked.iter().any(|item| item.archived_at.is_some()) {
+        return vec![(KeyAction::Archive, "Restore")];
+    }
+    let mut actions = Vec::new();
+    if marked.iter().all(|item| item.status == Status::Ready) {
+        actions.push((KeyAction::Start, "Start"));
+    }
+    actions.extend([(KeyAction::Move, "Move"), (KeyAction::Archive, "Archive")]);
+    actions
+}
+
+/// The keys that do something for an item in its present state.
+fn item_actions(item: &Item, read_only: bool) -> Vec<(KeyAction, &'static str)> {
+    use KeyAction::*;
+
+    let mut actions = match item.status {
+        Status::Backlog => vec![(Move, "Move"), (Edit, "Edit")],
+        Status::Ready => vec![(Start, "Start"), (Move, "Move"), (Edit, "Edit")],
+        Status::InProgress => vec![
+            (Diff, "Changes"),
+            (Focus, "Focus"),
+            (Prompt, "Prompt"),
+            (Move, "Move"),
+            (Block, "Block"),
+        ],
+        Status::Blocked => vec![
+            (Focus, "Focus"),
+            (Unblock, "Unblock"),
+            (Prompt, "Prompt"),
+            (Diff, "Changes"),
+            (Move, "Move"),
+        ],
+        Status::Review => vec![
+            (Diff, "Changes"),
+            (Rework, "Rework"),
+            (Review, "Agent review"),
+            (Done, "Accept"),
+            (Focus, "Focus"),
+            (Prompt, "Prompt"),
+            (Move, "Move"),
+        ],
+        Status::Done => vec![(Diff, "Changes"), (Move, "Move")],
+        Status::Cancelled => vec![(Move, "Move")],
+    };
+    if read_only || item.archived_at.is_some() {
+        // Looking at the changes is all that is left.
+        actions.retain(|(action, _)| *action == Diff);
+    }
+    if item.agent_name.is_none() {
+        actions.retain(|(action, _)| *action != Prompt);
+    }
+    actions
+}
+
+fn hint_line(hints: &[Hint]) -> Line<'static> {
+    let mut spans = Vec::with_capacity(hints.len() * 3);
+    for (key, description) in hints {
         if !spans.is_empty() {
             spans.push(Span::styled("  • ", Style::default().fg(hint_text())));
         }
-        spans.push(Span::styled(*key, Style::default().fg(hint_key())));
+        spans.push(Span::styled(key.clone(), Style::default().fg(hint_key())));
         spans.push(Span::styled(
             format!(" {}", tr(description)),
             Style::default().fg(hint_text()),
@@ -47,21 +126,27 @@ fn hint_line(rank: u8) -> Line<'static> {
     Line::from(spans)
 }
 
-/// As many hints as fit into `width`, which depends on the language.
-fn footer_line(width: u16) -> Line<'static> {
-    let last = FOOTER.iter().map(|hint| hint.2).max().unwrap_or(0);
-    (1..=last)
-        .rev()
-        .map(hint_line)
-        .find(|line| line.width() <= usize::from(width))
-        .unwrap_or_else(|| hint_line(0))
+/// As many hints as fit into `width`, which depends on the language. The last
+/// two are always there.
+fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
+    let mut hints = hints(view);
+    let last = [
+        hint(view, KeyAction::Help, "Help"),
+        hint(view, KeyAction::Quit, "Quit"),
+    ];
+    loop {
+        let line = hint_line(&[hints.as_slice(), &last].concat());
+        if line.width() <= usize::from(width) || hints.pop().is_none() {
+            return line;
+        }
+    }
 }
 
-pub(super) fn draw_footer(frame: &mut Frame, area: Rect) {
+pub(super) fn draw_footer(frame: &mut Frame, view: &BoardView, area: Rect) {
     // Only the most-used keys fit in the footer; the complete, grouped list
     // lives behind `?`. Hints stay packed to the left: stretching them across
     // a wide terminal would leave huge, uneven-looking gaps.
-    frame.render_widget(Paragraph::new(footer_line(area.width)), area);
+    frame.render_widget(Paragraph::new(footer_line(view, area.width)), area);
 }
 
 struct HelpSection {
@@ -113,9 +198,9 @@ const HELP_SECTIONS: &[HelpSection] = &[
         title: "Sprints & reports",
         keys: &[
             ("S", "start or plan a sprint"),
-            ("E", "edit the viewed active/planned sprint"),
+            ("E", "edit the active sprint, or the viewed one"),
             ("X", "close sprint"),
-            ("V", "sprint history / all items"),
+            ("V", "view current work, all items or one sprint"),
             ("t", "daily standup"),
             ("B", "burndown for the active/closed sprint"),
             ("F", "cumulative flow for the active/closed sprint"),
@@ -290,27 +375,147 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::footer_line;
+    use crate::domain::Status;
+    use crate::tui::app::{BoardView, Keymap};
     use crate::tui::ui::draw;
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
 
+    /// The sample item in `status`, selected and linked to an agent.
+    fn view_of(status: Status) -> BoardView {
+        let mut view = sample_view();
+        view.items[0].status = status;
+        view.selected_col = Status::BOARD
+            .iter()
+            .position(|column| *column == status)
+            .expect("column");
+        view
+    }
+
+    fn footer(view: &BoardView, width: u16) -> String {
+        footer_line(view, width).to_string()
+    }
+
     #[test]
-    fn the_footer_never_cuts_off_a_hint() {
-        for width in 16..=200 {
-            let line = footer_line(width);
-            assert!(line.width() <= usize::from(width), "{width}: {line}");
-            assert!(line.to_string().ends_with("? Help  • q Quit"), "{line}");
+    fn the_footer_has_the_keys_for_the_selected_item() {
+        for (status, keys) in [
+            (Status::Backlog, "m Move  • e Edit  • "),
+            (Status::Ready, "s Start  • m Move  • e Edit  • "),
+            (
+                Status::InProgress,
+                "D Changes  • f Focus  • p Prompt  • m Move  • b Block  • ",
+            ),
+            (
+                Status::Blocked,
+                "f Focus  • u Unblock  • p Prompt  • D Changes  • m Move  • ",
+            ),
+            (
+                Status::Review,
+                "D Changes  • w Rework  • v Agent review  • d Accept  • f Focus  • p Prompt  \
+                 • m Move  • ",
+            ),
+            (Status::Done, "D Changes  • m Move  • "),
+        ] {
+            assert_eq!(
+                footer(&view_of(status), 200),
+                format!(
+                    "{keys}⏎ Details  • n New  • / Filter  • hjkl Navigate  • r Reload  \
+                     • ? Help  • q Quit"
+                )
+            );
         }
+
+        // Nobody to send a prompt to.
+        let mut view = view_of(Status::Review);
+        view.items[0].agent_name = None;
+        assert!(!footer(&view, 200).contains("Prompt"));
+        // An archived item is frozen.
+        view.items[0].archived_at = Some("2026-12-20T00:00:00Z".to_string());
+        view.show_archived = true;
+        view.selected_col = Status::BOARD.len();
+        assert!(footer(&view, 200).starts_with("D Changes  • ⏎ Details  • "));
+    }
+
+    #[test]
+    fn without_a_selected_item_the_footer_has_no_keys_for_one() {
+        let mut view = view_of(Status::Review);
+        view.selected_col = 0;
         assert_eq!(
-            footer_line(133).to_string(),
-            "hjkl Navigate  • ⏎ Details  • n New  • m Move  • s Start  • f Focus  • p Prompt  \
-             • d Done  • / Filter  • r Reload  • ? Help  • q Quit"
+            footer(&view, 200),
+            "n New  • / Filter  • hjkl Navigate  • r Reload  • ? Help  • q Quit"
         );
-        // The usual width of a terminal.
+    }
+
+    #[test]
+    fn marks_bring_their_own_keys() {
+        let mut view = view_of(Status::Review);
+        let mut ready = view.items[0].clone();
+        ready.id = 2;
+        ready.key = "S-2".to_string();
+        ready.status = Status::Ready;
+        view.items.push(ready);
+        view.marked.insert("S-2".to_string());
         assert_eq!(
-            footer_line(80).to_string(),
-            "hjkl Navigate  • m Move  • s Start  • f Focus  • / Filter  • ? Help  • q Quit"
+            footer(&view, 80),
+            "s Start  • m Move  • A Archive  • Esc Clear  • D Changes  • ? Help  • q Quit"
         );
-        assert_eq!(footer_line(1).to_string(), "? Help  • q Quit");
+
+        // Not all of them can start now.
+        view.marked.insert("S-1".to_string());
+        let line = footer(&view, 200);
+        assert!(
+            line.starts_with("m Move  • A Archive  • Esc Clear  • "),
+            "{line}"
+        );
+        assert!(!line.contains("Start"), "{line}");
+
+        view.items[1].archived_at = Some("2026-12-20T00:00:00Z".to_string());
+        assert!(footer(&view, 200).starts_with("A Restore  • Esc Clear  • "));
+    }
+
+    #[test]
+    fn the_footer_shows_the_keys_from_the_config() {
+        let mut view = view_of(Status::Review);
+        let keys = [("diff", "x"), ("done", "y"), ("mark", "+"), ("filter", " ")]
+            .map(|(name, key)| (name.to_string(), key.to_string()));
+        view.keymap = Keymap::from_config(&keys.into());
+        let line = footer(&view, 200);
+        assert!(
+            line.starts_with("x Changes  • w Rework  • v Agent review  • y Accept  • "),
+            "{line}"
+        );
+        assert!(line.contains("Space Filter"), "{line}");
+        view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
+        assert!(footer(&view, 1).ends_with("Q Quit"));
+    }
+
+    #[test]
+    fn a_narrow_footer_keeps_what_matters_for_the_item() {
+        for (locale, last, review) in [
+            (
+                Locale::En,
+                "? Help  • q Quit",
+                "D Changes  • w Rework  • v Agent review  • d Accept  • ? Help  • q Quit",
+            ),
+            (
+                Locale::Zh,
+                "? 帮助  • q 退出",
+                "D 改动  • w 返工  • v 审核  • d 接受  • f 跳转  • p 消息  • ? 帮助  • q 退出",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for status in Status::BOARD {
+                let view = view_of(status);
+                for width in 16..=200 {
+                    let line = footer_line(&view, width);
+                    assert!(line.width() <= usize::from(width), "{width}: {line}");
+                    assert!(line.to_string().ends_with(last), "{width}: {line}");
+                }
+                assert_eq!(footer(&view, 1), last);
+            }
+            // The usual width of a terminal.
+            assert_eq!(footer(&view_of(Status::Review), 80), review);
+        }
     }
 
     #[test]

@@ -10,6 +10,10 @@ A personal Scrum board for agent work: one human, a team of coding agents, and t
 The single Product Backlog, Product Goal and Sprint history for one git repository; one repository has exactly one **Board**.
 _Avoid_: Project
 
+**Current Work**:
+What a **Board** shows unless the human chooses otherwise: every unfinished item, and what the active Sprint has completed or cancelled.
+_Avoid_: Default view, active items
+
 ### Accountabilities
 
 **Product Owner**:

@@ -520,7 +520,8 @@ pub struct UiConfig {
     pub diff_command: Option<String>,
 }
 
-const DEFAULT_DIFF_COMMAND: &str = "git diff {base}...{branch}";
+/// Works without the item's worktree.
+pub const DEFAULT_DIFF_COMMAND: &str = "git diff {base}...{branch}";
 
 impl UiConfig {
     pub fn refresh_interval(&self) -> std::time::Duration {
