@@ -12,7 +12,7 @@ use ratatui::widgets::{
 
 use super::i18n::tr;
 use super::theme::{accent, muted_text, status_color};
-use super::{centered_rect, clear_popup, fit_line};
+use super::{centered_rect, clear_popup, fit_count, fit_line};
 use crate::domain::{Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
@@ -352,7 +352,7 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
         }
         body.push(format!(
             "{} │ {}",
-            fit_lane(name, total, label_width),
+            fit_width(&fit_count(name, total, label_width), label_width),
             cells.join(" │ ")
         ));
     }
@@ -402,16 +402,6 @@ fn fit_keys(keys: &[&str], width: usize) -> String {
         .find(|cell| Span::raw(cell).width() <= width)
         // Not even the number fits: `fit_width` marks it as cut.
         .unwrap_or_else(|| format!("+{}", keys.len()))
-}
-
-/// The name of a lane and its number of items. Only the name is cut.
-fn fit_lane(name: &str, total: usize, width: usize) -> String {
-    let total = format!(" ({total})");
-    let name = fit_line(
-        Line::from(name.to_string()),
-        width.saturating_sub(total.len()),
-    );
-    fit_width(&format!("{name}{total}"), width)
 }
 
 fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<Vec<&Item>>)> {

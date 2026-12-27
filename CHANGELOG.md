@@ -446,6 +446,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   gray, which Tokyo Night makes almost as dark as its background. The key hints now have
   the colour of those in the footer. `theme = "mono"` still uses only the colours of the
   terminal, with gray instead of dark gray for the text.
+- The columns of the TUI show their number of items in a narrow window too, also with the
+  Cancelled and Archived columns. It was cut off first, for example at 80 columns. Now the
+  status is shortened instead, as in `In Pr… (12)`.
 - An overlay of the TUI keeps its left border over Chinese titles. Where the border
   covered the right half of a character, it was missing from that row. A character that
   is covered by half is now a space.
