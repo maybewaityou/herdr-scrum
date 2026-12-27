@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
 use super::board::{check_color, item_key_for_id};
-use super::dialogs::{check_failure_lines, dod_entry_line};
+use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_line};
 use super::i18n::{fill, tr};
 use super::theme::accent;
 use super::{centered_rect_fixed, pending_label};
@@ -50,7 +50,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(description) = &item.description {
             lines.push(Line::from(format!("description: {description}")));
         }
-        if let Some(acceptance) = &item.acceptance {
+        let acceptance = view.acceptance(item);
+        if acceptance.is_judged() {
+            lines.push(Line::from(format!("acceptance:  {}", acceptance.summary())));
+            lines.extend(acceptance_lines(&acceptance));
+        } else if let Some(acceptance) = &item.acceptance {
             lines.push(Line::from(format!("acceptance:  {acceptance}")));
         }
         match view.completions.get(&item.id) {
@@ -359,7 +363,11 @@ pub(super) fn draw_item_detail(
             lines.push(Line::from(format!("  {text_line}")));
         }
     }
-    if let Some(acceptance) = &item.acceptance {
+    let judged = view.acceptance(item);
+    if judged.is_judged() {
+        detail_section(&mut lines, "Acceptance");
+        lines.extend(acceptance_lines(&judged));
+    } else if let Some(acceptance) = &item.acceptance {
         detail_section(&mut lines, "Acceptance");
         for text_line in acceptance.lines() {
             lines.push(Line::from(format!("  {text_line}")));
@@ -758,6 +766,36 @@ mod tests {
             overlay.contains("  needs you · no automatic Rework left; no tests"),
             "{overlay}"
         );
+    }
+
+    #[test]
+    fn a_reviewers_verdicts_stand_next_to_the_criteria() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.items[0].acceptance = Some("Uploads:\n- are retried\n- are logged".to_string());
+        let without = view.details_line_count();
+        assert!(!render(&view, 60).contains("[ ] are retried"));
+
+        view.reviews.insert(1, judged_review());
+        // The heading takes the line of the text; three lines and a note follow.
+        assert_eq!(view.details_line_count(), without + 4);
+        let mut pane = String::new();
+        for scroll in 0..=view.max_details_scroll() {
+            view.details_scroll = scroll;
+            pane.push_str(&render(&view, 60));
+        }
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: 0,
+        });
+        let overlay = render(&view, 60);
+        assert!(pane.contains("acceptance:  1/2"), "{pane}");
+        for text in [&pane, &overlay] {
+            for part in ["Uploads:", "[x] are retried", "[!] are logged", "│ no size"] {
+                assert!(text.contains(part), "{part}: {text}");
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::verdict::{EntryVerdict, parse_verdicts, same_text};
+
 /// One Definition of Done entry from `[dod] items`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,15 +49,6 @@ impl Enforce {
             Enforce::Block => "block",
         }
     }
-}
-
-/// A reviewer's verdict on one entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DodVerdict {
-    pub text: String,
-    pub met: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
 }
 
 /// The outcome of running one entry's `check` command.
@@ -163,7 +156,7 @@ impl DodStatus {
     pub fn build(
         items: &[DodItem],
         enforce: Enforce,
-        verdicts: &[DodVerdict],
+        verdicts: &[EntryVerdict],
         checks: Option<(&str, &[DodCheckResult])>,
     ) -> Self {
         let entries = items
@@ -213,87 +206,11 @@ impl DodStatus {
     }
 }
 
-/// Entry texts are matched case-insensitively and ignoring surrounding space,
-/// so a reviewer echoing the brief does not need byte-exact copies.
-pub fn same_text(left: &str, right: &str) -> bool {
-    left.trim().to_lowercase() == right.trim().to_lowercase()
-}
-
-/// Parse a reviewer's `--dod-json` payload against the configured entries.
-///
-/// Accepts an array of objects. Each object names its entry by `text` (or
-/// `item`) or by 1-based `index`, and gives `met` (aliases: `ok`, `pass`,
-/// `passed`) plus an optional `note`. Returned verdicts use the configured
-/// text so later lookups match exactly.
-pub fn parse_dod_verdicts(raw: &str, items: &[DodItem]) -> Result<Vec<DodVerdict>, String> {
-    let value: serde_json::Value = serde_json::from_str(raw)
-        .map_err(|error| format!("--dod-json is not valid JSON: {error}"))?;
-    let entries = value
-        .as_array()
-        .ok_or_else(|| "--dod-json must be a JSON array".to_string())?;
-
-    let mut verdicts: Vec<DodVerdict> = Vec::new();
-    for (position, entry) in entries.iter().enumerate() {
-        let object = entry
-            .as_object()
-            .ok_or_else(|| format!("--dod-json entry {} must be an object", position + 1))?;
-        let item = if let Some(index) = object.get("index").and_then(serde_json::Value::as_u64) {
-            items.get((index as usize).wrapping_sub(1)).ok_or_else(|| {
-                format!(
-                    "--dod-json index {index} is out of range 1..={}",
-                    items.len()
-                )
-            })?
-        } else {
-            let text = object
-                .get("text")
-                .or_else(|| object.get("item"))
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| {
-                    format!(
-                        "--dod-json entry {} needs \"text\" or \"index\"",
-                        position + 1
-                    )
-                })?;
-            items
-                .iter()
-                .find(|item| same_text(&item.text, text))
-                .ok_or_else(|| {
-                    format!(
-                        "--dod-json entry {:?} is not in the Definition of Done; expected one of: {}",
-                        text,
-                        items
-                            .iter()
-                            .map(|item| format!("{:?}", item.text))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })?
-        };
-        let met = ["met", "ok", "pass", "passed"]
-            .iter()
-            .find_map(|key| object.get(*key).and_then(serde_json::Value::as_bool))
-            .ok_or_else(|| format!("--dod-json entry {:?} needs a boolean \"met\"", item.text))?;
-        let note = object
-            .get("note")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|note| !note.is_empty())
-            .map(str::to_string);
-        let verdict = DodVerdict {
-            text: item.text.clone(),
-            met,
-            note,
-        };
-        match verdicts
-            .iter_mut()
-            .find(|existing| existing.text == verdict.text)
-        {
-            Some(existing) => *existing = verdict,
-            None => verdicts.push(verdict),
-        }
-    }
-    Ok(verdicts)
+/// Parse a reviewer's `--dod-json` payload against the configured entries; see
+/// [`parse_verdicts`].
+pub fn parse_dod_verdicts(raw: &str, items: &[DodItem]) -> Result<Vec<EntryVerdict>, String> {
+    let texts: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+    parse_verdicts("--dod-json", "Definition of Done", &texts, raw)
 }
 
 /// Render the DoD as a checklist for agent briefs.
@@ -360,7 +277,7 @@ mod tests {
 
     #[test]
     fn status_merges_review_and_checks() {
-        let verdicts = vec![DodVerdict {
+        let verdicts = vec![EntryVerdict {
             text: "CHANGELOG updated".to_string(),
             met: true,
             note: None,

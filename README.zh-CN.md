@@ -158,7 +158,8 @@ herdr-scrum item unblock S-1
 herdr-scrum item review start S-1 --agent claude
 herdr-scrum item review show S-1
 # 审核 Agent 使用任务简介中的 token 回写结论:
-herdr-scrum item review finish S-1 --verdict approved --note "tests pass" --token <token>
+herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
+  --criteria-json '[{"index":1,"met":true,"note":"手动测过"}]' --token <token>
 herdr-scrum item review cancel S-1
 
 # Review → Done 收尾(配置 [finalize] 时)
@@ -492,6 +493,8 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](#完工报告completion-report)。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步,可用 [`item rework`](#返工rework) 退回;[自动审核](#自动审核automatic-review)会自己请审核者,并自动退回被驳回的工作项。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
+
+审核者逐条判断验收标准。其中每个 Markdown 列表项(`- ...`、`1. ...`,嵌套的也算)是一条;没有列表时整段算一条。审核简报给它们编号,`--criteria-json` 按编号(`index`)或原文(`text`)给出每一条的结论。只要有一条不满足或没有结论,就不能给出 `approved`,命令会报错且什么都不记录;这与 `[dod] enforce` 无关。`item show`(`--json` 中的 `criteria`)、TUI 详情与 Done 确认框以 `[x]` 满足、`[!]` 不满足、`[ ]` 未判断显示每一条,并附上审核者的备注。[返工](#返工rework)的原因里会预先列出不满足的条目。审核之后改过的条目算作未判断。无论结论如何,是否接受仍由你决定。Done 确认框放不下时用 `j` / `k` 滚动。
 
 配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
 

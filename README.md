@@ -193,7 +193,8 @@ herdr-scrum item unblock S-1
 herdr-scrum item review start S-1 --agent claude
 herdr-scrum item review show S-1
 # The reviewer agent records its own verdict with the token from its brief:
-herdr-scrum item review finish S-1 --verdict approved --note "tests pass" --token <token>
+herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
+  --criteria-json '[{"index":1,"met":true,"note":"tested by hand"}]' --token <token>
 herdr-scrum item review cancel S-1
 
 # Review -> Done finalization (when [finalize] is configured)
@@ -1215,7 +1216,8 @@ mistaken for the end of a run). Linked work whose agent or pane disappeared is
 also returned to Review. Either way the item is marked as having no
 [Completion Report](#completion-report). A human-set block is
 never cleared automatically. **Done must be accepted from Review** by default;
-the TUI `d` key opens a confirmation dialog.
+the TUI `d` key opens a confirmation dialog, which `j` / `k` scroll if it does
+not fit.
 
 `item review start` adds an independent reviewer for a Review item. It runs in
 its own pane (never the implementing agent), receives a read-only brief with
@@ -1225,6 +1227,18 @@ approved` but leaves it in Review for the human unless `[review] auto_done` is
 enabled. A rejection leaves the note on the item and also keeps it in Review;
 return it with [`item rework`](#rework). [Automatic Review](#automatic-review) starts
 Reviewers by itself and returns what they reject.
+
+The reviewer judges the acceptance criteria one by one. Each Markdown list item in
+them (`- ...`, `1. ...`, nested ones too) is one criterion; without a list, the whole
+text is one. The brief numbers them, and `--criteria-json` reports a verdict on each,
+by that number (`index`) or by its `text`. An approval is refused, and nothing is
+recorded, while a criterion is unmet or has no verdict. This does not depend on
+`[dod] enforce`. `item show` (`criteria` in `--json`), the TUI details and the Done
+dialog mark each criterion `[x]` met, `[!]` unmet or `[ ]` not judged, with the
+reviewer's note. The suggested reason for a [Rework](#rework) lists the unmet ones. If
+you edit a criterion after the review, it counts as not judged. Accepting the item is
+still up to you, whatever the verdicts say.
+
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
 verdict. A round belongs to one Review visit: leaving Review supersedes the

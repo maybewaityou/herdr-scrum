@@ -28,6 +28,18 @@ impl App {
                 self.view.pending_done = None;
                 self.view.info("done cancelled".to_string());
             }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.view.done_scroll = self.view.done_scroll.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.view.done_scroll = self.view.done_scroll.saturating_add(1);
+            }
+            KeyCode::PageUp => {
+                self.view.done_scroll = self.view.done_scroll.saturating_sub(10);
+            }
+            KeyCode::PageDown => {
+                self.view.done_scroll = self.view.done_scroll.saturating_add(10);
+            }
             _ => {}
         }
     }

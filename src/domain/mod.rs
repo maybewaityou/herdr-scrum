@@ -1,3 +1,4 @@
+pub mod acceptance;
 pub mod agent_sync;
 pub mod auto_review;
 pub mod board;
@@ -14,7 +15,9 @@ pub mod rework;
 pub mod sprint;
 pub mod state_machine;
 pub mod status;
+pub mod verdict;
 
+pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, agent_settles_in, agent_sync_transition,
 };
@@ -23,8 +26,7 @@ pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::Completion;
 pub use dod::{
-    CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, DodVerdict, Enforce,
-    parse_dod_verdicts, same_text,
+    CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };
 pub use event::{EventKind, ItemEvent};
 pub use finalize::{FinalizeState, ItemFinalize};
@@ -38,3 +40,4 @@ pub use sprint::{
 };
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
+pub use verdict::{EntryVerdict, same_text};

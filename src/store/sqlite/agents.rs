@@ -495,9 +495,9 @@ mod tests {
     use super::*;
 
     use crate::domain::{AgentStatus, BlockedBy, ReviewVerdict, Status};
-    use crate::store::FirstStep;
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
+    use crate::store::{EntryVerdicts, FirstStep};
 
     #[test]
     fn unlink_keeps_a_human_block_but_clears_an_agent_block() {
@@ -629,7 +629,7 @@ mod tests {
                 None,
                 token,
                 false,
-                &[],
+                EntryVerdicts::default(),
             )
             .unwrap();
         assert_eq!(slugs(&store, "w10:p1", None), ["demo"]);

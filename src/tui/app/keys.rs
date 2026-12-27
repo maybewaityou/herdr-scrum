@@ -597,6 +597,23 @@ mod tests {
     }
 
     #[test]
+    fn the_done_dialog_scrolls_without_answering() {
+        let mut app = test_app();
+        app.view.pending_done = Some("S-1".to_string());
+        for (code, scroll) in [
+            (KeyCode::PageDown, 10),
+            (KeyCode::Char('j'), 11),
+            (KeyCode::Up, 10),
+            (KeyCode::PageUp, 0),
+            (KeyCode::Char('k'), 0),
+        ] {
+            app.handle_key(code, KeyModifiers::NONE);
+            assert_eq!(app.view.done_scroll, scroll, "{code:?}");
+        }
+        assert_eq!(app.view.pending_done.as_deref(), Some("S-1"));
+    }
+
+    #[test]
     fn the_topmost_overlay_owns_the_keys() {
         let mut app = test_app();
         assert_eq!(app.view.active_modal(), None);

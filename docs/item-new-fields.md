@@ -27,8 +27,8 @@ herdr-scrum item new <TITLE> [flags]
 | `--kind story\|task\|bug\|spike\|improvement` | `kind` | 工作项类型 | 默认 `task` |
 | `--priority 1..5` | `priority` | 优先级，**数字越小越高** | 默认 `3`；范围 1..=5，clap 与 domain 双重校验 |
 | `--points N` | `points` | 故事点估算 | 可空；上限 100（0 合法） |
-| `--desc` / `--description` | `description` | 长描述：要做什么 | 可空，空串会被清洗成 `NULL` |
-| `--accept` / `--acceptance` | `acceptance` | 验收标准：怎样算完成 | 可空 |
+| `--desc` / `--description` | `description` | 长描述：要做什么 | 可空，空串会被清洗成 `NULL`；可以以 `-` 开头 |
+| `--accept` / `--acceptance` | `acceptance` | 验收标准：怎样算完成。每个 Markdown 列表项算一条，没有列表时整段算一条；Reviewer 逐条给结论 | 可空；可以以 `-` 开头 |
 
 ### 组织与分类字段
 

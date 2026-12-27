@@ -45,7 +45,7 @@ pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::metrics::ItemTiming;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
-pub use self::reviews::{NewReview, REVIEW_SETTLE_GRACE_SECS};
+pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};

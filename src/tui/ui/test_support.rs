@@ -6,8 +6,8 @@ use ratatui::text::Line;
 
 use crate::domain::ItemKind;
 use crate::domain::{
-    AutoReview, AutoReviewStep, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint,
-    SprintState, Status,
+    AutoReview, AutoReviewStep, EntryVerdict, FinalizeState, Item, ItemFinalize, ItemReview,
+    ReviewState, Sprint, SprintState, Status,
 };
 use crate::tui::app::BoardView;
 
@@ -87,6 +87,23 @@ pub(super) fn finished_review(state: ReviewState) -> ItemReview {
         note: Some("missing tests".to_string()),
         finished_at: Some("2026-12-10T00:05:00Z".to_string()),
         dod: Vec::new(),
+        criteria: Vec::new(),
+    }
+}
+
+/// A review that found the first of two criteria met and the second one not.
+pub(super) fn judged_review() -> ItemReview {
+    let verdict = |text: &str, met: bool, note: Option<&str>| EntryVerdict {
+        text: text.to_string(),
+        met,
+        note: note.map(str::to_string),
+    };
+    ItemReview {
+        criteria: vec![
+            verdict("are retried", true, None),
+            verdict("are logged", false, Some("no size")),
+        ],
+        ..finished_review(ReviewState::Rejected)
     }
 }
 

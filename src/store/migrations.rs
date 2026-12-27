@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -139,6 +139,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 23 {
         conn.execute_batch(SCHEMA_V23)?;
+        conn.pragma_update(None, "user_version", 23)?;
+    }
+
+    if version < 24 {
+        add_columns(conn, SCHEMA_V24_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -658,3 +663,8 @@ CREATE INDEX IF NOT EXISTS idx_auto_review_item ON auto_review(item_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS one_current_auto_review
   ON auto_review(item_id) WHERE superseded_at IS NULL;
 "#;
+
+/// v24 (M14) records the Reviewer's verdict on each acceptance criterion, next
+/// to those on the Definition of Done. Like the rest of a review round, they are
+/// not backed up or restored.
+const SCHEMA_V24_COLUMNS: &[(&str, &str, &str)] = &[("item_review", "criteria_json", "TEXT")];

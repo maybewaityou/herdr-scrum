@@ -10,8 +10,9 @@ use super::forms::{
 };
 use super::keymap::Keymap;
 use crate::domain::{
-    AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent,
-    ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
+    Acceptance, AcceptancePart, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion,
+    DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot,
+    Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -327,6 +328,8 @@ pub struct BoardView {
     pub selected_col: usize,
     pub selected_row: usize,
     pub pending_done: Option<String>,
+    /// Lines scrolled down in the Done dialog.
+    pub done_scroll: u16,
     pub pending_archive: Option<PendingArchive>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
@@ -548,6 +551,13 @@ impl BoardView {
             .filter(|review| review.needs_process() || review.step == AutoReviewStep::Stopped)
     }
 
+    /// The acceptance criteria of an item with the verdicts of its last review.
+    pub fn acceptance(&self, item: &Item) -> Acceptance {
+        let review = self.reviews.get(&item.id);
+        let verdicts = review.map(|review| review.criteria.as_slice());
+        Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default())
+    }
+
     pub fn details_line_count(&self) -> usize {
         let Some(item) = self.selected_item() else {
             return 2; // "No item selected" + version
@@ -559,6 +569,10 @@ impl BoardView {
         }
         if item.acceptance.is_some() {
             lines += 1;
+        }
+        let acceptance = self.acceptance(item);
+        if acceptance.is_judged() {
+            lines += acceptance.parts.iter().map(part_lines).sum::<usize>();
         }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
@@ -820,6 +834,17 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
         .as_deref()
         .map(str::trim)
         .filter(|note| !note.is_empty())
+}
+
+/// How many lines the details use for a part of the acceptance criteria.
+fn part_lines(part: &AcceptancePart) -> usize {
+    match part {
+        AcceptancePart::Context(text) => text.lines().count(),
+        AcceptancePart::Criterion(criterion) => {
+            let note = criterion.note.as_deref().unwrap_or_default();
+            criterion.text.lines().count() + note.lines().count()
+        }
+    }
 }
 
 #[cfg(test)]

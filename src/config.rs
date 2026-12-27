@@ -236,7 +236,7 @@ impl DodConfig {
             }
             if self.items[..index]
                 .iter()
-                .any(|other| crate::domain::dod::same_text(&other.text, &item.text))
+                .any(|other| crate::domain::same_text(&other.text, &item.text))
             {
                 problems.push(format!("item {:?} is listed twice", item.text));
             }

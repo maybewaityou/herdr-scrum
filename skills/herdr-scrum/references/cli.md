@@ -53,7 +53,7 @@ Consequences for agents:
 | `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
 | `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
-| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict and per-entry Definition of Done results |
+| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
@@ -76,8 +76,9 @@ Consequences for agents:
 - `--kind story|task|bug|spike|improvement` (default `task`; `improvement` = retrospective action)
 - `--priority 1..5` (default `3`, lower number is higher priority)
 - `--points N`
-- `--desc TEXT` (alias `--description`)
-- `--accept TEXT` (alias `--acceptance`)
+- `--desc TEXT` (alias `--description`; may start with `-`)
+- `--accept TEXT` (alias `--acceptance`; may start with `-`). Each Markdown list item
+  is one criterion for the reviewer, the whole text if it has no list
 - `--label TEXT` (repeatable)
 - `--external-ref TEXT`
 - `--parent KEY` (link the new item under an existing item)
@@ -97,6 +98,7 @@ the item out of the sprint.
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
 `--clear-parent`, `--due`, `--clear-due`, `--estimate`, `--clear-estimate`,
 `--spent`, `--clear-spent`, `--goal-item`, `--no-goal-item`, `--json`.
+`--desc` and `--accept` take values that start with `-`, as in `item new`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
 `vi`; agents must never do that.
@@ -667,10 +669,18 @@ sends it a brief with the acceptance criteria, the checkout, and a one-time
 one call:
 
 ```bash
-herdr-scrum --board <slug> item review finish <key> --verdict approved --note "..." --token <token>
-herdr-scrum --board <slug> item review finish <key> --verdict rejected --note "..." --token <token>
+herdr-scrum --board <slug> item review finish <key> --verdict approved --note "..." --criteria-json '[...]' --token <token>
+herdr-scrum --board <slug> item review finish <key> --verdict rejected --note "..." --criteria-json '[...]' --token <token>
 ```
 
+- `--criteria-json` has one object per acceptance criterion:
+  `{"index": 1, "met": true, "note": "..."}`, with the number from the brief, or with
+  `text` instead of `index`. `note` is optional.
+- `approved` fails, and records nothing, while a criterion is unmet or missing from
+  `--criteria-json`. `rejected` may leave criteria out.
+- `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
+  `null` until a reviewer has judged that text. `item review show --json` has the
+  verdicts of every round in `criteria`.
 - `approved` leaves the item in `Review` and marks it `agent approved` unless
   `[review] auto_done = true`, in which case it moves to `Done`.
 - `rejected` leaves the item in `Review` with the reviewer's note; a human

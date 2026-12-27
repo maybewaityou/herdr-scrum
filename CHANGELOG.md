@@ -84,6 +84,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `auto_done` on as well, Automatic Review does not run, and `doctor` says so.
 - The review brief has the results of the Definition of Done checks, if they ran since
   the item entered Review.
+- The Reviewer gives a verdict on every acceptance criterion, not only on the entries
+  of the Definition of Done. Each Markdown list item in the acceptance criteria is one
+  criterion; without a list, the whole text is one. The review brief numbers them, and
+  `item review finish --criteria-json` records the verdicts. An approval that leaves a
+  criterion unmet or without a verdict is refused, whatever `[dod] enforce` says.
+- `item show` (`criteria` in `--json`), the TUI details and the Done dialog show the
+  verdict on each criterion with the Reviewer's note. Unmet ones are part of the reason
+  for a Rework. The Done dialog lists the criteria without a review as well, and
+  scrolls with `j` / `k` if it does not fit.
 - `item check KEY` runs the Definition of Done checks of an item in Review by hand,
   whether or not Automatic Review is on.
 - `item show --json` has the state of the checks in `check_round`, the commit they
@@ -151,7 +160,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before. The
-  database moves to schema v23.
+  database moves to schema v24.
 - The TUI history shows the result of every check run.
 - The TUI footer follows the selected item: `D`, `w`, `v` and `d` in Review, `D`,
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
@@ -201,6 +210,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Writing the Sprint Review with `w` in the TUI now records that it was held, so
   the Facilitator stops reminding you, and no longer replaces an existing document
   without asking.
+- `item new` and `item edit` take values for `--desc` and `--accept` that start with
+  `-`, such as a list. They used to fail with `unexpected argument`.
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.

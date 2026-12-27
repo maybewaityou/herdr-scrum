@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, WorkspaceMode};
 use crate::domain::{
     AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
-    ReviewState, Rework, ReworkBy, Status,
+    ReviewState, Rework, ReworkBy, Status, hanging,
 };
 use crate::herdr::Herdr;
 use crate::store::{NewRework, Store};
@@ -282,26 +282,34 @@ pub(super) fn rejection(review: &ItemReview, language: &AgentLanguage) -> String
         parts.push(note.to_string());
     }
     let zh = language.is_chinese();
-    let unmet: Vec<String> = review
-        .dod
-        .iter()
-        .filter(|entry| !entry.met)
-        .map(|entry| {
-            let text = entry.text.trim();
-            match entry.note.as_deref().map(str::trim) {
-                Some(note) if !note.is_empty() && zh => format!("- {text}：{note}"),
-                Some(note) if !note.is_empty() => format!("- {text}: {note}"),
-                _ => format!("- {text}"),
-            }
-        })
-        .collect();
-    if !unmet.is_empty() {
-        let heading = if zh {
-            "未满足的完成定义（Definition of Done）："
-        } else {
-            "Unmet Definition of Done entries:"
-        };
-        parts.push(format!("{heading}\n{}", unmet.join("\n")));
+    let (criteria, dod) = if zh {
+        (
+            "未满足的验收标准：",
+            "未满足的完成定义（Definition of Done）：",
+        )
+    } else {
+        (
+            "Unmet acceptance criteria:",
+            "Unmet Definition of Done entries:",
+        )
+    };
+    for (heading, verdicts) in [(criteria, &review.criteria), (dod, &review.dod)] {
+        let unmet: Vec<String> = verdicts
+            .iter()
+            .filter(|entry| !entry.met)
+            .map(|entry| {
+                let text = entry.text.trim();
+                let entry = match entry.note.as_deref().map(str::trim) {
+                    Some(note) if !note.is_empty() && zh => format!("{text}：{note}"),
+                    Some(note) if !note.is_empty() => format!("{text}: {note}"),
+                    _ => text.to_string(),
+                };
+                format!("- {}", hanging(&entry, 2))
+            })
+            .collect();
+        if !unmet.is_empty() {
+            parts.push(format!("{heading}\n{}", unmet.join("\n")));
+        }
     }
     parts.join("\n\n")
 }
@@ -444,8 +452,8 @@ pub(super) fn brief_section(reworks: &[Rework], language: &AgentLanguage) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{DodVerdict, ItemKind, NewItem, ReviewVerdict};
-    use crate::store::{NewFinalize, NewReview};
+    use crate::domain::{EntryVerdict, ItemKind, NewItem, ReviewVerdict};
+    use crate::store::{EntryVerdicts, NewFinalize, NewReview};
 
     struct Demo {
         store: Store,
@@ -485,7 +493,7 @@ mod tests {
             Self { store, board, item }
         }
 
-        fn review(&mut self, verdict: ReviewVerdict, note: &str, dod: &[DodVerdict]) {
+        fn review(&mut self, verdict: ReviewVerdict, note: &str, entries: EntryVerdicts<'_>) {
             let (board, key) = (self.board.id, self.item.key.as_str());
             self.store
                 .start_review(NewReview {
@@ -502,7 +510,7 @@ mod tests {
                 })
                 .expect("start review");
             self.store
-                .finish_review(board, key, verdict, Some(note), "t", false, dod)
+                .finish_review(board, key, verdict, Some(note), "t", false, entries)
                 .expect("finish review");
         }
 
@@ -533,8 +541,8 @@ mod tests {
         }
     }
 
-    fn verdict(text: &str, met: bool, note: Option<&str>) -> DodVerdict {
-        DodVerdict {
+    fn verdict(text: &str, met: bool, note: Option<&str>) -> EntryVerdict {
+        EntryVerdict {
             text: text.to_string(),
             met,
             note: note.map(str::to_string),
@@ -551,12 +559,21 @@ mod tests {
             verdict("changelog", true, Some("fine")),
             verdict("docs", false, None),
         ];
-        demo.review(ReviewVerdict::Rejected, "The retry has no test.", &dod);
+        let criteria = [
+            verdict("retries 3 times\nwith a delay", false, Some("only once")),
+            verdict("logs it", true, None),
+        ];
+        let entries = EntryVerdicts {
+            criteria: &criteria,
+            dod: &dod,
+        };
+        demo.review(ReviewVerdict::Rejected, "The retry has no test.", entries);
 
         assert_eq!(
             demo.suggestion(AgentLanguage::English).as_deref(),
             Some(
                 "The retry has no test.\n\n\
+                 Unmet acceptance criteria:\n- retries 3 times\n  with a delay: only once\n\n\
                  Unmet Definition of Done entries:\n- tests pass: 2 failed\n- docs"
             )
         );
@@ -564,19 +581,28 @@ mod tests {
             demo.suggestion(AgentLanguage::Chinese).as_deref(),
             Some(
                 "The retry has no test.\n\n\
+                 未满足的验收标准：\n- retries 3 times\n  with a delay：only once\n\n\
                  未满足的完成定义（Definition of Done）：\n- tests pass：2 failed\n- docs"
             )
         );
 
         // What was said when it was approved is no reason to return it.
-        demo.review(ReviewVerdict::Approved, "all good", &[]);
+        demo.review(
+            ReviewVerdict::Approved,
+            "all good",
+            EntryVerdicts::default(),
+        );
         assert_eq!(demo.suggestion(AgentLanguage::English), None);
     }
 
     #[test]
     fn a_failed_merge_is_the_suggestion_after_a_review() {
         let mut demo = Demo::in_review();
-        demo.review(ReviewVerdict::Approved, "all good", &[]);
+        demo.review(
+            ReviewVerdict::Approved,
+            "all good",
+            EntryVerdicts::default(),
+        );
         demo.failed_merge(Some("conflict in src/a.rs"));
         assert_eq!(
             demo.suggestion(AgentLanguage::English).as_deref(),
@@ -635,7 +661,11 @@ mod tests {
             )
         );
 
-        demo.review(ReviewVerdict::Rejected, "The tests are wrong.", &[]);
+        demo.review(
+            ReviewVerdict::Rejected,
+            "The tests are wrong.",
+            EntryVerdicts::default(),
+        );
         assert_eq!(
             demo.suggestion(AgentLanguage::English).as_deref(),
             Some("The tests are wrong.")
@@ -645,7 +675,11 @@ mod tests {
     #[test]
     fn reasons_from_an_earlier_visit_to_review_are_not_suggested() {
         let mut demo = Demo::in_review();
-        demo.review(ReviewVerdict::Rejected, "no tests", &[]);
+        demo.review(
+            ReviewVerdict::Rejected,
+            "no tests",
+            EntryVerdicts::default(),
+        );
         demo.failed_merge(Some("conflict"));
         let (board, key) = (demo.board.id, demo.item.key.clone());
         let rework = NewRework {
