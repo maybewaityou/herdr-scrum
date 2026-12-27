@@ -62,8 +62,8 @@ impl App {
                 self.view.sprint_form = None;
                 if started {
                     // A new sprint means new work: leave any history view
-                    // behind and follow the freshly started sprint.
-                    self.view.sprint_view = SprintView::Sprint(sprint.id);
+                    // behind.
+                    self.view.sprint_view = SprintView::CurrentWork;
                     self.view.selected_col = 0;
                     self.view.selected_row = 0;
                     self.view.details_scroll = 0;
@@ -83,14 +83,9 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let SprintView::Sprint(id) = self.view.sprint_view else {
+        let Some(sprint) = self.view.viewed_sprint() else {
             self.view
-                .error("select a sprint first (V), then press E".to_string());
-            return;
-        };
-        let Some(sprint) = self.view.sprints.iter().find(|sprint| sprint.id == id) else {
-            self.view
-                .error("sprint not found; press r to reload".to_string());
+                .error(ui::tr("no active sprint · V selects a planned one"));
             return;
         };
         if sprint.state.is_finished() {
@@ -307,17 +302,9 @@ impl App {
         match self.store.list_sprints(self.board.id) {
             Ok(sprints) => {
                 self.view.sprints = sprints;
-                let selected = match self.view.sprint_view {
-                    SprintView::All => 0,
-                    SprintView::Sprint(id) => self
-                        .view
-                        .sprints
-                        .iter()
-                        .position(|sprint| sprint.id == id)
-                        .map(|index| index + 1)
-                        .unwrap_or(0),
-                };
-                self.view.sprint_history = Some(SprintHistory { selected });
+                self.view.sprint_history = Some(SprintHistory {
+                    selected: self.view.sprint_view,
+                });
                 self.view
                     .info("sprint history: ↑/↓ select · Enter view · Esc close".to_string());
             }
@@ -325,42 +312,30 @@ impl App {
         }
     }
 
+    /// Go `step` entries down in the list, around its ends.
+    pub(super) fn select_sprint_view(&mut self, step: isize) {
+        let views = self.view.sprint_views();
+        if let Some(history) = &mut self.view.sprint_history {
+            let current = views.iter().position(|view| *view == history.selected);
+            let next = (current.unwrap_or(0) + views.len()).saturating_add_signed(step);
+            history.selected = views[next % views.len()];
+        }
+    }
+
     pub(super) fn apply_sprint_history_selection(&mut self) {
-        let Some(selected) = self
-            .view
-            .sprint_history
-            .as_ref()
-            .map(|history| history.selected)
-        else {
+        let Some(history) = self.view.sprint_history.take() else {
             return;
         };
 
-        let target = if selected == 0 {
-            SprintView::All
-        } else {
-            let Some(sprint) = self.view.sprints.get(selected - 1) else {
-                return;
-            };
-            SprintView::Sprint(sprint.id)
-        };
-        let label = match target {
-            SprintView::All => "all items".to_string(),
-            SprintView::Sprint(id) => self
-                .view
-                .sprints
-                .iter()
-                .find(|sprint| sprint.id == id)
-                .map(|sprint| format!("{} ({})", sprint.name, sprint.state.as_str()))
-                .unwrap_or_else(|| format!("#{id}")),
-        };
-
-        self.view.sprint_view = target;
-        self.view.sprint_history = None;
+        self.view.sprint_view = history.selected;
         self.view.selected_col = 0;
         self.view.selected_row = 0;
         self.view.details_scroll = 0;
         match self.load_items() {
-            Ok(()) => self.view.info(format!("viewing {label}")),
+            Ok(()) => {
+                let label = ui::sprint_view_label(&self.view);
+                self.view.info(ui::fill("viewing: {}", &[label]));
+            }
             Err(error) => self.view.error(format!("view: {error}")),
         }
     }
@@ -371,6 +346,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::{GoalOutcome, Status};
+    use crate::tui::app::App;
     use crate::tui::app::forms::{
         SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode,
     };
@@ -389,14 +365,14 @@ mod tests {
             mode: SprintMode::StartNow,
             field: SprintField::Start,
         });
+        app.view.sprint_view = SprintView::All;
         app.submit_sprint_form();
 
         let sprint = app.store.current_sprint(app.board.id).unwrap().unwrap();
         assert_eq!(sprint.goal.as_deref(), Some("ship it"));
         assert_eq!(sprint.total_days(), Some(7));
         assert!(app.view.sprint_form.is_none());
-        // The board follows the sprint that was just started.
-        assert_eq!(app.view.sprint_view, SprintView::Sprint(sprint.id));
+        assert_eq!(app.view.sprint_view, SprintView::CurrentWork);
     }
 
     #[test]
@@ -462,6 +438,61 @@ mod tests {
         assert_eq!(updated.goal.as_deref(), Some("new"));
         assert_eq!(updated.total_days(), Some(4));
         assert!(app.view.sprint_edit_form.is_none());
+    }
+
+    #[test]
+    fn sprint_keys_act_on_the_active_sprint_in_the_current_work() {
+        let mut app = test_app();
+        let press = |app: &mut App, key| {
+            app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+            app.reload_if_changed();
+        };
+        let old = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.store.close_sprint(app.board.id).unwrap();
+        app.reload();
+        press(&mut app, 'E');
+        assert!(app.view.sprint_edit_form.is_none());
+        assert!(app.view.status.contains("no active sprint"));
+
+        let sprint = app.store.start_sprint(app.board.id, "s2", 7, None).unwrap();
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("plan me"), None)
+            .unwrap();
+        app.reload();
+        assert_eq!(app.view.sprint_view, SprintView::CurrentWork);
+
+        press(&mut app, 'E');
+        let form = app.view.sprint_edit_form.take().expect("edits");
+        assert_eq!((form.sprint_id, form.name.as_str()), (sprint.id, "s2"));
+
+        app.select_item(&item.key);
+        press(&mut app, 'P');
+        let item = app.store.get_item(app.board.id, &item.key).unwrap();
+        assert_eq!(item.unwrap().sprint_id, Some(sprint.id));
+
+        press(&mut app, 'I');
+        let review = app.view.sprint_review.take().expect("review");
+        assert_eq!(review.review.sprint.id, sprint.id);
+        press(&mut app, 'T');
+        let retro = app.view.retro.take().expect("retro");
+        assert_eq!(retro.retro.sprint.id, sprint.id);
+        press(&mut app, 'B');
+        assert_eq!(app.view.burndown.take().unwrap().sprint.id, sprint.id);
+        press(&mut app, 'F');
+        assert_eq!(app.view.cfd.take().unwrap().sprint.id, sprint.id);
+
+        press(&mut app, 'X');
+        assert_eq!(app.view.pending_close_sprint.as_ref().unwrap().name, "s2");
+        press(&mut app, 'y');
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+
+        // A sprint chosen with `V` keeps its own keys.
+        app.view.event_prompt = None;
+        app.view.sprint_view = SprintView::Sprint(old.id);
+        press(&mut app, 'E');
+        assert!(app.view.sprint_edit_form.is_none());
+        assert!(app.view.status.contains("read-only"));
     }
 
     #[test]
@@ -647,19 +678,56 @@ mod tests {
             .create_item(app.board.id, &sample_new_item("in sprint"), Some(sprint.id))
             .unwrap();
 
-        app.open_sprint_history();
+        let backlog = app
+            .store
+            .create_item(app.board.id, &sample_new_item("backlog"), None)
+            .unwrap();
+
+        let choose = |app: &mut App, keys: &[KeyCode]| {
+            app.handle_key(KeyCode::Char('V'), KeyModifiers::NONE);
+            for key in keys.iter().chain([&KeyCode::Enter]) {
+                app.handle_key(*key, KeyModifiers::NONE);
+            }
+            assert!(app.view.sprint_history.is_none());
+            let items = app.view.items.iter().map(|item| item.key.clone());
+            (app.view.sprint_view, items.collect::<Vec<_>>())
+        };
+        let both = vec![item.key.clone(), backlog.key];
         assert_eq!(
-            app.view.sprint_history.as_ref().map(|h| h.selected),
-            Some(0)
+            choose(&mut app, &[]),
+            (SprintView::CurrentWork, both.clone())
         );
+        assert_eq!(app.view.status, "viewing: Current work");
+        assert_eq!(
+            choose(&mut app, &[KeyCode::Down, KeyCode::Down]),
+            (SprintView::Sprint(sprint.id), vec![item.key])
+        );
+        assert_eq!(app.view.status, "viewing: Sprint s1 (active)");
+        assert_eq!(
+            choose(&mut app, &[KeyCode::Up]),
+            (SprintView::All, both.clone())
+        );
+        assert_eq!(
+            choose(&mut app, &[KeyCode::Down, KeyCode::Down]),
+            (SprintView::CurrentWork, both),
+            "around the end"
+        );
+    }
 
-        app.view.sprint_history.as_mut().unwrap().selected = 1;
-        app.apply_sprint_history_selection();
+    #[test]
+    fn a_sprint_that_starts_meanwhile_does_not_change_the_choice() {
+        let mut app = test_app();
+        let old = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.store.close_sprint(app.board.id).unwrap();
+        app.reload();
+        app.handle_key(KeyCode::Char('V'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Up, KeyModifiers::NONE);
 
-        assert_eq!(app.view.sprint_view, SprintView::Sprint(sprint.id));
-        assert_eq!(app.view.items.len(), 1);
-        assert_eq!(app.view.items[0].key, item.key);
-        assert!(app.view.sprint_history.is_none());
+        app.store.start_sprint(app.board.id, "s2", 7, None).unwrap();
+        app.reload();
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert_eq!(app.view.sprint_view, SprintView::Sprint(old.id));
     }
 
     #[test]

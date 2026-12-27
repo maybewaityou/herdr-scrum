@@ -32,25 +32,28 @@ fn sprint_schedule(sprint: &Sprint) -> String {
     }
 }
 
-pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
-    let sprint_label = match view.sprint_view {
-        SprintView::Sprint(id) => view
-            .sprints
-            .iter()
-            .find(|sprint| sprint.id == id)
-            .map(|sprint| {
-                format!(
-                    "viewing {} · {} · {}",
-                    sprint.name,
-                    sprint.state.as_str(),
-                    sprint_schedule(sprint)
-                )
-            })
-            .unwrap_or_else(|| format!("viewing #{id}")),
-        SprintView::All => match &view.sprint {
-            Some(sprint) => format!("{} · {}", sprint.name, sprint_schedule(sprint)),
-            None => tr("no active sprint").to_string(),
+/// Names the view on screen, for the header and status messages.
+pub fn sprint_view_label(view: &BoardView) -> String {
+    match view.sprint_view {
+        SprintView::CurrentWork => tr("Current work").to_string(),
+        SprintView::All => tr("All items").to_string(),
+        SprintView::Sprint(id) => match view.viewed_sprint() {
+            Some(sprint) => fill(
+                "Sprint {} ({})",
+                &[sprint.name.as_str(), tr(sprint.state.as_str())],
+            ),
+            None => format!("#{id}"),
         },
+    }
+}
+
+pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let viewed_sprint = view.viewed_sprint();
+    let sprint_label = match (viewed_sprint, view.sprint_view) {
+        // The view already names it.
+        (Some(sprint), SprintView::Sprint(_)) => sprint_schedule(sprint),
+        (Some(sprint), _) => format!("{} · {}", sprint.name, sprint_schedule(sprint)),
+        (None, _) => tr("no active sprint").to_string(),
     };
 
     let filter = if view.filter_mode {
@@ -62,10 +65,6 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     };
 
     // An active sprint in its last day gets a warning-coloured header.
-    let viewed_sprint = match view.sprint_view {
-        SprintView::Sprint(id) => view.sprints.iter().find(|sprint| sprint.id == id),
-        SprintView::All => view.sprint.as_ref(),
-    };
     let sprint_ending = viewed_sprint
         .filter(|sprint| sprint.state == SprintState::Active)
         .and_then(|sprint| sprint.days_left(ZonedDateTime::now().date()))
@@ -105,6 +104,12 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!("  {}  ·  ", view.board_name)),
+        // Before the Product Goal, whose length could push it off the screen.
+        Span::styled(
+            sprint_view_label(view),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  ·  "),
         Span::styled(
             view.product_goal
                 .as_deref()
@@ -387,6 +392,12 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             Style::default().fg(Color::Yellow),
         ));
     }
+    if view.marks_sprint(item) {
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{}", tr("this sprint")),
+            Style::default().fg(accent()),
+        )));
+    }
     if let Some(round) = view.checks.get(&item.id) {
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{}", tr(round.state.label())),
@@ -492,8 +503,8 @@ mod tests {
 
     use ratatui::text::Line;
 
-    use crate::domain::{ReviewState, Status};
-    use crate::tui::app::{BoardView, SpawnKind};
+    use crate::domain::{ReviewState, SprintState, Status};
+    use crate::tui::app::{BoardView, SpawnKind, SprintView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
 
@@ -517,6 +528,68 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    /// The text of the header line.
+    fn header(view: &BoardView, width: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, 40)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, view))
+            .expect("draw should succeed");
+        let cells = terminal.backend().buffer().content();
+        let row = &cells[usize::from(width)..2 * usize::from(width)];
+        row.iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn the_header_names_the_view() {
+        let mut view = sample_view();
+        assert!(header(&view, 200).contains("demo  ·  Current work  ·  no active sprint"));
+
+        let mut active = burndown_sprint();
+        active.ends_on = "2099-01-01".to_string();
+        let mut closed = burndown_sprint();
+        (closed.id, closed.name) = (2, "older".to_string());
+        closed.state = SprintState::Closed;
+        view.sprint = Some(active.clone());
+        view.sprints = vec![active, closed];
+        view.product_goal = Some("a goal that is longer than the header is wide ".repeat(3));
+
+        for (sprint_view, label, sprint) in [
+            (
+                SprintView::CurrentWork,
+                "Current work",
+                "sprint-1 · 2026-12-01",
+            ),
+            (SprintView::All, "All items", "sprint-1 · 2026-12-01"),
+            (
+                SprintView::Sprint(1),
+                "Sprint sprint-1 (active)",
+                "2026-12-01",
+            ),
+            (SprintView::Sprint(2), "Sprint older (closed)", "2026-12-01"),
+        ] {
+            view.sprint_view = sprint_view;
+            // The goal leaves no room for the rest at 80 columns.
+            let narrow = header(&view, 80);
+            assert!(
+                narrow.contains(&format!("demo  ·  {label}  ·  ")),
+                "{narrow}"
+            );
+            let wide = header(&view, 200);
+            assert!(wide.contains(&format!("…  ·  {sprint}")), "{wide}");
+        }
+    }
+
+    #[test]
+    fn a_backlog_card_says_that_it_is_in_the_active_sprint() {
+        let mut view = sample_view();
+        view.sprint = Some(burndown_sprint());
+        view.items[0].status = Status::Backlog;
+        let card = |view: &BoardView| card_text(&card_lines_for(view, 0, 0, &view.items[0]));
+        assert!(!card(&view).contains("this sprint"));
+        view.items[0].sprint_id = Some(1);
+        assert!(card(&view).contains("this sprint"));
     }
 
     #[test]

@@ -18,15 +18,20 @@ use crate::service::{SprintPlan, StandupReport};
 /// Which slice of items the board is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SprintView {
+    /// Every unfinished item and what the active sprint has finished. It names
+    /// no sprint, so each reload follows whichever is active by then.
     #[default]
+    CurrentWork,
     All,
     Sprint(i64),
 }
 
+/// The list to choose a [`SprintView`] from.
 #[derive(Debug, Clone)]
 pub struct SprintHistory {
-    /// 0 = "All items"; 1..=sprints.len() selects `sprints[selected - 1]`.
-    pub selected: usize,
+    /// The view itself rather than its position, because a sprint that starts
+    /// while the list is open moves the others down.
+    pub selected: SprintView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -483,16 +488,41 @@ impl BoardView {
         self.status_is_error = true;
     }
 
+    /// The views to choose from, in the order they are listed.
+    pub fn sprint_views(&self) -> Vec<SprintView> {
+        let sprints = self.sprints.iter();
+        [SprintView::CurrentWork, SprintView::All]
+            .into_iter()
+            .chain(sprints.map(|sprint| SprintView::Sprint(sprint.id)))
+            .collect()
+    }
+
+    /// The sprint on screen: the chosen one, or else the active one.
+    pub fn viewed_sprint(&self) -> Option<&Sprint> {
+        match self.sprint_view {
+            SprintView::Sprint(id) => self.sprints.iter().find(|sprint| sprint.id == id),
+            SprintView::CurrentWork | SprintView::All => self.sprint.as_ref(),
+        }
+    }
+
+    /// Whether the card should say that this item is in the active sprint. The
+    /// Backlog column mixes such items with the rest of the Product Backlog.
+    pub fn marks_sprint(&self, item: &Item) -> bool {
+        !matches!(self.sprint_view, SprintView::Sprint(_))
+            && item.status == Status::Backlog
+            && self
+                .sprint
+                .as_ref()
+                .is_some_and(|sprint| item.sprint_id == Some(sprint.id))
+    }
+
     /// A closed sprint is shown read-only so history cannot be rewritten.
     pub fn read_only(&self) -> bool {
         match self.sprint_view {
-            SprintView::Sprint(id) => self
-                .sprints
-                .iter()
-                .find(|sprint| sprint.id == id)
-                .map(|sprint| sprint.state.is_finished())
-                .unwrap_or(true),
-            SprintView::All => false,
+            SprintView::Sprint(_) => self
+                .viewed_sprint()
+                .is_none_or(|sprint| sprint.state.is_finished()),
+            SprintView::CurrentWork | SprintView::All => false,
         }
     }
 

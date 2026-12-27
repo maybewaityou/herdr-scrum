@@ -81,6 +81,10 @@ pub enum SprintFilter {
     All,
     Current,
     Backlog,
+    /// Every unfinished item, plus the Done and Cancelled ones of the active
+    /// sprint. Without an active sprint, only those of finished sprints are
+    /// left out.
+    CurrentWork,
 }
 
 impl Store {
