@@ -53,6 +53,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- The TUI header shows how many items wait for you, such as `⚠ your turn: 3 (y)`, at any
+  width and whatever is on screen. `y` selects the next one, in another column if
+  necessary, and clears a filter that hides it. It goes by the same rules as the
+  notifications, but needs no setting, and an item counts until you have dealt with it.
+  An agent, Reviewer or Finalizer that is Waiting for Approval counts right away. What
+  somebody is at work on does not count, nor does an item that you blocked yourself.
+  The database moves to schema v29 to record what you did yourself, and backups carry it.
+  What happened before the upgrade, or is in an older backup, does not always tell who did
+  it. A block then counts as yours, and a Completion Report as the agent's if the item had
+  one.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -260,6 +270,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `i` on the board is now taken by the new `toggle_details` action. If you had bound
   another action to `i` under `[keys]`, that binding is ignored until you also bind
   `toggle_details` to a free key.
+- `y` on the board is now taken by the new `your_turn` action. If you had bound
+  another action to `y` under `[keys]`, that binding is ignored until you also bind
+  `your_turn` to a free key.
 - The TUI header has a line of its own for what an action came to. The board, the
   Product Goal and the sprint moved into its border. The number of marked items
   stays there for as long as there are any.

@@ -302,6 +302,9 @@ pub struct BoardView {
     /// How the current work ended per item id, once it did: with a Completion
     /// Report, or only with the agent stopping.
     pub completions: HashMap<i64, Completion>,
+    /// Keys of the items that wait for the human, on the whole board and not only in
+    /// the part of it on screen. See [`Self::turns`].
+    pub your_turns: HashSet<String>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
@@ -580,6 +583,35 @@ impl BoardView {
         })
     }
 
+    /// Keys of the items that are the human's turn. One that they are at does not
+    /// need them, as in [`Self::auto_review`].
+    pub fn turns(&self) -> impl Iterator<Item = &String> {
+        let turns = self.your_turns.iter();
+        turns.filter(|key| !self.pending.contains_key(*key))
+    }
+
+    /// The next item after the selected one that is the human's turn: down the
+    /// column, then through those to its right, then from the start. That is the
+    /// selected one again if there is no other. The filter does not matter; an item
+    /// without a column on screen is left out.
+    pub fn next_turn(&self) -> Option<&Item> {
+        let columns = self.columns();
+        let before = columns.iter().take(self.selected_col);
+        let mut passed: usize = before.map(|column| self.items_of(*column).len()).sum();
+        let items: Vec<&Item> = columns
+            .iter()
+            .flat_map(|column| self.items_of(*column))
+            .collect();
+        if let Some(selected) = self.selected_item() {
+            let at = items.iter().position(|item| item.id == selected.id);
+            passed = at.map_or(passed, |at| at + 1);
+        }
+        let turns: HashSet<&String> = self.turns().collect();
+        let (passed, ahead) = items.split_at(passed);
+        let mut in_turn = ahead.iter().chain(passed);
+        in_turn.find(|item| turns.contains(&item.key)).copied()
+    }
+
     /// The acceptance criteria of an item with the verdicts of its last review.
     pub fn acceptance(&self, item: &Item) -> Acceptance {
         let review = self.reviews.get(&item.id);
@@ -665,22 +697,27 @@ impl BoardView {
     }
 
     pub fn items_in_column(&self, column: usize) -> Vec<&Item> {
-        let Some(column_kind) = self.columns().get(column).copied() else {
+        let Some(column) = self.columns().get(column).copied() else {
             return Vec::new();
         };
-        match column_kind {
+        let mut items = self.items_of(column);
+        items.retain(|item| self.matches_filter(item));
+        items
+    }
+
+    /// Everything in a column, whatever the filter.
+    fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
+        match column {
             BoardColumn::Status(status) => self
                 .items
                 .iter()
-                .filter(|item| {
-                    item.archived_at.is_none() && item.status == status && self.matches_filter(item)
-                })
+                .filter(|item| item.archived_at.is_none() && item.status == status)
                 .collect(),
             BoardColumn::Archived => {
                 let mut items: Vec<&Item> = self
                     .items
                     .iter()
-                    .filter(|item| item.archived_at.is_some() && self.matches_filter(item))
+                    .filter(|item| item.archived_at.is_some())
                     .collect();
                 // Most recently archived first.
                 items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));

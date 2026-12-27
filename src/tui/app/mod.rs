@@ -20,7 +20,7 @@ use crate::service::retro::RetroDraft;
 use crate::service::{
     PreparationStep, ReworkOutcome, RunningBuild, StartOutcome, Undelivered, agent_status_by_pane,
     announce, cleanup_finished_rounds, clear_item_badges, refresh_changed_badges,
-    refresh_workspace_summary, release_managed_tab, sync_agents,
+    refresh_workspace_summary, release_managed_tab, sync_agents, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui;
@@ -490,6 +490,10 @@ impl App {
             Ok(reviews) => self.view.auto_reviews = reviews,
             Err(error) => problems.push(format!("Automatic Review: {error:#}")),
         }
+        match your_turns(&self.store, &self.board, &self.config) {
+            Ok(keys) => self.view.your_turns = keys,
+            Err(error) => problems.push(format!("your turn: {error}")),
+        }
         self.view.completions.clear();
         for item in &self.view.items {
             match self.store.completion(item) {
@@ -729,6 +733,10 @@ mod tests {
         second.reload();
         first.reload();
         assert_eq!(std::fs::read_to_string(&sent).expect("sent"), news);
+        // It waits for the human all the same.
+        for app in [&first, &second] {
+            assert_eq!(app.view.turns().collect::<Vec<_>>(), ["S-1"]);
+        }
 
         // Every write makes the others reload. If looking for news were one, they
         // would never come to rest.

@@ -84,6 +84,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "backlog" => "待办",
         // Footer
         "Navigate" => "导航",
+        "Your turn" => "轮到你",
         "Details" => "详情",
         "Full details" => "完整详情",
         "New" => "新建",
@@ -152,6 +153,7 @@ pub fn tr(text: &'static str) -> &'static str {
         // Help descriptions
         "previous / next column" => "上一列 / 下一列",
         "next / previous item" => "下一项 / 上一项",
+        "next item that is your turn" => "下一个轮到你的工作项",
         "full details (read-only)" => "完整详情(只读)",
         "show / hide details" => "显示 / 隐藏详情",
         "scroll details (when shown)" => "滚动详情(显示时)",
@@ -205,6 +207,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
         "overdue {}d · X to close" => "已超期 {} 天 · 按 X 关闭",
+        "your turn: {} ({})" => "轮到你：{}（{}）",
         "New version · press {} and reopen the board" => "有新版本 · 按 {} 退出后重新打开看板",
         "New version: {}, then reopen" => "有新版本：按 {} 后重新打开",
         "New: {}, then reopen" => "新版：按 {} 后重开",
@@ -507,6 +510,9 @@ pub fn tr(text: &'static str) -> &'static str {
         "[ Save sprint ]" => "[ 保存冲刺 ]",
         // Status messages
         "no item selected" => "未选择工作项",
+        "no item needs you now" => "现在没有轮到你的工作项",
+        "what needs you is in a column that is not shown" => "轮到你的工作项所在的列没有显示",
+        "filter cleared to show {}" => "已清除过滤，以显示 {}",
         "focused agent {} of {}" => "已跳到 Agent {}（{}）",
         "{}: its agent is not running; focused its tab" => "{} 的 Agent 不在运行；已跳到它的标签页",
         "{}: its agent is not running; focused its workspace" => {

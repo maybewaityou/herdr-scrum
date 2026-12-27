@@ -179,8 +179,8 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
-#        n new · s start · f focus · v review · D diff · m move · d done ·
-#        / filter · r reload)
+#        y your turn · n new · s start · f focus · v review · D diff ·
+#        m move · d done · / filter · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -441,6 +441,24 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 `◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
 `5·P1` or only the priority. In its title it shortens the status and keeps the number of
 items: `In Pr… (12)`.
+
+<a id="your-turn"></a>
+While items wait for you, the header starts with their number, such as
+`⚠ your turn: 3 (y)`. It counts the whole board, also what is off the screen, hidden by
+the filter or not in the sprint you are viewing. `y` selects the next of them, in the
+order of the columns, and goes back to the first after the last. If the filter hides
+that item, the filter is cleared; if the view lacks one, the board goes back to *Current
+work*. An item counts while
+
+- it waits for you to accept it, or its review or merge ended without that,
+- its agent ran `item block`, or stopped without a report,
+- Automatic Review or Automatic Acceptance stopped and left it to you, or
+- its agent, Reviewer or Finalizer is Waiting for Approval, from the first moment.
+
+These are the rules for [notifications](#notifications), but the number needs no
+setting, and an item counts until you have dealt with it, however long that takes. What
+somebody is at work on does not count, and neither does an item that you blocked or moved
+to Review yourself. If you cancel a review or a merge, the item waits for you as before.
 
 The board can run the whole sprint loop without the CLI:
 
@@ -1171,7 +1189,8 @@ sent is kept in a separate table that is not backed up. `doctor` validates
 
 A desktop notification means that an item cannot go on without you. What agents or
 Automatic Review deal with, such as a report that is reviewed next, is not announced,
-and neither is what you do yourself. Two settings decide what you are told:
+and neither is what you do yourself. The header of the board [counts the items that wait
+for you](#your-turn) in any case. Two settings decide what you are told:
 
 | You are told that | by |
 |---|---|
@@ -1340,7 +1359,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `toggle_details`, `burndown`, `cfd`,
-`swimlane`. A character already used by another action is ignored; arrows, Enter,
+`swimlane`, `your_turn`. A character already used by another action is ignored; arrows, Enter,
 Esc, Ctrl-* and the detail scroll keys stay fixed.
 
 The board opens without the Details panel, so that the columns have the whole
@@ -1350,13 +1369,13 @@ board that is open, never the config file.
 
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
-`s` in Ready. In a narrow window the most useful ones stay, and `?` and `q` are
-always there; `?` lists every key with its default. While a form or another
-overlay is open, the footer shows the keys of that instead, and the one that
-closes it is always there. The line above the columns shows what an action came
-to, or why a key did nothing, until you press the next key. What a background
-start or merge reports while a form or another overlay is open appears once that
-is closed.
+`s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
+most useful ones stay, and `?` and `q` are always there; `?` lists every key with
+its default. While a form or another overlay is open, the footer shows the keys of
+that instead, and the one that closes it is always there. The line above the columns
+shows what an action came to, or why a key did nothing, until you press the next
+key. What a background start or merge reports while a form or another overlay is
+open appears once that is closed.
 
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.
@@ -1556,6 +1575,7 @@ details = false     # true: the board opens with the Details panel
 diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
+your_turn = "y"
 new_item = "n"
 move = "m"
 start = "s"
