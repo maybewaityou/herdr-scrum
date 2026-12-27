@@ -4,6 +4,8 @@
 //! The CLI and the TUI both call [`rework_item`], so the status, the message to
 //! the agent and the record in the history cannot come apart.
 
+use std::slice;
+
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
@@ -21,6 +23,7 @@ use super::finalize::own_command;
 use super::moves::{MoveOptions, MoveOutcome, guard_blockers, push_flow_warnings, settle_move};
 use super::prepare::PreparationStep;
 use super::start::{StartOptions, StartOutcome, start_rework, worktree_commit_instruction};
+use super::sync::HandBack;
 use super::worktree::item_worktree_path;
 
 /// Who will do the Rework of an item.
@@ -174,7 +177,8 @@ fn tell_linked_agent(
     let key = before.key.clone();
     let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
     let message = message(&before, &board.slug, rework.reason, mode, &options.language);
-    if let Err(error) = Herdr::new().agent_prompt(&agent, &message) {
+    let herdr = Herdr::new();
+    if let Err(error) = herdr.agent_prompt(&agent, &message) {
         // It may have asked something since the check.
         if error.is_agent_blocked() {
             return Err(waiting_for_approval(&before, &agent));
@@ -185,7 +189,9 @@ fn tell_linked_agent(
         ));
     }
 
-    let after = store
+    // Herdr returns from the prompt some time after the agent has started.
+    let hand_back = HandBack::begin(store, &herdr, slice::from_ref(&before));
+    let mut after = store
         .rework_item(board.id, &key, rework, None)
         .map_err(|error| {
             anyhow!(
@@ -193,7 +199,10 @@ fn tell_linked_agent(
                  {error}"
             )
         })?;
-    let mut outcome = MoveOutcome::default();
+    let mut outcome = MoveOutcome {
+        warnings: hand_back.finish(store, slice::from_mut(&mut after)),
+        ..MoveOutcome::default()
+    };
     settle_move(
         store,
         board,
