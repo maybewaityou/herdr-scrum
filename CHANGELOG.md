@@ -95,7 +95,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `item show` (`criteria` in `--json`), the TUI details and the Done dialog show the
   verdict on each criterion with the Reviewer's note. Unmet ones are part of the reason
   for a Rework. The Done dialog lists the criteria without a review as well, and
-  scrolls with `j` / `k` if it does not fit.
+  scrolls with `j` / `k` if it does not fit. Long criteria, DoD entries and notes are
+  wrapped by display width and aligned with their text, in Chinese too.
 - `item check KEY` runs the Definition of Done checks of an item in Review by hand,
   whether or not Automatic Review is on.
 - `item show --json` has the state of the checks in `check_round`, the commit they
@@ -165,6 +166,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   checkout, or after a change of the check's command, they run as before. The
   database moves to schema v24.
 - The TUI history shows the result of every check run.
+- The TUI details say why Automatic Review needs you directly under the title, and in
+  the full details (`Enter`) before the description. Verdicts and other long text no
+  longer push it out of the panel.
+- The sprint planner and `item refine` ask for acceptance criteria as a Markdown list,
+  because the Reviewer judges every list item on its own.
 - The TUI footer follows the selected item: `D`, `w`, `v` and `d` in Review, `D`,
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
   while there are any. It shows the keys set under `[keys]`. In a narrow window the
@@ -215,6 +221,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   without asking.
 - `item new` and `item edit` take values for `--desc` and `--accept` that start with
   `-`, such as a list. They used to fail with `unexpected argument`.
+- The details panel of the TUI scrolls to its last line, even when long text wraps.
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.

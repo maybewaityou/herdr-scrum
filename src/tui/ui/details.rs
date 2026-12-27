@@ -45,13 +45,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         // The panel is short, and this can be why the human has to act.
         if let Some(review) = view.auto_review(item) {
             let yellow = Style::default().fg(Color::Yellow);
-            lines.extend(hanging(
-                Span::styled("auto review: ", yellow),
-                Span::raw(" ".repeat(13)),
-                &auto_review_text(review),
-                yellow,
-                width,
-            ));
+            let text = auto_review_text(review);
+            lines.extend(panel_field("auto review:", &text, yellow, width));
         }
         if item.archived_at.is_some() {
             lines.push(Line::from(Span::styled(
@@ -68,7 +63,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             lines.push(Line::from(format!("acceptance:  {}", acceptance.summary())));
             lines.extend(acceptance_lines(&acceptance, width));
         } else if let Some(acceptance) = &item.acceptance {
-            lines.push(Line::from(format!("acceptance:  {acceptance}")));
+            let style = Style::default();
+            lines.extend(panel_field("acceptance:", acceptance, style, width));
         }
         match view.completions.get(&item.id) {
             Some(Completion::Reported { summary, .. }) => {
@@ -93,12 +89,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .as_deref()
                 .map(|note| format!(" · {note}"))
                 .unwrap_or_default();
-            lines.push(Line::from(format!(
-                "review:      {} · {}{}",
-                tr(review.state.label()),
-                review.reviewer_agent,
-                note
-            )));
+            let state = tr(review.state.label());
+            let text = format!("{state} · {}{note}", review.reviewer_agent);
+            lines.extend(panel_field("review:", &text, Style::default(), width));
         }
         if let Some(finalize) = view.finalizes.get(&item.id)
             && finalize.state != FinalizeState::Cancelled
@@ -285,15 +278,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             )));
         } else {
             for event in events.iter().rev().take(10).rev() {
-                lines.push(event_line(event));
-                if let Some(note) = view.history_note(event) {
-                    for note_line in note.lines() {
-                        lines.push(Line::from(Span::styled(
-                            format!("    {note_line}"),
-                            Style::default().fg(Color::Yellow),
-                        )));
-                    }
-                }
+                push_event(&mut lines, view, event, width);
             }
         }
     } else {
@@ -478,15 +463,7 @@ pub(super) fn draw_item_detail(
         )));
     } else {
         for event in &detail.events {
-            lines.push(event_line(event));
-            if let Some(note) = view.history_note(event) {
-                for note_line in note.lines() {
-                    lines.push(Line::from(Span::styled(
-                        format!("    {note_line}"),
-                        Style::default().fg(Color::Yellow),
-                    )));
-                }
-            }
+            push_event(&mut lines, view, event, text_width);
         }
     }
 
@@ -597,6 +574,22 @@ fn detail_field(label: &'static str, value: &str) -> Line<'static> {
         ),
         Span::raw(value.to_string()),
     ])
+}
+
+/// A field of the panel, with its further lines aligned.
+fn panel_field(label: &str, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
+    let label = Span::styled(format!("{label:<13}"), style);
+    hanging(label, Span::raw(" ".repeat(13)), text, style, width)
+}
+
+/// An entry of the history, with its note.
+fn push_event(lines: &mut Vec<Line<'static>>, view: &BoardView, event: &ItemEvent, width: usize) {
+    lines.push(event_line(event));
+    if let Some(note) = view.history_note(event) {
+        let blank = Span::raw("    ");
+        let yellow = Style::default().fg(Color::Yellow);
+        lines.extend(hanging(blank.clone(), blank, note, yellow, width));
+    }
 }
 
 fn event_line(event: &ItemEvent) -> Line<'static> {
@@ -846,6 +839,44 @@ mod tests {
     }
 
     #[test]
+    fn a_long_note_of_the_reviewer_is_aligned_in_its_other_places() {
+        for text in LONG_ENTRIES {
+            let mut view = sample_view();
+            view.selected_col = 1; // Ready column, where the sample item lives
+            let mut review = judged_review();
+            review.criteria.clear();
+            review.note = Some(text.to_string());
+            view.reviews.insert(1, review);
+            view.items[0].acceptance = Some(format!("- {text}"));
+            view.events.insert(
+                1,
+                vec![ItemEvent {
+                    id: 1,
+                    item_id: 1,
+                    at: "2026-12-10T00:01:00Z".to_string(),
+                    kind: "review_rejected".to_string(),
+                    from_status: None,
+                    to_status: None,
+                    note: Some(text.to_string()),
+                }],
+            );
+            for width in [80, 104] {
+                let cells = screen_cells(width, 50, |frame| {
+                    draw_details(frame, &view, frame.area());
+                });
+                assert_wrapped(&entry_rows(&cells, "acceptance:  ").0, &format!("- {text}"));
+                let verdict = format!("agent rejected · reviewer · {text}");
+                assert_wrapped(&entry_rows(&cells, "review:      ").0, &verdict);
+                let event = cells
+                    .iter()
+                    .position(|row| row.concat().contains("review_rejected"));
+                let note = &cells[event.expect("the event") + 1..];
+                assert_wrapped(&entry_rows(note, "    ").0, text);
+            }
+        }
+    }
+
+    #[test]
     fn the_panel_scrolls_to_the_end_of_wrapped_text_and_no_further() {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
@@ -871,13 +902,31 @@ mod tests {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
         view.items[0].acceptance = Some("Uploads:\n- are retried\n- are logged".to_string());
-        let without = panel(&view).len();
-        assert!(!panel(&view).join("\n").contains("[ ] are retried"));
+        let lines = |view: &BoardView| -> Vec<String> {
+            let panel = panel(view).into_iter().skip(3);
+            let lines = panel.map(|line| line.trim_end().to_string());
+            lines
+                .take_while(|line| !line.starts_with("sprint:"))
+                .collect()
+        };
+        // Nobody has judged them: the panel is short and has no marks yet.
+        let unjudged = [
+            "acceptance:  Uploads:",
+            "             - are retried",
+            "             - are logged",
+        ];
+        assert_eq!(lines(&view), unjudged);
 
         view.reviews.insert(1, judged_review());
-        // The heading takes the line of the text; three lines and a note follow,
-        // and the round has a line of its own.
-        assert_eq!(panel(&view).len(), without + 5);
+        let judged = [
+            "acceptance:  1/2",
+            "  Uploads:",
+            "  [x] are retried",
+            "  [!] are logged",
+            "      │ no size",
+            "review:      agent rejected · reviewer · missing tests",
+        ];
+        assert_eq!(lines(&view), judged);
         let pane = panel(&view).join("\n");
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),

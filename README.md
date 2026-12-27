@@ -897,8 +897,8 @@ starts this:
    next report.
 
 It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
-you`, `item show` and the details say why, and with `notifications.enabled` you are
-told once:
+you`, `item show` and the top of the details say why, and with
+`notifications.enabled` you are told once:
 
 - The item was not accepted, and has already been returned `max_rework` times in a row
   (default 2; 0 never returns one). When you return it yourself with `item rework`, the

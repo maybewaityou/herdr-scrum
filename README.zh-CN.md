@@ -634,7 +634,7 @@ enforce = "block"
 2. 请审核者(`[review] agent`)审核,与 `item review start` 相同。有校验失败时,`enforce = "warn"` 把结果写进审核简报,由审核者判断;`block` 不经审核直接退回。
 3. 审核通过后,工作项留在 Review 等你接受。审核驳回时,工作项带着审核者的备注退回[返工](#返工rework),下次报告完工时从头再来。
 
-需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情说明原因;`notifications.enabled` 开启时通知你一次。这些情况会停下:
+需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时通知你一次。这些情况会停下:
 
 - 没有通过,而且已经连续自动退回了 `max_rework` 次(默认 2;0 表示从不自动退回)。你自己用 `item rework` 退回之后重新计数。
 - 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
