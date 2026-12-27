@@ -26,6 +26,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
+- See what an item changed, with the diff tool of your choice, before you accept it
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
   the worktree, moves the item to Done, and closes the implementation
@@ -161,8 +162,8 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
-#        n new · s start · f focus · v review · m move · d done · / filter ·
-#        r reload)
+#        n new · s start · f focus · v review · D diff · m move · d done ·
+#        / filter · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -724,6 +725,55 @@ it only had a question, answer it; the agent can report from Review as well,
 which removes the mark. When an item goes back to In Progress, its report stays
 in the history only.
 
+### Looking at the changes
+
+`D` in the TUI shows what an item has changed, so that you can judge it before you
+accept it. The board has no diff viewer of its own: it runs your command in a Herdr
+pane over the board, in the item's worktree. The board is back when the command ends.
+
+```toml
+[ui]
+diff_command = "git diff {base}...{branch}"   # default
+```
+
+| Placeholder | Value |
+|---|---|
+| `{base}` | the item's Base Branch |
+| `{branch}` | the item's branch |
+| `{worktree}` | the path of the item's worktree |
+| `{key}` | the item's key, such as `S-12` |
+| `{board}` | the board's slug, for `herdr-scrum --board` |
+
+- The command runs with `sh`. Values are quoted where the shell needs it, so leave
+  out quotes of your own.
+- The default shows what accepting the item would merge, so uncommitted changes are
+  not in it.
+- Only items started in `worktree` mode have a branch to compare. After the worktree
+  is removed, commands without `{worktree}` still work, in the main checkout.
+- The pane waits for Enter if the command fails or ends within two seconds, as a pager
+  does when the diff fits on the screen.
+
+To comment on lines and send the comments back as Rework, use
+[`plannotator-tui`](https://github.com/plannotator/plannotator-tui):
+
+```toml
+[ui]
+diff_command = '''
+notes=$(mktemp) &&
+PLANNOTATOR_TUI_DELIVER_CMD="sed '/^Treat the findings above/,\$d' >> $notes" \
+  plannotator-tui review {worktree} --base {base} &&
+if [ -s "$notes" ]; then
+  herdr-scrum --board {board} item rework {key} --from-file - < "$notes"
+fi
+'''
+```
+
+Write your comments and send them with `E`. Once you quit with `q`, `item rework`
+returns the item to its agent with all of them; without comments nothing happens.
+`sed` drops the closing instructions that `plannotator-tui` adds, because they tell
+the agent not to change any code yet. The pane has to find both programs on the
+`PATH` of the Herdr server; [Install](#install) shows how to link `herdr-scrum`.
+
 ### Rework
 
 `item rework KEY "reason"` returns an item from Review in one step: it moves the
@@ -986,7 +1036,7 @@ Cancelled items are not shown as overdue.
 `[ui] columns` sets the column subset and order; unknown or duplicate names
 are ignored and an empty list restores the standard six. `[keys]` overrides
 single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
-`review`, `rework`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`,
+`review`, `rework`, `diff`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`,
 `unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `standup`, `planner`,
@@ -1112,6 +1162,7 @@ mouse = true
 theme = "default"   # or "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
 new_item = "n"
@@ -1280,6 +1331,7 @@ TUI item actions mirror the CLI:
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
+| — | `D` (the item's changes; see [Looking at the changes](#looking-at-the-changes)) |
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |
@@ -1411,7 +1463,8 @@ MIT. See [LICENSE](LICENSE).
 ## Layout
 
 - `herdr-plugin.toml` — Herdr plugin manifest
-- `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`)
+- `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`,
+  `show-diff.sh`)
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository

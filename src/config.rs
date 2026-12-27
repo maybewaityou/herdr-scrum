@@ -515,7 +515,12 @@ pub struct UiConfig {
     pub locale: Option<String>,
     /// Column order/subset, for example `["backlog", "ready", "in-progress"]`.
     pub columns: Option<Vec<String>>,
+    /// Shell command that shows an item's changes; read it through
+    /// [`UiConfig::diff_command`].
+    pub diff_command: Option<String>,
 }
+
+const DEFAULT_DIFF_COMMAND: &str = "git diff {base}...{branch}";
 
 impl UiConfig {
     pub fn refresh_interval(&self) -> std::time::Duration {
@@ -537,6 +542,15 @@ impl UiConfig {
         match self.locale.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => name,
             _ => "en",
+        }
+    }
+
+    /// The command behind the board's diff key. `service::diff` expands its
+    /// placeholders.
+    pub fn diff_command(&self) -> &str {
+        match self.diff_command.as_deref().map(str::trim) {
+            Some(command) if !command.is_empty() => command,
+            _ => DEFAULT_DIFF_COMMAND,
         }
     }
 
@@ -1885,6 +1899,16 @@ mod tests {
         std::fs::write(&path, "[ui]\nlocale = \"zh\"\n").expect("write");
         let config = Config::load_from(&path).expect("config");
         assert_eq!(config.ui.locale(), "zh");
+    }
+
+    #[test]
+    fn a_blank_diff_command_means_the_default() {
+        let mut ui = UiConfig::default();
+        assert_eq!(ui.diff_command(), "git diff {base}...{branch}");
+        ui.diff_command = Some("  ".to_string());
+        assert_eq!(ui.diff_command(), "git diff {base}...{branch}");
+        ui.diff_command = Some("tig {base}..{branch}\n".to_string());
+        assert_eq!(ui.diff_command(), "tig {base}..{branch}");
     }
 
     #[test]

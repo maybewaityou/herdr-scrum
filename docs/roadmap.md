@@ -197,7 +197,7 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
 - [x] **Rework**:一个操作完成状态变更、发送原因和记录历史,由 Automatic Review 或人触发。原 Agent 还在时
   发给它,不在时在同一个 worktree 里启动新 Agent。
 - [ ] **逐条验收**:验收标准里每个列表项算一条,Reviewer 逐条给结论;有一条不满足就不能通过。
-- [ ] **查看 diff**:TUI 在 Herdr 面板里运行可配置的外部命令,不自带 diff 查看器。
+- [x] **查看 diff**:TUI 在 Herdr 面板里运行可配置的外部命令,不自带 diff 查看器。
 - [x] **跳转**:`f` 跳到正在处理工作项的 Agent(Developer Agent、Reviewer 或 Finalizer);Agent 已退出时
   跳到它的 tab、工作区或 worktree。
 - [ ] **Automatic Review**(默认关闭):明确移到 Review 后先跑 DoD 检查,再请 Reviewer;退回就自动 Rework,

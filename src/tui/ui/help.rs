@@ -95,6 +95,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("[ / ]", "move within the priority group"),
             ("s", "start Ready item (or marked items), one agent each"),
             ("v", "request an independent agent review"),
+            ("D", "show the item's changes in a pane"),
             ("w", "return Review item for rework, with the reason"),
             ("p", "prompt the item's linked agent"),
             (
