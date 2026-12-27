@@ -40,6 +40,8 @@ pub enum Command {
     Retro(RetroArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
+    /// Let launchd or systemd sync all boards every minute and run the Facilitator
+    Watch(WatchArgs),
     /// Refresh workspace/pane metadata badges
     Badges,
     /// Export the board as Markdown, JSON, CSV or HTML
@@ -1210,6 +1212,30 @@ pub struct RestoreArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct WatchArgs {
+    #[command(subcommand)]
+    pub command: WatchCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WatchCommand {
+    /// Install the background timer; plugin updates keep it
+    Install,
+    /// Stop and remove the background timer
+    Uninstall,
+    /// Show whether the background timer works and when it last ran
+    Status(WatchStatusArgs),
+    /// Sync all boards once; the background timer runs this
+    Run,
+}
+
+#[derive(Debug, Args)]
+pub struct WatchStatusArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Default, Args)]
 pub struct SyncArgs {
     /// Keep syncing on an interval until interrupted
     #[arg(long)]

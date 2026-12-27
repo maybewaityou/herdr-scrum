@@ -64,7 +64,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
   the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
   gives `D` to another action, that entry is ignored now; choose another character.
-  For a Done item that the finalizer merged, it shows what the merge brought in.
+  For a Done item that the finalizer merged, it shows what the merge brought in. Its
+  worktree is gone by then, so the default runs if your command uses `{worktree}`.
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
   `[boards.<slug>.review]`. It is off by default. An item that is moved to Review
   explicitly, normally with a Completion Report, has its Definition of Done checks
@@ -102,18 +103,42 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `retro write --draft` does the same in the CLI. Without a terminal, or with
   `--json`, it only prints the draft. `retro write --from FILE` (`-` for stdin)
   takes edited notes; actions marked `[x]` go into the Product Backlog.
+- `watch install` has launchd (macOS) or a systemd user timer (Linux) sync every
+  board once a minute and run the Facilitator, which so far only ran inside a
+  `sync --watch` that you had to keep open. Plugin updates move the timer to the new
+  version, so it is installed only once. `watch status` shows whether it works and
+  when it last ran, and `watch uninstall` removes it.
+- `doctor` shows the state of the background timer. It warns when the Facilitator is
+  on for a board while neither the timer nor a `sync --watch` runs it.
 - The Retrospective document has new sections: *Rework* with the reasons, *Time in
   each stage*, and the unfinished items that went back to the Product Backlog,
   whose impediments used to be missing.
 
 ### Changed
 
+- The board opens with the new view *Current work*: every unfinished item, and the
+  Done and Cancelled ones of the active sprint. Before, it opened with the active
+  sprint alone, which hid the Product Backlog, or without one with all items. The
+  view follows when a sprint closes or starts, also from the CLI, another board or
+  `auto_close`. Between sprints it leaves out only what finished sprints completed
+  or cancelled, so a board without sprints shows the same as before.
+- `V` lists *Current work* and *All items* above the sprints. What you choose there
+  stays until you choose again or start a sprint on that board.
+- The TUI header names the view before the Product Goal: *Current work*, *All items*
+  or the sprint with its state. *All items* used to look like the active sprint.
+- A card in the Backlog column says `this sprint` if the item is already in the
+  active sprint.
+- `E` edits the active sprint unless you are viewing another one, so it no longer
+  needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
   started, instead of always the active or last closed one. `T` does the same.
 - `T` on the board is now taken by the new `retro` action. If you had bound
   another action to `T` under `[keys]`, that binding is ignored until you also
   bind `retro` to a free key.
 
+- A `sync` without `--watch` runs the Facilitator as well, once.
+- `sync --watch` remembers in the database when it last said that a sprint is
+  overdue, so restarting it does not repeat that within the hour.
 - `sync --watch` reports every change that agents caused since its previous poll,
   not only those it made itself, because the event hook usually gets there first.
   This covers its output, `--json`, `--notify` and `--capture`. A `sync` without
@@ -128,8 +153,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   checkout, or after a change of the check's command, they run as before. The
   database moves to schema v23.
 - The TUI history shows the result of every check run.
-- The TUI footer shows `f`. It drops the least important hints until the rest
-  fits, so narrow terminals show more of them than before.
+- The TUI footer follows the selected item: `D`, `w`, `v` and `d` in Review, `D`,
+  `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
+  while there are any. It shows the keys set under `[keys]`. In a narrow window the
+  hints that help least go first; `?` and `q` always stay.
+- The TUI header has a line of its own for what an action came to. The board, the
+  Product Goal and the sprint moved into its border. The number of marked items
+  stays there for as long as there are any.
 - `w` on the board is now taken by the new `rework` action. If you had bound
   another action to `w` under `[keys]`, that binding is ignored until you also
   bind `rework` to a free key.
@@ -206,8 +236,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the
   background no longer waits for it either.
-- The TUI no longer replaces the error of a failed start with the item count when
-  the start had written to the database.
+- The TUI shows the result or error of every action. It came last in the header, so
+  a long sprint name or Product Goal left no room for it, and a key that did not
+  apply seemed to do nothing. Now it has the whole line, and ends in `…` if it is
+  still too long.
+- The TUI no longer replaces warnings and errors with the item count when it
+  reloads. They stay until the next key or the next message. What a background
+  start or merge reports while a form is open is shown after that is closed.
+- A sync no longer returns an item to Review, aborts its review or closes a tab with
+  the same number because its agent runs in another Herdr session. Each session only
+  knows its own agents, and such an agent looked as if it had exited.
+- Processes that run the Facilitator at the same time no longer send a reminder twice.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
 - `item block --reason` no longer fails on an item that is blocked by its agent.

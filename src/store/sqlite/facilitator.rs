@@ -8,9 +8,10 @@
 
 use std::collections::HashMap;
 
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, params};
 
-use super::{Store, StoreError, now_rfc3339};
+use super::{Store, StoreError, now_rfc3339, rfc3339};
 use crate::domain::{EventKind, ScrumEvent};
 
 impl Store {
@@ -54,6 +55,26 @@ impl Store {
         Ok(())
     }
 
+    /// Whether to repeat a reminder about `value` now: it was never given, or
+    /// at least `every` ago. Then it counts as given, so of several processes
+    /// that ask at the same time only one gets `true`.
+    pub fn claim_reminder(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        value: &str,
+        every: SignedDuration,
+    ) -> Result<bool, StoreError> {
+        let now = Timestamp::now();
+        let claimed = self.conn.execute(
+            "INSERT INTO facilitator_mark (board_id, key, value, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(board_id, key) DO UPDATE SET value = excluded.value, at = excluded.at
+             WHERE value <> excluded.value OR at <= ?5",
+            params![board_id, key, value, rfc3339(now), rfc3339(now - every)],
+        )?;
+        Ok(claimed > 0)
+    }
+
     /// When anything last happened on the board's items, ignoring the
     /// Facilitator's own escalations (they must not keep a board "active").
     pub fn last_activity_at(&self, board_id: i64) -> Result<Option<String>, StoreError> {
@@ -72,6 +93,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use jiff::SignedDuration;
+
     use super::super::test_support::{board, new_item, store};
     use crate::domain::{EventKind, ScrumEvent};
 
@@ -122,6 +145,23 @@ mod tests {
             store.facilitator_marks(other.id).unwrap()["standup"],
             "2026-12-01"
         );
+    }
+
+    #[test]
+    fn a_reminder_is_claimed_once_until_it_is_due_again() {
+        let mut store = store();
+        let board = board(&mut store);
+        let hour = SignedDuration::from_hours(1);
+        let mut claim = |value: &str, every| {
+            store
+                .claim_reminder(board.id, "overdue", value, every)
+                .expect("claim")
+        };
+        assert!(claim("1", hour));
+        assert!(!claim("1", hour));
+        assert!(claim("2", hour), "about something else");
+        assert!(!claim("2", hour));
+        assert!(claim("2", SignedDuration::ZERO), "the time has passed");
     }
 
     #[test]

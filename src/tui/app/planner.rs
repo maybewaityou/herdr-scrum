@@ -64,8 +64,9 @@ impl App {
                                             scroll: 0,
                                         });
                                         if !self.view.planner_open {
-                                            self.view.info(
+                                            self.report(
                                                 "sprint plan ready · G to review".to_string(),
+                                                false,
                                             );
                                         }
                                     }
@@ -308,7 +309,7 @@ impl App {
                 }
                 self.view.planner_preview = None;
                 self.view.planner_open = false;
-                self.view.sprint_view = SprintView::Sprint(sprint.id);
+                self.view.sprint_view = SprintView::CurrentWork;
                 self.view.selected_col = 0;
                 self.view.selected_row = 0;
                 self.view.details_scroll = 0;

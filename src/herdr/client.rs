@@ -557,6 +557,11 @@ impl HerdrError {
         self.code().is_some_and(|code| code.ends_with("_not_found"))
     }
 
+    /// Nobody has started Herdr, or not the session this process belongs to.
+    pub fn is_not_running(&self) -> bool {
+        self.code() == Some("server_not_running")
+    }
+
     pub fn is_not_git(&self) -> bool {
         self.code() == Some("not_git_worktree")
     }

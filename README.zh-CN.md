@@ -51,7 +51,7 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
   jq -r '.result.plugins[0].plugin_root')/target/release/herdr-scrum" ~/.local/bin/
 ```
 
-每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。
+每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。[后台定时任务](#后台定时任务)也会跟着更新。卸载插件之前,先用 `herdr-scrum watch uninstall` 移除定时任务。
 
 ### 退回旧版本
 
@@ -61,7 +61,7 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 
 以退回 0.3.0(schema v20)为例:
 
-1. 关闭看板,停掉所有 `herdr-scrum sync --watch`。完成之前不要让 Agent 使用看板。
+1. 关闭看板,停掉所有 `herdr-scrum sync --watch`,并运行 `herdr-scrum watch uninstall`,否则后台定时任务会在一分钟内把数据库再升级一次。完成之前不要让 Agent 使用看板。
 2. 先安装旧版本,否则新版本会把备份再升级一次:
 
    ```bash
@@ -286,7 +286,11 @@ herdr-scrum sprint review --sprint sprint-1 --print
 herdr-scrum sync --json
 # 不打开 TUI 也持续同步;进入 Review/Blocked 时通知并捕获输出
 herdr-scrum sync --watch --interval 10s --notify --capture
-# 一个进程覆盖所有看板;开启 [facilitator] 时同时运行 Facilitator
+# 由 launchd 或 systemd 每分钟同步一次所有看板,并运行 Facilitator
+herdr-scrum watch install
+herdr-scrum watch status        # 是否正常、上次什么时候运行(--json)
+herdr-scrum watch uninstall
+# 做同样的事,但只在这条命令运行期间有效
 herdr-scrum sync --watch --all-boards
 herdr-scrum badges
 
@@ -350,13 +354,17 @@ herdr-scrum doctor
 - 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
+看板打开时显示**当前工作**:所有未完成的工作项,加上活跃冲刺中已完成或已取消的工作项。冲刺关闭或启动后(包括通过 CLI 或另一个看板),这个视图会自动跟上。没有活跃冲刺时,只隐藏已结束的冲刺中已完成或已取消的工作项,所以从不使用冲刺的看板会显示全部工作项。标题栏写明当前是哪种视图。
+
+Backlog 列放还没排进冲刺的工作项。已排进活跃冲刺、但还没有 Ready 的工作项也留在这一列,卡片上标有 `本次冲刺`。
+
 看板可以不借助 CLI 完成整个冲刺循环:
 
 - `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
-- `E` 编辑当前查看的活跃或计划冲刺(名称、天数、目标)
+- `E` 编辑活跃冲刺,或正在查看的计划冲刺(名称、天数、目标)
 - `X` 请求确认后关闭冲刺(显示已完成点数、有多少未完成工作项返回 Backlog,以及多少项保持归档)
 - `P` 在活跃冲刺与 Backlog 之间切换所选工作项
-- `V` 打开冲刺历史(最新的在前);↑/↓ 选择,Enter 将看板切换到该冲刺(或 **All items**),Esc 关闭。已关闭的冲刺是只读的;活跃与计划冲刺可用 `E` 编辑
+- `V` 选择看板显示什么:**当前工作**、**全部工作项**或某个冲刺(最新的在前);↑/↓ 选择,Enter 切换,Esc 关闭。看板会一直保持你选的视图,直到你重新选择,或在这个看板上启动冲刺。已关闭的冲刺是只读的
 - `G` 打开冲刺规划器(见下文)
 
 ### 冲刺规划器
@@ -469,11 +477,13 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
+页脚显示对选中工作项有用的按键,并以 `[keys]` 里的设置为准:Review 有 `D`、`w`、`v`、`d`,Agent 开始工作后有 `D`、`f`、`p`,Ready 有 `s`。窗口较窄时保留最有用的几个,`?` 和 `q` 一直都在;`?` 列出全部按键及其默认值。各列上方的那一行显示操作的结果,或某个按键为什么没有起作用,直到你按下一个键。表单或其他浮层打开期间,后台启动、合并等操作的结果会等浮层关闭后再显示。
+
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
 TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板还会监视 SQLite 数据库与 `-wal` 文件的 mtime:其他进程(例如 CLI)写入后约 250ms 内自动刷新。`[ui] refresh_secs` 仍控制 Agent 状态的周期轮询(1–300 秒)。
 
-在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),页脚状态显示标记数量。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 会先清除选择,再决定是否退出。
+在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 会先清除选择,再决定是否退出。
 
 `item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
@@ -552,7 +562,7 @@ diff_command = "git diff {base}...{branch}"   # 默认值
 
 - 命令由 `sh` 运行。值在需要时会自动加引号,不要自己再加。
 - 默认命令显示接受后会合并的内容,因此不包含未提交的改动。
-- 只有以 `worktree` 模式启动的工作项才有可以比较的分支。worktree 移除后,不含 `{worktree}` 的命令仍然可用,改在主检出中运行。
+- 只有以 `worktree` 模式启动的工作项才有可以比较的分支。worktree 移除后,不含 `{worktree}` 的命令仍然可用,改在主检出中运行。对于 Done 工作项,如果你的命令需要 worktree,`D` 会改用默认命令。
 - 对于由收尾 Agent 合并的 Done 工作项,`{base}` 和 `{branch}` 是那次合并的两个父提交,因此默认命令显示合并带进来的改动;分支本身这时已经删除。如果 `[finalize] merge_args` 让合并变成了快进,就没有合并提交可以依据,`D` 会提示这一点。
 - 命令失败,或在两秒内结束时(diff 不满一屏时分页器会直接退出),窗格会等你按 Enter 再关闭。
 
@@ -643,7 +653,7 @@ enforce = "block"
 
 - **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
 - **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
-- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次)。配置
+- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。配置
 
   ```toml
   [sprint]
@@ -658,7 +668,7 @@ enforce = "block"
 
 ### Facilitator(推动者)
 
-Facilitator 在 `sync --watch` 运行期间代行 Scrum Master 的推动工作:没人盯着看板时,
+Facilitator 在后台代行 Scrum Master 的推动工作:没人盯着看板时,
 卡住的 Agent、当天的进展和该开的 Scrum 事件也不会被漏掉。它只通知人并记录自己的事件,
 目前不给 Agent 发消息,并且从不改变工作项的状态、顺序、点数或冲刺范围
 ([ADR 0001](docs/adr/0001-facilitator-never-decides.md);术语见
@@ -676,9 +686,12 @@ impediment_after_hours = 4   # Impediment 多久后升级
 standup_at = "off"
 ```
 
-用 `herdr-scrum sync --watch --all-boards` 运行(一个进程覆盖所有看板,通知标题为
-`herdr-scrum · <看板>`),或用 `sync --watch` 只覆盖当前看板。通知使用
-`[notifications] command` 或系统默认方式,与 `--notify` 无关。
+它是每次同步的最后一步,所以需要有东西定期同步:用 `herdr-scrum watch install` 安装
+[后台定时任务](#后台定时任务)即可。`sync --watch` 运行期间也会运行它,单次 `sync` 则运行一次。
+它们可以同时运行,不会重复提醒。如果某个看板开启了 Facilitator,却既没有定时任务也没有
+`sync --watch` 在运行它,`doctor` 会给出警告。
+
+通知标题为 `herdr-scrum · <看板>`,使用 `[notifications] command` 或系统默认方式,与 `--notify` 无关。
 
 - **Escalation(障碍升级)**:Agent 处于 Waiting for Approval(`blocked_by = agent`)
   满 10 分钟时升级,每段等待只通知一次(Agent 恢复后重新计时);Impediment
@@ -696,6 +709,21 @@ standup_at = "off"
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
 除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+
+### 后台定时任务
+
+```bash
+herdr-scrum watch install
+```
+
+安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。每次都会重新读取配置,所以改动马上生效。
+
+- 只需安装一次。插件更新后,它会改用新版本。
+- `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。
+- Herdr 没有运行时,它什么都不做。这期间到点的站会摘要会在当天晚些时候补发。
+- 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装则是默认会话。Facilitator 会检查所有会话的工作项。
+- 它按安装时那个 shell 的 `PATH` 查找 `herdr`、`git` 和你的通知命令。如果其中之一换了位置,重新运行 `watch install`。
+- 在 Linux 上,用户定时器只在你登录期间运行;用 `loginctl enable-linger` 可以让它一直运行。
 
 ### 产品目标(Product Goal)
 
@@ -739,7 +767,9 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 
-`sync --watch` 按间隔同步(默认 10 秒;`--interval 5s`、`1m`、`1h`)。不由 Agent 触发的事仍然需要它:Facilitator、自动备份和冲刺超期提醒。它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
+不由 Agent 触发的事需要定期同步:Facilitator 和自动备份。[后台定时任务](#后台定时任务)每分钟做一次。`sync --watch` 在运行期间按你选的间隔做(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
+
+同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项会保持原样,直到那个会话里有同步运行。
 
 `notifications.enabled = true` 会在工作项进入 Review 或 Blocked 时发送桌面通知,钩子写入的变化也会通知。没有这项设置时,可以用 `sync --watch --notify`。通知失败只写到 stderr,不会中断监听。
 
@@ -890,7 +920,7 @@ TUI 的工作项操作与 CLI 对应:
 看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾
 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 
-已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。
+已取消的工作项默认隐藏,以保持看板的六列布局。按 `C` 追加一个变暗的 Cancelled 列;再按一次隐藏该列。`Cancelled → Backlog` 仍是合法移动(`m`),可用于重新打开工作项。有活跃冲刺时,“当前工作”视图的这一列只有该冲刺中取消的工作项;其余的用 `V` → **全部工作项** 查看。
 
 归档项同理:按 `H` 追加一个变暗的 Archived 列(最近归档的排在最前)。归档卡片处于冻结状态,工作流操作会提示先恢复;对已标记的归档卡片按 `A` 即恢复。
 

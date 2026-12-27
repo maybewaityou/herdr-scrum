@@ -19,3 +19,4 @@ pub mod sprint;
 pub mod standup;
 pub mod startup;
 pub mod sync;
+pub mod watch;

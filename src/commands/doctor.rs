@@ -1,5 +1,8 @@
+use super::watch;
 use crate::config;
+use crate::domain::Board;
 use crate::herdr::{Herdr, PluginContext};
+use crate::service::watch::{BackgroundTimer, has_watcher};
 use crate::store::Store;
 
 pub fn run() -> anyhow::Result<()> {
@@ -42,6 +45,13 @@ pub fn run() -> anyhow::Result<()> {
             report_unknown_boards(config);
         }
         Err(error) => println!("config: ERROR {error}"),
+    }
+    let timer = BackgroundTimer::new().status();
+    println!("background timer: {}", watch::describe(&timer));
+    if let Ok(config) = &loaded
+        && !timer.works()
+    {
+        report_idle_facilitator(config);
     }
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
@@ -242,10 +252,10 @@ fn report_facilitator(config: &config::Config) {
         .filter(|(slug, _)| config.facilitator_for(slug).enabled)
         .map(|(slug, _)| slug)
         .collect();
-    if !global.enabled && enabled_boards.is_empty() {
+    if !config.facilitator_in_use() {
         println!(
             "facilitator: off (set `[facilitator] enabled = true` and run \
-             `herdr-scrum sync --watch --all-boards` to get escalations, a daily standup \
+             `herdr-scrum watch install` to get escalations, a daily standup \
              digest and Sprint event reminders)"
         );
         return;
@@ -255,8 +265,7 @@ fn report_facilitator(config: &config::Config) {
         .map(|at| format!("standup at {}", at.strftime("%H:%M")))
         .unwrap_or_else(|| "no standup digest".to_string());
     println!(
-        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h); \
-         runs inside `sync --watch`",
+        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h)",
         if global.enabled {
             String::new()
         } else {
@@ -267,6 +276,35 @@ fn report_facilitator(config: &config::Config) {
         global.approval_after.as_mins(),
         global.impediment_after.as_hours(),
     );
+}
+
+/// Warn about boards that have the Facilitator on while no `sync --watch` runs
+/// it either. Without this, the user would wait for reminders in vain.
+fn report_idle_facilitator(config: &config::Config) {
+    if !config.facilitator_in_use() {
+        return;
+    }
+    // A database that cannot be read is reported on its own line.
+    let Ok((store, boards)) = Store::open_default().and_then(|store| {
+        let boards = store.list_boards()?;
+        Ok((store, boards))
+    }) else {
+        return;
+    };
+    let is_idle =
+        |board: &&Board| config.facilitator_for(&board.slug).enabled && !has_watcher(&store, board);
+    let idle: Vec<&str> = boards
+        .iter()
+        .filter(is_idle)
+        .map(|board| board.slug.as_str())
+        .collect();
+    if !idle.is_empty() {
+        println!(
+            "[facilitator]: WARNING it is on for {}, but nothing runs it; \
+             run `herdr-scrum watch install`",
+            idle.join(", ")
+        );
+    }
 }
 
 /// Extract the first `major.minor.patch` run of digits from a version string.

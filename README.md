@@ -68,7 +68,8 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 ```
 
 Every `herdr plugin update` installs into a new directory and then moves this
-link along.
+link along. The [background timer](#background-timer) follows an update as well.
+Before you uninstall the plugin, remove that timer with `herdr-scrum watch uninstall`.
 
 ### Going back to an older version
 
@@ -85,8 +86,9 @@ introduced which schema.
 
 To go back, for example to 0.3.0 with schema v20:
 
-1. Close the board and stop every `herdr-scrum sync --watch`. Let no agent use the
-   board until you are done.
+1. Close the board, stop every `herdr-scrum sync --watch` and run
+   `herdr-scrum watch uninstall`: the background timer would upgrade the database
+   again within a minute. Let no agent use the board until you are done.
 2. Install the old version first. The new one would upgrade the backup again:
 
    ```bash
@@ -319,7 +321,11 @@ herdr-scrum sprint review --sprint sprint-1 --print
 herdr-scrum sync --json
 # Keep syncing without the TUI open; notify on Review/Blocked and capture output
 herdr-scrum sync --watch --interval 10s --notify --capture
-# One watcher for every board; runs the Facilitator when [facilitator] is on
+# Have launchd or systemd sync every board once a minute and run the Facilitator
+herdr-scrum watch install
+herdr-scrum watch status        # does it work, and when did it last run? (--json)
+herdr-scrum watch uninstall
+# The same for as long as this command runs
 herdr-scrum sync --watch --all-boards
 herdr-scrum badges
 
@@ -399,18 +405,29 @@ file instead of a chat:
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
   `days`.
 
+The board opens with the **Current work**: every unfinished item, and the done
+and cancelled items of the active sprint. It follows when a sprint closes or
+starts, also from the CLI or another board. Between sprints it leaves out only
+what finished sprints completed or cancelled, so a board that never uses sprints
+shows every item. The header names the view.
+
+The Backlog column has the items that are not in a sprint yet. An item in the
+active sprint stays there until it is Ready; its card says `this sprint`.
+
 The board can run the whole sprint loop without the CLI:
 
 - `S` opens the sprint form: days, goal and a **start now / plan only** mode.
   When a sprint is already active the form defaults to plan only; Enter on
   `[ Start sprint ]` or `[ Schedule sprint ]` submits
-- `E` edits the viewed active or planned sprint (name, days, goal)
+- `E` edits the active sprint, or the planned one you are viewing (name, days,
+  goal)
 - `X` asks for confirmation, then closes the sprint (shows done points, how
   many unfinished items return to the backlog, and how many stay archived)
 - `P` toggles the selected item between the active sprint and the backlog
-- `V` opens sprint history (newest first); ↑/↓ selects, Enter switches the
-  board to that sprint (or **All items**), Esc closes. Closed sprints are
-  read-only; active and planned sprints can be edited with `E`
+- `V` chooses what the board shows: **Current work**, **All items** or one
+  sprint (newest first). ↑/↓ selects, Enter switches, Esc closes. The board stays
+  with your choice until you choose again or start a sprint on it. Closed sprints
+  are read-only
 - `G` opens the sprint planner (see below)
 
 ### Sprint planner
@@ -758,7 +775,8 @@ diff_command = "git diff {base}...{branch}"   # default
 - The default shows what accepting the item would merge, so uncommitted changes are
   not in it.
 - Only items started in `worktree` mode have a branch to compare. After the worktree
-  is removed, commands without `{worktree}` still work, in the main checkout.
+  is removed, commands without `{worktree}` still work, in the main checkout. For a
+  Done item, `D` runs the default instead of a command that needs the worktree.
 - For a Done item that the finalizer merged, `{base}` and `{branch}` are the two
   commits that its merge joined, so the default shows what the merge brought in. The
   branch itself is gone by then. If `[finalize] merge_args` made it a fast-forward,
@@ -925,7 +943,7 @@ Review was still waiting for the checks: then it goes on with yours.
   `B` chart adds a scope line), so added work is not mistaken for slow work.
 - **Timebox**: an active sprint past its end date is flagged in the TUI header
   (`overdue Nd · X to close`) and by `sync` (`sync --watch` repeats it
-  hourly). With
+  hourly; the background timer writes it to its log). With
 
   ```toml
   [sprint]
@@ -946,8 +964,8 @@ Review was still waiting for the checks: then it goes on with yours.
 
 ### Facilitator
 
-The Facilitator carries out Scrum Master facilitation while `sync --watch`
-runs, so a stuck agent, the day's progress and a due Scrum event are not missed
+The Facilitator carries out Scrum Master facilitation in the background, so a
+stuck agent, the day's progress and a due Scrum event are not missed
 when nobody is watching the board. It only notifies the human and records its
 own events, and does not message agents so far. It never changes an item's
 status, order, points or Sprint scope
@@ -966,9 +984,14 @@ impediment_after_hours = 4   # Impediment -> Escalation
 standup_at = "off"
 ```
 
-Run it with `herdr-scrum sync --watch --all-boards` (one process for every
-board; notifications are titled `herdr-scrum · <board>`) or with
-`sync --watch` for the current board. Notifications use `[notifications]
+It is a step of every sync, so something has to sync regularly:
+`herdr-scrum watch install` sets up the [background timer](#background-timer) for
+that. `sync --watch` does it too while it runs, and a single `sync` runs the
+Facilitator once. They can run at the same time without repeating a reminder.
+`doctor` warns if the Facilitator is on for a board and neither the timer nor a
+`sync --watch` runs it.
+
+Notifications are titled `herdr-scrum · <board>` and use `[notifications]
 command` or the platform default, independent of `--notify`.
 
 - **Escalations**: an agent Waiting for Approval (`blocked_by = agent`) for
@@ -996,6 +1019,30 @@ Printing or drafting one does not, and neither does finding a document there
 already, unless you choose in the TUI to keep that. Which reminders were already
 sent is kept in a separate table that is not backed up. `doctor` validates
 `[facilitator]`.
+
+### Background timer
+
+```bash
+herdr-scrum watch install
+```
+
+This has launchd (macOS) or a systemd user timer (Linux) run a short process every
+minute, from now on and after every login. It syncs all boards like
+`sync --all-boards`, with automatic backups, and runs the Facilitator on the boards
+that have it on. It reads the configuration each time, so changes apply at once.
+
+- You install it once. Plugin updates move it to the new version.
+- `watch status` shows whether it works, when it last ran and where its output is:
+  in a log file on macOS, in the journal on Linux. If it does not work, `watch
+  status` and `doctor` say why.
+- While Herdr is not running, it does nothing. A standup digest that became due in
+  the meantime follows later the same day.
+- It asks one Herdr session, the one you install it from, or the default session if
+  you do so outside Herdr. The Facilitator looks at the items of all sessions.
+- It finds `herdr`, `git` and your notifier with the `PATH` of the shell that you
+  install it from. If one of them moves elsewhere, run `watch install` again.
+- On Linux, user timers only run while you are logged in, unless you enable
+  lingering with `loginctl enable-linger`.
 
 ### Product Goal
 
@@ -1115,6 +1162,14 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 character already used by another action is ignored; arrows, Enter, Esc, Ctrl-*
 and the detail scroll keys stay fixed.
 
+The footer shows the keys that help with the selected item, as `[keys]` binds
+them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
+`s` in Ready. In a narrow window the most useful ones stay, and `?` and `q` are
+always there; `?` lists every key with its default. The line above the columns
+shows what an action came to, or why a key did nothing, until you press the next
+key. What a background start or merge reports while a form or another overlay is
+open appears once that is closed.
+
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.
 `[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
@@ -1130,8 +1185,8 @@ undone). The board also watches the SQLite database and `-wal` mtime and
 reloads within about 250 ms when another process (for example the CLI) writes.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
 
-In the TUI, `Space` marks or unmarks the selected card (`✓`); the footer status
-shows how many are marked. `m` with marks opens a batch move picker that only
+In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows
+how many are marked, and the footer the keys for them. `m` with marks opens a batch move picker that only
 offers transitions legal for **every** marked item; blocking is excluded there
 (use `b` for a single item with a reason). `s` starts an agent on every marked
 item, while `m` to In Progress only changes the status. `A` archives all marked items and
@@ -1228,11 +1283,15 @@ An item that you hand back to its agent, with `item move KEY in-progress`,
 it and stopped, even if it had stopped before. If the agent is Waiting for
 Approval at that moment, the item becomes Blocked and the command says so.
 
-`sync --watch` syncs on an interval (default 10s; `--interval 5s`, `1m`, `1h`).
-It is still needed for what no agent triggers: the Facilitator, automatic
-backups and the reminder about an overdue sprint. It reports every change that
+What no agent triggers needs a regular sync: the Facilitator and automatic
+backups. The [background timer](#background-timer) does that every minute.
+`sync --watch` does it while it runs, on an interval of your choice (default 10s;
+`--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
 agents caused since its previous poll, including those the hook or the TUI got to
 first.
+
+A sync only judges the agents of the Herdr session it runs in. Items whose agent
+was started in another session stay as they are until something syncs there.
 
 `notifications.enabled = true` sends a desktop notification when an item reaches
 Review or Blocked, also from the hook. `sync --watch --notify` does it without
@@ -1320,7 +1379,7 @@ since moved away, the rebuild undercounts.
 statuses, with each cell listing the item keys in that status. Lanes are grouped
 by item kind by default; `g` cycles kind, label and agent. Grouping by label
 lists an item in each of its label lanes. The overlay reads the items currently
-shown on the board (respecting the sprint view and filter), skips archived and
+shown on the board (respecting the view and filter), skips archived and
 cancelled items, and closes with Esc or `q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
@@ -1474,6 +1533,8 @@ finalizer in it closes too; what it reported stays in the item's event history.
 Cancelled items are hidden by default so the board keeps its six-column
 layout. Press `C` to append a dimmed Cancelled column; press it again to hide
 the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
+While a sprint is active, the Current work has only what was cancelled in that
+sprint; `V` → **All items** shows the rest.
 
 Archived items work the same way: press `H` to append a dimmed Archived column
 (newest archive first). Archived cards are frozen — workflow actions ask you to

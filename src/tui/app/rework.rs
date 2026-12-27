@@ -141,7 +141,7 @@ impl App {
         });
     }
 
-    /// Show how a Rework went. The status line has to outlive the reload.
+    /// Show how a Rework went.
     pub(super) fn finish_rework(
         &mut self,
         key: String,
@@ -167,12 +167,11 @@ impl App {
                 for warning in &outcome.warnings {
                     status.push_str(&format!(" · {}", shortened(warning)));
                 }
-                self.pending_status = Some(status);
+                self.report(status, false);
                 self.pending_select = Some(key);
             }
             Err(error) => {
-                self.pending_status = Some(format!("rework {key}: {}", shortened(&error)));
-                self.pending_failed = true;
+                self.report(format!("rework {key}: {}", shortened(&error)), true);
             }
         }
     }
@@ -341,11 +340,8 @@ mod tests {
         finish(&mut app, Err("herdr timed out".to_string()));
 
         assert!(app.starting.is_empty() && app.view.pending.is_empty());
-        assert!(app.pending_failed && app.reload_requested);
-        assert_eq!(
-            app.pending_status.as_deref(),
-            Some("rework S-1: herdr timed out")
-        );
+        assert!(app.view.status_is_error && app.reload_requested);
+        assert_eq!(app.view.status, "rework S-1: herdr timed out");
         press(&mut app, KeyCode::Char('w'));
         assert_eq!(text(&app), "no tests for the retry");
         press(&mut app, KeyCode::Esc);
@@ -384,10 +380,10 @@ mod tests {
             );
 
             assert_eq!(
-                app.pending_status.take(),
-                Some(format!("{message} · 2 items are In Progress"))
+                app.view.status,
+                format!("{message} · 2 items are In Progress")
             );
-            assert!(!app.pending_failed);
+            assert!(!app.view.status_is_error);
             assert_eq!(app.pending_select.take().as_deref(), Some("S-1"));
             assert!(app.rework_drafts.is_empty() && app.starting.is_empty());
             assert!(app.last_move.is_none(), "nothing left to undo");

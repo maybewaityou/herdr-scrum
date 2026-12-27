@@ -193,3 +193,106 @@ fn m12_doctor_explains_how_to_turn_the_facilitator_on() {
     );
     assert!(text.contains("facilitator: on (standup at 09:00"), "{text}");
 }
+
+/// The timer, a watcher and a `sync` by hand may all run at once, each in a
+/// process of its own.
+#[test]
+fn a_single_sync_facilitates_and_simultaneous_ones_do_not_repeat_it() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    let notifications = temp.path().join("notifications");
+    let command = notifier(temp.path(), &notifications);
+    write_config(
+        &config,
+        &format!(
+            "[notifications]\ncommand = \"{command}\"\n\
+             [facilitator]\nenabled = true\nstandup_at = \"00:00\"\n"
+        ),
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "stuck", "--json"],
+    );
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .execute_batch(
+            "UPDATE item SET status = 'blocked', blocked_by = 'human',
+                             updated_at = '2026-01-01T00:00:00Z'",
+        )
+        .expect("block the item long ago");
+
+    let (herdr, log) = fake_herdr(temp.path());
+    let sync = || {
+        let args = ["sync", "--json"];
+        scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args)
+    };
+    let outputs = std::thread::scope(|scope| {
+        let syncs: Vec<_> = (0..6).map(|_| scope.spawn(sync)).collect();
+        let outputs = syncs.into_iter().map(|sync| sync.join().expect("sync"));
+        outputs.collect::<Vec<_>>()
+    });
+
+    let mut said = String::new();
+    for output in outputs {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"[]\n", "only JSON goes to stdout");
+        said.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    assert_eq!(said.matches("[demo] standup: s1").count(), 1, "{said}");
+    assert_eq!(said.matches("[demo] escalation: S-1").count(), 1, "{said}");
+    let sent = fs::read_to_string(&notifications).expect("notifications");
+    assert_eq!(sent.matches("herdr-scrum · demo|").count(), 2, "{sent}");
+}
+
+#[test]
+fn a_restarted_watcher_does_not_repeat_that_a_sprint_is_overdue() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    write_config(&config, "");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "1", "--json"],
+    );
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .execute(
+            "UPDATE sprint SET starts_on = '2026-01-01', ends_on = '2026-01-02'",
+            [],
+        )
+        .expect("age the sprint");
+
+    let (herdr, log) = fake_herdr(temp.path());
+    let is_reminded = |args: &[&str]| {
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, args);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stderr).contains("sprint s1 ended")
+    };
+    let watch = ["sync", "--watch", "--polls", "1"];
+    assert!(is_reminded(&watch));
+    assert!(!is_reminded(&watch));
+    assert!(is_reminded(&["sync"]), "who asks gets an answer");
+
+    database
+        .execute(
+            "UPDATE facilitator_mark SET at = '2026-01-03T00:00:00Z'",
+            [],
+        )
+        .expect("age the reminder");
+    assert!(is_reminded(&watch), "an hour has passed");
+}

@@ -1,7 +1,7 @@
 pub mod client;
 pub mod dto;
 
-pub use client::Herdr;
+pub use client::{Herdr, HerdrError};
 pub use dto::*;
 
 /// The Herdr pane this process runs in, if any.

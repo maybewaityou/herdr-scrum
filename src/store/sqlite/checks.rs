@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
+use super::agents::{on_this_server, this_server};
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
@@ -283,13 +284,16 @@ impl Store {
         board_id: i64,
         condition: &str,
     ) -> Result<Vec<(String, CheckRound)>, StoreError> {
+        let here = on_this_server();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {CHECK_COLUMNS} FROM item_check c
              JOIN item i ON i.id = c.item_id
-             WHERE i.board_id = ?1 AND ({condition})
+             WHERE i.board_id = ?1 AND ({condition}) AND {here}
              ORDER BY c.id"
         ))?;
-        let rows = stmt.query_map([board_id], |row| Ok((row.get("key")?, map_check(row)?)))?;
+        let rows = stmt.query_map(params![board_id, this_server()], |row| {
+            Ok((row.get("key")?, map_check(row)?))
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

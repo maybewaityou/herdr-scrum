@@ -7,7 +7,7 @@ use anyhow::{Context, anyhow};
 use super::finalize::{git, shell_quote};
 use super::start::{expand_prompt_template, worktree_branch};
 use super::worktree::{item_worktree_path, local_branch_exists, started_base_branch};
-use crate::config::Config;
+use crate::config::{Config, DEFAULT_DIFF_COMMAND};
 use crate::domain::{Board, EventKind, Item, ItemFinalize, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -60,14 +60,18 @@ fn diff_command(
         }
     };
 
-    let template = config.ui.diff_command();
+    let mut template = config.ui.diff_command();
     // Git lists a worktree until it is pruned, even if its directory is gone.
     let worktree = item_worktree_path(board, item).filter(|path| path.is_dir());
     if worktree.is_none() && template.contains("{worktree}") {
-        return Err(anyhow!(
-            "{} has no worktree any more, and [ui] diff_command needs it",
-            item.key
-        ));
+        // Accepting an item removes its worktree.
+        if item.status != Status::Done {
+            return Err(anyhow!(
+                "{} has no worktree any more, and [ui] diff_command needs it",
+                item.key
+            ));
+        }
+        template = DEFAULT_DIFF_COMMAND;
     }
     let cwd = worktree.unwrap_or_else(|| repo.to_path_buf());
 
@@ -354,7 +358,7 @@ mod tests {
 
     #[test]
     fn the_branch_can_be_compared_after_its_worktree_is_gone() {
-        let desk = Desk::new();
+        let mut desk = Desk::new();
         let worktree = desk.start();
         // Git still lists it, as after an `rm -r` by hand.
         std::fs::remove_dir_all(worktree).expect("remove");
@@ -364,6 +368,11 @@ mod tests {
 
         let error = desk.command("tool {worktree}").expect_err("no worktree");
         assert!(error.contains("no worktree any more"), "{error}");
+
+        // Accepted without a merge.
+        desk.item.status = Status::Done;
+        let (_, command) = desk.command("tool {worktree}").expect("command");
+        assert_eq!(command, "git diff main...scrum/demo/s-1");
     }
 
     #[test]
@@ -373,8 +382,12 @@ mod tests {
         desk.finalize();
 
         assert_eq!(desk.changed_files().as_deref(), Ok("work.txt\n"));
-        let error = desk.command("tool {worktree}").expect_err("no worktree");
-        assert!(error.contains("no worktree any more"), "{error}");
+        // The user's command needs the worktree, which went with the merge.
+        let (cwd, fallback) = desk.command("tool {worktree}").expect("command");
+        assert_eq!(cwd, desk.repo());
+        let (_, default) = desk.command("").expect("command");
+        assert_eq!(fallback, default);
+        assert!(default.starts_with("git diff "), "{default}");
     }
 
     /// The finalizer then finds the work merged already and records whatever is

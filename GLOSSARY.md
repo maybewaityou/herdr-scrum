@@ -10,6 +10,10 @@ A personal Scrum board for agent work: one human, a team of coding agents, and t
 The single Product Backlog, Product Goal and Sprint history for one git repository; one repository has exactly one **Board**.
 _Avoid_: Project
 
+**Current Work**:
+What a **Board** shows unless the human chooses otherwise: every unfinished item, and what the active Sprint has completed or cancelled.
+_Avoid_: Default view, active items
+
 ### Accountabilities
 
 **Product Owner**:
@@ -70,6 +74,10 @@ _Avoid_: Blocked by human
 **Waiting for Approval**:
 The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it.
 _Avoid_: Blocked by agent, agent blocked
+
+**Background Timer**:
+What has the operating system sync every **Board** once a minute and run the **Facilitator**, whether or not anyone has a board open.
+_Avoid_: Daemon, watcher, cron job
 
 **Escalation**:
 A **Facilitator** notice that brings an **Impediment** or a **Waiting for Approval** to the human after it has lasted past its threshold.

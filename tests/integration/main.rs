@@ -29,3 +29,4 @@ mod scripts;
 mod sprints;
 mod start;
 mod sync;
+mod watch;

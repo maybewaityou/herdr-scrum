@@ -63,7 +63,12 @@ fn parse_rfc3339(value: &str) -> Option<Timestamp> {
 }
 
 fn now_rfc3339() -> String {
-    Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+    rfc3339(Timestamp::now())
+}
+
+/// In this form, comparing two as text compares the times.
+fn rfc3339(at: Timestamp) -> String {
+    at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 fn clean_text(text: Option<&str>) -> Option<String> {
