@@ -16,7 +16,7 @@ use crate::config::{DorConfig, SprintPlannerConfig};
 use crate::domain::{Board, EventKind, Item, ItemKind, NewItem};
 use crate::store::{ItemEdit, Store};
 
-use super::planner::{PlannerError, new_session_id, run_turn};
+use super::planner::{PlannerError, extract_json, new_session_id, run_turn};
 
 pub const REFINE_REQUEST: &str =
     "Refine the item now. Reply with ONLY the JSON object described in the instructions.";
@@ -130,12 +130,6 @@ pub fn estimate_system_prompt(board: &Board, item: &Item) -> String {
         board = board.name,
         context = item_context(item),
     )
-}
-
-fn extract_json(text: &str) -> Option<&str> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    (end > start).then(|| &text[start..=end])
 }
 
 fn clean(value: Option<String>, what: &str) -> anyhow::Result<Option<String>> {

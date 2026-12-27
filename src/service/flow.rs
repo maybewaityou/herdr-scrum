@@ -1,5 +1,5 @@
-//! Flow health: the sprint timebox, velocity-based forecasts, WIP aging and
-//! the impediment log. Everything here is derived from sprints, items and
+//! Flow health: the sprint timebox, velocity-based forecasts, WIP aging, the
+//! time spent in each stage and the impediment log. Everything here is derived from sprints, items and
 //! the event log; nothing is stored separately.
 
 use std::collections::HashMap;
@@ -185,6 +185,95 @@ pub fn format_age(hours: i64) -> String {
     } else {
         format!("{hours}h")
     }
+}
+
+pub fn format_minutes(minutes: i64) -> String {
+    match minutes {
+        ..60 => format!("{minutes}m"),
+        60..2880 => format!("{}h {}m", minutes / 60, minutes % 60),
+        _ => format_age(minutes / 60),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Time in each stage
+// ---------------------------------------------------------------------------
+
+/// How long the items of a sprint were in one status altogether.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StageTime {
+    pub status: Status,
+    /// Items that were in the status at all.
+    pub items: usize,
+    pub minutes: i64,
+    /// The item that was in it for longest, and for how long.
+    pub longest: Option<(String, i64)>,
+}
+
+/// The time `items` spent in each stage between `from` and `until`. A stage
+/// without any item is included, with nothing in it.
+pub fn stage_times<'a>(
+    items: impl IntoIterator<Item = &'a Item>,
+    events: &HashMap<i64, Vec<ItemEvent>>,
+    from: Timestamp,
+    until: Timestamp,
+) -> Vec<StageTime> {
+    let mut stages: Vec<(StageTime, i64)> = [
+        Status::Ready,
+        Status::InProgress,
+        Status::Blocked,
+        Status::Review,
+    ]
+    .into_iter()
+    .map(|status| {
+        let stage = StageTime {
+            status,
+            items: 0,
+            minutes: 0,
+            longest: None,
+        };
+        (stage, 0)
+    })
+    .collect();
+
+    for item in items {
+        let visits: Vec<(Timestamp, Status)> = events
+            .get(&item.id)
+            .into_iter()
+            .flatten()
+            .filter_map(|event| Some((event.at.parse().ok()?, event.to_status?)))
+            .collect();
+        let mut seconds: HashMap<Status, i64> = HashMap::new();
+        for (index, (entered, status)) in visits.iter().enumerate() {
+            let left = visits.get(index + 1).map_or(until, |(at, _)| *at);
+            let spent = left.min(until).as_second() - (*entered).max(from).as_second();
+            if spent > 0 {
+                *seconds.entry(*status).or_default() += spent;
+            }
+        }
+        for (stage, total) in &mut stages {
+            let Some(spent) = seconds.get(&stage.status) else {
+                continue;
+            };
+            stage.items += 1;
+            *total += spent;
+            let minutes = spent / 60;
+            if stage
+                .longest
+                .as_ref()
+                .is_none_or(|(_, longest)| minutes > *longest)
+            {
+                stage.longest = Some((item.key.clone(), minutes));
+            }
+        }
+    }
+    stages
+        .into_iter()
+        .map(|(stage, seconds)| StageTime {
+            minutes: seconds / 60,
+            ..stage
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -485,6 +574,77 @@ mod tests {
         );
         let markdown = render_impediments_markdown("s1", &found);
         assert!(markdown.contains("escalated 2×"), "{markdown}");
+    }
+
+    #[test]
+    fn stage_times_add_up_the_visits_within_the_sprint() {
+        let visit = |id, at: &str, from, to| event(id, at, "moved", Some(from), Some(to), None);
+        let first = vec![
+            visit(1, "2026-12-01T00:00:00Z", Status::Backlog, Status::Ready),
+            // Not a change of status, so it does not end the visit.
+            event(2, "2026-12-01T20:00:00Z", "edited", None, None, None),
+            visit(3, "2026-12-02T01:00:00Z", Status::Ready, Status::InProgress),
+            visit(
+                4,
+                "2026-12-02T01:30:00Z",
+                Status::InProgress,
+                Status::Review,
+            ),
+            visit(
+                5,
+                "2026-12-02T02:00:00Z",
+                Status::Review,
+                Status::InProgress,
+            ),
+            visit(
+                6,
+                "2026-12-02T02:15:00Z",
+                Status::InProgress,
+                Status::Review,
+            ),
+        ];
+        let second = vec![visit(
+            7,
+            "2026-12-02T23:00:00Z",
+            Status::Ready,
+            Status::InProgress,
+        )];
+        let mut other = item(Status::InProgress);
+        other.id = 2;
+        other.key = "S-2".to_string();
+        let items = [item(Status::Review), other];
+        let events = HashMap::from([(1, first), (2, second)]);
+
+        let stages = stage_times(
+            &items,
+            &events,
+            "2026-12-02T00:00:00Z".parse().unwrap(),
+            "2026-12-03T00:00:00Z".parse().unwrap(),
+        );
+
+        let stage = |status, items, minutes, longest: Option<(&str, i64)>| StageTime {
+            status,
+            items,
+            minutes,
+            longest: longest.map(|(key, minutes)| (key.to_string(), minutes)),
+        };
+        assert_eq!(
+            stages,
+            [
+                stage(Status::Ready, 1, 60, Some(("S-1", 60))),
+                stage(Status::InProgress, 2, 45 + 60, Some(("S-2", 60))),
+                stage(Status::Blocked, 0, 0, None),
+                stage(
+                    Status::Review,
+                    1,
+                    30 + 21 * 60 + 45,
+                    Some(("S-1", 30 + 21 * 60 + 45))
+                ),
+            ]
+        );
+        assert_eq!(format_minutes(59), "59m");
+        assert_eq!(format_minutes(60), "1h 0m");
+        assert_eq!(format_minutes(50 * 60 + 5), "2d 2h");
     }
 
     #[test]

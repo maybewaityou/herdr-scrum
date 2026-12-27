@@ -145,6 +145,58 @@ pub fn tr(text: &'static str) -> &'static str {
         "a add feedback · w write docs/review · r refresh · Esc close" => {
             "a 添加反馈 · w 写入 docs/review · r 刷新 · Esc 关闭"
         }
+        "Retrospective" => "回顾",
+        "Action items" => "行动项",
+        "{} exists: [y] overwrite  [k] keep, counts as held  [n] cancel" => {
+            "{} 已存在：[y] 覆盖  [k] 保留，记为已召开  [n] 取消"
+        }
+        "d drafts the notes with the planner · e lets you write them" => {
+            "按 d 让规划器起草笔记 · 按 e 自己写"
+        }
+        "the actions marked [x] go into the Product Backlog when you write" => {
+            "写入文档时，标记 [x] 的行动项会进入 Product Backlog"
+        }
+        "the planner is drafting… you can close this meanwhile" => {
+            "规划器正在起草…期间可以关闭这个窗口"
+        }
+        "↑/↓ scroll · d draft · e edit · Tab/Space actions · w write · Esc close" => {
+            "↑/↓ 滚动 · d 起草 · e 编辑 · Tab/空格 选行动项 · w 写入 · Esc 关闭"
+        }
+        "{} is closed. Hold its Sprint Review now?" => "{} 已关闭。现在整理冲刺评审吗？",
+        "It covers the Increment, and feedback goes into the Product Backlog." => {
+            "内容是本冲刺的增量；收到的反馈会进入 Product Backlog。"
+        }
+        "[y] Sprint Review   [s] skip to the Retrospective   [n] later" => {
+            "[y] 整理评审   [s] 跳过，直接整理回顾   [n] 以后再说"
+        }
+        "Go on with the Retrospective of {}?" => "接着整理 {} 的回顾吗？",
+        "It covers what was returned or blocked, and the time in each stage." => {
+            "内容包括退回、阻塞和各阶段耗时。"
+        }
+        "[y] Retrospective   [n] later" => "[y] 整理回顾   [n] 以后再说",
+        "I and T open them at any time." => "随时可以按 I 打开评审，按 T 打开回顾。",
+        "later: I opens the Sprint Review, T the Retrospective" => {
+            "以后再说：按 I 打开冲刺评审，按 T 打开回顾"
+        }
+        "retrospective closed" => "已关闭回顾",
+        "retrospective closed · T brings the notes back until you quit" => {
+            "已关闭回顾 · 退出看板前按 T 可恢复未写入的笔记"
+        }
+        "retrospective refreshed" => "已刷新回顾",
+        "Edit the notes. Mark an action with [x] to put it into the Product Backlog." => {
+            "请修改笔记。把行动项标记为 [x]，它就会进入 Product Backlog。"
+        }
+        "notes updated · w writes the document" => "笔记已更新 · 按 w 写入文档",
+        "draft added · Tab/Space choose actions · e edit · w write" => {
+            "已加入草稿 · Tab/空格 选行动项 · e 编辑 · w 写入"
+        }
+        "the draft of the retrospective is ready · T to open it" => "回顾草稿已就绪 · 按 T 打开",
+        "draft failed" => "起草失败",
+        "edit the draft first, then press w again" => "请先修改草稿，再按一次 w",
+        "not written: the board has no repository root" => "未写入：看板没有仓库根目录",
+        "wrote {}" => "已写入 {}",
+        "added to the Product Backlog: {}" => "已加入 Product Backlog：{}",
+        "the document stays as it is and counts as held" => "文档保持原样，已记为召开",
         "Sprint Goal progress" => "冲刺目标进度",
         "  goal items: {}/{} done" => "  目标项：已完成 {}/{}",
         "Open goal items" => "未完成的目标项",
@@ -185,6 +237,16 @@ pub fn tr(text: &'static str) -> &'static str {
         "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",
         "swimlanes by kind/label/agent" => "按类型/标签/Agent 的泳道图",
         "sprint review: increment + feedback" => "冲刺评审:增量与反馈",
+        "retrospective: what happened + your notes" => "回顾:冲刺数据与你的笔记",
+        "Sprint Review (I)" => "冲刺评审 (I)",
+        "Retrospective (T)" => "回顾 (T)",
+        "add feedback to the Product Backlog" => "把反馈加入 Product Backlog",
+        "write docs/review, counts as held" => "写入 docs/review,记为已召开",
+        "draft the notes with the planner" => "让规划器起草笔记",
+        "edit the notes in $EDITOR" => "在 $EDITOR 中编辑笔记",
+        "next / previous action" => "下一个 / 上一个行动项",
+        "select the action for the Product Backlog" => "选中行动项,放入 Product Backlog",
+        "write docs/retro, counts as held" => "写入 docs/retro,记为已召开",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
         "reload board" => "刷新看板",
         "undo the last single-item move" => "撤销上一次单项移动",

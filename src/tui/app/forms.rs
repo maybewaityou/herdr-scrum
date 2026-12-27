@@ -126,6 +126,7 @@ pub struct Dropdown {
 pub enum TextTarget {
     NewItem(NewItemField),
     Rework,
+    Retro,
 }
 
 #[derive(Debug, Clone)]

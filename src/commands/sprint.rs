@@ -10,6 +10,7 @@ use crate::cli::{
 use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
+use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::service::{flow, increment};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
@@ -83,17 +84,7 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let config = ctx.config;
-    let sprint = match args.sprint.as_deref() {
-        Some(name) => store
-            .sprint_by_name(board.id, name)?
-            .ok_or_else(|| anyhow!("sprint not found: {name}"))?,
-        None => match store.current_sprint(board.id)? {
-            Some(sprint) => sprint,
-            None => store
-                .last_closed_sprint(board.id)?
-                .ok_or_else(|| anyhow!("no active or closed sprint on this board"))?,
-        },
-    };
+    let sprint = event_sprint(&store, board.id, args.sprint.as_deref())?;
 
     let mut created = Vec::new();
     for text in &args.feedback {
@@ -102,8 +93,6 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let review = increment::build_sprint_review(&store, config, &board, &sprint)?;
     let markdown = increment::render_sprint_review_markdown(&review);
-    // Running the review is holding it; the Facilitator stops reminding.
-    store.record_scrum_event_held(sprint.id, ScrumEvent::SprintReview)?;
 
     let mut written = None;
     let mut skipped = None;
@@ -117,18 +106,11 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 )
             })?,
         };
-        if path.exists() && !args.force {
-            skipped = Some(path);
-        } else {
-            if let Some(parent) = path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("create {}", parent.display()))?;
-            }
-            std::fs::write(&path, &markdown)
-                .with_context(|| format!("write {}", path.display()))?;
-            written = Some(path);
+        let event = ScrumEvent::SprintReview;
+        let render = |_: &mut Store| Ok(markdown.clone());
+        match write_document(&mut store, &sprint, event, &path, args.force, render)? {
+            DocumentOutcome::Written => written = Some(path),
+            DocumentOutcome::Kept => skipped = Some(path),
         }
     }
 

@@ -118,6 +118,10 @@ to see each board's `slug` and `repo_root`.
 13. **Archiving is a human decision.** Do not run `item archive`,
     `item unarchive`, `boards archive`, or `boards unarchive` unless the user
     asks. Archiving hides work, releases managed tabs, and clears the link.
+14. **Holding a Sprint Review or Retrospective is up to the human.** Run
+    `retro write` or `sprint review` without `--print` only when the user asks.
+    You may print a draft with `retro write --draft --json`, but the user edits
+    it and chooses which actions enter the Product Backlog.
 
 ## Workflows
 
@@ -452,6 +456,8 @@ machine-readable view.
 | Inspect finalize | `item finalize show S-12 --json` |
 | Record a finalize | `item finalize finish S-12 --token ...` |
 | Standup | `standup --json` |
+| Read the Increment | `sprint review --print --json` |
+| Draft a Retrospective (writes nothing) | `retro write --draft --json` |
 | Diagnostics | `doctor` |
 
 ## More detail

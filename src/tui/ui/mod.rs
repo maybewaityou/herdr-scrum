@@ -35,7 +35,8 @@ use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal, draw_done_modal,
-    draw_move_picker, draw_prompt_preview, draw_sprint_history, draw_unlink_modal,
+    draw_event_prompt, draw_move_picker, draw_prompt_preview, draw_sprint_history,
+    draw_unlink_modal,
 };
 use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
@@ -43,7 +44,7 @@ use self::forms::{
 };
 use self::help::{draw_footer, draw_help};
 use self::planner::{draw_planner, draw_planner_preview};
-use self::reports::{draw_sprint_review, draw_standup};
+use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
@@ -174,6 +175,16 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         Modal::SprintReview => {
             if let Some(review) = &view.sprint_review {
                 draw_sprint_review(frame, review, area);
+            }
+        }
+        Modal::Retro => {
+            if let Some(retro) = &view.retro {
+                draw_retro(frame, retro, area);
+            }
+        }
+        Modal::EventPrompt => {
+            if let Some(prompt) = &view.event_prompt {
+                draw_event_prompt(frame, prompt, area);
             }
         }
         Modal::Burndown => {

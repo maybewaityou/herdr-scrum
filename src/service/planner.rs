@@ -511,7 +511,8 @@ fn sanitize_file_stem(value: &str) -> String {
     }
 }
 
-fn extract_json(text: &str) -> Option<&str> {
+/// The JSON object in a reply that may also hold a fence or some prose.
+pub(super) fn extract_json(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let end = text.rfind('}')?;
     (end > start).then(|| &text[start..=end])
@@ -578,6 +579,17 @@ pub fn new_session_id() -> String {
         bytes[14],
         bytes[15],
     )
+}
+
+/// Where the planner runs for a board: its repository, if there is one.
+pub fn planner_cwd(board: &Board) -> PathBuf {
+    board
+        .repo_root
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Run one planner turn and return the assistant's stdout.

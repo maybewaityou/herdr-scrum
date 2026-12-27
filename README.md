@@ -298,7 +298,8 @@ herdr-scrum report cycle --format json
 herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
 herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
-# Retrospective template (docs/retro/<sprint>.md) and tracked action items
+# Retrospective (docs/retro/<sprint>.md) and tracked action items
+herdr-scrum retro write --draft      # the planner drafts the notes, you edit them
 herdr-scrum retro write --sprint sprint-1
 herdr-scrum retro write --sprint sprint-1 --force --edit
 herdr-scrum retro add-action --sprint sprint-1 "Keep PRs under 300 lines"
@@ -927,9 +928,12 @@ command` or the platform default, independent of `--notify`.
   the board is reminded once a day. Reminders that need no active sprint only
   go to boards with item activity in the last 7 days.
 
-`sprint review` and `retro write` record when they were held on the sprint
-(`review_held_at`, `retro_held_at`). Which reminders were already sent is kept
-in a separate table that is not backed up. `doctor` validates `[facilitator]`.
+Writing the document of a Sprint Review or Retrospective, in the CLI or the TUI,
+records on the sprint that it was held (`review_held_at`, `retro_held_at`).
+Printing or drafting one does not, and neither does finding a document there
+already, unless you choose in the TUI to keep that. Which reminders were already
+sent is kept in a separate table that is not backed up. `doctor` validates
+`[facilitator]`.
 
 ### Product Goal
 
@@ -1044,7 +1048,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `review`, `rework`, `diff`, `prompt`, `done`, `block`, `unblock`, `rename`, `link`,
 `unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
-`sprint_close`, `sprint_history`, `sprint_review`, `standup`, `planner`,
+`sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `burndown`, `cfd`, `swimlane`. A
 character already used by another action is ignored; arrows, Enter, Esc, Ctrl-*
 and the detail scroll keys stay fixed.
@@ -1256,12 +1260,30 @@ lists an item in each of its label lanes. The overlay reads the items currently
 shown on the board (respecting the sprint view and filter), skips archived and
 cancelled items, and closes with Esc or `q`.
 
-`retro write` generates a Markdown retrospective template at
-`docs/retro/<sprint-name>.md` (or `--out`). It includes dates, goal, capacity,
-committed points, velocity, remaining points at close, the completed items,
-and empty "What went well / What to improve / Action items" sections. An
-existing file is not overwritten unless `--force`; `--edit` opens it in
-`$VISUAL` / `$EDITOR` when running in a terminal.
+When a sprint closes while the TUI is open, the board asks whether to hold its
+Sprint Review now, and once that is written, whether to go on with the
+Retrospective. You can skip either. `I` and `T` open them at any time, for the sprint you are viewing
+(`V`) or else for the active or last closed one.
+
+`retro write` writes the Retrospective to `docs/retro/<sprint-name>.md` (or
+`--out`). It starts with what the board recorded: dates, goal, capacity, committed
+points, velocity, remaining points at close, completed and returned items, every
+Rework and Impediment with its reason, and the time in each stage. The sections
+"What went well / What to improve / Action items" are for your notes. An existing
+file is not overwritten unless `--force`; `--edit` opens it in `$VISUAL` /
+`$EDITOR` when running in a terminal.
+
+With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
+the board's records. It opens them in your editor and writes the document only
+after you confirm. Actions you mark with `[x]` go into the Product Backlog; the
+others are only listed in the document. Without a terminal, or with `--json`, the
+draft is only printed. `--from FILE` (`-` for stdin) writes notes in that format.
+
+`T` in the TUI does the same: `d` drafts in the background, `e` opens the notes in
+your editor, `Tab` and `Space` select actions, and `w` writes. A draft has to go
+through the editor before `w` writes it. If the document exists already, you
+choose whether to overwrite or keep it. Notes you have not written yet come back
+with `T` until you quit the board.
 
 Retrospective action items are tracked work, not checkboxes in a document.
 `retro add-action [--sprint NAME] "..."` creates an `improvement` item in the
@@ -1281,7 +1303,7 @@ Each entry shows the merged branch and the base-branch commit recorded by the
 finalize gate. `--feedback "..."` (repeatable) turns each piece of stakeholder
 feedback into a Product Backlog story (`external_ref = review:<sprint>`,
 label `feedback`). The TUI `I` key opens the same review; `a` adds feedback
-and `w` writes the document. With
+and `w` writes the document, asking first if there is one already. With
 
 ```toml
 [sprint_review]
@@ -1370,6 +1392,8 @@ TUI item actions mirror the CLI:
 | `item list --status cancelled` | `C` toggles the Cancelled column |
 | `item list --include-archived` | `H` toggles the Archived column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
+| `sprint review` | `I` (`a` add feedback, `w` write the document) |
+| `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |

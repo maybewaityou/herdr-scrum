@@ -7,7 +7,9 @@ use jiff::ZonedDateTime;
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
 use crate::domain::NewItem;
-use crate::service::{PLAN_REQUEST, detect_workflow, parse_plan, run_turn, save_requirements_doc};
+use crate::service::{
+    PLAN_REQUEST, detect_workflow, parse_plan, planner_cwd, run_turn, save_requirements_doc,
+};
 use crate::store::{ItemFilter, SprintFilter};
 
 impl App {
@@ -167,15 +169,7 @@ impl App {
         let session = self.view.planner.session.clone();
         let board = self.board.clone();
         let today = ZonedDateTime::now().date();
-        let cwd = self
-            .board
-            .repo_root
-            .as_deref()
-            .map(std::path::PathBuf::from)
-            .filter(|path| path.is_dir())
-            .unwrap_or_else(|| {
-                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-            });
+        let cwd = planner_cwd(&self.board);
 
         // The planner sees the unsprinted product backlog so it can reuse
         // existing keys instead of duplicating work.

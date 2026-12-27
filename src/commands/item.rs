@@ -17,9 +17,9 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
     MoveOptions, StartOptions, StartOutcome, StartUpdate, clear_item_badges, edit_item_interactive,
-    focus_item, move_many, move_one, notify_agent_move, prompt_item, refresh_item_badges,
-    refresh_workspace_summary, release_managed_tab, report_completion, rework_item, start_items,
-    startable_items, unblock_item,
+    focus_item, move_many, move_one, notify_agent_move, planner_cwd, prompt_item,
+    refresh_item_badges, refresh_workspace_summary, release_managed_tab, report_completion,
+    rework_item, start_items, startable_items, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
 
@@ -49,16 +49,6 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Refine(args) => refine_item(args, ctx),
         ItemCommand::Estimate(args) => estimate_item(args, ctx),
     }
-}
-
-fn planner_cwd(board: &crate::domain::Board) -> std::path::PathBuf {
-    board
-        .repo_root
-        .as_deref()
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_dir())
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -886,7 +876,7 @@ fn text_argument(
     }
 }
 
-fn read_text_file(path: &str) -> anyhow::Result<String> {
+pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
     if path == "-" {
         std::io::read_to_string(std::io::stdin()).context("read stdin")
     } else {
