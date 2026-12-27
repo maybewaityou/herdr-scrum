@@ -140,10 +140,14 @@ impl App {
         true
     }
 
-    /// Drain results from background starts and fold them into the board.
-    pub fn poll_start_results(&mut self) {
+    /// Drain results from background starts and fold them into the board. Returns
+    /// whether there were any.
+    pub fn poll_start_results(&mut self) -> bool {
+        let mut any = false;
         loop {
-            match self.start_rx.try_recv() {
+            let update = self.start_rx.try_recv();
+            any |= update.is_ok();
+            match update {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
                 Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
@@ -209,8 +213,7 @@ impl App {
                         }
                     }
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
             }
         }
     }

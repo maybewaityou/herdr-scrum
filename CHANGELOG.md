@@ -66,6 +66,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
   points as the burndown and `sprint close`. A sprint without any points counts its items:
   `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
+- Cards in In Progress, Blocked and Review show for how long the current step has gone on,
+  such as `12m`, `3h` or `2d`: since the last change of the status, or since the start of
+  the checks, the review or the merge that is under way. It goes on by itself. A column
+  that is too narrow leaves it out, and keeps the key, the points and the priority.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -226,6 +230,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the sprint. The days left are translated into Chinese now.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
+- The board is only drawn when something on it changes, no longer four times a second. With
+  many items that took some CPU time even while nothing happened.
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
   the marks, the points and the priority, in a shorter form if the column is narrow. The
   title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles

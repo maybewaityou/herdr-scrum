@@ -437,7 +437,7 @@ active sprint stays there until it is Ready; its card says `this sprint`.
 A card shows what you need to scan the board; the details have the rest:
 
 ```
-S-5 ◎  5pt · P1       key, marks, points and priority
+S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   Sync as soon as     title, on at most two lines
   an agent change…
   ⚠ needs you         what needs you comes first
@@ -446,9 +446,17 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 ```
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
-`◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority. In its title it shortens the status and keeps the number of
-items: `In Pr… (12)`.
+`◎` for one that serves the Sprint Goal.
+
+The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
+It says for how long the current step has gone on, so that an agent that may be stuck and
+an item that has waited for a day stand out. It counts from the last change of the status,
+or from the start of the checks, the review or the merge while one of them is under way.
+It goes on by itself.
+
+A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
+time is left out, and then the points. In its title a narrow column shortens the status and
+keeps the number of items: `In Pr… (12)`.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,

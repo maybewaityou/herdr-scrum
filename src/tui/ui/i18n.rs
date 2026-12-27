@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
+use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -40,6 +41,20 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "idle" => "空闲",
         "unknown" => "未知",
         _ => status,
+    }
+}
+
+/// How long something has lasted, such as `12m`. For cards, which are narrow: the
+/// Chinese has no blank before the unit, as in `3点`.
+pub(super) fn lasted_label(lasted: Lasted) -> String {
+    let (count, english, chinese) = match lasted {
+        Lasted::Minutes(minutes) => (minutes, "m", "分钟"),
+        Lasted::Hours(hours) => (hours, "h", "小时"),
+        Lasted::Days(days) => (days, "d", "天"),
+    };
+    match locale() {
+        Locale::En => format!("{count}{english}"),
+        Locale::Zh => format!("{count}{chinese}"),
     }
 }
 

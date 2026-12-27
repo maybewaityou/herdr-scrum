@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use jiff::Timestamp;
 use ratatui::layout::Size;
 
 use super::PendingOperation;
@@ -12,9 +13,9 @@ use super::forms::{
 };
 use super::keymap::Keymap;
 use crate::domain::{
-    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item,
-    ItemEvent, ItemFinalize, ItemReview, Message, ScrumEvent, Sprint, SprintProgress,
-    SprintSnapshot, Status,
+    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
+    DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState, ScrumEvent, Sprint,
+    SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{KeptText, SprintPlan, StandupReport};
@@ -304,6 +305,25 @@ pub struct ColumnScroll {
     pub size: Size,
 }
 
+/// How long something has lasted, in the largest unit of which it is at least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lasted {
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+impl Lasted {
+    fn between(since: Timestamp, now: Timestamp) -> Self {
+        // The clock may have been set back.
+        match now.duration_since(since).as_mins().max(0) {
+            minutes @ ..60 => Self::Minutes(minutes),
+            minutes @ 60..1440 => Self::Hours(minutes / 60),
+            minutes => Self::Days(minutes / 1440),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
@@ -318,6 +338,11 @@ pub struct BoardView {
     /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
+    /// Since when an item has had its status, per item id. Only those that are In
+    /// Progress, Blocked or in Review have it; see [`Self::lasted`].
+    pub status_since: HashMap<i64, Timestamp>,
+    /// What the times on the screen are counted up to, see [`Self::advance_to`].
+    pub now: Timestamp,
     /// Latest review round per item id, shown on Review cards.
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
@@ -620,6 +645,45 @@ impl BoardView {
             review.needs_process()
                 || review.step == AutoReviewStep::Stopped && !self.pending.contains_key(&item.key)
         })
+    }
+
+    /// Since when the current step of an item goes on: the merge, the review or the
+    /// checks that are under way, or else its status.
+    fn step_since(&self, item_id: i64) -> Option<Timestamp> {
+        let status_since = *self.status_since.get(&item_id)?;
+        let finalize = self.finalize(item_id).filter(|round| round.is_pending());
+        let review = self.review(item_id);
+        let review = review.filter(|round| round.state == ReviewState::Pending);
+        let checks = self.checks.get(&item_id);
+        let checks =
+            checks.filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running));
+        let requested_at = finalize
+            .map(|round| &round.requested_at)
+            .or(review.map(|round| &round.requested_at))
+            .or(checks.map(|round| &round.requested_at));
+        let step_since = requested_at.and_then(|at| at.parse().ok());
+        Some(step_since.unwrap_or(status_since))
+    }
+
+    /// For how long the current step of an item has gone on. `None` if it is not In
+    /// Progress, Blocked or in Review.
+    pub fn lasted(&self, item: &Item) -> Option<Lasted> {
+        let since = self.step_since(item.id)?;
+        Some(Lasted::between(since, self.now))
+    }
+
+    /// Let the time on the board go on to `now`. Returns whether that changes what is
+    /// on the screen. Dates only change there with the next reload.
+    pub fn advance_to(&mut self, now: Timestamp) -> bool {
+        let before = std::mem::replace(&mut self.now, now);
+        // A step of the Preparation shows its seconds.
+        self.pending.values().any(|pending| pending.step.is_some())
+            || self.status_since.keys().any(|id| {
+                let since = self.step_since(*id);
+                since.is_some_and(|since| {
+                    Lasted::between(since, before) != Lasted::between(since, now)
+                })
+            })
     }
 
     /// Keys of the items that are the human's turn. One that they are at does not

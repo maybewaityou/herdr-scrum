@@ -36,6 +36,7 @@ mod scripts;
 mod sessions;
 mod sprints;
 mod start;
+mod step_time;
 mod stopped_finalizer;
 mod sync;
 mod theme;

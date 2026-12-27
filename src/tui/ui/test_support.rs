@@ -1,5 +1,6 @@
 //! Fixtures shared by the store tests.
 
+use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -8,8 +9,8 @@ use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::{
-    AutoReview, AutoReviewStep, EntryVerdict, FinalizeState, Item, ItemFinalize, ItemReview,
-    NewItem, ReviewState, Sprint, SprintState, Status,
+    AutoReview, AutoReviewStep, CheckRound, CheckState, EntryVerdict, FinalizeState, Item,
+    ItemFinalize, ItemReview, NewItem, ReviewState, Sprint, SprintState, Status,
 };
 use crate::service::retro::build_retro;
 use crate::store::Store;
@@ -57,6 +58,13 @@ pub(super) fn sample_view() -> BoardView {
         herdr_version: "herdr 0.9.5".to_string(),
         ..BoardView::default()
     }
+}
+
+/// Have every item be in its status for `minutes`.
+pub(super) fn let_pass(view: &mut BoardView, minutes: i64) {
+    view.now = "2026-12-26T12:00:00Z".parse().expect("a time");
+    let since: Timestamp = view.now - SignedDuration::from_mins(minutes);
+    view.status_since = view.items.iter().map(|item| (item.id, since)).collect();
 }
 
 pub(super) fn auto_review(item_id: i64, step: AutoReviewStep) -> AutoReview {
@@ -110,6 +118,21 @@ pub(super) fn judged_review() -> ItemReview {
             verdict("are logged", false, Some("no size")),
         ],
         ..finished_review(ReviewState::Rejected)
+    }
+}
+
+pub(super) fn check_round(state: CheckState, requested_at: &str) -> CheckRound {
+    CheckRound {
+        id: 1,
+        item_id: 1,
+        state,
+        requested_at: requested_at.to_string(),
+        opened_at: None,
+        workspace_id: None,
+        tab_id: None,
+        commit: None,
+        note: None,
+        finished_at: None,
     }
 }
 

@@ -59,9 +59,9 @@ pub use self::forms::{
 pub use self::forms::{DropdownTarget, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::view::{
-    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Modal,
-    PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView,
-    SprintView, StandupView, SwimlaneGroup, SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Lasted,
+    Modal, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory,
+    SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -256,13 +256,17 @@ impl App {
     }
 
     /// Reload once if the database changed or an action asked for it; a finished
-    /// start does both. Called before each draw.
-    pub fn reload_if_changed(&mut self) {
+    /// start does both. Returns whether there may be anything new to show. Called
+    /// before each draw.
+    pub fn reload_if_changed(&mut self) -> bool {
         let changed = self.db_changed();
-        if std::mem::take(&mut self.reload_requested) || changed {
+        let reloads = std::mem::take(&mut self.reload_requested) || changed;
+        if reloads {
             self.reload();
         }
+        let waited = self.waiting_reports.len();
         self.show_waiting_reports();
+        reloads || self.waiting_reports.len() != waited
     }
 
     /// True when another connection has written since the last reload began.
@@ -478,6 +482,10 @@ impl App {
 
         if let Err(error) = self.load_items() {
             problems.push(status_text!("items: {}", error));
+        }
+        match self.store.status_since(self.board.id) {
+            Ok(since) => self.view.status_since = since,
+            Err(error) => problems.push(status_text!("items: {}", error)),
         }
         match self.store.current_reviews(self.board.id) {
             Ok(reviews) => self.view.reviews = reviews,
