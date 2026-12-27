@@ -3,7 +3,7 @@
 use anyhow::Context;
 
 use crate::cli::{FollowUpArgs, FollowUpCommand, FollowUpDecideArgs, FollowUpListArgs};
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, resolve_board};
 use crate::domain::{FollowUp, FollowUpState, NewItem, Wording, hanging};
 use crate::service::file_follow_up;
 use crate::store::{Store, StoreError};
@@ -17,8 +17,7 @@ pub fn run(args: FollowUpArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn list(args: FollowUpListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let mut follow_ups = match args.item {
         Some(key) => {
             let item = store

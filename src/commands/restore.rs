@@ -61,7 +61,12 @@ pub fn run(args: RestoreArgs) -> anyhow::Result<()> {
     let raw = read_backup(&args.from)?;
     let payload = parse_backup(&raw, args.as_slug, args.repo_root)?;
 
-    let mut store = Store::open_default().context("open scrum database")?;
+    let store = if args.dry_run {
+        Store::open_default_for_reading()
+    } else {
+        Store::open_default()
+    };
+    let mut store = store.context("open scrum database")?;
     let event_count: usize = payload.events.values().map(Vec::len).sum();
     let dependency_count = payload.dependencies.len();
 

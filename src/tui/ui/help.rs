@@ -236,6 +236,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
                 "d",
                 "mark Done (human confirm; runs finalize when configured)",
             ),
+            ("v / d", "while a review / merge goes on: see or cancel it"),
             ("b / u", "block (reason) / unblock (note)"),
             ("R", "rename item"),
             ("L / U", "link workspace/tab/pane/agent / unlink"),

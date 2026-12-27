@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use jiff::Timestamp;
 use jiff::civil::Date;
 use ratatui::layout::Size;
 
@@ -10,13 +11,14 @@ use super::PendingOperation;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
-    PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
+    PendingArchive, PromptForm, RenameForm, ReworkForm, RoundDialog, SprintEditForm, SprintForm,
+    StartForm,
 };
 use super::keymap::Keymap;
 use crate::domain::{
-    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, FollowUp,
-    Item, ItemEvent, ItemFinalize, ItemReview, Message, ScrumEvent, Sprint, SprintProgress,
-    SprintSnapshot, Status,
+    Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
+    DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState,
+    ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{KeptText, SprintPlan, StandupReport};
@@ -296,6 +298,22 @@ impl BoardColumn {
             BoardColumn::Status(Status::Cancelled) | BoardColumn::Archived
         )
     }
+
+    /// Bring the items of this column from the order of the store, which is by
+    /// priority and rank, into the order that the board shows. Done and Archived
+    /// are for looking back, so they have the latest on top. Among items of the
+    /// same time the order of the store remains.
+    pub fn sort(self, items: &mut [&Item]) {
+        match self {
+            BoardColumn::Status(Status::Done) => {
+                items.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
+            }
+            BoardColumn::Archived => {
+                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
+            }
+            BoardColumn::Status(_) => {}
+        }
+    }
 }
 
 /// How far a column is scrolled, always by whole cards. Only drawing knows how
@@ -307,6 +325,25 @@ pub struct ColumnScroll {
     /// How many cards the column had then, and the room for them.
     pub cards: usize,
     pub size: Size,
+}
+
+/// How long something has lasted, in the largest unit of which it is at least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lasted {
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+impl Lasted {
+    fn between(since: Timestamp, now: Timestamp) -> Self {
+        // The clock may have been set back.
+        match now.duration_since(since).as_mins().max(0) {
+            minutes @ ..60 => Self::Minutes(minutes),
+            minutes @ 60..1440 => Self::Hours(minutes / 60),
+            minutes => Self::Days(minutes / 1440),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -323,6 +360,11 @@ pub struct BoardView {
     /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
     pub agent_status: HashMap<String, String>,
+    /// Since when an item has had its status, per item id. Only those that are In
+    /// Progress, Blocked or in Review have it; see [`Self::lasted`].
+    pub status_since: HashMap<i64, Timestamp>,
+    /// What the times on the screen are counted up to, see [`Self::advance_to`].
+    pub now: Timestamp,
     /// Latest review round per item id, shown on Review cards.
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
@@ -375,6 +417,8 @@ pub struct BoardView {
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
     pub done_scroll: Cell<u16>,
+    /// The review or merge that `v` or `d` found under way.
+    pub round_dialog: Option<RoundDialog>,
     pub pending_archive: Option<PendingArchive>,
     pub pending_unlink: Option<String>,
     pub note_form: Option<NoteForm>,
@@ -464,6 +508,7 @@ pub enum Modal {
     Standup,
     ItemDetail,
     PendingDone,
+    Round,
     PendingArchive,
     PromptPreview,
     PendingUnlink,
@@ -506,6 +551,7 @@ impl BoardView {
             (self.standup.is_some(), Modal::Standup),
             (self.item_detail.is_some(), Modal::ItemDetail),
             (self.pending_done.is_some(), Modal::PendingDone),
+            (self.round_dialog.is_some(), Modal::Round),
             (self.pending_archive.is_some(), Modal::PendingArchive),
             (self.prompt_preview.is_some(), Modal::PromptPreview),
             (self.pending_unlink.is_some(), Modal::PendingUnlink),
@@ -672,6 +718,45 @@ impl BoardView {
             review.needs_process()
                 || review.step == AutoReviewStep::Stopped && !self.pending.contains_key(&item.key)
         })
+    }
+
+    /// Since when the current step of an item goes on: the merge, the review or the
+    /// checks that are under way, or else its status.
+    fn step_since(&self, item_id: i64) -> Option<Timestamp> {
+        let status_since = *self.status_since.get(&item_id)?;
+        let finalize = self.finalize(item_id).filter(|round| round.is_pending());
+        let review = self.review(item_id);
+        let review = review.filter(|round| round.state == ReviewState::Pending);
+        let checks = self.checks.get(&item_id);
+        let checks =
+            checks.filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running));
+        let requested_at = finalize
+            .map(|round| &round.requested_at)
+            .or(review.map(|round| &round.requested_at))
+            .or(checks.map(|round| &round.requested_at));
+        let step_since = requested_at.and_then(|at| at.parse().ok());
+        Some(step_since.unwrap_or(status_since))
+    }
+
+    /// For how long the current step of an item has gone on. `None` if it is not In
+    /// Progress, Blocked or in Review.
+    pub fn lasted(&self, item: &Item) -> Option<Lasted> {
+        let since = self.step_since(item.id)?;
+        Some(Lasted::between(since, self.now))
+    }
+
+    /// Let the time on the board go on to `now`. Returns whether that changes what is
+    /// on the screen. Dates only change there with the next reload.
+    pub fn advance_to(&mut self, now: Timestamp) -> bool {
+        let before = std::mem::replace(&mut self.now, now);
+        // A step of the Preparation shows its seconds.
+        self.pending.values().any(|pending| pending.step.is_some())
+            || self.status_since.keys().any(|id| {
+                let since = self.step_since(*id);
+                since.is_some_and(|since| {
+                    Lasted::between(since, before) != Lasted::between(since, now)
+                })
+            })
     }
 
     /// Keys of the items that are the human's turn. One that they are at does not
@@ -860,23 +945,13 @@ impl BoardView {
 
     /// Everything in a column, whatever the filter.
     fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
-        match column {
-            BoardColumn::Status(status) => self
-                .items
-                .iter()
-                .filter(|item| item.archived_at.is_none() && item.status == status)
-                .collect(),
-            BoardColumn::Archived => {
-                let mut items: Vec<&Item> = self
-                    .items
-                    .iter()
-                    .filter(|item| item.archived_at.is_some())
-                    .collect();
-                // Most recently archived first.
-                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
-                items
-            }
-        }
+        let is_in_column = |item: &&Item| match column {
+            BoardColumn::Status(status) => item.archived_at.is_none() && item.status == status,
+            BoardColumn::Archived => item.archived_at.is_some(),
+        };
+        let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
+        column.sort(&mut items);
+        items
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {
@@ -1133,6 +1208,7 @@ mod tests {
 
     const READY: usize = 1;
     const REVIEW: usize = 4;
+    const DONE: usize = 5;
 
     fn selected_id(view: &BoardView) -> Option<i64> {
         view.selected_item().map(|item| item.id)
@@ -1227,6 +1303,70 @@ mod tests {
         items.swap(5, 1);
         view.refresh_items(items);
         assert_eq!((selected_id(&view), view.selected_row), (Some(6), 1));
+    }
+
+    /// The same items, with these done at the given minute.
+    fn done_at(view: &BoardView, minutes: &[(i64, u32)]) -> Vec<Item> {
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if let Some((_, minute)) = minutes.iter().find(|(id, _)| *id == item.id) {
+                item.status = Status::Done;
+                item.completed_at = Some(format!("2026-12-27T10:{minute:02}:00Z"));
+            }
+        }
+        items
+    }
+
+    fn ids(view: &BoardView, column: usize) -> Vec<i64> {
+        let items = view.items_in_column(column).into_iter();
+        items.map(|item| item.id).collect()
+    }
+
+    #[test]
+    fn only_done_has_what_was_completed_last_on_top() {
+        let mut view = two_columns();
+        // The store has them in this order, by priority and rank.
+        view.items.swap(0, 8);
+        view.items = done_at(&view, &[(2, 5), (4, 30), (6, 5), (7, 59), (12, 30)]);
+        // As in a board from elsewhere: nobody knows when.
+        view.items[2].status = Status::Done;
+
+        assert_eq!(ids(&view, DONE), [7, 4, 12, 2, 6, 3]);
+        assert_eq!(ids(&view, READY), [9, 5, 8, 1]);
+        assert_eq!(ids(&view, REVIEW), [11, 13]);
+
+        // In any other column the time does not matter.
+        for item in &mut view.items {
+            if item.status == Status::Done {
+                item.status = Status::Cancelled;
+            }
+        }
+        view.toggle_cancelled();
+        assert_eq!(ids(&view, 6), [2, 3, 4, 6, 7, 12]);
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_item_when_others_are_completed() {
+        let mut view = two_columns();
+        view.items = done_at(&view, &[(2, 10), (4, 20), (6, 30)]);
+        view.select(DONE, 1);
+        assert_eq!(selected_id(&view), Some(4));
+
+        let items = done_at(&view, &[(8, 40)]);
+        view.refresh_items(items);
+        assert_eq!(ids(&view, DONE), [8, 6, 4, 2]);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(4), 2));
+
+        // Also from the top, and while the selection is in another column.
+        view.select(DONE, 0);
+        let items = done_at(&view, &[(9, 50)]);
+        view.refresh_items(items);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(8), 1));
+        view.select_column(READY);
+        let items = done_at(&view, &[(11, 55)]);
+        view.refresh_items(items);
+        view.select_column(DONE);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(8), 2));
     }
 
     #[test]

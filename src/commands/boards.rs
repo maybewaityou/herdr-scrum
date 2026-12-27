@@ -1,8 +1,10 @@
 use anyhow::Context;
+use serde::Serialize;
 
 use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs, GoalCommand};
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, open_board, resolve_board};
 use crate::domain::{Board, ProductGoal, ProductGoalState};
+use crate::service::missing_repo;
 use crate::store::Store;
 
 pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -15,12 +17,24 @@ pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 }
 
+#[derive(Serialize)]
+struct ListedBoard {
+    #[serde(flatten)]
+    board: Board,
+    /// There is no directory at `repo_root` any more.
+    repo_missing: bool,
+}
+
 fn list(json: bool, archived: bool) -> anyhow::Result<()> {
-    let store = Store::open_default().context("open scrum database")?;
-    let boards: Vec<Board> = store
+    let store = Store::open_default_for_reading().context("open scrum database")?;
+    let boards: Vec<ListedBoard> = store
         .list_boards()?
         .into_iter()
         .filter(|board| board.archived_at.is_some() == archived)
+        .map(|board| ListedBoard {
+            repo_missing: missing_repo(&board).is_some(),
+            board,
+        })
         .collect();
 
     if json {
@@ -38,13 +52,18 @@ fn list(json: bool, archived: bool) -> anyhow::Result<()> {
     }
 
     println!("{:<4} {:<24} {:<24} REPO", "ID", "SLUG", "NAME");
-    for board in boards {
+    for ListedBoard {
+        board,
+        repo_missing,
+    } in boards
+    {
         println!(
-            "{:<4} {:<24} {:<24} {}",
+            "{:<4} {:<24} {:<24} {}{}",
             board.id,
             board.slug,
             board.name,
-            board.repo_root.unwrap_or_else(|| "-".to_string())
+            board.repo_root.as_deref().unwrap_or("-"),
+            if repo_missing { " (missing)" } else { "" }
         );
     }
 
@@ -92,8 +111,8 @@ fn set_archived(args: BoardsTargetArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::
 }
 
 fn product_goal(command: GoalCommand, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let only_reads = matches!(command, GoalCommand::Show(_));
+    let (mut store, board) = open_board(ctx, only_reads)?;
     match command {
         GoalCommand::Set(args) => {
             let goal = store.set_product_goal(board.id, &args.text)?;

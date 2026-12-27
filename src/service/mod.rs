@@ -3,6 +3,7 @@ pub mod backup;
 pub mod badges;
 pub mod board_pane;
 mod boot;
+pub mod cancel;
 pub mod cleanup;
 mod command_path;
 mod completion;
@@ -24,6 +25,7 @@ pub mod prompt;
 pub mod refine;
 mod refusal;
 pub mod release;
+mod repo_board;
 pub mod retro;
 pub mod rework;
 mod running_build;
@@ -42,6 +44,7 @@ pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
 pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
+pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round};
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
 pub use edit::edit_item_interactive;
@@ -58,6 +61,10 @@ pub use prepare::PreparationStep;
 pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
 pub use release::{LeftOpen, release_items};
+pub use repo_board::{
+    RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
+    repo_root, unsaved_repo_board,
+};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]

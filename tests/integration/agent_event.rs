@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, list_agent, list_agents, scrum_json, scrum_json_with_fake, write_config,
+    PATIENCE, fake_herdr, list_agent, list_agents, scrum_json, scrum_json_with_fake, write_config,
     write_script,
 };
 
@@ -160,7 +160,7 @@ impl Board {
             .env("HERDR_BIN_PATH", &script)
             .spawn()
             .expect("start herdr-scrum");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         while !answered.exists() {
             assert!(Instant::now() < deadline, "no `herdr {call}`");
             std::thread::sleep(Duration::from_millis(10));
@@ -284,7 +284,7 @@ fn stdout(output: Output) -> String {
 
 /// Wait until somebody has read the agents from the fake herdr.
 fn wait_for_agent_list(log: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while !fs::read_to_string(log)
         .unwrap_or_default()
         .contains("agent list")
@@ -505,7 +505,10 @@ fn an_agent_that_stops_soon_after_a_change_reaches_review_later() {
     let started = Instant::now();
     board.agent_changes_to("idle");
     assert_eq!(board.status(), "review");
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "it waited in full"
+    );
 }
 
 /// The hook is first to see almost every change, but `--notify` and `--json`

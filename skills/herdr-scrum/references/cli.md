@@ -21,19 +21,32 @@ unless a command is marked otherwise. All commands accept the global flag
    `board not found: <value>`.
 2. Otherwise `default_board` from `config.toml` wins when it exists.
 3. Otherwise the CLI takes the current git root (`git rev-parse
-   --show-toplevel`, falling back to the current directory), uses its folder
-   name as the board name, slugifies it, and creates the board on first use. In a
-   linked worktree without a board of its own, or with an archived one, it takes
-   the main checkout's board if that exists.
+   --show-toplevel`, falling back to the current directory) and looks for the
+   board with that `repo_root`. In a linked worktree without a board of its own, or
+   with an archived one, it takes the main checkout's board if that exists.
+4. A board whose `repo_root` no longer exists belongs to a repository with exactly the
+   same folder name that has no board: the repository has moved. `repo_root` is
+   updated, and a `note:` on stderr says so once. That also happens in that repository
+   when rule 1 or 2 has selected the board. Archived boards do not follow.
+5. Otherwise the repository gets a new board. Its name is the folder name; its slug
+   is made from the ASCII letters and digits in that (`default` if there are none),
+   with `-2`, `-3` and so on if another board has it.
+
+A board without a `repo_root`, for example a restored one, is found by its slug.
 
 Consequences for agents:
 
-- Running in a linked worktree creates a board named after the worktree only if
-  the repository has none yet. Use the main checkout or pin `--board`.
-- Running outside a repository creates or uses a board named after the current
-  directory.
+- Commands that only read (`item list`, `sprint current`, `standup`, `report`,
+  `export`, `backup`, ...) and dry runs create neither a board nor the database. Where
+  there is none, they print what they would for an empty one.
+- Do not derive the slug from the folder name: a second repository called `api` has
+  the board `api-2`. Look it up with `boards --json`.
+- Changing something in a linked worktree creates a board named after the worktree
+  only if the repository has none yet. Use the main checkout or pin `--board`.
+- Outside a repository, the board belongs to the current directory.
 - `boards --json` lists `id`, `slug`, `name`, `repo_root`, `workspace_id`,
-  `created_at`, `archived_at`.
+  `created_at`, `archived_at` and `repo_missing` (there is no directory at
+  `repo_root`; the table says `(missing)`).
 
 ## Item commands
 
@@ -302,7 +315,8 @@ accepting the item it was found on. Agents leave them; the human decides about t
   `item rank KEY --after OTHER` places it right after `OTHER`; both must have
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
-  the same status + priority group.
+  the same status + priority group, except in Done: the board shows that column
+  with the items completed last on top. `item list` keeps the rank order there.
 
 ### Dependencies: `item depend`
 
@@ -883,7 +897,8 @@ and its workspace open. `item move <key> done --force` skips the gate and keeps 
 item's worktree and branch; bulk Done is rejected while it is enabled.
 [Automatic Acceptance](#automatic-acceptance) also goes through the finalizer, which may
 then only add merges with the Base Branch to the reviewed commit. `sync` / TUI reload
-cancels a pending finalize whose agent exited.
+cancels a pending finalize whose agent exited. `item finalize cancel` clears it
+explicitly, also while its agent is still starting; the item stays in Review.
 
 If the agent is still there but has ended its turn without `finish` or `fail`, the item
 needs the human:
@@ -1028,4 +1043,5 @@ TUI.
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
+| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive the board. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

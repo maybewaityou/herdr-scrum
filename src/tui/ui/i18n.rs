@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
+use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -40,6 +41,20 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "idle" => "空闲",
         "unknown" => "未知",
         _ => status,
+    }
+}
+
+/// How long something has lasted, such as `12m`. For cards, which are narrow: the
+/// Chinese has no blank before the unit, as in `3点`.
+pub(super) fn lasted_label(lasted: Lasted) -> String {
+    let (count, english, chinese) = match lasted {
+        Lasted::Minutes(minutes) => (minutes, "m", "分钟"),
+        Lasted::Hours(hours) => (hours, "h", "小时"),
+        Lasted::Days(days) => (days, "d", "天"),
+    };
+    match locale() {
+        Locale::En => format!("{count}{english}"),
+        Locale::Zh => format!("{count}{chinese}"),
     }
 }
 
@@ -288,6 +303,8 @@ translations! {
         "Edit in $EDITOR" => "在 $EDITOR 中编辑",
         "Create item" => "新建工作项",
         "Return for rework" => "退回返工",
+        "Cancel the review" => "取消审核",
+        "Cancel the merge" => "取消合并",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -344,6 +361,7 @@ translations! {
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
         "request an independent agent review" => "请求独立的 Agent 审核",
+        "while a review / merge goes on: see or cancel it" => "审核 / 合并进行中时：查看或取消它",
         "show the item's changes in a pane" => "在窗格中查看工作项的改动",
         "starting" => "启动中",
         "copying ignored files ({})" => "正在复制被忽略的文件（{}）",
@@ -732,7 +750,6 @@ translations! {
         // Follow-ups
         "Follow-ups" | "follow-ups" => "遗留事项",
         "{} open" => "{} 条未处理",
-        "Reviewer" => "审核者",
         "Developer Agent" => "实现 Agent",
         "open" => "未处理",
         "filed as {}" => "已转为 {}",
@@ -779,6 +796,23 @@ translations! {
         "Start sprint" => "开始冲刺",
         "Plan sprint" => "计划冲刺",
         "Confirm Done" => "确认完成",
+        "Review in progress" => "审核进行中",
+        "Merge in progress" => "合并进行中",
+        "Review is over" => "审核已结束",
+        "Merge is over" => "合并已结束",
+        "Reviewer" => "审核者",
+        "Running for" => "已进行",
+        "less than a minute" => "不到 1 分钟",
+        "Outcome" => "结果",
+        "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it." => {
+            "取消后，工作项留在“评审”。你可以重新请人审核、接受或退回它。"
+        }
+        "Automatic Review leaves the item to you then." => {
+            "自动审核随后不再处理它，由你决定下一步。"
+        }
+        "There is nothing to cancel any more." => "已经没有需要取消的操作。",
+        "Cancel the review?" => "确定取消审核？",
+        "Cancel the merge?" => "确定取消合并？",
         "Rename board" => "重命名看板",
         "Edit sprint" => "编辑冲刺",
         "Close sprint" => "关闭冲刺",
@@ -960,6 +994,8 @@ translations! {
         "rename board: type a name" => "重命名看板：请输入名称",
         "rename: name is required" => "重命名：必须填写名称",
         "board renamed to {}" => "看板已重命名为 {}",
+        "this board has followed its repository here from {}"
+            => "看板已随仓库移到这里，原位置：{}",
         "rename: {}" => "重命名：{}",
         "{} has no link to clear" => "{} 没有可解除的关联",
         "link: provide at least one field" => "关联：请至少填写一个字段",
@@ -993,6 +1029,9 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "Done is sorted by completion time; its items cannot be reordered" => {
+            "“完成”列按完成时间排序，不能调整其中工作项的顺序"
+        }
         "{} moved (rank {})" => "已移动 {}（排序值 {}）",
         "rank: {}" => "排序：{}",
         "{} has no available transitions" => "{} 没有合法的流转",
@@ -1023,12 +1062,17 @@ translations! {
         "{} (prompt warning: {})" => "{}（简报可能没有送达：{}）",
         "dry run: prompt preview" => "试运行：简报预览",
         "{} is {}; only Review items can be reviewed" => "{} 处于“{}”状态；只有“评审”状态的工作项可以审核",
-        "{} already has a pending review by {}; run `herdr-scrum item review cancel {}` first" => {
-            "{} 已有审核者 {} 在审核；请先运行 `herdr-scrum item review cancel {}`"
+        "{}: the review goes on" => "{} 的审核继续进行",
+        "{}: the merge goes on" => "{} 的合并继续进行",
+        "{}: review cancelled; it stays in Review" => "已取消 {} 的审核；它留在“评审”",
+        "{}: merge cancelled; it stays in Review" => "已取消 {} 的合并；它留在“评审”",
+        "{}: nothing was cancelled, the review was over already ({})" => {
+            "{} 的审核已经结束（{}），没有取消任何操作"
         }
-        "{} has a pending finalize by {}; wait for it or cancel it first" => {
-            "{} 正由收尾 Agent {} 收尾；请等它结束，或先取消收尾"
+        "{}: nothing was cancelled, the merge was over already ({})" => {
+            "{} 的合并已经结束（{}），没有取消任何操作"
         }
+        "cancel: {}" => "取消：{}",
         "review: {}" => "审核：{}",
         "review: agent kind is required" => "审核：必须选择 Agent 类型",
         "starting review for {} as {} (waiting for agent)…" => "正在为 {} 启动审核者 {}（等待它就绪）…",
@@ -1131,6 +1175,12 @@ translations! {
         }
         "the agent of {} is in the Herdr session {}; go on there" => {
             "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"
+        }
+        "{} is being reviewed by {}; wait for the verdict, or press {} to cancel the review" => {
+            "{} 正由审核者 {} 审核；请等待结论，或按 {} 取消审核"
+        }
+        "{} is being merged by {}; wait for the result, or press {} to cancel the merge" => {
+            "{} 正由收尾 Agent {} 合并；请等待结果，或按 {} 取消合并"
         }
         "bulk Done is disabled while [finalize] is enabled; \
          accept the items one at a time ({})" => {

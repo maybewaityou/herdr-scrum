@@ -24,7 +24,7 @@ use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{KeptText, PreparationStep, StandupItem, parse_plan};
+use crate::service::{KeptText, PreparationStep, Round, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, Modal, NewItemField,
@@ -237,16 +237,11 @@ fn finalize(state: FinalizeState) -> ItemFinalize {
 
 fn check_round(state: CheckState) -> CheckRound {
     CheckRound {
-        id: 1,
-        item_id: 1,
-        state,
-        requested_at: String::new(),
         opened_at: text("2026-12-10 08:00"),
-        workspace_id: None,
         tab_id: text("1:4"),
         commit: text("1234567"),
         note: text(CheckRound::STOPPED),
-        finished_at: None,
+        ..super::test_support::check_round(state, "")
     }
 }
 
@@ -358,6 +353,12 @@ fn items(screens: &mut Screens) {
         screens.item(format!("{status}"), |view| {
             view.show_cancelled = true;
             view.items[0].status = status;
+        });
+    }
+    for minutes in [12, 3 * 60, 2 * 24 * 60] {
+        screens.item(format!("in progress for {minutes} minutes"), |view| {
+            view.items[0].status = Status::InProgress;
+            let_pass(view, minutes);
         });
     }
     for by in [BlockedBy::Human, BlockedBy::Agent] {
@@ -727,6 +728,44 @@ fn dialogs(screens: &mut Screens) {
         let prompt = view.event_prompt.as_mut().unwrap();
         prompt.event = ScrumEvent::Retrospective;
         prompt.wrote = text("docs/review/1.md");
+    });
+    for confirms in [false, true] {
+        for (name, round) in [
+            ("a review", Round::Review(review(ReviewState::Pending))),
+            ("a merge", Round::Merge(finalize(FinalizeState::Pending))),
+        ] {
+            let name = format!("{name} that goes on, asks: {confirms}");
+            screens.overlay(Modal::Round, &name, |view| {
+                let mut reviewing = auto_review(1, AutoReviewStep::Reviewing);
+                reviewing.review_id = Some(1);
+                view.auto_reviews.insert(1, reviewing);
+                let dialog = view.round_dialog.as_mut().unwrap();
+                (dialog.round, dialog.confirms) = (round, confirms);
+            });
+        }
+    }
+    let reviews = [
+        ReviewState::Approved,
+        ReviewState::Rejected,
+        ReviewState::Cancelled,
+    ];
+    let merges = [
+        FinalizeState::Completed,
+        FinalizeState::Failed,
+        FinalizeState::Cancelled,
+    ];
+    let reviews = reviews.map(|state| Round::Review(review(state)));
+    let merges = merges.map(|state| Round::Merge(finalize(state)));
+    for round in reviews.into_iter().chain(merges) {
+        let name = format!("over: {}", round.state_label());
+        screens.overlay(Modal::Round, &name, |view| {
+            view.round_dialog.as_mut().unwrap().round = round;
+        });
+    }
+    screens.overlay(Modal::Round, "just started", |view| {
+        let mut review = review(ReviewState::Pending);
+        review.requested_at = jiff::Timestamp::now().to_string();
+        view.round_dialog.as_mut().unwrap().round = Round::Review(review);
     });
     let reported = Completion::Reported {
         event_id: 9,

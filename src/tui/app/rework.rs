@@ -307,11 +307,16 @@ mod tests {
                 settled: &[],
             })
             .expect("start review");
-        for key in ['w', 'v'] {
-            press(&mut app, KeyCode::Char(key));
-            assert!(app.view.rework_form.is_none() && app.view.start_form.is_none());
-            assert!(app.view.status.contains("review-demo-s-1"), "{key}");
-        }
+        press(&mut app, KeyCode::Char('w'));
+        assert!(app.view.rework_form.is_none());
+        assert_eq!(
+            app.view.status,
+            "S-1 is being reviewed by review-demo-s-1; wait for the verdict, \
+             or press v to cancel the review"
+        );
+        press(&mut app, KeyCode::Char('v'));
+        assert!(app.view.start_form.is_none() && app.view.round_dialog.is_some());
+        press(&mut app, KeyCode::Esc);
 
         let next = NextStep::Stopped {
             cause: StopCause::NoVerdict,

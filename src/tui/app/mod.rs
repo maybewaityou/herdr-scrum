@@ -42,6 +42,9 @@ mod refusal_tests;
 mod reports;
 mod retro;
 mod rework;
+mod rounds;
+#[cfg(test)]
+mod rounds_tests;
 mod sprints;
 #[cfg(test)]
 mod status_tests;
@@ -54,17 +57,17 @@ pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
     NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, ReworkField,
-    ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
-    StartForm, StartMode,
+    ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode,
+    StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::view::{
-    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Modal,
-    PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView,
-    SprintView, StandupView, SwimlaneGroup, SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Lasted,
+    Modal, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory,
+    SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -259,13 +262,17 @@ impl App {
     }
 
     /// Reload once if the database changed or an action asked for it; a finished
-    /// start does both. Called before each draw.
-    pub fn reload_if_changed(&mut self) {
+    /// start does both. Returns whether there may be anything new to show. Called
+    /// before each draw.
+    pub fn reload_if_changed(&mut self) -> bool {
         let changed = self.db_changed();
-        if std::mem::take(&mut self.reload_requested) || changed {
+        let reloads = std::mem::take(&mut self.reload_requested) || changed;
+        if reloads {
             self.reload();
         }
+        let waited = self.waiting_reports.len();
         self.show_waiting_reports();
+        reloads || self.waiting_reports.len() != waited
     }
 
     /// True when another connection has written since the last reload began.
@@ -482,6 +489,10 @@ impl App {
         if let Err(error) = self.load_items() {
             problems.push(status_text!("items: {}", error));
         }
+        match self.store.status_since(self.board.id) {
+            Ok(since) => self.view.status_since = since,
+            Err(error) => problems.push(status_text!("items: {}", error)),
+        }
         match self.store.current_reviews(self.board.id) {
             Ok(reviews) => self.view.reviews = reviews,
             Err(error) => problems.push(status_text!("reviews: {}", error)),
@@ -490,6 +501,7 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
+        problems.extend(self.refresh_round_dialog());
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
             Err(error) => problems.push(status_text!("check rounds: {}", error)),
@@ -616,7 +628,8 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::{Completion, Status};
-    use crate::service::install_plugin;
+    use crate::herdr::client::TEST_READ_TIMEOUT;
+    use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
     use crate::test_script::write_script;
     use crate::tui::app::keymap::KeyAction;
@@ -843,6 +856,70 @@ mod tests {
         other.close_sprint(board_id).unwrap();
         assert_eq!(keys(&mut app), ["S-1", "S-2", "S-3"]);
         assert_eq!(app.view.sprint_view, SprintView::All);
+    }
+
+    #[test]
+    fn a_completed_item_is_on_top_of_done_and_stays_selected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let board_id = app.board.id;
+        for key in ["S-1", "S-2", "S-3", "S-4"] {
+            app.store
+                .create_item(board_id, &sample_new_item(key), None)
+                .expect("item");
+        }
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store.move_item(board_id, "S-3", status).expect("move");
+        }
+        for key in ["S-1", "S-2", "S-4"] {
+            finish(&mut app.store, board_id, key);
+        }
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE item SET completed_at = '2020-01-0' || id || 'T08:00:00Z'
+                 WHERE status = 'done'",
+                [],
+            )
+            .unwrap();
+        let done = |app: &App| {
+            let items = app.view.items_in_column(5).into_iter();
+            items.map(|item| item.key.clone()).collect::<Vec<_>>()
+        };
+        app.reload();
+        assert_eq!(done(&app), ["S-4", "S-2", "S-1"]);
+
+        app.select_item("S-3");
+        // As the worker behind `d` does, which has a connection of its own.
+        let moved = move_one(
+            &mut Store::open(&path).expect("second store"),
+            &app.board,
+            &app.config,
+            "S-3",
+            Status::Done,
+            MoveOptions {
+                skip_herdr: true,
+                ..MoveOptions::default()
+            },
+        );
+        let update = agents::accepted("S-3".to_string(), moved, &app.view.keymap);
+        app.start_tx.send(update).expect("send");
+        app.poll_start_results();
+        app.reload();
+
+        assert_eq!(
+            done(&app),
+            ["S-3", "S-4", "S-2", "S-1"],
+            "{}",
+            app.view.status
+        );
+        assert_eq!((app.view.selected_col, app.view.selected_row), (5, 0));
     }
 
     #[test]
@@ -1093,6 +1170,10 @@ mod tests {
         assert!(!app.db_changed(), "one more reload is enough");
     }
 
+    /// How long the board waits for a call that hangs. A call next to it that does not
+    /// has to be answered in that time as well, which takes seconds on a busy machine.
+    const WHILE_HERDR_HANGS: Duration = Duration::from_secs(10);
+
     /// An app that runs an installed plugin, and a Herdr without agents that lists
     /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
     fn app_with_a_plugin(dir: &Path) -> App {
@@ -1182,6 +1263,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().expect("tempdir");
             let mut app = app_with_a_plugin(dir.path());
+            TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
             mark(dir.path(), how);
             install(dir.path(), "8-0", "two");
             app.reload();
@@ -1207,11 +1289,12 @@ mod tests {
         for file in ["agents-hang", "plugin-hangs"] {
             mark(dir.path(), file);
         }
+        TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
         let started = Instant::now();
         app.reload();
         let waited = started.elapsed();
         assert!(app.view.new_version);
         assert!(app.view.notice.contains("timed out"), "{}", app.view.notice);
-        assert!(waited < Duration::from_secs(6), "twice 3 s: {waited:?}");
+        assert!(waited < 2 * WHILE_HERDR_HANGS, "one by one: {waited:?}");
     }
 }

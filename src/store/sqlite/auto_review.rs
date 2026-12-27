@@ -992,7 +992,7 @@ mod tests {
             .expect("verdict");
     }
 
-    fn finalize(store: &mut Store, board: &Board, item: &Item, id: i64) -> Result<(), StoreError> {
+    fn finalize(store: &mut Store, board: &Board, item: &Item, id: i64) -> Result<i64, StoreError> {
         let request = NewFinalize {
             board_id: board.id,
             key: &item.key,
@@ -1007,7 +1007,7 @@ mod tests {
             source_checkout: None,
             auto_review: Some(id),
         };
-        store.start_finalize(request).map(|_| ())
+        store.start_finalize(request).map(|round| round.id)
     }
 
     #[test]
@@ -1326,14 +1326,14 @@ mod tests {
     fn an_item_that_is_being_merged_cannot_be_taken_over() {
         let (mut store, board, item) = in_review();
         let review = approved(&mut store, &board, &item, true);
-        finalize(&mut store, &board, &item, review.id).unwrap();
+        let round = finalize(&mut store, &board, &item, review.id).unwrap();
         let merging = TakeOver::Merging {
             finalizer: "finalize-s-1".to_string(),
         };
         assert_eq!(store.take_over_review(item.id).unwrap(), merging);
         // Its agent does not start.
         assert!(store.is_accepting(review.id).unwrap());
-        store.cancel_finalize(board.id, &item.key, None).unwrap();
+        store.abandon_finalize(round, "it did not boot").unwrap();
         let next = NextStep::Stopped {
             cause: StopCause::NotAccepted,
             note: Some("the agent did not boot"),
@@ -1350,6 +1350,26 @@ mod tests {
         assert_eq!(store.take_over_review(item.id).unwrap(), merging);
         store.cancel_finalize(board.id, &item.key, None).unwrap();
         assert_eq!(store.take_over_review(item.id).unwrap(), nothing);
+    }
+
+    /// The human has taken over, so there is nothing to tell them.
+    #[test]
+    fn a_merge_that_is_cancelled_while_its_agent_starts_ends_the_automatic_review() {
+        let (mut store, board, item) = in_review();
+        let review = approved(&mut store, &board, &item, true);
+        let round = finalize(&mut store, &board, &item, review.id).unwrap();
+        assert!(store.is_accepting(review.id).unwrap());
+
+        assert!(store.cancel_finalize_round(round, None).unwrap());
+
+        assert_eq!(store.current_auto_review(item.id).unwrap(), None);
+        let next = NextStep::Stopped {
+            cause: StopCause::NotAccepted,
+            note: Some("cancelled while it started"),
+        };
+        assert!(!store.step_auto_review(&review, next, false).unwrap());
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
     }
 
     /// However late it is added: the checks may have taken minutes.

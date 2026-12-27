@@ -19,7 +19,7 @@ use crate::domain::{
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::ProposedAction;
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{StandupItem, parse_plan};
+use crate::service::{Round, StandupItem, parse_plan};
 use crate::tui::app::test_support::test_app;
 use crate::tui::app::{BoardView, ChatRole, Modal, ReworkField, SwimlaneGroup};
 
@@ -307,6 +307,14 @@ fn full(modal: Modal, text: &str) -> BoardView {
         // It ends in the criteria then.
         view.dod.clear();
         view.items[1].acceptance = Some(format!("{}\n- {last}", list(text).repeat(2)));
+    }
+    if let Some(dialog) = &mut view.round_dialog {
+        dialog.item_key = view.items[1].key.clone();
+        dialog.round = Round::Merge(ItemFinalize {
+            agent: text.repeat(2),
+            ..pending_finalize(1)
+        });
+        dialog.confirms = true;
     }
     if let Some(preview) = &mut view.prompt_preview {
         preview.text = format!("{}\n{last}", list(text).repeat(3));

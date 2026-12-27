@@ -129,6 +129,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
+    use crate::process::with_enough_time;
     use crate::test_script::write_script;
 
     const LONG: Duration = Duration::from_secs(30);
@@ -232,15 +233,21 @@ mod tests {
 
     #[test]
     fn a_shell_that_does_not_come_to_an_end_is_stopped() {
-        let home = tempfile::tempdir().expect("tempdir");
-        let started = Instant::now();
         let startup = "echo $$ >~/pid; sleep 60 & echo $! >~/child; sleep 60";
+        let home = with_enough_time(|limit| {
+            let home = tempfile::tempdir().expect("tempdir");
+            let started = Instant::now();
 
-        let answer = ask_bash(home.path(), startup, Duration::from_secs(2));
+            let answer = ask_bash(home.path(), startup, limit);
 
-        let why = answer.expect_err("no PATH");
-        assert!(why.ends_with("/shell was not ready after 2s"), "{why}");
-        assert!(started.elapsed() < LONG, "it waited");
+            let why = answer.expect_err("no PATH");
+            let expected = format!("/shell was not ready after {limit:?}");
+            assert!(why.ends_with(&expected), "{why}");
+            assert!(started.elapsed() < limit + LONG, "it waited");
+            let child = fs::read_to_string(home.path().join("child"));
+            child.is_ok_and(|pid| pid.ends_with('\n')).then_some(home)
+        });
+
         assert_gone(&home.path().join("pid"));
         assert_gone(&home.path().join("child"));
     }
