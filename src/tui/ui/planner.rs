@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use super::centered_rect;
 use super::i18n::tr;
 use super::theme::accent;
+use super::wrap::hanging;
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
@@ -24,11 +25,23 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(Clear, area);
     frame.render_widget(outer, area);
 
+    // The underscore keeps the place of the cursor behind a trailing blank.
+    let input = hanging(
+        Span::raw("> "),
+        Span::raw("  "),
+        &format!("{}_", planner.input),
+        Style::default(),
+        usize::from(inner.width.saturating_sub(2)),
+    );
+    // A long input shows its end, where typing goes on, and leaves room for the
+    // conversation.
+    let input_rows = u16::try_from(input.len()).unwrap_or(u16::MAX);
+    let shown_rows = input_rows.min((inner.height / 3).max(1));
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Min(5),
-            Constraint::Length(3),
+            Constraint::Length(shown_rows + 2),
             Constraint::Length(1),
         ])
         .split(inner);
@@ -59,10 +72,12 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Style::default().fg(Color::Red),
             ),
         };
+        let mut text = message.text.split('\n');
         lines.push(Line::from(vec![
             Span::styled(prefix, prefix_style),
-            Span::styled(message.text.as_str(), body_style),
+            Span::styled(text.next().unwrap_or_default(), body_style),
         ]));
+        lines.extend(text.map(|line| Line::styled(line, body_style)));
         lines.push(Line::from(""));
     }
 
@@ -89,12 +104,13 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
         .title(title);
     let input_inner = input_block.inner(chunks[1]);
     frame.render_widget(input_block, chunks[1]);
-    let input_line = Line::from(format!("> {}", planner.input));
-    let cursor_width = input_line.width() as u16;
-    frame.render_widget(Paragraph::new(input_line), input_inner);
-    if input_inner.width > 0 {
-        let cursor_x = input_inner.x + cursor_width.min(input_inner.width.saturating_sub(1));
-        frame.set_cursor_position((cursor_x, input_inner.y));
+    let last_width = input.last().map(Line::width).unwrap_or_default() as u16;
+    let above = input_rows.saturating_sub(input_inner.height);
+    frame.render_widget(Paragraph::new(input).scroll((above, 0)), input_inner);
+    if !input_inner.is_empty() {
+        let cursor_x = last_width.min(input_inner.width).saturating_sub(1);
+        let cursor_y = input_rows.min(input_inner.height) - 1;
+        frame.set_cursor_position((input_inner.x + cursor_x, input_inner.y + cursor_y));
     }
 
     frame.render_widget(
@@ -206,8 +222,9 @@ pub(super) fn draw_planner_preview(
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Cell;
 
-    use crate::tui::app::{ChatRole, PlannerPreview};
+    use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
 
@@ -235,6 +252,42 @@ mod tests {
         assert!(contents.contains("Add a login page"));
         assert!(contents.contains("next message"));
         assert!(contents.contains("Ctrl+G generate sprint"));
+    }
+
+    #[test]
+    fn the_input_and_the_conversation_show_line_breaks() {
+        let mut view = sample_view();
+        view.planner_open = true;
+        view.planner
+            .note(ChatRole::User, "add a login\nwithout passwords");
+        let screen = |view: &BoardView| {
+            let mut terminal = Terminal::new(TestBackend::new(80, 30)).expect("terminal");
+            terminal.draw(|frame| draw(frame, view)).expect("draw");
+            let cursor = terminal.get_cursor_position().expect("cursor");
+            let cells = terminal.backend().buffer().content().chunks(80);
+            let row = |row: &[Cell]| row.iter().map(|cell| cell.symbol()).collect::<String>();
+            (cells.map(row).collect::<Vec<_>>(), cursor)
+        };
+
+        view.planner.input = "first\nsecond ".to_string();
+        let (rows, cursor) = screen(&view);
+        let find = |text: &str| rows.iter().position(|row| row.contains(text));
+        assert_eq!(
+            find("without passwords"),
+            find("add a login").map(|row| row + 1)
+        );
+        assert_eq!(find("  second _"), find("> first").map(|row| row + 1));
+        // On the underscore: two frames, the indent and the text come before it.
+        assert_eq!(usize::from(cursor.x), 2 + "  second ".len());
+        assert_eq!(Some(usize::from(cursor.y)), find("  second _"));
+
+        // A long text shows its end and leaves room for the conversation.
+        view.planner.input = "line\n".repeat(200) + "the end";
+        let (rows, cursor) = screen(&view);
+        let find = |text: &str| rows.iter().position(|row| row.contains(text));
+        assert_eq!(find("  the end_"), Some(usize::from(cursor.y)));
+        assert!(find("without passwords").is_some(), "{rows:#?}");
+        assert!(find("> line").is_none(), "{rows:#?}");
     }
 
     #[test]

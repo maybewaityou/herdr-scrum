@@ -1,7 +1,7 @@
 //! Shared fixtures: temp boards, the fake `herdr` binary and CLI runners.
 
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -726,4 +726,30 @@ pub fn open_terminal() -> (File, File) {
     };
     tcsetwinsize(&program, size).expect("set its size");
     (File::from(user), program)
+}
+
+/// Run `program` in a terminal and press `keys`, of which the last one quits.
+/// Returns what it wrote to the terminal. Ctrl-C (`\x03`) quits the board from
+/// anywhere; a `q` that ends up in an input would leave the test waiting forever.
+pub fn run_in_terminal(mut program: Command, keys: &str) -> String {
+    let (mut pty, terminal) = open_terminal();
+    let mut running = program
+        .stdin(terminal.try_clone().expect("clone the terminal"))
+        .stdout(terminal.try_clone().expect("clone the terminal"))
+        .stderr(terminal)
+        .spawn()
+        .expect("run the program");
+    // It keeps the terminal open.
+    drop(program);
+
+    // The board writes nothing before it is ready for keys, and can only exit once
+    // everything it wrote is read. On Linux the end of that is an error.
+    let mut output = vec![0];
+    pty.read_exact(&mut output).expect("the program starts");
+    pty.write_all(keys.as_bytes()).expect("press the keys");
+    let _ = pty.read_to_end(&mut output);
+    let status = running.wait().expect("wait for the program");
+    let output = String::from_utf8_lossy(&output).into_owned();
+    assert!(status.success(), "{status}: {output}");
+    output
 }

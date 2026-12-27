@@ -297,6 +297,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Text pasted into the TUI no longer acts as key presses. The first line break used to
+  submit the form, for example sending half a message to the agent, and the rest ran as
+  shortcuts. Now the whole text goes into the current input, and without one nothing
+  happens. Inputs that can hold several lines keep the line breaks, one-line inputs turn
+  them into blanks, and number fields only take the digits.
+- The forms for a message to an agent, a block reason and an unblock note grow with their
+  text and wrap it, and so does the input of the sprint planner. They used to cut off what
+  did not fit into one line. The planner's conversation shows line breaks.
+- The TUI filter ignores blanks at its start and end.
 - An agent that has a question of its own at its start, as Codex does the first time it
   runs in a repository, no longer gets its brief typed into that question, where the
   Enter after it could have answered for you. Whether Herdr notices the question at once

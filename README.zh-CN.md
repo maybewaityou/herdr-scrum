@@ -985,6 +985,8 @@ TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sp
 
 Kind / Priority / Sprint 是下拉框:Enter 或 Space 打开列表,↑/↓ 选择,Enter 确认(←/→ 也可快速循环)。Description 和 Acceptance 会打开 `$EDITOR` 编辑多行文本,并在表单中显示预览。在 Create 上按 Enter 提交,Esc 取消。新工作项遵循 Sprint 字段:`auto` 加入活跃冲刺,`current` 要求存在活跃冲刺,`backlog` 则让工作项保持未分配。
 
+粘贴的文字会整段进入当前的输入框:不会提交表单,也不会触发快捷键;没有输入框时什么都不会发生。给 Agent 的消息、阻塞原因和备注、返工原因、描述、验收标准和规划器的输入保留换行;标题、标签、过滤等单行输入把换行换成空格;数字字段只接受其中的数字。
+
 该模态框使用 ratatui 的 `Table` 对齐字段、每个下拉框使用 `List`、圆角 `Block` 边框以及居中的 `Create` 按钮。
 
 TUI 的工作项操作与 CLI 对应:

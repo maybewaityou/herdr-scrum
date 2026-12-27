@@ -1705,6 +1705,13 @@ form. Enter on Create submits and Esc cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned.
 
+Pasted text goes into the current input as a whole: it never submits a form or
+triggers a shortcut, and without an input nothing happens. Messages to an agent,
+block reasons and notes, rework reasons, the description, the acceptance criteria
+and the planner keep the line breaks. Inputs of one line, such as the title, the
+labels and the filter, turn them into blanks, and number fields only take the
+digits.
+
 The modal uses a ratatui `Table` for field alignment, a `List` for each
 dropdown, rounded `Block` borders and a centered `Create` button.
 
