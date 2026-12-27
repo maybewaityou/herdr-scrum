@@ -8,6 +8,7 @@ pub mod diff;
 pub mod dod;
 pub mod edit;
 pub mod facilitator;
+mod file_lock;
 pub mod finalize;
 pub mod flow;
 pub mod focus;
