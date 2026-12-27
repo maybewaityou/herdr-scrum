@@ -841,7 +841,9 @@ The last step of every `sync` is the Facilitator, on boards that have it on: it 
 notify the human and record `escalated` events, also about a Reviewer or Finalizer that
 is waiting for approval. With `--json` its lines go to stderr.
 A sync only judges agents of the Herdr session it runs in; items whose agent was
-started in another session stay as they are.
+started in another session stay as they are. A Reviewer or Finalizer belongs to the
+session it was started from, which can be another one than that of the item. Outside
+Herdr that is the default session, or the one that `HERDR_SESSION` names.
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per

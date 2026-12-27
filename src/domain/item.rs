@@ -183,6 +183,14 @@ impl NewItem {
         }
         Ok(())
     }
+
+    /// Whether it says where in Herdr somebody works on the item.
+    pub fn is_linked(&self) -> bool {
+        self.workspace_id.is_some()
+            || self.pane_id.is_some()
+            || self.tab_id.is_some()
+            || self.agent_name.is_some()
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

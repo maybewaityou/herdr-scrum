@@ -28,6 +28,7 @@ mod reports;
 mod review;
 mod rework;
 mod scripts;
+mod sessions;
 mod sprints;
 mod start;
 mod stopped_finalizer;
