@@ -410,6 +410,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
   what the agent is doing, as do the same actions in the TUI. If it is Waiting for
   Approval, the item shows as Blocked at once and the command says so.
+- The swimlanes (`W` in the TUI) no longer cut an item key in the middle, which made
+  `S-22` look like `S-2`. A cell shows only whole keys and counts the rest, as in
+  `S-20 S-21 +3`, or shows only the number if it is too narrow for a key. A long lane
+  name ends in `…` and keeps its number of items, and an emoji in it no longer shifts
+  the columns.
 
 ## [0.3.0] - 2026-12-26
 

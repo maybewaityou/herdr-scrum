@@ -10,9 +10,9 @@ use ratatui::widgets::{
     Axis, Block, BorderType, Borders, Chart, Clear, Dataset, GraphType, Paragraph, Wrap,
 };
 
-use super::centered_rect;
 use super::i18n::tr;
 use super::theme::{accent, status_color};
+use super::{centered_rect, fit_line};
 use crate::domain::{Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
@@ -347,16 +347,12 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
         let total: usize = buckets.iter().map(Vec::len).sum();
         let mut cells = Vec::with_capacity(Status::BOARD.len());
         for bucket in buckets {
-            let keys = bucket
-                .iter()
-                .map(|item| item.key.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            cells.push(fit_width(&keys, column_width));
+            let keys: Vec<&str> = bucket.iter().map(|item| item.key.as_str()).collect();
+            cells.push(fit_width(&fit_keys(&keys, column_width), column_width));
         }
         body.push(format!(
             "{} │ {}",
-            fit_width(&format!("{name} ({total})"), label_width),
+            fit_lane(name, total, label_width),
             cells.join(" │ ")
         ));
     }
@@ -383,20 +379,39 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// Pad or truncate `text` to exactly `width` terminal columns.
+/// `text` in exactly `width` terminal columns. One that is cut ends in `…`.
 fn fit_width(text: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for character in text.chars() {
-        let character_width = Span::raw(character.to_string()).width();
-        if used + character_width > width {
-            break;
-        }
-        out.push(character);
-        used += character_width;
-    }
-    out.push_str(&" ".repeat(width.saturating_sub(used)));
-    out
+    let line = fit_line(Line::from(text.to_string()), width);
+    let padding = width.saturating_sub(line.width());
+    format!("{line}{}", " ".repeat(padding))
+}
+
+/// As many whole `keys` as fit in `width` terminal columns, and `+N` for the
+/// rest. A key that is cut would look like that of another item.
+fn fit_keys(keys: &[&str], width: usize) -> String {
+    // A key takes at least one column, so more than `width` never fit.
+    (0..=keys.len().min(width))
+        .rev()
+        .map(|shown| {
+            let rest = keys.len() - shown;
+            let rest = (rest > 0).then(|| format!("+{rest}"));
+            let mut parts = keys[..shown].to_vec();
+            parts.extend(rest.as_deref());
+            parts.join(" ")
+        })
+        .find(|cell| Span::raw(cell).width() <= width)
+        // Not even the number fits: `fit_width` marks it as cut.
+        .unwrap_or_else(|| format!("+{}", keys.len()))
+}
+
+/// The name of a lane and its number of items. Only the name is cut.
+fn fit_lane(name: &str, total: usize, width: usize) -> String {
+    let total = format!(" ({total})");
+    let name = fit_line(
+        Line::from(name.to_string()),
+        width.saturating_sub(total.len()),
+    );
+    fit_width(&format!("{name}{total}"), width)
 }
 
 fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<Vec<&Item>>)> {
@@ -444,10 +459,13 @@ fn short_day(day: &str) -> &str {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::text::Span;
 
-    use crate::domain::Status;
+    use super::{draw_swimlane, fit_keys, fit_width};
+    use crate::domain::{Item, Status};
     use crate::tui::app::{BoardView, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
     use crate::tui::ui::draw;
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
 
     #[test]
@@ -610,6 +628,121 @@ mod tests {
             "contents: {contents}"
         );
         assert!(contents.contains("claude (1)"), "contents: {contents}");
+    }
+
+    /// Items `S-<number>` with the given label, all in Ready.
+    fn labelled(label: &str, numbers: impl IntoIterator<Item = i64>) -> Vec<Item> {
+        let ready = sample_view().items.remove(0);
+        let item = |number| Item {
+            id: number,
+            key: format!("S-{number}"),
+            labels: vec![label.to_string()],
+            ..ready.clone()
+        };
+        numbers.into_iter().map(item).collect()
+    }
+
+    /// The header and the lanes by label on a screen of `width` columns: the
+    /// text of each column, without the padding. Fails unless all are aligned.
+    fn swimlane_rows(width: u16, items: Vec<Item>) -> Vec<Vec<String>> {
+        let lane = SwimlaneView {
+            items,
+            group_by: SwimlaneGroup::Label,
+        };
+        let cells = screen_cells(width, 40, |frame| draw_swimlane(frame, &lane, frame.area()));
+        let mut borders: Option<Vec<usize>> = None;
+        let mut rows = Vec::new();
+        for row in &cells {
+            let at: Vec<usize> = (0..row.len()).filter(|x| row[*x] == "│").collect();
+            // Two borders are the popup alone: a rule or an empty row.
+            if at.len() <= 2 {
+                continue;
+            }
+            assert_eq!(*borders.get_or_insert_with(|| at.clone()), at, "{row:?}");
+            let column = |pair: &[usize]| row[pair[0] + 1..pair[1]].concat().trim().to_string();
+            rows.push(at.windows(2).map(column).collect());
+        }
+        assert_eq!(borders.expect("rows").len(), Status::BOARD.len() + 2);
+        rows
+    }
+
+    #[test]
+    fn swimlane_cells_show_whole_keys_and_count_the_rest() {
+        for (width, expected) in [
+            (
+                120,
+                [
+                    "S-20 S-21 +3",
+                    "S-20 S-21 +1",
+                    "S-20 S-21",
+                    "S-1 S-2",
+                    "S-7",
+                ],
+            ),
+            (80, ["+5", "+3", "+2", "S-1 +1", "S-7"]),
+        ] {
+            let mut items = labelled("a", 20..25);
+            items.extend(labelled("b", 20..23));
+            items.extend(labelled("c", 20..22));
+            items.extend(labelled("d", 1..3));
+            items.extend(labelled("e", 7..8));
+            let rows = swimlane_rows(width, items);
+            let ready: Vec<&str> = rows[1..].iter().map(|row| row[2].as_str()).collect();
+            assert_eq!(ready, expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_swimlane_cell_never_cuts_a_key() {
+        for count in 0..=120 {
+            let keys: Vec<String> = (95..95 + count).map(|key| format!("S-{key}")).collect();
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            for width in 4..=40 {
+                let cell = fit_keys(&keys, width);
+                assert!(cell.len() <= width, "{width}: {cell}");
+                let shown: Vec<&str> = cell.split_whitespace().collect();
+                let (rest, shown) = match shown.split_last() {
+                    Some((last, shown)) if last.starts_with('+') => (*last, shown),
+                    _ => ("+0", shown.as_slice()),
+                };
+                assert_eq!(shown, &keys[..shown.len()], "{width}: {cell}");
+                let hidden = keys.len() - shown.len();
+                assert_eq!(rest, format!("+{hidden}"), "{width}: {cell}");
+            }
+        }
+        // A number that does not fit either is marked as cut.
+        assert_eq!(fit_width(&fit_keys(&["S-1"; 1000], 4), 4), "+10…");
+    }
+
+    #[test]
+    fn a_long_lane_name_is_cut_before_its_count() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for width in [80, 120] {
+                let mut items = labelled("api", 1..2);
+                items.extend(labelled("payments-and-invoices", 1..13));
+                items.extend(labelled("⚠️ 上线之前需要人工确认", 1..3));
+                items.extend(labelled("前端", 1..3));
+                items.extend(labelled("支付渠道与退款流程", 1..3));
+                items.extend(labelled("支付渠道与退款通知", 1..101));
+                let rows = swimlane_rows(width, items);
+                let mut names: Vec<&str> = rows[1..].iter().map(|row| row[0].as_str()).collect();
+                names.sort_unstable();
+                let mut expected = [
+                    "api (1)",
+                    "payments-a… (12)",
+                    "⚠️ 上线之前… (2)",
+                    "前端 (2)",
+                    "支付渠道与… (2)",
+                    "支付渠道… (100)",
+                ];
+                expected.sort_unstable();
+                assert_eq!(names, expected, "{width}");
+                for name in names {
+                    assert!(Span::raw(name).width() <= 16, "{name}");
+                }
+            }
+        }
     }
 
     #[test]
