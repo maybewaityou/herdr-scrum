@@ -12,7 +12,8 @@ use rustix::process::{Pid, ioctl_tiocsctty, setsid, test_kill_process};
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, open_terminal, scrum_json, walk_to_review, write_config, write_script,
+    fake_herdr, git_init, in_own_session, open_terminal, scrum_json, walk_to_review, write_config,
+    write_script,
 };
 
 /// The setup and the check run `probe`, which only the user's shell finds.
@@ -141,10 +142,7 @@ fn of_plugin(mut command: Command) -> Command {
 /// Have Herdr start `command`, as an action or a hook of the plugin.
 fn from_herdr(command: Command) -> Command {
     let mut command = of_plugin(command);
-    // SAFETY: `setsid` may be called between fork and exec.
-    unsafe {
-        command.pre_exec(|| Ok(setsid().map(|_| ())?));
-    }
+    in_own_session(&mut command);
     command
 }
 
