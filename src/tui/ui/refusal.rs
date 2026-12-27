@@ -60,6 +60,11 @@ fn refused(refusal: &Refusal, keymap: &Keymap) -> StatusText {
              accept the items one at a time ({})",
             keymap.label(KeyAction::Done)
         ),
+        Refusal::InAnotherSession { key, session } => status_text!(
+            "the agent of {} is in the Herdr session {}; go on there",
+            key,
+            session
+        ),
     }
 }
 

@@ -1015,6 +1015,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "dod_checked"
             | "dod_check_interrupted"
             | "auto_review_stopped"
+            | "tab_left_open"
     ) {
         return None;
     }

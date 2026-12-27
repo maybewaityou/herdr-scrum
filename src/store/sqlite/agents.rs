@@ -5,7 +5,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
-use super::boards::map_board;
+use super::boards::{BOARD_COLUMNS, map_board};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::{apply_transition, await_linked_agent};
@@ -154,12 +154,47 @@ impl Store {
     /// Whether the agent of an item can be one of the Herdr session that this
     /// process would ask. See `on_this_server`.
     pub fn is_in_this_session(&self, item_id: i64) -> Result<bool, StoreError> {
-        let here = on_this_server();
-        Ok(self.conn.query_row(
-            &format!("SELECT EXISTS (SELECT 1 FROM item i WHERE i.id = ?1 AND {here})"),
-            params![item_id, this_server()],
-            |row| row.get(0),
-        )?)
+        Ok(self.other_session_of_item(item_id)?.is_none())
+    }
+
+    /// The Herdr session that the link of an item is about, by its socket, if that is
+    /// another one than this process would ask. The ids of the link must not be used
+    /// here then: they are those of somebody else's tab, pane and workspace.
+    pub fn other_session_of_item(&self, item_id: i64) -> Result<Option<String>, StoreError> {
+        self.other_session(
+            &format!("SELECT {LINK_SERVER} FROM item i WHERE i.id = ?1"),
+            item_id,
+        )
+    }
+
+    /// The same for the Reviewer of a review round.
+    pub fn other_session_of_review(&self, review_id: i64) -> Result<Option<String>, StoreError> {
+        self.other_session(
+            &format!(
+                "SELECT COALESCE(r.herdr_socket, {LINK_SERVER})
+                 FROM item_review r JOIN item i ON i.id = r.item_id WHERE r.id = ?1"
+            ),
+            review_id,
+        )
+    }
+
+    /// The same for the Finalizer of a finalize round.
+    pub fn other_session_of_finalize(
+        &self,
+        finalize_id: i64,
+    ) -> Result<Option<String>, StoreError> {
+        self.other_session(
+            &format!(
+                "SELECT COALESCE(f.herdr_socket, {LINK_SERVER})
+                 FROM item_finalize f JOIN item i ON i.id = f.item_id WHERE f.id = ?1"
+            ),
+            finalize_id,
+        )
+    }
+
+    fn other_session(&self, query: &str, id: i64) -> Result<Option<String>, StoreError> {
+        let session: Option<String> = self.conn.query_row(query, [id], |row| row.get(0))?;
+        Ok(session.filter(|session| *session != this_server()))
     }
 
     /// Record the branch an item's worktree is cut from and merged back into.
@@ -225,6 +260,8 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// Link an item to what is in this Herdr session. What is not given stays as it
+    /// is, unless the item was linked in another session.
     pub fn link_item(
         &mut self,
         board_id: i64,
@@ -239,6 +276,17 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let now = now_rfc3339();
 
+        // From here on the item belongs to this session, where an id of the other one
+        // would be somebody else's.
+        let here = on_this_server();
+        tx.execute(
+            &format!(
+                "UPDATE item AS i
+                 SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL
+                 WHERE id = ?1 AND NOT ({here})"
+            ),
+            params![item.id, this_server()],
+        )?;
         tx.execute(
             "UPDATE item
              SET workspace_id = COALESCE(?1, workspace_id),
@@ -486,8 +534,7 @@ impl Store {
         let here = on_this_server();
         let round_here = round_on_this_server("r.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
-             FROM board WHERE id IN (
+            "SELECT {BOARD_COLUMNS} FROM board WHERE id IN (
                SELECT i.board_id FROM item i
                WHERE i.archived_at IS NULL AND (i.pane_id = ?1 OR i.agent_name = ?3)
                  AND {here}
@@ -745,6 +792,49 @@ mod tests {
         for item in [&created, &started, &unlinked] {
             assert_eq!(recorded(&store, item), Some(this_server()), "{}", item.key);
         }
+    }
+
+    #[test]
+    fn says_in_which_other_session_an_item_and_its_rounds_are() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        let review = start_test_review(&mut store, board.id, &item.key);
+        for (link, round, _) in whereabouts() {
+            link_in_session(&store, item.id, link.as_deref());
+            rounds_in_session(&store, item.id, round.as_deref());
+            let other = |socket: Option<String>| socket.filter(|it| *it != this_server());
+            let expected = other(link.clone());
+            assert_eq!(store.other_session_of_item(item.id).unwrap(), expected);
+            assert_eq!(
+                store.is_in_this_session(item.id).unwrap(),
+                expected.is_none()
+            );
+            assert_eq!(
+                store.other_session_of_review(review.id).unwrap(),
+                other(round.clone().or(link.clone())),
+                "{link:?} {round:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_keeps_only_the_ids_of_its_own_session() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        let link = |store: &mut Store, pane| {
+            let linked = store.link_item(board.id, &item.key, None, Some(pane), None, None);
+            let linked = linked.expect("link");
+            (linked.workspace_id, linked.pane_id, linked.agent_name)
+        };
+        let here = (Some("w9".into()), Some("w9:p2".into()), item.agent_name);
+        assert_eq!(link(&mut store, "w9:p2"), here);
+        link_in_session(&store, item.id, ELSEWHERE);
+        assert_eq!(
+            link(&mut store, "w9:p3"),
+            (None, Some("w9:p3".into()), None)
+        );
     }
 
     #[test]

@@ -92,6 +92,9 @@ pub enum EventKind {
     DodCheckInterrupted,
     /// Automatic Review needs the human; the note says why.
     AutoReviewStopped,
+    /// Automatic Review went on with the item in this Herdr session and left its tab
+    /// in another one open; the note says in which.
+    TabLeftOpen,
     DodBypassed,
     DorBypassed,
     Refined,
@@ -148,6 +151,7 @@ impl EventKind {
         EventKind::DodChecked,
         EventKind::DodCheckInterrupted,
         EventKind::AutoReviewStopped,
+        EventKind::TabLeftOpen,
         EventKind::DodBypassed,
         EventKind::DorBypassed,
         EventKind::Refined,
@@ -200,6 +204,7 @@ impl EventKind {
             EventKind::DodChecked => "dod_checked",
             EventKind::DodCheckInterrupted => "dod_check_interrupted",
             EventKind::AutoReviewStopped => "auto_review_stopped",
+            EventKind::TabLeftOpen => "tab_left_open",
             EventKind::DodBypassed => "dod_bypassed",
             EventKind::DorBypassed => "dor_bypassed",
             EventKind::Refined => "refined",

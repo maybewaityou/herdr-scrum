@@ -10,9 +10,9 @@ use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome, ReviewOptions,
-    StartOptions, StartOutcome, StartUpdate, move_one, prompt_item, refresh_item_badges,
-    request_review, start_item, start_items, startable_items,
+    LeftOpen, MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome,
+    ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one, prompt_item,
+    refresh_item_badges, request_review, start_item, start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -26,6 +26,7 @@ pub(super) struct StartReport {
     /// Item key and agent name.
     started: Vec<(String, String)>,
     notes: Vec<StatusText>,
+    left_open: LeftOpen,
     errors: Vec<StatusText>,
 }
 
@@ -42,6 +43,7 @@ impl StartReport {
                 {
                     self.notes.push(warning);
                 }
+                self.left_open.append(outcome.left_open);
                 self.started.push((key, outcome.agent_name));
             }
             Ok(None) => {}
@@ -64,7 +66,9 @@ impl StartReport {
             }
         }
         parts.extend(self.notes.iter().cloned());
-        StatusText::joined(&parts, " · ")
+        let mut message = StatusText::joined(&parts, " · ");
+        message.push_left_open(&self.left_open);
+        message
     }
 }
 
@@ -91,7 +95,12 @@ pub(super) fn accepted(
 ) -> WorkerUpdate {
     let (outcome, warnings) = match moved {
         // Without a Finalizer, the item is Done by now.
-        Ok(moved) => (Ok(moved.finalize_started), moved.warnings),
+        Ok(moved) => {
+            let left_open = moved.left_open.messages();
+            let left_open = left_open.iter().map(ui::translate);
+            let warnings = moved.warnings.into_iter().chain(left_open).collect();
+            (Ok(moved.finalize_started), warnings)
+        }
         Err(error) => (Err(ui::explain(&error, keymap)), Vec::new()),
     };
     WorkerUpdate::Finished(Box::new(StartResult {

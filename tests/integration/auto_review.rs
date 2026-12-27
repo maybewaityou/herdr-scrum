@@ -197,12 +197,16 @@ impl Board {
             .collect()
     }
 
-    /// The shell of the newest tab. It does not have the environment of the
-    /// process that opened it.
+    /// The shell of the newest tab.
     pub fn tab(&self) -> Command {
-        let commands = self.tab_commands();
+        self.shell(self.tab_commands().last().expect("a tab"))
+    }
+
+    /// A tab that was told to run `command`. It does not have the environment of the
+    /// process that opened it.
+    pub fn shell(&self, command: &str) -> Command {
         // `exec` lets a test kill the command without a shell around it.
-        let command = format!("exec {}", commands.last().expect("a tab"));
+        let command = format!("exec {command}");
         let mut shell = Command::new("sh");
         shell
             .args(["-c", &command])

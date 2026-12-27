@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::boot::waiting_agent;
 use super::start::{item_label, worktree_branch};
+use crate::config::session_name;
 use crate::domain::{Board, FinalizeState, Item, ItemFinalize, ItemReview, Message, Status};
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Herdr, WorktreeEntry};
@@ -60,10 +61,24 @@ pub enum FocusError {
 /// Why there is no place to jump to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Nowhere {
-    NotStarted { key: String },
-    Merged { key: String, base: String },
-    Unlinked { key: String },
-    Closed { key: String },
+    NotStarted {
+        key: String,
+    },
+    Merged {
+        key: String,
+        base: String,
+    },
+    Unlinked {
+        key: String,
+    },
+    Closed {
+        key: String,
+    },
+    /// Its ids lead to somebody else here.
+    InAnotherSession {
+        key: String,
+        session: String,
+    },
 }
 
 impl Nowhere {
@@ -81,6 +96,10 @@ impl Nowhere {
             Self::Closed { key } => {
                 Message::new("{}: its agent, tab and workspace are closed", [key.clone()])
             }
+            Self::InAnotherSession { key, session } => Message::new(
+                "{} is worked on in the Herdr session {}",
+                [key.clone(), session.clone()],
+            ),
         }
     }
 }
@@ -91,6 +110,8 @@ struct Seat {
     agent: Option<String>,
     tab: Option<String>,
     workspace: Option<String>,
+    /// The socket of the Herdr session they are in, if that is another one.
+    elsewhere: Option<String>,
 }
 
 impl Seat {
@@ -103,6 +124,7 @@ impl Seat {
                 agent: Some(finalize.agent),
                 tab: finalize.tab_id,
                 workspace: finalize.workspace_id,
+                elsewhere: store.other_session_of_finalize(finalize.id)?,
             });
         }
         let review = store.current_review(item.id)?;
@@ -111,12 +133,14 @@ impl Seat {
                 agent: Some(review.reviewer_agent),
                 tab: review.reviewer_tab,
                 workspace: review.reviewer_workspace,
+                elsewhere: store.other_session_of_review(review.id)?,
             });
         }
         Ok(Self {
             agent: item.agent_name.clone().or_else(|| item.pane_id.clone()),
             tab: item.tab_id.clone(),
             workspace: item.workspace_id.clone(),
+            elsewhere: store.other_session_of_item(item.id)?,
         })
     }
 
@@ -155,6 +179,15 @@ pub fn focus_item(
     let mut seat = Seat::of(store, &item)?;
     // Nothing goes on before that one has an answer.
     let waiting = waiting_agent(herdr, board, &item).and_then(|agent| agent.name);
+    if let Some(socket) = seat.elsewhere.take().filter(|_| !seat.is_empty()) {
+        if waiting.is_none() {
+            return Err(FocusError::Nowhere(Nowhere::InAnotherSession {
+                key: item.key,
+                session: session_name(&socket),
+            }));
+        }
+        (seat.tab, seat.workspace) = (None, None);
+    }
     if waiting.is_some() {
         seat.agent = waiting;
     }
