@@ -255,6 +255,14 @@ impl Board {
         }
     }
 
+    pub fn wait_until_ran(&self, checks: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.ran() != checks {
+            assert!(Instant::now() < deadline, "ran: {:?}", self.ran());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub fn closed(&self) -> String {
         let closed = PathBuf::from(format!("{}.state", self.log.display())).join("closed");
         fs::read_to_string(closed).unwrap_or_default()
@@ -494,7 +502,8 @@ fn nothing_goes_on_for_an_item_that_left_review() {
     let board = Board::new(&format!("{AUTO}{slow}"));
     board.report();
     let tab = board.tab().stdout(Stdio::piped()).spawn().expect("run");
-    board.wait_for_round("running");
+    // A round is running a moment before its first command is.
+    board.wait_until_ran("first");
     board.ok(&["item", "move", "S-1", "in-progress"]);
 
     let output = tab.wait_with_output().expect("wait");
