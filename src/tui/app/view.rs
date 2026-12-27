@@ -572,12 +572,18 @@ impl BoardView {
     }
 
     /// The note to show under an event in the history. The current Completion
-    /// Report has its own section, so it is not repeated.
+    /// Report and the last verdict have sections of their own, so they are not
+    /// repeated.
     pub fn history_note<'a>(&self, event: &'a ItemEvent) -> Option<&'a str> {
-        match self.completions.get(&event.item_id) {
-            Some(Completion::Reported { event_id, .. }) if *event_id == event.id => None,
-            _ => visible_event_note(event),
+        let reported = matches!(
+            self.completions.get(&event.item_id),
+            Some(Completion::Reported { event_id, .. }) if *event_id == event.id
+        );
+        let judged = self.review(event.item_id);
+        if reported || judged.is_some_and(|review| review.is_recorded_in(event)) {
+            return None;
         }
+        visible_event_note(event)
     }
 
     /// Go back to the top of the details once another item is selected.

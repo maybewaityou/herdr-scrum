@@ -705,6 +705,15 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
   `null` until a reviewer has judged that text. `item review show --json` has the
   verdicts of every round in `criteria`.
+- The brief says what is worth a rejection: a criterion or Definition of Done entry that is
+  not met in situations that really occur, a defect with real consequences, broken existing
+  behaviour, missing evidence or, in `worktree` mode, a dependency on uncommitted changes.
+  Smaller problems go into the `--note` of an approval as suggestions.
+- After a Rework the brief lists every reason since the item was last accepted
+  (`rework_requested` and `auto_rework_requested` events), for the reviewer to check first.
+- `item show` prints the state of the last review with its whole note; with `--json`,
+  `review` is that round or `null`, in the format of `item review show --json`. In `Review`
+  only a round of the current visit counts.
 - `approved` leaves the item in `Review` and marks it `agent approved`. With
   `[review] auto_done = true` the board [accepts it](#automatic-acceptance) next. The
   command does not do that itself, so what it prints still shows the item in `Review`.

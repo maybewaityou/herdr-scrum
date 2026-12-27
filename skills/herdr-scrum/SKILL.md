@@ -353,8 +353,19 @@ Rules for the reviewer role:
 - Inspect the actual change with the commands in your brief. In `worktree` mode
   that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
   Then run the relevant tests or build commands.
-- Check every acceptance criterion. If evidence is missing, reject and say
-  what is missing.
+- Check every acceptance criterion.
+- Reject only for what is worth another round of work: a criterion or Definition of Done
+  entry that is not met in situations that really occur; a defect that causes wrong
+  results, a crash, lost data or a security problem; existing behaviour that the change
+  broke; missing evidence (say what is missing); in `worktree` mode, an implementation that
+  depends on uncommitted changes. The same bar decides whether a criterion is met, and
+  whether a limitation in the Completion Report matters.
+- Approve in spite of anything smaller, such as a rare combination of circumstances,
+  wording or style, and put it in the `--note` of the approval as a suggestion. A human
+  decides whether it becomes an item of its own. Leave suggestions out of a rejection.
+- If the brief lists why the item was returned before, check those reasons first. Reject if
+  one that a human gave is not resolved. Then check whether the Rework broke anything else.
+  Raise an older problem that the list does not name only if it reaches the bar.
 - Record exactly one verdict. An approval keeps the item in Review for a human,
   unless your brief says that it is accepted without one: then nobody looks at the work
   after you, and it goes into the Base Branch. Approve only what you would merge

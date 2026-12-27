@@ -92,6 +92,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   TUI details show that an item was accepted automatically, and which commit had been
   approved. The review brief tells the Reviewer that nobody looks at the work after it.
 - `item review cancel` also stops an acceptance that is about to happen without you.
+- After a Rework the review brief lists why the item was returned since it was last
+  accepted, by you or by Automatic Review. The Reviewer checks these reasons first, and
+  then whether the Rework broke anything else.
+- `item show` (`review` in `--json`) and the full TUI details (`Enter`) have a section for
+  the review, with the Reviewer's whole note. The history no longer repeats that note.
 - The review brief has the results of the Definition of Done checks, if they ran since
   the item entered Review.
 - The Reviewer gives a verdict on every acceptance criterion, not only on the entries
@@ -239,6 +244,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   The finalizer settles conflicts before that, when it merges the Base Branch
   into the item's branch, so options such as `-X theirs` have no effect any more.
 - The finalizer's tab opens in the item's worktree instead of the main checkout.
+- Reviewers no longer return an item for problems that hardly ever occur. The review brief
+  says what is worth a rejection: a criterion or Definition of Done entry that is not met in
+  situations that really occur, a defect with real consequences, broken existing behaviour,
+  missing evidence, or a dependency on uncommitted changes. Anything smaller goes into the
+  note of the approval as a suggestion. With `auto_done` the same bar applies.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
 
