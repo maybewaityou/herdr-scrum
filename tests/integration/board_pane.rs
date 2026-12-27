@@ -1,9 +1,12 @@
 //! `board --overlay`, the command behind the plugin's "open board" action.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::{Value, json};
 
 use crate::common::*;
@@ -69,6 +72,55 @@ impl Desk {
         String::from_utf8(output.stdout).expect("utf-8")
     }
 
+    /// Run the board in its pane, press `q` there, and close the pane as Herdr
+    /// does when the board has exited. `opened_in` is the id the pane had first.
+    fn quit(&self, project: &str, opened_in: &str) {
+        let pty = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open a pty");
+        grantpt(&pty).expect("grant the pty");
+        unlockpt(&pty).expect("unlock the pty");
+        let name = ptsname(&pty, Vec::new()).expect("its name");
+        let terminal = File::options()
+            .read(true)
+            .write(true)
+            .open(name.to_str().expect("utf-8"))
+            .expect("open the terminal");
+        let size = Winsize {
+            ws_row: 40,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        tcsetwinsize(&terminal, size).expect("set its size");
+        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+            .arg("board")
+            .current_dir(self.root.path().join(project))
+            .env("HERDR_PLUGIN_STATE_DIR", self.root.path().join("state"))
+            .env("HERDR_PLUGIN_CONFIG_DIR", self.root.path().join("config"))
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env("HERDR_PANE_ID", opened_in)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .stdin(terminal.try_clone().expect("clone the terminal"))
+            .stdout(terminal.try_clone().expect("clone the terminal"))
+            .stderr(terminal)
+            .spawn()
+            .expect("run the board");
+
+        // It writes nothing before it is ready for keys, and can only exit once
+        // everything it wrote is read. On Linux the end of that is an error.
+        let mut pty = File::from(pty);
+        let mut output = vec![0];
+        pty.read_exact(&mut output).expect("the board starts");
+        pty.write_all(b"q").expect("press q");
+        let _ = pty.read_to_end(&mut output);
+        let status = board.wait().expect("wait for the board");
+        let output = String::from_utf8_lossy(&output);
+        assert!(status.success(), "{status}: {output}");
+
+        let [pane, ..] = self.board();
+        self.herdr(&["pane", "close", &pane]);
+    }
+
     fn state(&self, name: &str) -> String {
         let state = PathBuf::from(format!("{}.state", self.log.display()));
         fs::read_to_string(state.join(name)).unwrap_or_default()
@@ -83,6 +135,17 @@ impl Desk {
     fn calls(&self, command: &str) -> usize {
         let log = fs::read_to_string(&self.log).expect("read fake herdr log");
         log.lines().filter(|line| line.starts_with(command)).count()
+    }
+
+    /// The tabs that are open.
+    fn tabs(&self) -> Vec<String> {
+        let list = self.herdr(&["pane", "list"]);
+        let panes = list["result"]["panes"].as_array().expect("panes");
+        let tab = |pane: &Value| pane["tab_id"].as_str().expect("a tab").to_string();
+        let mut tabs: Vec<_> = panes.iter().map(tab).collect();
+        tabs.sort();
+        tabs.dedup();
+        tabs
     }
 
     /// The panes that show a board.
@@ -204,6 +267,60 @@ fn the_board_remembers_another_pane_of_its_tab() {
     assert_eq!(desk.calls("pane move"), 0);
     assert_eq!(desk.board(), ["w1:p2", "w1:t1", "w1:p11"]);
     desk.assert_board_is_seen();
+}
+
+/// Press the shortcut in `w1:t1`, then in a pane of `tab`, and quit the board.
+fn quit_after_moving_to(tab: &str, zoomed: bool) {
+    let desk = Desk::new();
+    let workspace = &tab[..2];
+    let [beside, pressed_in] = ["p21", "p22"].map(|pane| format!("{workspace}:{pane}"));
+    desk.add_pane(&beside, tab);
+    desk.add_pane(&pressed_in, tab);
+    let zoom = if zoomed { "--on" } else { "--off" };
+    desk.herdr(&["pane", "zoom", &pressed_in, zoom]);
+    desk.go_to("w1:t1");
+    desk.press("alpha");
+    desk.go_to(tab);
+    desk.press("alpha");
+
+    desk.quit("alpha", "w1:p2");
+
+    assert_eq!(desk.on_top(&beside), (pressed_in.clone(), zoomed));
+    assert_eq!(desk.state("focus").trim(), pressed_in);
+    assert_eq!(desk.state("screen").trim(), tab);
+    assert_eq!(desk.tabs(), ["w1:t1", tab]);
+}
+
+/// Herdr takes the zoom from a tab when a pane in it closes.
+#[test]
+fn a_zoomed_pane_in_another_tab_is_zoomed_again_after_the_board() {
+    quit_after_moving_to("w1:t2", true);
+}
+
+#[test]
+fn a_zoomed_pane_in_another_workspace_is_zoomed_again_after_the_board() {
+    quit_after_moving_to("w4:t1", true);
+}
+
+#[test]
+fn a_pane_that_was_not_zoomed_is_not_after_the_board_either() {
+    quit_after_moving_to("w1:t2", false);
+    quit_after_moving_to("w4:t1", false);
+}
+
+/// Herdr itself looks after a board that is where it was opened.
+#[test]
+fn a_board_at_home_does_not_move_to_quit() {
+    let desk = Desk::new();
+    desk.add_pane("w1:p11", "w1:t1");
+    desk.press("alpha");
+    desk.herdr(&["pane", "zoom", "w1:p11", "--on"]);
+    desk.press("alpha");
+
+    desk.quit("alpha", "w1:p2");
+
+    assert_eq!(desk.calls("pane move"), 0);
+    assert_eq!(desk.on_top("w1:p1"), ("w1:p11".to_string(), true));
 }
 
 /// In Herdr a tab is zoomed, not a pane: whichever pane gets the focus then
