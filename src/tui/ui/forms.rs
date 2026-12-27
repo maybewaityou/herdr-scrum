@@ -2,7 +2,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Cell, List, ListItem, ListState, Padding, Paragraph, Row, Table,
@@ -10,7 +10,7 @@ use ratatui::widgets::{
 };
 
 use super::i18n::{fill, tr};
-use super::theme::muted_text;
+use super::theme::{cyan, gray, muted_text};
 use super::{active_style, active_text, centered_rect_fixed, clear_popup};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -86,7 +86,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
     let create_style = if form.field == NewItemField::Create {
         active_style()
     } else {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(gray())
     };
     let button = Paragraph::new(Line::from(Span::styled(
         tr("[ Create item ]"),
@@ -166,9 +166,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
             } else if current {
                 // The value the form already holds stays marked while the
                 // cursor moves, so it is clear what Enter will change.
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(cyan()).add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
@@ -243,7 +241,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let button_style = if form.field == StartField::Start {
         active_style()
     } else {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(gray())
     };
     draw_button(frame, tr("[ Start ]"), button_style, chunks[1]);
 }
@@ -294,7 +292,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     let button_style = if form.field == LinkField::Link {
         active_style()
     } else {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(gray())
     };
     draw_button(frame, tr("[ Link ]"), button_style, chunks[1]);
 }
@@ -406,7 +404,7 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     frame.render_widget(reason.scroll((form.scroll.get(), 0)), chunks[1]);
 
     let button_style = if writing {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(gray())
     } else {
         active_style()
     };
@@ -480,7 +478,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
     let button_style = if form.field == SprintField::Start {
         active_style()
     } else {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(gray())
     };
     draw_button(frame, button, button_style, chunks[1]);
 }
@@ -525,7 +523,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
     let button_style = if form.field == SprintEditField::Save {
         active_style()
     } else {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(gray())
     };
     draw_button(frame, tr("[ Save sprint ]"), button_style, chunks[1]);
 }

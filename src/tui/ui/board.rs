@@ -9,7 +9,9 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::help::key_label;
 use super::i18n::{fill, tr};
-use super::theme::{accent, muted_border, muted_text, on_accent, selection_bg};
+use super::theme::{
+    accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
+};
 use super::wrap::{clamped, hanging};
 use super::{fit_count, fit_line, pending_label, step_label};
 use crate::domain::{
@@ -126,9 +128,7 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         None => sprint_label,
     };
     let sprint_style = if sprint_ending {
-        Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD)
+        Style::default().fg(yellow()).add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
@@ -183,9 +183,7 @@ fn your_turn(view: &BoardView) -> Span<'static> {
     }
     let key = key_label(view, KeyAction::YourTurn);
     let text = fill("your turn: {} ({})", &[count.to_string(), key]);
-    let style = Style::default()
-        .fg(Color::Yellow)
-        .add_modifier(Modifier::BOLD);
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     Span::styled(format!("  ⚠ {text}"), style)
 }
 
@@ -193,9 +191,7 @@ fn your_turn(view: &BoardView) -> Span<'static> {
 /// pane gets fewer words, but always the key and what to do after it.
 fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
     let key = key_label(view, KeyAction::Quit);
-    let style = Style::default()
-        .fg(Color::Yellow)
-        .add_modifier(Modifier::BOLD);
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     let line = |template| {
         let text = fill(template, &[&key]);
         Line::from(Span::styled(format!(" {text} "), style))
@@ -220,7 +216,7 @@ fn status_line(view: &BoardView) -> Line<'static> {
     // normal item count.
     let style = |is_error| {
         if is_error {
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+            Style::default().fg(red()).add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         }
@@ -228,12 +224,9 @@ fn status_line(view: &BoardView) -> Line<'static> {
     let mut parts = vec![(view.status.clone(), style(view.status_is_error))];
     if !view.marked.is_empty() {
         let count = view.marked.len().to_string();
-        parts.push((
-            fill("{} marked", &[count]),
-            Style::default().fg(Color::Green),
-        ));
+        parts.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
-    parts.push((operations(view), Style::default().fg(Color::Yellow)));
+    parts.push((operations(view), Style::default().fg(yellow())));
     parts.push((view.notice.clone(), style(view.notice_is_error)));
     parts.push((item_count(view), style(false)));
 
@@ -300,7 +293,7 @@ fn card_lines(
             .bg(selection_bg())
             .add_modifier(Modifier::BOLD)
     } else if view.columns()[column].is_dim() {
-        Style::default().add_modifier(Modifier::DIM)
+        dimmed()
     } else {
         Style::default()
     };
@@ -339,8 +332,8 @@ fn card_heading(
         Span::styled(item.key.clone(), style.fg(accent())),
     ]);
     for (shown, mark, color) in [
-        (view.marked.contains(&item.key), " ✓", Color::Green),
-        (has_open_blockers(view, item), " ⛓", Color::Yellow),
+        (view.marked.contains(&item.key), " ✓", green()),
+        (has_open_blockers(view, item), " ⛓", yellow()),
         (item.goal_item, " ◎", accent()),
     ] {
         if shown {
@@ -360,7 +353,7 @@ fn card_heading(
     ];
     let mut meta = meta.into_iter().map(Span::raw);
     if let Some(meta) = meta.find(|meta| meta.width() <= room) {
-        heading.push_span(meta.style(style.fg(Color::Gray)));
+        heading.push_span(meta.style(style.fg(gray())));
     }
     fit_line(heading, width)
 }
@@ -397,24 +390,24 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             ),
             None => tr(review.step.label()).to_string(),
         };
-        states.push((WARNING, text, Color::Yellow));
+        states.push((WARNING, text, yellow()));
     } else if let Some(finalize) = view.stopped_finalize(item) {
-        states.push((WARNING, tr(finalize.label()).to_string(), Color::Yellow));
+        states.push((WARNING, tr(finalize.label()).to_string(), yellow()));
     }
     if view.completions.get(&item.id) == Some(&Completion::Missing) {
-        states.push((WARNING, tr("no report").to_string(), Color::Yellow));
+        states.push((WARNING, tr("no report").to_string(), yellow()));
     }
     if view.not_ready.contains_key(&item.id) {
-        states.push((WARNING, tr("not ready").to_string(), Color::Yellow));
+        states.push((WARNING, tr("not ready").to_string(), yellow()));
     }
 
     // Its name is in the details: it repeats the board and the key.
     let pane_id = item.pane_id.as_ref();
     if let Some(status) = pane_id.and_then(|pane_id| view.agent_status.get(pane_id)) {
         let color = match AgentStatus::parse(status) {
-            AgentStatus::Working => Color::Green,
-            AgentStatus::Blocked => Color::Yellow,
-            AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => Color::Gray,
+            AgentStatus::Working => green(),
+            AgentStatus::Blocked => yellow(),
+            AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => gray(),
         };
         states.push(("● ", status.clone(), color));
     }
@@ -428,9 +421,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         && review.state != ReviewState::Cancelled
     {
         let color = match review.state {
-            ReviewState::Pending => Color::Yellow,
-            ReviewState::Approved => Color::Green,
-            ReviewState::Rejected => Color::Red,
+            ReviewState::Pending => yellow(),
+            ReviewState::Approved => green(),
+            ReviewState::Rejected => red(),
             ReviewState::Cancelled => muted_text(),
         };
         states.push(("", tr(review.state.label()).to_string(), color));
@@ -440,9 +433,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         && finalize.state != FinalizeState::Cancelled
     {
         let color = match finalize.state {
-            FinalizeState::Pending => Color::Yellow,
-            FinalizeState::Completed => Color::Green,
-            FinalizeState::Failed => Color::Red,
+            FinalizeState::Pending => yellow(),
+            FinalizeState::Completed => green(),
+            FinalizeState::Failed => red(),
             FinalizeState::Cancelled => muted_text(),
         };
         states.push(("", tr(finalize.state.label()).to_string(), color));
@@ -461,7 +454,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             SpawnKind::Start | SpawnKind::Rework => false,
         };
         if !already_shown {
-            states.push(("", pending_label(pending), Color::Yellow));
+            states.push(("", pending_label(pending), yellow()));
         }
     }
     if let Some(due) = &item.due_on {
@@ -470,9 +463,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             && item.archived_at.is_none()
             && !matches!(item.status, Status::Done | Status::Cancelled);
         states.push(if overdue {
-            ("", format!("due {due} · overdue"), Color::Yellow)
+            ("", format!("due {due} · overdue"), yellow())
         } else {
-            ("", format!("due {due}"), Color::Gray)
+            ("", format!("due {due}"), gray())
         });
     }
     if view.marks_sprint(item) {
@@ -483,7 +476,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         states.push(("", text, check_color(round.state)));
     }
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
-        states.push(("", tr(review.step.label()).to_string(), Color::Yellow));
+        states.push(("", tr(review.step.label()).to_string(), yellow()));
     }
     states
 }
@@ -641,7 +634,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         let title_style = if selected_column {
             Style::default().fg(accent()).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::Gray)
+            Style::default().fg(gray())
         };
         let width = usize::from(inner.width);
         let title = column_title(tr(column.label()), cards.cards.len(), width);
@@ -673,9 +666,9 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
 
 pub(super) fn check_color(state: CheckState) -> Color {
     match state {
-        CheckState::Pending | CheckState::Running | CheckState::Cancelled => Color::Yellow,
-        CheckState::Passed => Color::Green,
-        CheckState::Failed => Color::Red,
+        CheckState::Pending | CheckState::Running | CheckState::Cancelled => yellow(),
+        CheckState::Passed => green(),
+        CheckState::Failed => red(),
     }
 }
 
@@ -703,7 +696,7 @@ pub(super) fn contains(rect: Rect, x: u16, y: u16) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     use ratatui::Terminal;
@@ -1310,7 +1303,7 @@ mod tests {
     }
 
     /// The first card of [`two_cards`] in Review, with as much to say as possible.
-    fn busy_card() -> BoardView {
+    pub(in crate::tui::ui) fn busy_card() -> BoardView {
         let mut view = two_cards();
         view.items.truncate(1);
         view.items[0].status = Status::Review;
