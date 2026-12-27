@@ -212,6 +212,7 @@ fn review(state: ReviewState) -> ItemReview {
         text: text.to_string(),
         met,
         note: note.map(str::to_string),
+        checked_commit: None,
     };
     ItemReview {
         reviewer_agent: "乙".to_string(),
@@ -257,6 +258,7 @@ fn dod() -> DodStatus {
         text: text.to_string(),
         met,
         note: None,
+        checked_commit: None,
     };
     let result = |text: &str, passed: bool, exit_code: Option<i32>| DodCheckResult {
         text: text.to_string(),

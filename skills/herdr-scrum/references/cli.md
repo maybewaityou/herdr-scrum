@@ -671,7 +671,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.
 - A check that has passed on a commit is not run on it again, neither here nor by the
-  Done gate, unless its command has changed.
+  Done gate, unless its command has changed. In `worktree` mode, once every check has
+  passed on the item's commit, the briefs tell the Reviewer and, if the Base Branch has
+  no new commits, the finalizer not to run them again either.
 - While the checks run, `item move <key> done` fails without `--force`.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off.
@@ -730,6 +732,12 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   `text` instead of `index`. `note` is optional.
 - `approved` fails, and records nothing, while a criterion is unmet or missing from
   `--criteria-json`. `rejected` may leave criteria out.
+- `--dod-json` has the same kind of object per Definition of Done entry. If the brief says
+  that the checks have passed on the commit under review, their entries may be left out,
+  and the verdict is completed from the results: `item review show --json` has them in
+  `dod` with `checked_commit` instead of a `note`, also while the review is pending. What
+  the reviewer reports about such an entry replaces that. In `item show` they count as
+  `check_passed`, not as `review`.
 - `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
   `null` until a reviewer has judged that text. `item review show --json` has the
   verdicts of every round in `criteria`.
@@ -787,7 +795,8 @@ not affect it, and a restart keeps it while the item's branch exists. The start
 fails if that branch does not exist locally.
 
 In the item's worktree, the agent merges the recorded Base Branch into the item's
-branch, runs the tests and then calls one of these:
+branch, runs the tests and then calls one of these. It skips the tests if its brief names
+a commit that has passed every Definition of Done check and the merge leaves `HEAD` there:
 
 ```bash
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>

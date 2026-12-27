@@ -251,6 +251,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before.
+- In `worktree` mode the Reviewer and the Finalizer do not repeat them either, which saves
+  up to two full runs per item. Once every check has passed on the commit under review,
+  the brief lists the results and asks the Reviewer to spend its time on the code, the
+  acceptance criteria and trying the change out. It may leave those entries out of
+  `--dod-json`: they are filled in from the results, marked with `checked_commit`. An entry
+  that it reports as unmet stays unmet. The Finalizer goes straight to `item finalize
+  finish` if the Base Branch has no new commits, and tests as before if it has.
 - The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in

@@ -219,6 +219,7 @@ mod tests {
                     head_ref: None,
                     commit: None,
                     auto_review: None,
+                    settled: &[],
                 })
                 .expect("review");
             store.cancel_review(id, &key, None, HUMAN).expect("cancel");

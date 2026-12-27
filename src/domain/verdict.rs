@@ -11,6 +11,27 @@ pub struct EntryVerdict {
     pub met: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Set if this is not from the Reviewer, who left the entry out: the commit on
+    /// which its check had passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_commit: Option<String>,
+}
+
+/// What a Reviewer `reported`, and what the checks had `settled` before about the
+/// entries that it left out.
+pub fn complete_verdicts(
+    mut reported: Vec<EntryVerdict>,
+    settled: Vec<EntryVerdict>,
+) -> Vec<EntryVerdict> {
+    for verdict in settled {
+        if !reported
+            .iter()
+            .any(|entry| same_text(&entry.text, &verdict.text))
+        {
+            reported.push(verdict);
+        }
+    }
+    reported
 }
 
 /// Entry texts are matched case-insensitively and ignoring how they are spaced
@@ -86,6 +107,7 @@ pub(super) fn parse_verdicts(
             text: text.to_string(),
             met,
             note,
+            checked_commit: None,
         };
         match verdicts
             .iter_mut()
@@ -97,4 +119,29 @@ pub(super) fn parse_verdicts(
         }
     }
     Ok(verdicts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_reviewer_left_out_is_filled_in() {
+        let verdict = |text: &str, met, commit: Option<&str>| EntryVerdict {
+            text: text.to_string(),
+            met,
+            note: None,
+            checked_commit: commit.map(str::to_string),
+        };
+        let reported = vec![verdict("tests pass", false, None)];
+        let settled = vec![
+            verdict("Tests  pass", true, Some("abc")),
+            verdict("lint", true, Some("abc")),
+        ];
+        let lint = settled[1].clone();
+        let all = complete_verdicts(reported.clone(), settled.clone());
+        assert_eq!(all, [reported[0].clone(), lint]);
+        assert_eq!(complete_verdicts(Vec::new(), settled.clone()), settled);
+        assert_eq!(complete_verdicts(reported.clone(), Vec::new()), reported);
+    }
 }

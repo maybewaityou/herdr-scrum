@@ -86,7 +86,8 @@ pub struct ItemReview {
     pub note: Option<String>,
     #[serde(default)]
     pub finished_at: Option<String>,
-    /// Per-entry Definition of Done verdicts reported with the verdict.
+    /// Per-entry Definition of Done verdicts reported with the verdict. While the round
+    /// is pending, those that the checks have settled already.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dod: Vec<super::EntryVerdict>,
     /// Verdicts on the single acceptance criteria.
