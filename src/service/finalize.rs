@@ -176,6 +176,7 @@ pub fn request_finalize(
             branch: target.branch.clone(),
             base_branch: target.base_ref.clone(),
             worktree_path: target.worktree_path(),
+            setup: None,
             prompt,
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -244,6 +245,7 @@ pub fn request_finalize(
         branch: target.branch,
         base_branch: target.base_ref,
         worktree_path,
+        setup: None,
         prompt,
         agent_args: options.agent_args.clone(),
         dry_run: false,
@@ -868,7 +870,7 @@ fn git_worktree_remove(repo: &Path, path: &str) -> anyhow::Result<()> {
     ))
 }
 
-fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)

@@ -183,7 +183,7 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   Finalizer 把 Base Branch 合入工作项分支并测试,`finish` 再合并回去;期间 Base Branch 有新提交就重来。
 - [x] **Completion Report**:Agent 用命令报告完工并附上总结,受阻时用 `item block --reason`。没有报告就
   停下的工作项仍进入 Review,但会标明没有报告:停下可能只是在提问。
-- [ ] **worktree 准备**:启动 Agent 之前,按 `.worktreeinclude` 复制被 Git 忽略的文件,再运行
+- [x] **worktree 准备**:启动 Agent 之前,按 `.worktreeinclude` 复制被 Git 忽略的文件,再运行
   `[worktree] setup`。失败就不启动,工作项留在 Ready。
 
 **验收**:主检出停在领先 `main` 的功能分支上时,启动并合并一个工作项,`main` 只增加它的提交;让合并后的
@@ -217,6 +217,7 @@ Review 并通知人;看板关着时,Agent 停在审批提示上 10 分钟仍会�
 [worktree]
 base_branch = "main"            # 从 [finalize] 移来,旧写法仍然有效
 setup = "pnpm install"          # 每次启动 Agent 前运行
+setup_timeout_secs = 600        # 默认 600;也限制复制文件的时间
 
 [review]
 auto = true                     # 默认 false

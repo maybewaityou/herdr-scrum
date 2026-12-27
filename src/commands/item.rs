@@ -16,9 +16,10 @@ use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
-    MoveOptions, StartOptions, StartOutcome, clear_item_badges, edit_item_interactive, move_many,
-    move_one, notify_agent_move, prompt_item, refresh_item_badges, refresh_workspace_summary,
-    release_managed_tab, report_completion, start_items, startable_items,
+    MoveOptions, StartOptions, StartOutcome, StartUpdate, clear_item_badges, edit_item_interactive,
+    move_many, move_one, notify_agent_move, prompt_item, refresh_item_badges,
+    refresh_workspace_summary, release_managed_tab, report_completion, start_items,
+    startable_items,
 };
 use crate::store::{ItemEdit, ItemFilter, ReorderTarget, Store};
 
@@ -693,6 +694,7 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         dry_run: args.dry_run,
         workspace_mode,
         base_branch: config.base_branch_for(&board.slug),
+        setup: config.setup_for(&board.slug),
         prompt_template,
         language: config.agent_language(),
         dod: config.dod_for(&board.slug).items.clone(),
@@ -700,8 +702,12 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     let mut results = HashMap::new();
-    start_items(&board, &items, &options, |key, result| {
-        results.insert(key.to_string(), result);
+    start_items(&board, &items, &options, |key, update| match update {
+        // A setup can take minutes. stdout is for the result.
+        StartUpdate::Preparing(step) => eprintln!("{key}: {step}"),
+        StartUpdate::Finished(result) => {
+            results.insert(key.to_string(), result.map(|outcome| *outcome));
+        }
     });
     let mut started = Vec::new();
     let mut failed = Vec::new();
@@ -763,6 +769,9 @@ fn print_start(outcome: &StartOutcome) {
         }
         if let Some(base) = &outcome.base_branch {
             println!("base branch: {base}");
+        }
+        if let Some(setup) = &outcome.setup {
+            println!("setup: {setup}");
         }
         println!("workspace label: {}", outcome.workspace_label);
         println!("tab label:       {}", outcome.tab_label);

@@ -485,6 +485,35 @@ TUI details show it. The start is refused if the branch does not exist locally,
 or if none is configured and the main checkout is on a detached HEAD. In
 `shared` and `per-item` mode there is no Base Branch, because nothing is merged.
 
+A new worktree holds only what Git tracks, so `.env` or `node_modules` would be
+missing. Two things prepare it before the agent starts:
+
+1. If the root of the main checkout has a `.worktreeinclude`, the files that it
+   names **and** that Git ignores are copied from there. It uses the syntax of
+   `.gitignore`:
+
+   ```gitignore
+   .env*
+   !.env.example
+   node_modules/
+   ```
+
+   Whatever exists in the worktree already is left alone. Symbolic links stay
+   links, and Git repositories inside the checkout are skipped. A file that the
+   item's branch does not ignore is not copied, because the agent could commit
+   it; the start names it in a warning.
+2. The `[worktree] setup` command (for example `pnpm install`) runs with `sh` in
+   the worktree.
+
+If either step fails, or takes longer than `setup_timeout_secs` (default 600), no
+agent is started and the item stays in Ready. The error ends with the last output
+of the command, and the item's history keeps it as a `preparation_failed` event.
+Every start runs both steps again, so once the cause is gone, just start the item
+again; the command should therefore cope with a worktree that is already set up.
+A setup that is cut short, by the timeout, Ctrl-C or quitting the TUI, is stopped
+together with everything it started. The reviewer and the finalizer use the
+worktree as they find it.
+
 In `worktree` mode the reviewer diff and the finalize merge are based on
 commits, so the built-in task brief asks the agent to commit its work on the
 item's branch; moving a worktree item into Review prints a warning when its
@@ -504,10 +533,14 @@ opens it, ↑/↓ or j/k selects, Enter confirms. A `default_agent_kind` that is
 in the built-in list is still offered first so custom values stay selectable.
 
 The TUI runs real starts on a worker thread: the start dialog closes as soon as
-you press Start, the board stays responsive while herdr boots the agent, and
-the footer shows `starting S-1 …` until the link lands. Pressing Start again
-for an item that is already starting is ignored, and the SQLite link step
-rejects a second start as a final guard.
+you press Start, the board stays responsive while the worktree is prepared and
+herdr boots the agent, and the header shows `starting S-1` until the link lands.
+The card and the details show the current step and for how long it has been
+running, such as `running setup… 42s`; the CLI prints each step to stderr.
+Pressing Start again for an item that is already starting is ignored, and the
+SQLite link step rejects a second start as a final guard. If you edit the item
+during the setup, the agent gets the new text; if you move it out of Ready, no
+agent starts.
 
 To start several items at once, mark them with `Space` and press `s`, or pass
 several keys to `item start`. The agents start in parallel and get the same agent
@@ -579,6 +612,8 @@ auto_done = false   # true: Review -> Done on an approved agent verdict
 
 [worktree]
 # base_branch = "main"  # new worktrees start here and merge back; default: the main checkout's current branch
+# setup = "pnpm install"     # runs in the worktree before every agent start
+# setup_timeout_secs = 600   # also limits copying the files in .worktreeinclude
 
 [finalize]
 # agent = "claude"   # unset: Done is immediate; set: test/merge/cleanup before Done
@@ -601,6 +636,7 @@ workspace_mode = "worktree"
 
 [boards.my-repo.worktree]
 base_branch = "develop"
+setup = "pnpm install"
 
 [boards.my-repo.review]
 agent = "codex"
@@ -613,8 +649,9 @@ agent = ""           # this board accepts into Done without a finalizer
   whatever the board does not set comes from the global section. `dod` and `dor`
   replace the global section as a whole.
 - An empty string goes back to the default instead of the global value:
-  `agent = ""` under `finalize` turns the gate off, and `base_branch = ""` means
-  the main checkout's current branch when an item starts.
+  `agent = ""` under `finalize` turns the gate off, `setup = ""` under `worktree`
+  turns the setup off, and `base_branch = ""` means the main checkout's current
+  branch when an item starts.
 - `base_branch` used to be in `[finalize]` and still works there, globally and
   per board. If both sections set it, `[worktree]` wins; a board's setting always
   wins over a global one.

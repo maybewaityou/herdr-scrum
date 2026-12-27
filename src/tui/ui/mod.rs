@@ -9,7 +9,8 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 
 use crate::domain::ReviewState;
-use crate::tui::app::{BoardView, Modal};
+use crate::service::PreparationStep;
+use crate::tui::app::{BoardView, Modal, PendingOperation};
 
 mod board;
 mod charts;
@@ -41,6 +42,7 @@ use self::forms::{
     draw_rename_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
 use self::help::{draw_footer, draw_help};
+use self::i18n::fill;
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent};
@@ -202,6 +204,27 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
             }
         }
         Modal::Help => draw_help(frame, view.help_scroll, area),
+    }
+}
+
+/// A step of the Preparation. `None` once it is over: the start itself goes on.
+pub fn step_label(step: &PreparationStep) -> Option<String> {
+    match step {
+        PreparationStep::CopyFiles(count) => {
+            Some(fill("copying ignored files ({})", &[count.to_string()]))
+        }
+        PreparationStep::Setup(_) => Some(tr("running setup").to_string()),
+        PreparationStep::Done => None,
+    }
+}
+
+/// What a worker is doing for an item. A step that can take minutes also shows
+/// for how long it has been running.
+fn pending_label(pending: &PendingOperation) -> String {
+    let step = pending.step.as_ref();
+    match step.and_then(|(step, since)| Some((step_label(step)?, since))) {
+        Some((step, since)) => format!("{step}… {}s", since.elapsed().as_secs()),
+        None => format!("{}…", tr(pending.kind.label())),
     }
 }
 

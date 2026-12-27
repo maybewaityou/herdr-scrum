@@ -195,6 +195,7 @@ pub(super) fn outcome(key: &str) -> StartOutcome {
         branch: None,
         base_branch: None,
         worktree_path: None,
+        setup: None,
         prompt: "do the work".to_string(),
         agent_args: Vec::new(),
         dry_run: false,

@@ -1,15 +1,16 @@
 //! Starting agents on items in the background and collecting the results.
 
 use std::sync::mpsc::TryRecvError;
+use std::time::Instant;
 
 use super::forms::{Dropdown, DropdownTarget, PromptForm, StartField, StartForm, StartMode};
 use super::view::PromptPreview;
-use super::{App, SpawnKind, StartResult};
+use super::{App, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    MoveOptions, ReviewOptions, StartOptions, StartOutcome, move_one, prompt_item,
-    refresh_item_badges, request_review, start_item, start_items, startable_items,
+    MoveOptions, PreparationStep, ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one,
+    prompt_item, refresh_item_badges, request_review, start_item, start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui;
@@ -41,7 +42,9 @@ impl StartReport {
                 self.started.push((key, outcome.agent_name));
             }
             Ok(None) => {}
-            Err(error) => self.errors.push(format!("start {key}: {error}")),
+            Err(error) => self
+                .errors
+                .push(format!("start {key}: {}", shortened(&error))),
         }
     }
 
@@ -62,10 +65,19 @@ impl StartReport {
     }
 }
 
+/// The output of a failed setup can be long, and what went wrong tends to be at
+/// its end. The history of the item has all of it.
+fn shortened(error: &str) -> String {
+    match error.lines().collect::<Vec<_>>()[..] {
+        [first, _, _, .., last] => format!("{first} … {last}"),
+        _ => one_line(&error.replace(":\n", ": ")),
+    }
+}
+
 /// `startable_items` puts each item it refuses on its own line; the status bar
 /// has only one.
-fn start_refusal(error: &anyhow::Error) -> String {
-    error.to_string().replace('\n', " · ")
+fn one_line(error: &str) -> String {
+    error.replace('\n', " · ")
 }
 
 impl App {
@@ -73,7 +85,8 @@ impl App {
     pub fn poll_start_results(&mut self) {
         loop {
             match self.start_rx.try_recv() {
-                Ok(result) => {
+                Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
+                Ok(WorkerUpdate::Finished(result)) => {
                     self.starting.remove(&result.key);
                     self.view.pending.remove(&result.key);
                     if result.kind == SpawnKind::Start {
@@ -130,11 +143,18 @@ impl App {
         }
     }
 
+    fn show_step(&mut self, key: &str, step: PreparationStep) {
+        if let Some(pending) = self.view.pending.get_mut(key) {
+            pending.step = (step != PreparationStep::Done).then(|| (step, Instant::now()));
+        }
+    }
+
     /// Add one finished start to the report, and show the report once no
     /// other start is under way.
     fn finish_start(&mut self, key: String, outcome: Result<Option<StartOutcome>, String>) {
-        // Every success redraws the board, so its card moves right away.
-        self.reload_requested |= outcome.is_ok();
+        // The card of a success moves, and the history of a failure may have
+        // grown.
+        self.reload_requested = true;
         self.start_report.add(key, outcome);
         if self.starting.values().any(|kind| *kind == SpawnKind::Start) {
             return;
@@ -145,12 +165,8 @@ impl App {
         if let [(key, _)] = report.started.as_slice() {
             self.pending_select = Some(key.clone());
         }
-        if self.reload_requested {
-            self.pending_status = Some(report.message());
-            self.pending_failed = failed;
-        } else {
-            self.view.error(report.message());
-        }
+        self.pending_status = Some(report.message());
+        self.pending_failed = failed;
     }
 
     /// Ask how to start the marked items, or the selected one without marks.
@@ -168,7 +184,7 @@ impl App {
             keys.push(item.key.clone());
         }
         if let Err(error) = startable_items(&self.store, &self.board, &keys, false) {
-            self.view.error(start_refusal(&error));
+            self.view.error(one_line(&error.to_string()));
             return;
         }
 
@@ -278,7 +294,7 @@ impl App {
             Ok(items) => items,
             Err(error) => {
                 self.view
-                    .error(format!("{verb}: {}", start_refusal(&error)));
+                    .error(format!("{verb}: {}", one_line(&error.to_string())));
                 return;
             }
         };
@@ -303,6 +319,7 @@ impl App {
             dry_run: form.dry_run,
             workspace_mode,
             base_branch: config.base_branch_for(&self.board.slug),
+            setup: config.setup_for(&self.board.slug),
             prompt_template,
             language: config.agent_language(),
             dod: config.dod_for(&self.board.slug).items.clone(),
@@ -326,7 +343,9 @@ impl App {
                 let result = if reviewing {
                     request_review(&mut self.store, &self.board, item, &review_options)
                 } else {
-                    start_item(&mut self.store, &self.board, item, &start_options)
+                    // A dry run prepares nothing.
+                    let report = &mut |_| {};
+                    start_item(&mut self.store, &self.board, item, &start_options, report)
                 };
                 match result {
                     Ok(outcome) => {
@@ -358,10 +377,11 @@ impl App {
             return;
         }
 
-        // A real start waits for herdr to boot the agent (up to 30s). Close the
-        // form now and run it on a worker so the board stays responsive and a
-        // second Enter cannot start the same item twice. `pending` is set
-        // immediately so the card shows the operation before SQLite changes.
+        // A real start prepares the worktree, which can take minutes, and waits
+        // for herdr to boot the agent (up to 30s). Close the form now and run it
+        // on a worker so the board stays responsive and a second Enter cannot
+        // start the same item twice. `pending` is set immediately so the card
+        // shows the operation before SQLite changes.
         let kind = if reviewing {
             SpawnKind::Review
         } else {
@@ -370,7 +390,7 @@ impl App {
         self.view.start_form = None;
         for item in &items {
             self.starting.insert(item.key.clone(), kind);
-            self.view.pending.insert(item.key.clone(), kind);
+            self.view.pending.insert(item.key.clone(), kind.into());
             self.view.marked.remove(&item.key);
         }
         let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
@@ -390,12 +410,20 @@ impl App {
         let tx = self.start_tx.clone();
         let board = self.board.clone();
         std::thread::spawn(move || {
-            let report = |key: &str, result: anyhow::Result<StartOutcome>| {
-                let _ = tx.send(StartResult {
-                    key: key.to_string(),
-                    kind,
-                    outcome: result.map(Some).map_err(|error| format!("{error:#}")),
-                    warnings: Vec::new(),
+            let report = |key: &str, update: StartUpdate| {
+                let key = key.to_string();
+                let _ = tx.send(match update {
+                    StartUpdate::Preparing(step) => WorkerUpdate::Preparing { key, step },
+                    StartUpdate::Finished(result) => {
+                        WorkerUpdate::Finished(Box::new(StartResult {
+                            key,
+                            kind,
+                            outcome: result
+                                .map(|outcome| Some(*outcome))
+                                .map_err(|error| format!("{error:#}")),
+                            warnings: Vec::new(),
+                        }))
+                    }
                 });
             };
             if !reviewing {
@@ -409,7 +437,7 @@ impl App {
                         .and_then(|mut store| {
                             request_review(&mut store, &board, item, &review_options)
                         });
-                report(&item.key, result);
+                report(&item.key, StartUpdate::Finished(result.map(Box::new)));
             }
         });
     }
@@ -453,7 +481,9 @@ impl App {
         // Show "finalizing…" on the card immediately; the DB round only
         // appears after herdr has created the tab and written the finalize row.
         self.starting.insert(key.clone(), SpawnKind::Finalize);
-        self.view.pending.insert(key.clone(), SpawnKind::Finalize);
+        self.view
+            .pending
+            .insert(key.clone(), SpawnKind::Finalize.into());
         self.view
             .info(format!("accepting {key} (merge/cleanup before Done)…"));
 
@@ -478,12 +508,12 @@ impl App {
                 warnings = outcome.warnings;
                 Ok(outcome.finalize_started)
             })();
-            let _ = tx.send(StartResult {
+            let _ = tx.send(WorkerUpdate::Finished(Box::new(StartResult {
                 key: key.clone(),
                 kind: SpawnKind::Finalize,
                 outcome: result.map_err(|error| format!("{error:#}")),
                 warnings,
-            });
+            })));
         });
     }
 
@@ -538,12 +568,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
+    use super::shortened;
     use crate::config::Config;
-    use crate::domain::Status;
+    use crate::domain::{EventKind, Status};
+    use crate::service::PreparationStep;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
-    use crate::tui::app::{App, SpawnKind, StartResult};
+    use crate::tui::app::{App, SpawnKind, StartResult, WorkerUpdate};
+    use crate::tui::ui;
 
     /// A board with S-1 and S-2 in Ready and S-3 in the backlog.
     fn app_with_ready_items() -> App {
@@ -559,6 +594,16 @@ mod tests {
                 .expect("ready");
         }
         app
+    }
+
+    /// The board as text. It is wide enough for a card to keep its lines whole.
+    fn screen(app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(300, 40)).expect("terminal");
+        terminal
+            .draw(|frame| ui::draw(frame, &app.view))
+            .expect("draw");
+        let cells = terminal.backend().buffer().content();
+        cells.iter().map(|cell| cell.symbol()).collect()
     }
 
     fn mark(app: &mut App, keys: &[&str]) {
@@ -646,12 +691,12 @@ mod tests {
         }
         let finish = |app: &mut App, key: &str, outcome| {
             app.start_tx
-                .send(StartResult {
+                .send(WorkerUpdate::Finished(Box::new(StartResult {
                     key: key.to_string(),
                     kind: SpawnKind::Start,
                     outcome,
                     warnings: Vec::new(),
-                })
+                })))
                 .unwrap();
             app.poll_start_results();
         };
@@ -705,12 +750,12 @@ mod tests {
         let mut app = test_app();
         app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
-            .send(StartResult {
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Start,
                 outcome: Ok(Some(outcome("S-1"))),
                 warnings: Vec::new(),
-            })
+            })))
             .unwrap();
 
         app.poll_start_results();
@@ -729,12 +774,12 @@ mod tests {
         let mut app = test_app();
         app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
-            .send(StartResult {
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Review,
                 outcome: Ok(Some(outcome("S-1"))),
                 warnings: Vec::new(),
-            })
+            })))
             .unwrap();
 
         app.poll_start_results();
@@ -750,12 +795,12 @@ mod tests {
         let mut app = test_app();
         app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
-            .send(StartResult {
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Finalize,
                 outcome: Ok(None),
                 warnings: Vec::new(),
-            })
+            })))
             .unwrap();
 
         app.poll_start_results();
@@ -771,19 +816,98 @@ mod tests {
         let mut app = test_app();
         app.starting.insert("S-1".to_string(), SpawnKind::Start);
         app.start_tx
-            .send(StartResult {
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
                 key: "S-1".to_string(),
                 kind: SpawnKind::Start,
                 outcome: Err("herdr timed out".to_string()),
                 warnings: Vec::new(),
-            })
+            })))
             .unwrap();
 
         app.poll_start_results();
 
         assert!(app.starting.is_empty());
-        assert_eq!(app.view.status, "start S-1: herdr timed out");
-        assert!(!app.reload_requested);
+        app.reload_if_changed();
+        let status = &app.view.status;
+        assert!(status.contains("start S-1: herdr timed out"), "{status}");
+        assert!(app.view.status_is_error);
+    }
+
+    /// The worker has just added the failure to the item's history, and the
+    /// reload for that must not replace the message with the item count.
+    #[test]
+    fn a_failed_setup_is_shown_on_one_line_and_kept_in_the_history() {
+        let mut app = app_with_ready_items();
+        app.reload();
+        app.select_item("S-1");
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
+        let error = "`pnpm install` failed:\nfetching\nretrying\nno network";
+        let kind = EventKind::PreparationFailed;
+        app.store
+            .record_item_event(app.board.id, "S-1", kind, Some(error))
+            .expect("event");
+        app.start_tx
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
+                key: "S-1".to_string(),
+                kind: SpawnKind::Start,
+                outcome: Err(error.to_string()),
+                warnings: Vec::new(),
+            })))
+            .unwrap();
+
+        app.poll_start_results();
+        app.reload_if_changed();
+
+        let status = &app.view.status;
+        assert!(
+            status.contains("start S-1: `pnpm install` failed: … no network"),
+            "{status}"
+        );
+        let events = app.view.events_for_selected();
+        let note = events.last().and_then(|event| event.note.as_deref());
+        assert_eq!(note, Some(error));
+    }
+
+    #[test]
+    fn a_short_error_is_shown_whole() {
+        assert_eq!(
+            shortened("`make` failed:\nno rule\nstop"),
+            "`make` failed: no rule · stop"
+        );
+    }
+
+    #[test]
+    fn the_card_follows_the_preparation_while_the_board_stays_usable() {
+        let mut app = app_with_ready_items();
+        app.reload();
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
+        app.view
+            .pending
+            .insert("S-1".to_string(), SpawnKind::Start.into());
+        let card = |app: &mut App, step| {
+            let key = "S-1".to_string();
+            app.start_tx
+                .send(WorkerUpdate::Preparing { key, step })
+                .unwrap();
+            app.poll_start_results();
+            screen(app)
+        };
+
+        let screen = card(&mut app, PreparationStep::CopyFiles(3));
+        assert!(screen.contains("copying ignored files (3)… 0s"), "{screen}");
+        let screen = card(&mut app, PreparationStep::Setup("pnpm install".into()));
+        assert!(screen.contains("running setup… 0s"), "{screen}");
+
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('j'), KeyModifiers::NONE);
+        assert_eq!(app.view.selected_item().expect("item").key, "S-2");
+        app.reload();
+        let status = &app.view.status;
+        assert!(status.contains("starting S-1 (running setup)"), "{status}");
+
+        let screen = card(&mut app, PreparationStep::Done);
+        assert!(screen.contains("starting…"), "{screen}");
+        assert!(!screen.contains("running setup…"), "{screen}");
     }
 
     #[test]

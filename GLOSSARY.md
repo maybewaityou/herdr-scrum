@@ -41,6 +41,10 @@ _Avoid_: Merge agent
 The branch an item's work starts from and is merged back into, fixed when the item is started.
 _Avoid_: Merge target, target branch
 
+**Preparation**:
+What makes an item's worktree ready before its **Developer Agent** starts: files that Git ignores are copied in, then the **Board**'s setup command runs. Without it, no agent starts.
+_Avoid_: Bootstrap, provisioning, init
+
 **Completion Report**:
 A **Developer Agent**'s statement that its work on an item is finished, with a summary of what it did.
 _Avoid_: Final summary, handoff

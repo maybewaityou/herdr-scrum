@@ -1,17 +1,13 @@
 //! Definition of Done: running `check` commands and building the per-item
 //! status shown by `item show` and the TUI.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use super::shell;
 use crate::config::{DodConfig, WorkspaceMode};
 use crate::domain::{Board, DodCheckResult, DodItem, DodStatus, Item};
 use crate::store::Store;
-
-/// How much of a failing check's output is kept in the event payload.
-const OUTPUT_TAIL_CHARS: usize = 2000;
 
 /// Definition of Done state for one item: configured entries merged with the
 /// current review round's verdicts and the latest check run.
@@ -62,81 +58,21 @@ pub fn run_checks(items: &[DodItem], cwd: &Path, timeout: Duration) -> Vec<DodCh
 }
 
 fn run_check(text: &str, command: &str, cwd: &Path, timeout: Duration) -> DodCheckResult {
-    let failed = |output: String| DodCheckResult {
+    let (status, output) = match shell::run(command, cwd, timeout) {
+        Ok(run) if run.status.is_none() => (
+            None,
+            format!("timed out after {}s\n{}", timeout.as_secs(), run.output),
+        ),
+        Ok(run) => (run.status, run.output),
+        Err(error) => (None, format!("could not run check: {error}")),
+    };
+    DodCheckResult {
         text: text.to_string(),
         command: command.to_string(),
-        passed: false,
-        exit_code: None,
+        passed: status.is_some_and(|status| status.success()),
+        exit_code: status.and_then(|status| status.code()),
         output,
-    };
-
-    let mut child = match Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => return failed(format!("could not run check: {error}")),
-    };
-
-    // Drain both pipes on threads so a chatty check cannot fill a pipe buffer
-    // and deadlock while we wait for it.
-    let stdout = child.stdout.take().map(drain);
-    let stderr = child.stderr.take().map(drain);
-
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(_) => break None,
-        }
-    };
-
-    let mut output = String::new();
-    for handle in [stdout, stderr].into_iter().flatten() {
-        if let Ok(text) = handle.join() {
-            output.push_str(&text);
-        }
     }
-    let output = tail(&output, OUTPUT_TAIL_CHARS);
-
-    match status {
-        Some(status) => DodCheckResult {
-            text: text.to_string(),
-            command: command.to_string(),
-            passed: status.success(),
-            exit_code: status.code(),
-            output,
-        },
-        None => failed(format!("timed out after {}s\n{output}", timeout.as_secs())),
-    }
-}
-
-fn drain<R: Read + Send + 'static>(mut reader: R) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = reader.read_to_end(&mut buffer);
-        String::from_utf8_lossy(&buffer).into_owned()
-    })
-}
-
-fn tail(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.trim_end().to_string();
-    }
-    let skipped: String = text.chars().skip(count - max_chars).collect();
-    format!("…{}", skipped.trim_end())
 }
 
 #[cfg(test)]
@@ -173,18 +109,16 @@ mod tests {
     #[test]
     fn a_slow_check_times_out() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let started = std::time::Instant::now();
         let results = run_checks(
-            &[item("slow", Some("sleep 5"))],
+            // The shell waits for `sleep` here instead of becoming it.
+            &[item("slow", Some("echo begun; sleep 30; true"))],
             dir.path(),
-            Duration::from_millis(200),
+            Duration::from_secs(1),
         );
         assert!(!results[0].passed);
-        assert!(results[0].output.contains("timed out"));
-    }
-
-    #[test]
-    fn tail_keeps_the_end() {
-        assert_eq!(tail("abcdef", 3), "…def");
-        assert_eq!(tail("abc\n", 10), "abc");
+        assert_eq!(results[0].exit_code, None);
+        assert_eq!(results[0].output, "timed out after 1s\nbegun");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

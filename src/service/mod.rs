@@ -12,8 +12,10 @@ pub mod increment;
 pub mod moves;
 pub mod notify;
 pub mod planner;
+mod prepare;
 pub mod prompt;
 pub mod refine;
+mod shell;
 pub mod skills;
 pub mod standup;
 pub mod start;
@@ -34,13 +36,14 @@ pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, requirements_dir, requirements_doc_path, run_turn,
     save_requirements_doc, validate_requirements_document,
 };
+pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
 };
 pub use start::{
-    ReviewOptions, StartOptions, StartOutcome, release_managed_tab, request_review, start_item,
-    start_items, startable_items, unknown_prompt_placeholders,
+    ReviewOptions, StartOptions, StartOutcome, StartUpdate, release_managed_tab, request_review,
+    start_item, start_items, startable_items, unknown_prompt_placeholders,
 };
 pub use worktree::uncommitted_review_warning;

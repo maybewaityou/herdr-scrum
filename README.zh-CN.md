@@ -371,11 +371,26 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
 
+新 worktree 里只有 Git 跟踪的文件,没有 `.env`、`node_modules` 这类内容。启动 Agent 之前会先做两步准备:
+
+1. 主检出的根目录有 `.worktreeinclude` 时,从主检出复制**既**匹配它、**又**被 Git 忽略的文件。语法与 `.gitignore` 相同:
+
+   ```gitignore
+   .env*
+   !.env.example
+   node_modules/
+   ```
+
+   worktree 里已有的内容保持不变。符号链接仍复制为链接,检出内部的其他 Git 仓库会跳过。工作项分支没有忽略的文件不会复制,以免 Agent 把它提交进去;启动时会用警告列出这些文件。
+2. 在 worktree 里用 `sh` 运行 `[worktree] setup` 命令(例如 `pnpm install`)。
+
+任意一步失败,或者超过 `setup_timeout_secs`(默认 600 秒),就不会启动 Agent,工作项留在 Ready。错误信息以命令最后的输出结尾,并作为 `preparation_failed` 事件保存在工作项历史里。每次启动都会重新执行这两步,所以排除原因后直接再启动即可;也因此,这个命令要能在已经准备过的 worktree 里重复运行。因超时、Ctrl-C 或退出 TUI 而中断时,setup 和它启动的所有进程会一起停止。审核和收尾的 Agent 直接使用 worktree 的现状,不再准备。
+
 worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内置任务简报会要求 Agent 在完成前把改动提交到该工作项的分支;移动进入 Review 时,如果检出仍有未提交改动会打印警告(但不阻止移动),审核提示词也会要求审核者额外检查 `git status` / `git diff HEAD`。`shared` 与 `per-item` 模式下审核者直接查看工作树、finalize 也没有分支可合并,所以简报不要求提交;若你仍要提交,请只暂存属于该工作项的文件,因为检出中可能还有别的工作项的在途改动。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
 
-TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立即关闭,Agent 启动期间看板保持响应,页脚显示 `starting S-1 …` 直到关联落地。对已在启动中的工作项再次按 Start 会被忽略,SQLite 的关联步骤也会拒绝第二次启动,作为最后一道防线。
+TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立即关闭,准备 worktree 和启动 Agent 期间看板保持响应,顶部状态栏显示 `启动中 S-1` 直到关联落地。卡片和详情会显示当前步骤和已用时间,例如 `正在运行 setup… 42s`;CLI 则把每一步输出到 stderr。对已在启动中的工作项再次按 Start 会被忽略,SQLite 的关联步骤也会拒绝第二次启动,作为最后一道防线。准备期间编辑了工作项,Agent 会收到新内容;把它移出 Ready,就不会启动 Agent。
 
 要同时启动多个工作项,先用 `Space` 标记再按 `s`,或给 `item start` 传入多个 key。这些 Agent 并行启动,类型相同;请使用 `worktree` 模式,避免它们同时修改同一份检出。每一项都必须处于 Ready 且依赖已完成,否则一个都不会启动,错误信息会列出所有不满足条件的项。开始启动后各项互不影响:失败的项留在 Ready,其余照常运行;TUI 会在状态栏列出失败项,CLI 则以非零状态退出。
 
@@ -452,6 +467,7 @@ workspace_mode = "worktree"
 
 [boards.my-repo.worktree]
 base_branch = "develop"
+setup = "pnpm install"
 
 [boards.my-repo.review]
 agent = "codex"
@@ -461,7 +477,7 @@ agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
 ```
 
 - `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。
-- 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`base_branch = ""` 表示启动工作项时主检出所在的分支。
+- 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`worktree` 里写 `setup = ""` 会关闭 setup,`base_branch = ""` 表示启动工作项时主检出所在的分支。
 - `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
 - 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
 
@@ -644,6 +660,8 @@ auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 [worktree]
 # base_branch = "main"    # 新 worktree 从这里切出并合并回来;默认:主检出的当前分支
+# setup = "pnpm install"  # 每次启动 Agent 前在 worktree 里运行
+# setup_timeout_secs = 600 # 也限制复制 .worktreeinclude 所列文件的时间
 
 [finalize]
 # agent = "claude"        # 不设置:Done 立即生效;设置:先测试/合并/清理再 Done

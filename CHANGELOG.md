@@ -26,8 +26,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   them, because `sync` only announces moves it makes. `sync --notify` alone does
   not cover these two.
 
+- Worktrees are prepared before the agent starts, because a new one lacks
+  everything Git ignores. If the main checkout has a `.worktreeinclude` (in the
+  syntax of `.gitignore`), the ignored files it names are copied, without
+  overwriting anything. Then the `[worktree] setup` command runs, for example
+  `pnpm install`; boards can have their own. If a step fails or takes longer than
+  `setup_timeout_secs` (default 600), no agent is started and the item stays in
+  Ready. The error shows the end of the command's output, and the item's history
+  keeps it as a `preparation_failed` event. Every start does all of this again.
+  The TUI shows the current step on the card and the CLI prints it to stderr.
+
 ### Changed
 
+- An item that is edited while it starts in `worktree` mode is briefed as it is
+  when the agent starts, and one that has left Ready by then is not started.
 - Task briefs tell the agent to report with that command when it is finished,
   and to run `item block --reason` when it is stuck and `item unblock` once it
   has an answer. Custom briefs can place these steps with
@@ -79,6 +91,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   on the item; the finalizer merges back into the recorded branch, even if the
   configuration has changed since. `item start`, `item show` and the TUI details
   show it, and backups carry it. The database moves to schema v21.
+- A Definition of Done check that runs into its timeout is stopped together with
+  everything it started. Only its shell was, so its other processes went on, and
+  the check was not over before they were. A check that leaves a process in the
+  background no longer waits for it either.
+- The TUI no longer replaces the error of a failed start with the item count when
+  the start had written to the database.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
 - `item block --reason` no longer fails on an item that is blocked by its agent.

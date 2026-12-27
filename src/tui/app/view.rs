@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::SpawnKind;
+use super::PendingOperation;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
     PendingArchive, PromptForm, RenameForm, SprintEditForm, SprintForm, StartForm,
@@ -232,7 +232,7 @@ pub struct BoardView {
     /// written to SQLite), this is set the moment the user confirms, so the
     /// card and detail overlay show "starting…/reviewing…/finalizing…"
     /// immediately instead of after herdr has booted an agent.
-    pub pending: HashMap<String, SpawnKind>,
+    pub pending: HashMap<String, PendingOperation>,
     /// `blocked item id -> blocker item ids`.
     pub dependencies: HashMap<i64, Vec<i64>>,
     pub filter: String,

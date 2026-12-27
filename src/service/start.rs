@@ -6,8 +6,8 @@ use std::sync::mpsc;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, WorkspaceMode};
-use crate::domain::{Board, Completion, DodItem, Item, Status};
+use crate::config::{AgentLanguage, SetupSettings, WorkspaceMode};
+use crate::domain::{Board, Completion, DodItem, EventKind, Item, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
 use crate::store::{NewReview, Store};
@@ -16,7 +16,10 @@ use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_work
 use super::completion::{report_instructions, review_section};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
-use super::worktree::{base_branch_for_start, local_branch_exists, started_base_branch};
+use super::prepare::{PreparationStep, Prepared, prepare};
+use super::worktree::{
+    base_branch_for_start, item_worktree_path, local_branch_exists, started_base_branch,
+};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -28,6 +31,8 @@ pub struct StartOptions {
     /// Configured Base Branch for items without a recorded one; `None` means
     /// the main checkout's current branch.
     pub base_branch: Option<String>,
+    /// How to prepare the worktree; the other modes do not use it.
+    pub setup: SetupSettings,
     /// Custom task brief; `None` uses the built-in template in
     /// [`StartOptions::language`].
     pub prompt_template: Option<String>,
@@ -47,6 +52,7 @@ impl Default for StartOptions {
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
             base_branch: None,
+            setup: SetupSettings::default(),
             prompt_template: None,
             language: AgentLanguage::English,
             dod: Vec::new(),
@@ -72,6 +78,8 @@ pub struct StartOutcome {
     pub base_branch: Option<String>,
     /// Checkout path of the worktree, once known.
     pub worktree_path: Option<String>,
+    /// Command that prepares the worktree before the agent starts, if any.
+    pub setup: Option<String>,
     pub prompt: String,
     pub agent_args: Vec<String>,
     pub dry_run: bool,
@@ -130,41 +138,58 @@ pub fn startable_items(
     }
 }
 
+/// What [`start_items`] has to say about one of its items.
+pub enum StartUpdate {
+    Preparing(PreparationStep),
+    /// The last update for the item.
+    Finished(anyhow::Result<Box<StartOutcome>>),
+}
+
 /// Start an agent on each item, all at the same time.
 ///
-/// Starting waits for the agent to boot, so every item gets its own thread
-/// and database connection. `report` runs on the calling thread, once per
-/// item, in the order in which the starts finish; one failure does not stop
-/// the others.
+/// Starting prepares the worktree and waits for the agent to boot, so every
+/// item gets its own thread and database connection. `report` runs on the
+/// calling thread, in the order in which things happen; one failure does not
+/// stop the others.
 pub fn start_items(
     board: &Board,
     items: &[Item],
     options: &StartOptions,
-    mut report: impl FnMut(&str, anyhow::Result<StartOutcome>),
+    mut report: impl FnMut(&str, StartUpdate),
 ) {
     let (sender, results) = mpsc::channel();
     std::thread::scope(|scope| {
         for item in items {
             let sender = sender.clone();
             scope.spawn(move || {
-                let result = Store::open_default()
-                    .map_err(anyhow::Error::from)
-                    .and_then(|mut store| start_item(&mut store, board, item, options));
-                let _ = sender.send((item.key.as_str(), result));
+                let send = |update| {
+                    let _ = sender.send((item.key.as_str(), update));
+                };
+                let result =
+                    Store::open_default()
+                        .map_err(anyhow::Error::from)
+                        .and_then(|mut store| {
+                            start_item(&mut store, board, item, options, &mut |step| {
+                                send(StartUpdate::Preparing(step));
+                            })
+                        });
+                send(StartUpdate::Finished(result.map(Box::new)));
             });
         }
         drop(sender);
-        for (key, result) in results {
-            report(key, result);
+        for (key, update) in results {
+            report(key, update);
         }
     });
 }
 
+/// Start an agent on `item`; `report` learns how the Preparation goes.
 pub fn start_item(
     store: &mut Store,
     board: &Board,
     item: &Item,
     options: &StartOptions,
+    report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
     guard_start(store, board, item, options.force)?;
 
@@ -181,6 +206,7 @@ pub fn start_item(
         .as_deref()
         .map(|branch| base_branch_for_start(repo, item, branch, options.base_branch.as_deref()))
         .transpose()?;
+    let setup = branch.as_ref().and(options.setup.command.clone());
     let herdr = Herdr::new();
 
     if options.dry_run {
@@ -196,6 +222,7 @@ pub fn start_item(
             branch,
             base_branch,
             worktree_path: None,
+            setup,
             prompt: build_prompt_with_dod(
                 item,
                 &board.slug,
@@ -244,7 +271,7 @@ pub fn start_item(
     if let Some(base_branch) = &base_branch {
         store.record_base_branch(board.id, &item.key, base_branch)?;
     }
-    let target = create_target(
+    let mut target = create_target(
         store,
         &herdr,
         board,
@@ -256,6 +283,33 @@ pub fn start_item(
         branch.as_deref(),
         base_branch.as_deref(),
     )?;
+
+    // Dropped at the very end: until the item is linked, another start of it
+    // could still get this far.
+    let mut prepared = Prepared::default();
+    if effective_mode == WorkspaceMode::Worktree {
+        prepared = match prepare_target(board, &item, repo, &mut target, &options.setup, report) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                close_start_target(&herdr, &target);
+                // The TUI shows an error for a few seconds and on one line. The
+                // history keeps all of it for a human who was not watching.
+                let note = format!("{error:#}");
+                let kind = EventKind::PreparationFailed;
+                let _ = store.record_item_event(board.id, &item.key, kind, Some(&note));
+                return Err(error);
+            }
+        };
+        // That may have taken minutes, in which the item could be edited or
+        // moved. The agent gets the brief, and the chance to start, as of now.
+        item = match reload_startable(store, board, &item, options.force) {
+            Ok(item) => item,
+            Err(error) => {
+                close_start_target(&herdr, &target);
+                return Err(error);
+            }
+        };
+    }
 
     // The brief must point at the checkout the agent will work in.
     let prompt_repo = target
@@ -324,12 +378,47 @@ pub fn start_item(
         branch,
         base_branch,
         worktree_path: target.worktree_path,
+        setup,
         prompt,
         agent_args: options.agent_args.clone(),
         dry_run: false,
         prompt_error,
-        warning,
+        warning: warning.or(prepared.warning.take()),
     })
+}
+
+/// Prepare the worktree that `target` was opened for.
+fn prepare_target(
+    board: &Board,
+    item: &Item,
+    repo: &Path,
+    target: &mut StartTarget,
+    setup: &SetupSettings,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<Prepared> {
+    if target.worktree_path.is_none() {
+        target.worktree_path =
+            item_worktree_path(board, item).map(|path| path.display().to_string());
+    }
+    let worktree = target
+        .worktree_path
+        .as_deref()
+        .ok_or_else(|| anyhow!("Herdr did not say where the worktree of {} is", item.key))?;
+    prepare(repo, Path::new(worktree), setup, report).context("prepare the worktree")
+}
+
+/// The current state of `item`, provided that it may still start.
+fn reload_startable(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    force: bool,
+) -> anyhow::Result<Item> {
+    let item = store
+        .get_item(board.id, &item.key)?
+        .ok_or_else(|| anyhow!("item not found: {}", item.key))?;
+    guard_start(store, board, &item, force)?;
+    Ok(item)
 }
 
 pub(crate) struct StartTarget {
@@ -437,6 +526,7 @@ pub fn request_review(
             branch,
             base_branch,
             worktree_path: None,
+            setup: None,
             prompt,
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -560,6 +650,7 @@ pub fn request_review(
         branch,
         base_branch,
         worktree_path: target.worktree_path,
+        setup: None,
         prompt,
         agent_args: options.agent_args.clone(),
         dry_run: false,

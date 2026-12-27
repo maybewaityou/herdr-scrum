@@ -153,8 +153,9 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     /// Task brief template used by `item start`.
     pub start: StartConfig,
-    /// The branch an item's work starts from and is merged back into. Read it
-    /// through [`Config::base_branch_for`].
+    /// The branch an item's work starts from and is merged back into, and the
+    /// setup of its worktree. Read it through [`Config::base_branch_for`] and
+    /// [`Config::setup_for`].
     pub worktree: WorktreeConfig,
     /// Agent review policy for items in Review. Read it through
     /// [`Config::review_for`].
@@ -628,11 +629,33 @@ pub struct ReviewSettings {
 /// worktrees are cut from it and merged back into it. It used to live in
 /// `[finalize]`, which still works as an alias; [`Config::base_branch_for`]
 /// decides between the two.
+///
+/// `setup` prepares an item's worktree before its agent starts; see
+/// [`Config::setup_for`].
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorktreeConfig {
     /// Local branch. Default: the source checkout's HEAD branch.
     pub base_branch: Option<String>,
+    /// Shell command to run in the worktree. Empty disables, also for a single
+    /// board while the global section sets one.
+    pub setup: Option<String>,
+    /// Limit in seconds for `setup`, and for copying the files named in
+    /// `.worktreeinclude` (default 600).
+    pub setup_timeout_secs: Option<u64>,
+}
+
+/// How to prepare the worktrees of one board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupSettings {
+    pub command: Option<String>,
+    pub timeout: std::time::Duration,
+}
+
+impl Default for SetupSettings {
+    fn default() -> Self {
+        Config::default().setup_for("")
+    }
 }
 
 /// What happens when an item is accepted from Review into Done.
@@ -1032,6 +1055,24 @@ impl Config {
                 .or(self.worktree.base_branch.as_ref())
                 .or(self.finalize.base_branch.as_ref()),
         )
+    }
+
+    /// Worktree setup for a board: `[boards.<slug>.worktree]` merged field by
+    /// field over `[worktree]`, then the defaults.
+    pub fn setup_for(&self, board_slug: &str) -> SetupSettings {
+        let board = self.boards.get(board_slug).map(|board| &board.worktree);
+        let timeout = board
+            .and_then(|board| board.setup_timeout_secs)
+            .or(self.worktree.setup_timeout_secs)
+            .unwrap_or(600);
+        SetupSettings {
+            command: non_blank(
+                board
+                    .and_then(|board| board.setup.as_ref())
+                    .or(self.worktree.setup.as_ref()),
+            ),
+            timeout: std::time::Duration::from_secs(timeout.clamp(1, 7200)),
+        }
     }
 
     /// Review policy for a board: `[boards.<slug>.review]` merged field by
@@ -1607,6 +1648,38 @@ mod tests {
             Some("main"),
             "another board's override does not apply"
         );
+    }
+
+    #[test]
+    fn setup_can_be_set_changed_and_turned_off_per_board() {
+        let config: Config = toml::from_str(
+            r#"
+            [worktree]
+            setup = " pnpm install "
+            setup_timeout_secs = 60
+
+            [boards.api.worktree]
+            setup = "cargo fetch"
+
+            [boards.slow.worktree]
+            setup_timeout_secs = 0
+
+            [boards.docs.worktree]
+            setup = ""
+            "#,
+        )
+        .expect("config");
+        let setup = |slug: &str| {
+            let setup = config.setup_for(slug);
+            (setup.command, setup.timeout.as_secs())
+        };
+
+        assert_eq!(setup("other"), (Some("pnpm install".to_string()), 60));
+        assert_eq!(setup("api"), (Some("cargo fetch".to_string()), 60));
+        assert_eq!(setup("slow"), (Some("pnpm install".to_string()), 1));
+        assert_eq!(setup("docs"), (None, 60));
+        let default = SetupSettings::default();
+        assert_eq!((default.command, default.timeout.as_secs()), (None, 600));
     }
 
     #[test]
