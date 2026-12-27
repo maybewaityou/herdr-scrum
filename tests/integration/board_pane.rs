@@ -1,12 +1,10 @@
 //! `board --overlay`, the command behind the plugin's "open board" action.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::{Value, json};
 
 use crate::common::*;
@@ -83,22 +81,7 @@ impl Desk {
     /// Run the board in its pane and press `keys`, of which the last one quits.
     /// Returns what it wrote to the terminal.
     fn run_board(&self, project: &str, opened_in: &str, keys: &str) -> String {
-        let pty = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open a pty");
-        grantpt(&pty).expect("grant the pty");
-        unlockpt(&pty).expect("unlock the pty");
-        let name = ptsname(&pty, Vec::new()).expect("its name");
-        let terminal = File::options()
-            .read(true)
-            .write(true)
-            .open(name.to_str().expect("utf-8"))
-            .expect("open the terminal");
-        let size = Winsize {
-            ws_row: 40,
-            ws_col: 120,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        tcsetwinsize(&terminal, size).expect("set its size");
+        let (mut pty, terminal) = open_terminal();
         let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
             .arg("board")
             .current_dir(self.root.path().join(project))
@@ -116,7 +99,6 @@ impl Desk {
 
         // It writes nothing before it is ready for keys, and can only exit once
         // everything it wrote is read. On Linux the end of that is an error.
-        let mut pty = File::from(pty);
         let mut output = vec![0];
         pty.read_exact(&mut output).expect("the board starts");
         pty.write_all(keys.as_bytes()).expect("press the keys");

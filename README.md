@@ -584,7 +584,7 @@ missing. Two things prepare it before the agent starts:
    item's branch does not ignore is not copied, because the agent could commit
    it; the start names it in a warning.
 2. The `[worktree] setup` command (for example `pnpm install`) runs with `sh` in
-   the worktree.
+   the worktree, and finds the programs that [your shell finds](#path-of-setup-and-checks).
 
 If either step fails, or takes longer than `setup_timeout_secs` (default 600), no
 agent is started and the item stays in Ready. The error ends with the last output
@@ -594,6 +594,23 @@ again; the command should therefore cope with a worktree that is already set up.
 A setup that is cut short, by the timeout, Ctrl-C or quitting the TUI, is stopped
 together with everything it started. The reviewer and the finalizer use the
 worktree as they find it.
+
+<a id="path-of-setup-and-checks"></a>
+**Which `PATH` the setup and the [Definition of Done](#definition-of-done) checks use.**
+In a terminal, and in the tabs of Automatic Review, it is the `PATH` you have there,
+including what `nvm use` or a virtual environment has changed. A board that you open
+in Herdr is started by the Herdr server, whose `PATH` often lacks nvm, bun or
+Homebrew. So there, and in the plugin's hooks, they use the `PATH` of your shell:
+
+- herdr-scrum starts `$SHELL` once as a login and interactive shell, when the first
+  setup or check needs it, and takes over its `PATH` and nothing else. zsh, bash and
+  fish work. After a change to your startup files, quit the board with `q` and open it
+  again.
+- That shell has no terminal, so what your startup files print is not shown, and a
+  question in them gets no answer. It is stopped with all it started once its `PATH` is
+  known, or after 10 seconds.
+- If there is no answer, or `$SHELL` is not set, they use the `PATH` of the Herdr
+  server. When a command then fails, its output ends with a line that says so.
 
 In `worktree` mode the reviewer diff and the finalize merge are based on
 commits, so the built-in task brief asks the agent to commit its work on the
@@ -911,6 +928,8 @@ enforce = "block"
   prints them and still moves the item, `block` refuses the move.
   `--force` skips the gate and records a `dod_bypassed` event. Each run is
   stored as a `dod_checked` event with the commit it ran on.
+- Checks find the programs that your shell finds, also from a board in Herdr; see
+  [which `PATH` they use](#path-of-setup-and-checks).
 - A check that has passed on the commit in the checkout is not run on it again.
   That needs a checkout without uncommitted changes, untracked files included;
   a changed command counts as another check.

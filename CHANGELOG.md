@@ -341,6 +341,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   (`status.showUntrackedFiles = no`). Accepting an item merged its branch without them
   and then deleted them together with the worktree. Now the item stays in Review with the
   reason, and in `worktree` mode a move to Review warns about them.
+- `[worktree] setup` and the Definition of Done checks find the programs that your shell
+  finds when they run from a board in Herdr, or from the plugin's hooks. They had the
+  `PATH` of the Herdr server, so `pnpm install` failed with `command not found` if nvm,
+  bun or Homebrew provides `pnpm`, although it worked in a terminal and in the tabs of
+  Automatic Review. herdr-scrum now asks `$SHELL` once for its `PATH`, for at most 10
+  seconds and out of sight. If that fails, the old `PATH` is used, and the output of a
+  command that fails says so. In a terminal nothing changes. `. ~/.nvm/nvm.sh &&` in
+  front of your commands is no longer needed.
 - A Definition of Done check that runs into its timeout is stopped together with
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the

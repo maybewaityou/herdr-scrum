@@ -4,6 +4,7 @@ pub mod badges;
 pub mod board_pane;
 mod boot;
 pub mod cleanup;
+mod command_path;
 mod completion;
 pub mod diff;
 pub mod dod;
