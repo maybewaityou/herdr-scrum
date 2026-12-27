@@ -690,11 +690,12 @@ impl BoardView {
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {
-        if self.filter.is_empty() {
+        // A pasted line often ends in a line break, which became a blank.
+        let query = self.filter.trim().to_ascii_lowercase();
+        if query.is_empty() {
             return true;
         }
 
-        let query = self.filter.to_ascii_lowercase();
         let matches = |value: Option<&str>| {
             value
                 .unwrap_or_default()
