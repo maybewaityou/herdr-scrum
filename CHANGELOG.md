@@ -215,6 +215,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
   while there are any. It shows the keys set under `[keys]`. In a narrow window the
   hints that help least go first; `?` and `q` always stay.
+- The board opens without the Details panel, whose nine rows go to the columns. `i`
+  shows it for the selected item and hides it again; its scroll keys only work while
+  it is shown. To have it from the start, as before, set `[ui] details = true`. The
+  footer calls the key `i Details`, and Enter `⏎ Full details`.
+- `i` on the board is now taken by the new `toggle_details` action. If you had bound
+  another action to `i` under `[keys]`, that binding is ignored until you also bind
+  `toggle_details` to a free key.
 - The TUI header has a line of its own for what an action came to. The board, the
   Product Goal and the sprint moved into its border. The number of marked items
   stays there for as long as there are any.

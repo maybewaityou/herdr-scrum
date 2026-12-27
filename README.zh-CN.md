@@ -479,7 +479,9 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+
+看板打开时不显示详情面板,整个高度都留给各列。按 `i` 在各列下方显示选中工作项的详情,再按一次隐藏。设置 `[ui] details = true` 后,打开看板就显示。按键只影响当前打开的看板,不会改动配置文件。
 
 页脚显示对选中工作项有用的按键,并以 `[keys]` 里的设置为准:Review 有 `D`、`w`、`v`、`d`,Agent 开始工作后有 `D`、`f`、`p`,Ready 有 `s`。窗口较窄时保留最有用的几个,`?` 和 `q` 一直都在;`?` 列出全部按键及其默认值。各列上方的那一行显示操作的结果,或某个按键为什么没有起作用,直到你按下一个键。表单或其他浮层打开期间,后台启动、合并等操作的结果会等浮层关闭后再显示。
 
@@ -849,6 +851,7 @@ mouse = true
 theme = "default"   # 或 "mono"
 locale = "en"       # 或 "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+details = false     # true:打开看板就显示详情面板
 diff_command = "git diff {base}...{branch}"   # 见「查看改动」
 
 [keys]
@@ -966,6 +969,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item unlink` | `U`(需确认) |
 | `item block` / `item unblock` | `b` / `u`(原因/备注提示) |
 | `item show` | Enter(只读浮层) |
+| — | `i`(显示或隐藏各列下方的详情面板) |
 | `item list` | 看板 + `/` 过滤 |
 | `item list --status cancelled` | `C` 切换 Cancelled 列 |
 | `item list --include-archived` | `H` 切换 Archived 列 |
@@ -992,7 +996,7 @@ Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 `import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
 `backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
 
-详情面板显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)可滚动。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动;但异步评审或收尾从 pending 进入最终状态时,浮层会自动就地刷新一次(保留滚动位置),让 `finalized` / `finalize failed` 结果和备注直接出现。
+详情面板(`i`)显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)和 Home / End 可滚动;面板隐藏时这些键不起作用,再次显示时从头开始。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动;但异步评审或收尾从 pending 进入最终状态时,浮层会自动就地刷新一次(保留滚动位置),让 `finalized` / `finalize failed` 结果和备注直接出现。
 
 在 `m` 选择器中移动时仍保持阻塞语义:选择 Blocked 会打开与 `b` 相同的原因为提示框,并记录 `blocked_by=human`;把被阻塞的工作项移回 In Progress 会打开与 `u` 相同的备注提示框。
 

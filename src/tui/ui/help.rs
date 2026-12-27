@@ -48,7 +48,8 @@ fn hints(view: &BoardView) -> Vec<Hint> {
             own.retain(|(action, _)| !matches!(action, KeyAction::Start | KeyAction::Move));
         }
         hints.extend(own.into_iter().map(bound));
-        hints.push(("⏎".to_string(), "Details"));
+        hints.push(("⏎".to_string(), "Full details"));
+        hints.push(hint(view, KeyAction::ToggleDetails, "Details"));
     }
     if !view.read_only() {
         hints.push(hint(view, KeyAction::NewItem, "New"));
@@ -164,8 +165,9 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("h / l  ← / →", "previous / next column"),
             ("j / k  ↓ / ↑", "next / previous item"),
             ("Enter", "full details (read-only)"),
-            ("J / K  PgDn / PgUp", "scroll details"),
-            ("Home / End", "details top / bottom"),
+            ("i", "show / hide details"),
+            ("J / K  PgDn / PgUp", "scroll details (when shown)"),
+            ("Home / End", "details top / bottom (when shown)"),
             ("C", "toggle Cancelled column"),
             ("H", "toggle Archived column"),
             ("/", "filter items"),
@@ -422,8 +424,8 @@ mod tests {
             assert_eq!(
                 footer(&view_of(status), 200),
                 format!(
-                    "{keys}⏎ Details  • n New  • / Filter  • hjkl Navigate  • r Reload  \
-                     • ? Help  • q Quit"
+                    "{keys}⏎ Full details  • i Details  • n New  • / Filter  • hjkl Navigate  \
+                     • r Reload  • ? Help  • q Quit"
                 )
             );
         }
@@ -436,7 +438,7 @@ mod tests {
         view.items[0].archived_at = Some("2026-12-20T00:00:00Z".to_string());
         view.show_archived = true;
         view.selected_col = Status::BOARD.len();
-        assert!(footer(&view, 200).starts_with("D Changes  • ⏎ Details  • "));
+        assert!(footer(&view, 200).starts_with("D Changes  • ⏎ Full details  • "));
     }
 
     #[test]
@@ -479,8 +481,14 @@ mod tests {
     #[test]
     fn the_footer_shows_the_keys_from_the_config() {
         let mut view = view_of(Status::Review);
-        let keys = [("diff", "x"), ("done", "y"), ("mark", "+"), ("filter", " ")]
-            .map(|(name, key)| (name.to_string(), key.to_string()));
+        let keys = [
+            ("diff", "x"),
+            ("done", "y"),
+            ("mark", "+"),
+            ("filter", " "),
+            ("toggle_details", "o"),
+        ]
+        .map(|(name, key)| (name.to_string(), key.to_string()));
         view.keymap = Keymap::from_config(&keys.into());
         let line = footer(&view, 200);
         assert!(
@@ -488,6 +496,7 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("Space Filter"), "{line}");
+        assert!(line.contains("⏎ Full details  • o Details  • "), "{line}");
         view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
         assert!(footer(&view, 1).ends_with("Q Quit"));
     }
@@ -518,6 +527,29 @@ mod tests {
             }
             // The usual width of a terminal.
             assert_eq!(footer(&view_of(Status::Review), 80), review);
+        }
+    }
+
+    #[test]
+    fn the_key_for_the_details_is_explained_in_both_languages() {
+        for (locale, hints, help) in [
+            (
+                Locale::En,
+                "⏎ Full details  • i Details  • ",
+                "show / hide details",
+            ),
+            (Locale::Zh, "⏎ 完整详情  • i 详情  • ", "显示 / 隐藏详情"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::Ready);
+            let line = footer(&view, 200);
+            assert!(line.contains(hints), "{line}");
+
+            view.help_open = true;
+            let cells = screen_cells(120, 70, |frame| draw(frame, &view));
+            let row = cells.iter().map(|row| row.concat());
+            let mut row = row.filter(|row| row.contains(help));
+            assert!(row.next().is_some_and(|row| row.contains("  i  ")));
         }
     }
 

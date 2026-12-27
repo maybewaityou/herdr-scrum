@@ -120,6 +120,7 @@ impl App {
                     ui::tr("cancelled column hidden").to_string()
                 });
             }
+            KeyAction::ToggleDetails => self.view.toggle_details(),
             KeyAction::ToggleArchived => {
                 self.view.toggle_archived();
                 self.view.info(if self.view.show_archived {
@@ -449,6 +450,13 @@ impl App {
                 self.undo_last_move()
             }
             KeyCode::Enter => self.open_item_detail(),
+            // Nothing on the screen to scroll.
+            KeyCode::Char('J' | 'K')
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End
+                if !self.view.show_details => {}
             KeyCode::Char('J') | KeyCode::PageDown => self.view.scroll_details(3),
             KeyCode::Char('K') | KeyCode::PageUp => self.view.scroll_details(-3),
             KeyCode::Home => self.view.details_scroll.set(0),
@@ -561,6 +569,7 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
 
@@ -632,6 +641,41 @@ mod tests {
         assert_eq!(app.view.active_modal(), Some(Modal::PendingDone));
         app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
         assert_eq!(app.view.active_modal(), None);
+    }
+
+    #[test]
+    fn the_details_only_scroll_while_they_are_shown() {
+        let scroll_keys = [
+            (KeyCode::Char('J'), 3),
+            (KeyCode::PageDown, 6),
+            (KeyCode::Char('K'), 3),
+            (KeyCode::PageUp, 0),
+            (KeyCode::End, u16::MAX),
+            (KeyCode::Home, 0),
+            (KeyCode::PageDown, 3),
+        ];
+        let mut app = test_app();
+        app.view = blocked_view();
+        for shown in [false, true, false] {
+            assert_eq!(app.view.show_details, shown);
+            for (code, scroll) in scroll_keys {
+                app.handle_key(code, KeyModifiers::NONE);
+                let scroll = if shown { scroll } else { 0 };
+                assert_eq!(app.view.details_scroll.get(), scroll, "{shown} {code:?}");
+            }
+            app.handle_key(KeyCode::Char('i'), KeyModifiers::NONE);
+        }
+    }
+
+    #[test]
+    fn the_key_for_the_details_can_be_changed() {
+        let mut app = test_app();
+        let keys = [("toggle_details".to_string(), "o".to_string())];
+        app.view.keymap = Keymap::from_config(&keys.into());
+        app.handle_key(KeyCode::Char('i'), KeyModifiers::NONE);
+        assert!(!app.view.show_details);
+        app.handle_key(KeyCode::Char('o'), KeyModifiers::NONE);
+        assert!(app.view.show_details);
     }
 
     #[test]

@@ -705,6 +705,7 @@ mod tests {
     #[test]
     fn a_completion_report_is_shown_once_and_older_ones_in_the_history() {
         let mut view = sample_view();
+        view.show_details = true;
         view.selected_col = 1; // Ready column, where the sample item lives
         let report = |id: i64, note: &str| ItemEvent {
             id,
@@ -987,6 +988,7 @@ mod tests {
     #[test]
     fn the_panel_scrolls_to_the_end_of_wrapped_text_and_no_further() {
         let mut view = sample_view();
+        view.show_details = true;
         view.selected_col = 1; // Ready column, where the sample item lives
         view.items[0].acceptance = Some(LONG_ENTRIES.map(|text| format!("- {text}")).join("\n"));
         view.items[0].description = Some("long ".repeat(80));
@@ -1119,6 +1121,7 @@ mod tests {
     #[test]
     fn both_detail_views_show_the_base_branch() {
         let mut view = sample_view();
+        view.show_details = true;
         view.selected_col = 1; // Ready column, where the sample item lives
         view.items[0].base_branch = Some("develop".to_string());
         let screen = |view: &BoardView| -> String {
@@ -1153,6 +1156,7 @@ mod tests {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).expect("terminal");
         let mut view = sample_view();
+        view.show_details = true;
         view.selected_col = 1; // Ready column, where the sample item lives
         view.events.insert(
             1,

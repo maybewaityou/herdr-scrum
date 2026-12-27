@@ -516,6 +516,8 @@ pub struct UiConfig {
     pub locale: Option<String>,
     /// Column order/subset, for example `["backlog", "ready", "in-progress"]`.
     pub columns: Option<Vec<String>>,
+    /// Whether the board opens with the Details panel (default false).
+    pub details: bool,
     /// Shell command that shows an item's changes; read it through
     /// [`UiConfig::diff_command`].
     pub diff_command: Option<String>,
@@ -2070,6 +2072,7 @@ mod tests {
         let ui = UiConfig::default();
         assert_eq!(ui.refresh_interval(), std::time::Duration::from_secs(10));
         assert!(ui.mouse_enabled());
+        assert!(!ui.details);
     }
 
     #[test]
@@ -2084,13 +2087,14 @@ mod tests {
         );
         assert!(!config.ui.mouse_enabled());
 
-        std::fs::write(&path, "[ui]\nrefresh_secs = 9999\n").expect("write");
+        std::fs::write(&path, "[ui]\nrefresh_secs = 9999\ndetails = true\n").expect("write");
         let config = Config::load_from(&path).expect("config");
         assert_eq!(
             config.ui.refresh_interval(),
             std::time::Duration::from_secs(300)
         );
         assert!(config.ui.mouse_enabled());
+        assert!(config.ui.details);
     }
 
     #[test]

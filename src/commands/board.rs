@@ -46,6 +46,7 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     let mut app = App::new(store, board, config.clone());
     app.view.columns = ui.columns();
+    app.view.show_details = ui.details;
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();
