@@ -96,6 +96,7 @@ impl App {
                 self.view.clamp_details_scroll();
             }
             KeyAction::ClearFilter => self.view.clear_filter(),
+            KeyAction::YourTurn => self.select_next_turn(),
             KeyAction::Reload => self.reload_requested = true,
             KeyAction::Help => {
                 self.view.help_open = true;

@@ -137,7 +137,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
-#       n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
+#       y 轮到你 · n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -375,6 +375,16 @@ S-5 ◎  5pt · P1       编号、标记、点数和优先级
 
 标记有三种:`✓` 是已标记的工作项,`⛓` 是还在等其他工作项完成的,`◎` 是服务于冲刺目标的。列太窄时,第一行会缩短成 `5·P1`,或只留优先级。
 
+<a id="your-turn"></a>
+有工作项在等你时,标题栏最前面显示数量,例如 `⚠ 轮到你：3（y）`。它统计整个看板,屏幕外的、被过滤挡住的、不在当前所看冲刺里的都算。按 `y` 按列的顺序选中下一个,到最后一个之后回到第一个。要选的工作项被过滤挡住时,先清除过滤;当前视图里缺少轮到你的工作项时,看板回到**当前工作**。下面这些情况都算:
+
+- 工作项等你接受,或者审核、合并结束了但没有成功;
+- Agent 运行了 `item block`,或没有报告就停下;
+- 自动审核或自动接受停下来,留给你处理;
+- 实现 Agent、审核者或收尾 Agent 处于 Waiting for Approval,从一开始就算。
+
+规则和[通知](#通知)相同,但不需要打开任何设置,而且不管等了多久,你处理之前一直都算。有人正在处理的不算,你自己阻塞或自己移到 Review 的也不算。你取消审核或合并后,工作项和之前一样等你处理。
+
 看板可以不借助 CLI 完成整个冲刺循环:
 
 - `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
@@ -499,11 +509,11 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 看板打开时不显示详情面板,整个高度都留给各列。按 `i` 在各列下方显示选中工作项的详情,再按一次隐藏。设置 `[ui] details = true` 后,打开看板就显示。按键只影响当前打开的看板,不会改动配置文件。
 
-页脚显示对选中工作项有用的按键,并以 `[keys]` 里的设置为准:Review 有 `D`、`w`、`v`、`d`,Agent 开始工作后有 `D`、`f`、`p`,Ready 有 `s`。窗口较窄时保留最有用的几个,`?` 和 `q` 一直都在;`?` 列出全部按键及其默认值。各列上方的那一行显示操作的结果,或某个按键为什么没有起作用,直到你按下一个键。表单或其他浮层打开期间,后台启动、合并等操作的结果会等浮层关闭后再显示。
+页脚显示对选中工作项有用的按键,并以 `[keys]` 里的设置为准:Review 有 `D`、`w`、`v`、`d`,Agent 开始工作后有 `D`、`f`、`p`,Ready 有 `s`;有[工作项等你](#your-turn)时还有 `y`。窗口较窄时保留最有用的几个,`?` 和 `q` 一直都在;`?` 列出全部按键及其默认值。各列上方的那一行显示操作的结果,或某个按键为什么没有起作用,直到你按下一个键。表单或其他浮层打开期间,后台启动、合并等操作的结果会等浮层关闭后再显示。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -810,7 +820,7 @@ standup_at = "off"
 
 ### 通知
 
-桌面通知表示:没有你,工作项就无法继续。Agent 或自动审核会接着处理的事(例如报告完工后自动开始审核)不通知,你自己做的事也不通知。通知由两个开关控制:
+桌面通知表示:没有你,工作项就无法继续。Agent 或自动审核会接着处理的事(例如报告完工后自动开始审核)不通知,你自己做的事也不通知。看板的标题栏始终显示[有几项在等你](#your-turn)。通知由两个开关控制:
 
 | 通知什么 | 由哪个开关控制 |
 |---|---|
@@ -911,6 +921,7 @@ details = false     # true:打开看板就显示详情面板
 diff_command = "git diff {base}...{branch}"   # 见「查看改动」
 
 [keys]
+your_turn = "y"
 new_item = "n"
 move = "m"
 start = "s"

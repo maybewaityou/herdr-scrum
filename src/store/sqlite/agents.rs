@@ -9,7 +9,7 @@ use super::boards::map_board;
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::{apply_transition, await_linked_agent};
-use super::turns::mark_known;
+use super::turns::mark_own;
 use super::{Store, now_rfc3339};
 use crate::config::socket_path;
 use crate::domain::{
@@ -321,7 +321,7 @@ impl Store {
             reason,
         )?;
         if !is_own_agent(&item, caller_pane) {
-            mark_known(&tx, event_id)?;
+            mark_own(&tx, event_id)?;
         }
         tx.commit()?;
         self.get_item(board_id, key)?
