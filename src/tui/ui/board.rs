@@ -2,7 +2,7 @@
 
 use jiff::ZonedDateTime;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
@@ -21,6 +21,37 @@ use crate::tui::app::{BoardView, KeyAction, PendingOperation, SpawnKind, SprintV
 /// gap after it. Both selected and unselected rows reserve it, so changing
 /// the selection never shifts the card text sideways.
 const CARD_GUTTER: &str = "  ";
+
+/// Where the parts of the board are, for drawing and for the mouse alike.
+pub(super) struct BoardLayout {
+    pub header: Rect,
+    /// One area per [`BoardView::columns`], frame included.
+    pub columns: Vec<Rect>,
+    /// `None` while the Details panel is hidden; the columns have its rows then.
+    pub details: Option<Rect>,
+    pub footer: Rect,
+}
+
+pub(super) fn board_layout(view: &BoardView, area: Rect) -> BoardLayout {
+    let details_height = if view.show_details { 9 } else { 0 };
+    let [header, columns, details, footer] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(6),
+        Constraint::Length(details_height),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let count = view.columns().len();
+    let columns = Layout::horizontal(vec![Constraint::Ratio(1, count as u32); count])
+        .split(columns)
+        .to_vec();
+    BoardLayout {
+        header,
+        columns,
+        details: view.show_details.then_some(details),
+        footer,
+    }
+}
 
 /// Sprint cycle: its date range, plus days left while it is active.
 fn sprint_schedule(sprint: &Sprint) -> String {
@@ -379,18 +410,9 @@ fn selected_offset(cards: &[Vec<Line<'_>>], selected: usize, viewport: u16, widt
     top.saturating_add(selected_height).saturating_sub(viewport)
 }
 
-pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, area: Rect) {
-    let statuses = view.columns();
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints(vec![
-            Constraint::Ratio(1, statuses.len() as u32);
-            statuses.len()
-        ])
-        .split(area);
-
-    for (index, column_area) in columns.iter().enumerate() {
-        let column = statuses[index];
+/// `areas` are those of the columns in [`board_layout`].
+pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) {
+    for (index, (column, column_area)) in view.columns().into_iter().zip(areas).enumerate() {
         let items = view.items_in_column(index);
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
@@ -539,42 +561,11 @@ pub(super) fn check_color(state: CheckState) -> Color {
     }
 }
 
-/// Map a terminal cell to a (column, card row), or `None` outside the board.
-///
-/// The layout mirrors `draw_columns`: 3 header rows, a flexible column area,
-/// 9 detail rows and a 1-row footer, with equal-width columns.
+/// Map a terminal cell to a (column, card row), or `None` outside the cards.
 pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Min(6),
-            Constraint::Length(9),
-            Constraint::Length(1),
-        ])
-        .split(area);
-    let columns_area = chunks[1];
-    if !contains(columns_area, x, y) {
-        return None;
-    }
-
-    let statuses = view.columns();
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints(vec![
-            Constraint::Ratio(1, statuses.len() as u32);
-            statuses.len()
-        ])
-        .split(columns_area);
+    let columns = board_layout(view, area).columns;
     let column = columns.iter().position(|rect| contains(*rect, x, y))?;
-
-    let column_area = columns[column];
-    let inner = Rect::new(
-        column_area.x + 1,
-        column_area.y + 1,
-        column_area.width.saturating_sub(2),
-        column_area.height.saturating_sub(2),
-    );
+    let inner = Block::bordered().inner(columns[column]);
     if !contains(inner, x, y) {
         return None;
     }
@@ -1118,8 +1109,8 @@ mod tests {
         assert_eq!(selected_offset(&cards, 1, 0, 80), 0);
     }
 
-    #[test]
-    fn long_columns_scroll_to_the_selected_card() {
+    /// 30 cards in the Ready column, the 26th selected.
+    fn long_column() -> BoardView {
         let mut view = sample_view();
         let template = view.items[0].clone();
         view.items = (1..=30)
@@ -1134,20 +1125,74 @@ mod tests {
             .collect();
         view.selected_col = 1; // Ready is the second column
         view.selected_row = 25;
+        view
+    }
 
-        let backend = TestBackend::new(120, 30);
-        let mut terminal = Terminal::new(backend).expect("terminal");
-        terminal
-            .draw(|frame| draw(frame, &view))
-            .expect("draw should succeed");
+    #[test]
+    fn long_columns_scroll_to_the_selected_card() {
+        let mut view = long_column();
+        // Layout: header 3 rows, columns 26 rows, footer 1 row. The Details
+        // panel takes the last 9 rows of the columns and also shows "S-26", so
+        // only the rows of the columns prove that the card itself is visible.
+        for (show_details, columns_end) in [(false, 29), (true, 20)] {
+            view.show_details = show_details;
+            let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("terminal");
+            terminal
+                .draw(|frame| draw(frame, &view))
+                .expect("draw should succeed");
+            assert!(
+                text_in_rows(&terminal, "S-26", 3, columns_end),
+                "selected card must be visible inside the columns area"
+            );
+            assert!(text_in_rows(&terminal, "└", columns_end - 1, columns_end));
+            assert_eq!(
+                text_in_rows(&terminal, "┌ Details ", columns_end, 30),
+                show_details
+            );
+        }
+    }
 
-        // Layout: header 3 rows, columns 17 rows, details 9 rows, footer 1 row.
-        // The Details panel starts at row 20 and also shows "S-26", so restrict
-        // the scan to rows 3..20 to prove the card itself is visible.
-        assert!(
-            text_in_rows(&terminal, "S-26", 3, 20),
-            "selected card must be visible inside the columns area"
-        );
+    #[test]
+    fn a_click_selects_the_card_under_the_pointer() {
+        let mut view = long_column();
+        let area = Rect::new(0, 0, 120, 30);
+        let mut cards = Vec::new();
+        for show_details in [false, true] {
+            view.show_details = show_details;
+            let cells = screen_cells(area.width, area.height, |frame| draw(frame, &view));
+            let columns_end = if show_details { 20 } else { 29 };
+            let mut seen = 0;
+            for (y, row) in cells.iter().enumerate() {
+                // The Ready column inside its frame.
+                let text = row[21..39].concat();
+                let key = text.split_whitespace().find(|word| word.starts_with("S-"));
+                let hit = hit_test(&view, area, 25, y as u16);
+                if y >= columns_end {
+                    assert_eq!(hit, None, "row {y}");
+                } else if let Some(key) = key {
+                    let (column, card) = hit.expect("a card");
+                    assert_eq!(view.items_in_column(column)[card].key, key, "row {y}");
+                    seen += 1;
+                }
+            }
+            cards.push(seen);
+        }
+        assert!(cards[0] > cards[1] && cards[1] > 3, "{cards:?}");
+    }
+
+    #[test]
+    fn a_card_that_needs_the_human_says_so_without_the_details() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.auto_reviews
+            .insert(1, auto_review(1, AutoReviewStep::Stopped));
+        for selected_col in [0, 4] {
+            view.selected_col = selected_col;
+            let cells = screen_cells(120, 30, |frame| draw(frame, &view));
+            let screen = cells.concat().concat();
+            assert!(!screen.contains("┌ Details "), "{screen}");
+            assert!(screen.contains("⚠ needs you"), "{screen}");
+        }
     }
 
     #[test]

@@ -1290,9 +1290,14 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
-`toggle_cancelled`, `toggle_archived`, `burndown`, `cfd`, `swimlane`. A
-character already used by another action is ignored; arrows, Enter, Esc, Ctrl-*
-and the detail scroll keys stay fixed.
+`toggle_cancelled`, `toggle_archived`, `toggle_details`, `burndown`, `cfd`,
+`swimlane`. A character already used by another action is ignored; arrows, Enter,
+Esc, Ctrl-* and the detail scroll keys stay fixed.
+
+The board opens without the Details panel, so that the columns have the whole
+height. `i` shows the panel for the selected item under the columns and hides it
+again. With `[ui] details = true` the board opens with it. The key only affects the
+board that is open, never the config file.
 
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
@@ -1489,6 +1494,7 @@ mouse = true
 theme = "default"   # or "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+details = false     # true: the board opens with the Details panel
 diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
@@ -1688,6 +1694,7 @@ TUI item actions mirror the CLI:
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
 | `item show` | Enter (read-only overlay) |
+| — | `i` (shows or hides the Details panel under the columns) |
 | `item list` | Board + `/` filter |
 | `item list --status cancelled` | `C` toggles the Cancelled column |
 | `item list --include-archived` | `H` toggles the Archived column |
@@ -1736,9 +1743,10 @@ overrides the saved repository path, and `--dry-run` validates and prints counts
 without writing. Herdr workspace/pane/tab/agent links are **not** restored — run
 `item start` again after restoring.
 
-The Details panel shows the last ten events and any event notes (block reasons,
-unblock notes). `J` / `K` (or PageDown / PageUp) scroll it when the content is
-taller than the panel. Press Enter on a card to open the same information as a
+The Details panel (`i`) shows the last ten events and any event notes (block
+reasons, unblock notes). `J` / `K` (or PageDown / PageUp) and Home / End scroll it
+when the content is taller than the panel; they do nothing while it is hidden, and
+it always appears from the top. Press Enter on a card to open the same information as a
 read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 `r` reloads the snapshot in place (keeping the scroll position), and Esc /

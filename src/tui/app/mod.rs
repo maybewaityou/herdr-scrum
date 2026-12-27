@@ -297,7 +297,8 @@ impl App {
     /// config rather than silently switching to defaults (which would change
     /// workspace_mode and drop the finalize/DoD gates); the error is returned
     /// for the status line. Theme, locale, mouse and refresh interval are
-    /// terminal setup and stay as the TUI started.
+    /// terminal setup and stay as the TUI started; so do the columns, and
+    /// whether the Details panel is shown is up to its key from then on.
     fn reload_config(&mut self) -> Option<String> {
         let path = self.config_path.as_deref()?;
         match Config::load_from(path) {

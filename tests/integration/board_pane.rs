@@ -75,6 +75,14 @@ impl Desk {
     /// Run the board in its pane, press `q` there, and close the pane as Herdr
     /// does when the board has exited. `opened_in` is the id the pane had first.
     fn quit(&self, project: &str, opened_in: &str) {
+        self.run_board(project, opened_in, "q");
+        let [pane, ..] = self.board();
+        self.herdr(&["pane", "close", &pane]);
+    }
+
+    /// Run the board in its pane and press `keys`, of which the last one quits.
+    /// Returns what it wrote to the terminal.
+    fn run_board(&self, project: &str, opened_in: &str, keys: &str) -> String {
         let pty = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open a pty");
         grantpt(&pty).expect("grant the pty");
         unlockpt(&pty).expect("unlock the pty");
@@ -111,14 +119,12 @@ impl Desk {
         let mut pty = File::from(pty);
         let mut output = vec![0];
         pty.read_exact(&mut output).expect("the board starts");
-        pty.write_all(b"q").expect("press q");
+        pty.write_all(keys.as_bytes()).expect("press the keys");
         let _ = pty.read_to_end(&mut output);
         let status = board.wait().expect("wait for the board");
-        let output = String::from_utf8_lossy(&output);
+        let output = String::from_utf8_lossy(&output).into_owned();
         assert!(status.success(), "{status}: {output}");
-
-        let [pane, ..] = self.board();
-        self.herdr(&["pane", "close", &pane]);
+        output
     }
 
     fn state(&self, name: &str) -> String {
@@ -388,6 +394,22 @@ fn a_closed_board_opens_again() {
 
     assert_eq!(desk.calls("plugin pane open"), 2);
     assert_eq!(desk.board()[1], "w1:t2");
+}
+
+#[test]
+fn the_config_decides_whether_the_board_opens_with_the_details() {
+    let desk = Desk::new();
+    desk.press("alpha");
+    for (config, keys, shown) in [
+        ("", "q", false),
+        ("", "iq", true),
+        ("[ui]\ndetails = true\n", "q", true),
+    ] {
+        write_config(&desk.root.path().join("config"), config);
+        let output = desk.run_board("alpha", "w1:p2", keys);
+        // Without an item only the panel has this word; the footer does not.
+        assert_eq!(output.contains("Details"), shown, "{config:?} {keys}");
+    }
 }
 
 #[test]

@@ -321,6 +321,8 @@ pub struct BoardView {
     pub show_cancelled: bool,
     /// Show the Archived column (hidden by default).
     pub show_archived: bool,
+    /// Show the Details panel under the columns (hidden by default).
+    pub show_details: bool,
     /// Configured column order; empty means the standard six.
     pub columns: Vec<Status>,
     pub selected_col: usize,
@@ -643,6 +645,12 @@ impl BoardView {
         self.clamp_after_column_change();
     }
 
+    /// Show or hide the Details panel. It always appears scrolled to the top.
+    pub fn toggle_details(&mut self) {
+        self.show_details = !self.show_details;
+        self.details_scroll.set(0);
+    }
+
     fn clamp_after_column_change(&mut self) {
         if self.selected_col >= self.columns().len() {
             self.selected_col = self.columns().len().saturating_sub(1);
@@ -823,6 +831,19 @@ mod tests {
         view.clamp_details_scroll();
         assert_eq!(view.details_scroll.get(), 0);
         assert_eq!(view.details_key.as_deref(), None);
+    }
+
+    #[test]
+    fn the_details_always_appear_from_the_top() {
+        let mut view = blocked_view();
+        view.toggle_details();
+        view.scroll_details(2);
+        view.toggle_details();
+        assert!(!view.show_details);
+
+        view.toggle_details();
+        assert!(view.show_details);
+        assert_eq!(view.details_scroll.get(), 0);
     }
 
     #[test]

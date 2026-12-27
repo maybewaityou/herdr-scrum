@@ -36,6 +36,7 @@ pub enum KeyAction {
     Planner,
     ToggleCancelled,
     ToggleArchived,
+    ToggleDetails,
     Burndown,
     Cfd,
     Swimlane,
@@ -78,6 +79,7 @@ pub struct Keymap {
     planner: char,
     toggle_cancelled: char,
     toggle_archived: char,
+    toggle_details: char,
     burndown: char,
     cfd: char,
     swimlane: char,
@@ -121,6 +123,7 @@ impl Default for Keymap {
             planner: 'G',
             toggle_cancelled: 'C',
             toggle_archived: 'H',
+            toggle_details: 'i',
             burndown: 'B',
             cfd: 'F',
             swimlane: 'W',
@@ -132,8 +135,10 @@ impl Default for Keymap {
 
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
-    // First, because they came later than the others: once they are bound
-    // elsewhere, an action that a user had on `w` or `T` before keeps that key.
+    // First, because they came later than the others, the latest one on top: once
+    // they are bound elsewhere, an action that a user had on `i`, `w` or `T` before
+    // keeps that key.
+    ("toggle_details", KeyAction::ToggleDetails),
     ("rework", KeyAction::Rework),
     ("retro", KeyAction::Retro),
     ("new_item", KeyAction::NewItem),
@@ -239,6 +244,7 @@ impl Keymap {
             KeyAction::Planner => self.planner,
             KeyAction::ToggleCancelled => self.toggle_cancelled,
             KeyAction::ToggleArchived => self.toggle_archived,
+            KeyAction::ToggleDetails => self.toggle_details,
             KeyAction::Burndown => self.burndown,
             KeyAction::Cfd => self.cfd,
             KeyAction::Swimlane => self.swimlane,
@@ -282,6 +288,7 @@ impl Keymap {
             KeyAction::Planner => self.planner = character,
             KeyAction::ToggleCancelled => self.toggle_cancelled = character,
             KeyAction::ToggleArchived => self.toggle_archived = character,
+            KeyAction::ToggleDetails => self.toggle_details = character,
             KeyAction::Burndown => self.burndown = character,
             KeyAction::Cfd => self.cfd = character,
             KeyAction::Swimlane => self.swimlane = character,
@@ -328,6 +335,7 @@ mod tests {
         for (key, later, moved) in [
             ("w", "rework", KeyAction::Rework),
             ("T", "retro", KeyAction::Retro),
+            ("i", "toggle_details", KeyAction::ToggleDetails),
         ] {
             let character = key.chars().next().unwrap();
             for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
@@ -335,6 +343,9 @@ mod tests {
                 assert_eq!(bind(&[(name, key), (later, "y")], character), Some(action));
             }
         }
+        // Even one of the other late actions.
+        let keys = [("rework", "i"), ("toggle_details", "y")];
+        assert_eq!(bind(&keys, 'i'), Some(KeyAction::Rework));
     }
 
     #[test]

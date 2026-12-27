@@ -32,7 +32,7 @@ pub use self::board::{hit_test, sprint_view_label};
 pub use self::i18n::{fill, set_locale, status_label, tr, translate};
 pub use self::theme::set_theme;
 
-use self::board::{draw_columns, draw_header};
+use self::board::{board_layout, draw_columns, draw_header};
 use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
@@ -58,20 +58,13 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         return;
     }
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Min(6),
-            Constraint::Length(9),
-            Constraint::Length(1),
-        ])
-        .split(frame.area());
-
-    draw_header(frame, view, chunks[0]);
-    draw_columns(frame, view, chunks[1]);
-    draw_details(frame, view, chunks[2]);
-    draw_footer(frame, view, chunks[3]);
+    let layout = board_layout(view, frame.area());
+    draw_header(frame, view, layout.header);
+    draw_columns(frame, view, &layout.columns);
+    if let Some(area) = layout.details {
+        draw_details(frame, view, area);
+    }
+    draw_footer(frame, view, layout.footer);
 
     // Paint bottom-up so the overlay that owns the keyboard is on top.
     for modal in view.open_modals().into_iter().rev() {
