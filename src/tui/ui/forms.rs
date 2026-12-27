@@ -10,7 +10,7 @@ use ratatui::widgets::{
 };
 
 use super::i18n::{fill, tr};
-use super::theme::{hint_text, muted_text};
+use super::theme::muted_text;
 use super::{active_style, active_text, centered_rect_fixed, clear_popup};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -20,7 +20,7 @@ use crate::tui::app::{
 
 pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
     let width = area.width.saturating_sub(8).min(100);
-    let height = area.height.saturating_sub(4).min(14);
+    let height = area.height.saturating_sub(4).min(13);
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -32,7 +32,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(9), Constraint::Length(3)])
+        .constraints([Constraint::Length(9), Constraint::Length(2)])
         .split(inner);
 
     let rows = vec![
@@ -88,20 +88,17 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
     } else {
         Style::default().fg(Color::Gray)
     };
-    let footer = Paragraph::new(vec![
-        Line::from(Span::styled(tr("[ Create item ]"), create_style)),
-        Line::from(Span::styled(
-            tr("Tab/Shift-Tab field · Enter open/select/edit · Esc cancel"),
-            Style::default().fg(hint_text()),
-        )),
-    ])
+    let button = Paragraph::new(Line::from(Span::styled(
+        tr("[ Create item ]"),
+        create_style,
+    )))
     .alignment(Alignment::Center)
     .block(
         Block::default()
             .borders(Borders::TOP)
             .border_type(BorderType::Rounded),
     );
-    frame.render_widget(footer, chunks[1]);
+    frame.render_widget(button, chunks[1]);
 }
 
 fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
@@ -123,7 +120,7 @@ fn form_row(label: &'static str, value: String, active: bool) -> Row<'static> {
 
 fn long_preview(text: &str) -> String {
     if text.trim().is_empty() {
-        return "(empty — Enter to edit)".to_string();
+        return tr("(empty)").to_string();
     }
 
     let lines = text.lines().count();
@@ -196,7 +193,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
 
 pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let width = area.width.saturating_sub(40).min(70);
-    let popup = centered_rect_fixed(width, 8, area);
+    let popup = centered_rect_fixed(width, 7, area);
     let keys = form.item_keys.join(", ");
     let block = Block::default()
         .borders(Borders::ALL)
@@ -218,7 +215,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Length(3)])
+        .constraints([Constraint::Length(4), Constraint::Length(1)])
         .split(inner);
 
     let agent_value = if form.field == StartField::Agent {
@@ -248,20 +245,12 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     } else {
         Style::default().fg(Color::Gray)
     };
-    let footer = Paragraph::new(vec![
-        Line::from(Span::styled(tr("[ Start ]"), button_style)),
-        Line::from(Span::styled(
-            tr("Tab field · Enter open/select/run · Esc cancel"),
-            Style::default().fg(hint_text()),
-        )),
-    ])
-    .alignment(Alignment::Center);
-    frame.render_widget(footer, chunks[1]);
+    draw_button(frame, tr("[ Start ]"), button_style, chunks[1]);
 }
 
 pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     let width = area.width.saturating_sub(30).min(76);
-    let popup = centered_rect_fixed(width, 10, area);
+    let popup = centered_rect_fixed(width, 9, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -272,7 +261,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(4), Constraint::Length(3)])
+        .constraints([Constraint::Length(6), Constraint::Length(1)])
         .split(inner);
 
     let rows = vec![
@@ -307,15 +296,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
     } else {
         Style::default().fg(Color::Gray)
     };
-    let footer = Paragraph::new(vec![
-        Line::from(Span::styled(tr("[ Link ]"), button_style)),
-        Line::from(Span::styled(
-            tr("Tab cycles fields · Enter next/link · Esc cancel"),
-            Style::default().fg(hint_text()),
-        )),
-    ])
-    .alignment(Alignment::Center);
-    frame.render_widget(footer, chunks[1]);
+    draw_button(frame, tr("[ Link ]"), button_style, chunks[1]);
 }
 
 pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
@@ -324,38 +305,21 @@ pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
         NoteAction::Unblock => (tr("Unblock"), tr("Note")),
     };
     let title = format!("{title} {}", form.item_key);
-    let keys = tr("[Enter] submit   [Esc] cancel");
-    draw_text_form(
-        frame,
-        60,
-        &title,
-        &format!("{label}:"),
-        &form.text,
-        keys,
-        area,
-    );
+    draw_text_form(frame, 60, &title, &format!("{label}:"), &form.text, area);
 }
 
 /// A form with nothing but one text. It grows with the text, and once that is
 /// taller than the screen it shows the end, where typing goes on.
-fn draw_text_form(
-    frame: &mut Frame,
-    width: u16,
-    title: &str,
-    label: &str,
-    text: &str,
-    keys: &str,
-    area: Rect,
-) {
-    /// Borders, the label, a blank line and the keys.
-    const AROUND_THE_TEXT: u16 = 5;
+fn draw_text_form(frame: &mut Frame, width: u16, title: &str, label: &str, text: &str, area: Rect) {
+    /// Borders and the label.
+    const AROUND_THE_TEXT: u16 = 3;
 
     let text = long_text(true, text);
     let total = line_count(&text, width.min(area.width).saturating_sub(2));
     let height = total
         .max(2)
         .saturating_add(AROUND_THE_TEXT)
-        .min(area.height.saturating_sub(4).max(7));
+        .min(area.height.saturating_sub(4).max(5));
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -367,19 +331,17 @@ fn draw_text_form(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(2),
-        ])
+        .constraints([Constraint::Length(1), Constraint::Min(1)])
         .split(inner);
     frame.render_widget(Paragraph::new(label), chunks[0]);
     let above = total.saturating_sub(chunks[1].height);
     frame.render_widget(text.scroll((above, 0)), chunks[1]);
-    frame.render_widget(
-        Paragraph::new(vec![Line::from(""), Line::from(keys)]),
-        chunks[2],
-    );
+}
+
+/// What submits a form, below its fields.
+fn draw_button(frame: &mut Frame, label: &'static str, style: Style, area: Rect) {
+    let button = Line::from(Span::styled(label, style));
+    frame.render_widget(Paragraph::new(button).alignment(Alignment::Center), area);
 }
 
 /// The text of an input that takes several lines.
@@ -395,13 +357,13 @@ fn line_count(text: &Paragraph<'_>, width: u16) -> u16 {
 
 /// The reason can be a whole review, so this form takes as much room as it
 /// needs and scrolls beyond that.
-pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect) {
-    /// Borders, the recipient with a blank line, a blank line and the footer.
-    const AROUND_THE_REASON: u16 = 7;
+pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect) -> bool {
+    /// Borders, the recipient with a blank line, a blank line and the button.
+    const AROUND_THE_REASON: u16 = 6;
 
     let writing = form.field == ReworkField::Reason;
     let reason = if form.text.is_empty() {
-        let hint = tr("(empty: type the reason, or press Enter to open $EDITOR)");
+        let hint = tr("(empty: type the reason, or write it in $EDITOR)");
         Paragraph::new(Span::styled(hint, Style::default().fg(muted_text())))
             .wrap(Wrap { trim: false })
     } else {
@@ -429,7 +391,8 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
         .constraints([
             Constraint::Length(2),
             Constraint::Min(1),
-            Constraint::Length(3),
+            Constraint::Length(1),
+            Constraint::Length(1),
         ])
         .split(inner);
     let recipient = match &form.running_agent {
@@ -447,33 +410,22 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     } else {
         active_style()
     };
-    let footer = Paragraph::new(vec![
-        Line::from(""),
-        Line::from(Span::styled(tr("[ Return for rework ]"), button_style)),
-        Line::from(Span::styled(
-            tr("Tab field · Enter edit in $EDITOR/send · ↑/↓ scroll · Esc cancel"),
-            Style::default().fg(hint_text()),
-        )),
-    ])
-    .alignment(Alignment::Center);
-    frame.render_widget(footer, chunks[2]);
+    draw_button(frame, tr("[ Return for rework ]"), button_style, chunks[3]);
+    last > 0
 }
 
 pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect) {
     let title = format!("{} {}", tr("Prompt"), form.item_key);
-    let keys = tr("[Enter] send   [Esc] cancel");
-    draw_text_form(frame, 70, &title, tr("Message:"), &form.text, keys, area);
+    draw_text_form(frame, 70, &title, tr("Message:"), &form.text, area);
 }
 
 pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
-    let popup = centered_rect_fixed(60, 7, area);
+    let popup = centered_rect_fixed(60, 4, area);
     clear_popup(frame, popup);
 
     let text = Paragraph::new(vec![
         Line::from(tr("Board name:")),
         Line::from(format!("{}_", form.text)),
-        Line::from(""),
-        Line::from(tr("[Enter] save   [Esc] cancel")),
     ])
     .block(
         Block::default()
@@ -489,7 +441,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
         SprintMode::StartNow => (tr("Start sprint"), tr("[ Start sprint ]")),
         SprintMode::PlanOnly => (tr("Plan sprint"), tr("[ Schedule sprint ]")),
     };
-    let popup = centered_rect_fixed(70, 12, area);
+    let popup = centered_rect_fixed(70, 8, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -500,7 +452,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Length(3)])
+        .constraints([Constraint::Length(5), Constraint::Length(1)])
         .split(inner);
 
     let mode = match form.mode {
@@ -530,19 +482,11 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
     } else {
         Style::default().fg(Color::Gray)
     };
-    let footer = Paragraph::new(vec![
-        Line::from(Span::styled(button, button_style)),
-        Line::from(Span::styled(
-            tr("Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel"),
-            Style::default().fg(hint_text()),
-        )),
-    ])
-    .alignment(Alignment::Center);
-    frame.render_widget(footer, chunks[1]);
+    draw_button(frame, button, button_style, chunks[1]);
 }
 
 pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, area: Rect) {
-    let popup = centered_rect_fixed(76, 12, area);
+    let popup = centered_rect_fixed(76, 8, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -553,7 +497,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Length(3)])
+        .constraints([Constraint::Length(5), Constraint::Length(1)])
         .split(inner);
 
     let rows = vec![
@@ -583,15 +527,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
     } else {
         Style::default().fg(Color::Gray)
     };
-    let footer = Paragraph::new(vec![
-        Line::from(Span::styled(tr("[ Save sprint ]"), button_style)),
-        Line::from(Span::styled(
-            tr("Tab field · Enter next/save · Esc cancel"),
-            Style::default().fg(hint_text()),
-        )),
-    ])
-    .alignment(Alignment::Center);
-    frame.render_widget(footer, chunks[1]);
+    draw_button(frame, tr("[ Save sprint ]"), button_style, chunks[1]);
 }
 
 #[cfg(test)]
@@ -724,24 +660,11 @@ mod tests {
 
         assert_eq!(
             rows(&prompt("first\n\tsecond")),
-            [
-                "Message:",
-                "first",
-                "    second_",
-                "",
-                "[Enter] send   [Esc] cancel"
-            ]
+            ["Message:", "first", "    second_"]
         );
         assert_eq!(
             rows(&note("first\nsecond\n")),
-            [
-                "Reason:",
-                "first",
-                "second",
-                "_",
-                "",
-                "[Enter] submit   [Esc] cancel"
-            ]
+            ["Reason:", "first", "second", "_"]
         );
         // A line that is too long for the form goes on in the next row.
         let long = rows(&note(&"word ".repeat(30)));
@@ -750,9 +673,8 @@ mod tests {
         let lines: Vec<String> = (1..=60).map(|number| format!("line {number}.")).collect();
         for view in [prompt(&lines.join("\n")), note(&lines.join("\n"))] {
             let rows = rows(&view);
-            assert_eq!(rows.len(), 18, "{rows:?}");
-            assert_eq!(rows[rows.len() - 3], "line 60._");
-            assert!(rows.last().unwrap().contains("[Esc] cancel"), "{rows:?}");
+            assert_eq!(rows.len(), 17, "{rows:?}");
+            assert_eq!(rows.last().unwrap(), "line 60._");
         }
     }
 

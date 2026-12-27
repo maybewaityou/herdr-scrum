@@ -222,13 +222,13 @@ mod tests {
         for form in [new_item, sprint] {
             assert_eq!(color_of(&form, "FIELD"), muted_text());
             assert_eq!(color_of(&form, "VALUE"), muted_text());
-            assert_eq!(color_of(&form, "Esc cancel"), footer);
+            assert_eq!(color_of(&form, "Cancel"), footer);
         }
         let help = BoardView {
             help_open: true,
             ..sample_view()
         };
-        assert_eq!(color_of(&help, "? / Esc close"), footer);
+        assert_eq!(color_of(&help, "Close"), footer);
         let detail = BoardView {
             item_detail: Some(ItemDetailView {
                 item: board.items[0].clone(),
@@ -238,7 +238,7 @@ mod tests {
             ..sample_view()
         };
         assert_eq!(color_of(&detail, "(none)"), muted_text());
-        assert_eq!(color_of(&detail, "r refresh"), footer);
+        assert_eq!(color_of(&detail, "Refresh"), footer);
     }
 
     /// Terminal themes make this colour so dark that text in it disappears.

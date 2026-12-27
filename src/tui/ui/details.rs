@@ -2,15 +2,15 @@
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
 use super::board::{check_color, item_key_for_id};
-use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines};
+use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::i18n::{fill, tr};
-use super::theme::{accent, hint_text, muted_text};
+use super::theme::{accent, muted_text};
 use super::wrap::hanging;
 use super::{centered_rect_fixed, clear_popup, pending_label};
 use crate::domain::{
@@ -306,7 +306,7 @@ pub(super) fn draw_item_detail(
     view: &BoardView,
     detail: &ItemDetailView,
     area: Rect,
-) {
+) -> bool {
     let item = &detail.item;
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
@@ -473,7 +473,7 @@ pub(super) fn draw_item_detail(
 
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let total = paragraph.line_count(content_width);
-    let desired = total.saturating_add(3).max(10) as u16;
+    let desired = total.saturating_add(2).max(10) as u16;
     let height = desired
         .min(area.height.saturating_sub(2))
         .min(area.height.saturating_mul(80) / 100)
@@ -483,42 +483,22 @@ pub(super) fn draw_item_detail(
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(format!(
-            " {} · {} · {} ",
-            tr("Details"),
-            item.key,
-            tr("read-only")
-        ));
+        .border_type(BorderType::Rounded);
     let inner = block.inner(popup);
-    frame.render_widget(block, popup);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(4), Constraint::Length(1)])
-        .split(inner);
-
     let max_scroll = total
-        .saturating_sub(usize::from(chunks[0].height))
+        .saturating_sub(usize::from(inner.height))
         .min(usize::from(u16::MAX)) as u16;
     let offset = detail.scroll.min(max_scroll);
-    frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
-
-    let footer = if max_scroll > 0 {
-        format!(
-            "↑/↓, j/k scroll · PgUp/PgDn · Home/End · r refresh · Esc close  ({offset}/{max_scroll})"
-        )
-    } else {
-        "r refresh · Esc / Enter close".to_string()
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            footer,
-            Style::default().fg(hint_text()),
-        )))
-        .alignment(Alignment::Center),
-        chunks[1],
-    );
+    let block = block.title(format!(
+        " {} · {} · {}{} ",
+        tr("Details"),
+        item.key,
+        tr("read-only"),
+        scroll_position(offset, max_scroll)
+    ));
+    frame.render_widget(block, popup);
+    frame.render_widget(paragraph.scroll((offset, 0)), inner);
+    max_scroll > 0
 }
 
 /// The entries of the Definition of Done, each failed check with the last
@@ -1286,7 +1266,7 @@ mod tests {
                 scroll: 0,
             };
             let cells = screen_cells(80, 90, |frame| match overlay {
-                true => draw_item_detail(frame, &view, &detail, frame.area()),
+                true => _ = draw_item_detail(frame, &view, &detail, frame.area()),
                 false => draw_details(frame, &view, frame.area()),
             });
             let rows = cells.iter().map(|row| row.concat().replace('│', " "));

@@ -1,19 +1,20 @@
 //! The key hint footer and the key binding help overlay.
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::tr;
+use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
 use super::{centered_rect_fixed, clear_popup};
 use crate::domain::{Item, Status};
-use crate::tui::app::{BoardView, KeyAction};
+use crate::tui::app::{BoardView, KeyAction, Modal};
 
 /// A key as the footer shows it, and what it does.
-type Hint = (String, &'static str);
+pub(super) type Hint = (String, &'static str);
 
 pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
     match view.keymap.get(action) {
@@ -146,16 +147,19 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
     Line::from(spans)
 }
 
-/// As many hints as fit into `width`, which depends on the language. The last
-/// two are always there.
 fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
-    let mut hints = hints(view);
     let last = [
         hint(view, KeyAction::Help, "Help"),
         hint(view, KeyAction::Quit, "Quit"),
     ];
+    fitted_line(hints(view), &last, width)
+}
+
+/// As many of the `hints` as fit into `width`, which depends on the language. The
+/// `last` ones are always there.
+fn fitted_line(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Line<'static> {
     loop {
-        let line = hint_line(&[hints.as_slice(), &last].concat());
+        let line = hint_line(&[hints.as_slice(), last].concat());
         if line.width() <= usize::from(width) || hints.pop().is_none() {
             return line;
         }
@@ -167,6 +171,22 @@ pub(super) fn draw_footer(frame: &mut Frame, view: &BoardView, area: Rect) {
     // lives behind `?`. Hints stay packed to the left: stretching them across
     // a wide terminal would leave huge, uneven-looking gaps.
     frame.render_widget(Paragraph::new(footer_line(view, area.width)), area);
+}
+
+/// The keys of the overlay on top, in place of those of the board: they do nothing
+/// now, or something else. See [`modal_hints`] for `scrolls`.
+pub(super) fn draw_modal_footer(
+    frame: &mut Frame,
+    view: &BoardView,
+    modal: Modal,
+    scrolls: bool,
+    area: Rect,
+) {
+    let (hints, close) = modal_hints(view, modal, scrolls);
+    // In a very low window the columns reach down to here.
+    clear_popup(frame, area);
+    let line = fitted_line(hints, &[close], area.width);
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 struct HelpSection {
@@ -324,7 +344,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
     },
 ];
 
-pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
+pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) -> bool {
     const KEY_WIDTH: usize = 18;
 
     let mut lines = Vec::new();
@@ -353,7 +373,7 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
 
     let width = (area.width.saturating_mul(84) / 100).clamp(1, 78);
     let height = total
-        .saturating_add(3) // borders + key hint line
+        .saturating_add(2) // borders
         .min(area.height.saturating_sub(2))
         .min(area.height.saturating_mul(80) / 100)
         .max(6);
@@ -367,28 +387,10 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
-        .split(inner);
-
-    let max_scroll = total.saturating_sub(chunks[0].height);
+    let max_scroll = total.saturating_sub(inner.height);
     let offset = scroll.min(max_scroll);
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
-
-    let hint = if max_scroll > 0 {
-        "↑/↓, j/k scroll · PgUp/PgDn · ? / Esc close"
-    } else {
-        "? / Esc close"
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            hint,
-            Style::default().fg(hint_text()),
-        )))
-        .alignment(Alignment::Center),
-        chunks[1],
-    );
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    max_scroll > 0
 }
 
 #[cfg(test)]
