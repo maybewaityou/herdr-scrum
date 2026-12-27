@@ -217,9 +217,11 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
 
-    use super::{TEST_THEME, Theme, accent, hint_text, is_light, muted_border, muted_text};
+    use super::{
+        TEST_THEME, Theme, accent, hint_text, is_light, muted_border, muted_text, status_color,
+    };
     use crate::domain::Status;
-    use crate::tui::app::{BoardView, ItemDetailView, NewItemForm, SprintForm};
+    use crate::tui::app::{BoardView, ItemDetailView, Modal, NewItemForm, SprintForm};
     use crate::tui::ui::board::tests::busy_card;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::test_support::*;
@@ -378,6 +380,21 @@ mod tests {
         }
         for modal in MODALS {
             assert_readable(&format!("{modal:?}"), &opened(modal));
+        }
+        TEST_THEME.set(None);
+    }
+
+    #[test]
+    fn the_lines_of_the_burndown_differ_in_every_theme() {
+        let view = opened(Modal::Burndown);
+        for theme in [Theme::dark(), Theme::light(), Theme::mono()] {
+            TEST_THEME.set(Some(theme));
+            let [remaining, scope, ideal] =
+                ["⠤●⠤", "⠤◇⠤", "⠄ ⠄"].map(|swatch| color_of(&view, swatch));
+            assert!(remaining != scope && scope != ideal && ideal != remaining);
+            // The cumulative flow has a colour for work that is done.
+            let done = status_color(Status::Done);
+            assert!([remaining, scope, ideal].iter().all(|color| *color != done));
         }
         TEST_THEME.set(None);
     }

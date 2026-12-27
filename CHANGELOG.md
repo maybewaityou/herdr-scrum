@@ -293,6 +293,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   of the latest day. It used to cover the latest days, or was missing in a small window.
   Each status has a pattern as well as a colour, and a sprint with a single day fills the
   chart instead of showing a few dots.
+- The burndown (`B`) has its legend beside the chart, or above it in a narrow window,
+  instead of over the lines, with the values on the day of the latest snapshot. The axis
+  has whole, round numbers between 0 and the top. The dates start and end with those of
+  the sprint and are no longer cut off, and a vertical line marks today. What was recorded
+  after the end of an overdue sprint is now shown as well. The lines differ in their marks
+  and dashes, not only in colour. What remains is no longer blue, which is Done in the
+  cumulative flow.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
