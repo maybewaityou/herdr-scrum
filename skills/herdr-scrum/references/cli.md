@@ -472,6 +472,7 @@ in one SQLite transaction.
 | `doctor` | Print Herdr/plugin diagnostics (read-only) |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane |
 | `startup` | Herdr startup hook; agents must not run it |
+| `agent-event` | Herdr event hook for agent status changes; agents must not run it |
 
 ### `requirements` JSON shapes
 
@@ -678,7 +679,9 @@ finalize whose agent exited.
 
 ### `sync`
 
-`sync` is normally driven by the board/Herdr workflow. It maps
+`sync` is normally driven by the board/Herdr workflow: the plugin's event hook
+applies every status change of a linked agent at once, so agents need not run
+`sync` for their own status. It maps
 `working → In Progress`, `blocked → Blocked (by agent)`, and `done`/`idle →
 Review`; an item never goes straight to Done. An item that `sync` moves to Review
 is marked as having no Completion Report, because its agent only stopped.
@@ -690,13 +693,15 @@ timestamped full-board backup once the interval elapses, keeping the newest
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
 human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
-change-bearing poll and stays quiet while idle. `--notify` (or
-`notifications.enabled`) announces Review/Blocked transitions that `sync` makes.
-With `notifications.enabled`, `item move KEY review --summary` and `item block`
-announce theirs when the item's own agent runs them; a failed notification is
-only a warning on stderr. `--capture` records recent agent output for every item
-whose status changed (`agent_output` event, 2 KB cap). Agents should not run
-`--watch` and should not poll `sync` in a loop.
+change-bearing poll and stays quiet while idle. Each poll reports every change
+that agents caused since the previous one, including those the event hook or the
+TUI applied first. `--notify` announces the Review/Blocked transitions among
+them. With `notifications.enabled`, `sync` and the event hook announce those they
+apply themselves, and `item move KEY review --summary` and `item block` announce
+theirs when the item's own agent runs them; a failed notification is only a
+warning on stderr. `--capture` records recent agent output for every item whose
+status changed (`agent_output` event, 2 KB cap). Agents should not run `--watch`
+and should not poll `sync` in a loop.
 
 ## Configuration relevant to agents
 

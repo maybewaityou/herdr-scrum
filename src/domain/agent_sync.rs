@@ -141,6 +141,26 @@ pub fn agent_sync_transition(
     }
 }
 
+/// How long until the agent's stop moves its item, if only the settle grace
+/// holds that back.
+///
+/// Whoever polls sees the agent again later. The event hook runs once per
+/// change, so it has to wait this long and look again.
+pub fn agent_settles_in(
+    item: &Item,
+    agent: Option<&AgentStatus>,
+    now: Timestamp,
+) -> Option<SignedDuration> {
+    let settled_at = item
+        .updated_at
+        .parse::<Timestamp>()
+        .ok()?
+        .checked_add(SignedDuration::from_secs(AGENT_SETTLE_GRACE_SECS))
+        .ok()?;
+    let moves_at = |at| agent_sync_transition(item, agent, at).transition.is_some();
+    (!moves_at(now) && moves_at(settled_at)).then(|| settled_at.duration_since(now))
+}
+
 fn link_is_fresh(item: &Item, now: Timestamp) -> bool {
     let Ok(updated_at) = item.updated_at.parse::<Timestamp>() else {
         return true;
@@ -274,6 +294,38 @@ mod tests {
             Some((Status::Review, STOPPED))
         );
         assert_eq!(decide(&settled, None), Some((Status::Review, EXITED)));
+    }
+
+    #[test]
+    fn only_a_stop_within_the_settle_grace_is_worth_waiting_for() {
+        let wait = |item: &Item, agent: Option<AgentStatus>| {
+            agent_settles_in(item, agent.as_ref(), NOW.parse().unwrap()).map(|wait| wait.as_secs())
+        };
+        // Changed 5 seconds ago, so 15 of the 20 are left.
+        let fresh = item(Status::InProgress, JUST_NOW);
+        assert_eq!(wait(&fresh, Some(AgentStatus::Idle)), Some(15));
+        assert_eq!(wait(&fresh, None), Some(15));
+
+        // These act at once, or never.
+        assert_eq!(wait(&fresh, Some(AgentStatus::Done)), None);
+        assert_eq!(wait(&fresh, Some(AgentStatus::Working)), None);
+        assert_eq!(
+            wait(&item(Status::Review, JUST_NOW), Some(AgentStatus::Idle)),
+            None
+        );
+        let mut waiting = item(Status::InProgress, JUST_NOW);
+        waiting.awaiting_agent_work = true;
+        assert_eq!(wait(&waiting, Some(AgentStatus::Idle)), None);
+
+        let settled = item(Status::InProgress, LONG_AGO);
+        assert_eq!(wait(&settled, Some(AgentStatus::Idle)), None);
+        assert_eq!(
+            wait(
+                &item(Status::InProgress, "garbage"),
+                Some(AgentStatus::Idle)
+            ),
+            None
+        );
     }
 
     #[test]

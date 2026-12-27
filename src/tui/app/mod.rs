@@ -16,10 +16,11 @@ use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::moves;
 use crate::service::{
-    PreparationStep, ReworkOutcome, StartOutcome, cleanup_finished_rounds, clear_item_badges,
-    refresh_item_badges, refresh_workspace_summary, release_managed_tab,
+    PreparationStep, ReworkOutcome, StartOutcome, agent_status_by_pane, cleanup_finished_rounds,
+    clear_item_badges, refresh_changed_badges, refresh_workspace_summary, release_managed_tab,
+    sync_agents,
 };
-use crate::store::{AgentStateUpdate, ItemFilter, SprintFilter, Store, StoreError};
+use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui;
 
 mod agents;
@@ -363,51 +364,25 @@ impl App {
             problems.push(problem);
         }
 
-        match herdr.agents() {
-            Ok(list) => {
-                let mut statuses = HashMap::new();
-                let updates = list
-                    .agents
-                    .iter()
-                    .map(|agent| {
-                        if let (Some(pane_id), Some(status)) = (&agent.pane_id, &agent.agent_status)
-                        {
-                            statuses.insert(pane_id.clone(), status.clone());
-                        }
-                        AgentStateUpdate {
-                            pane_id: agent.pane_id.clone(),
-                            agent_name: agent.name.clone(),
-                            status: agent.status(),
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                self.view.agent_status = statuses;
-                match self.store.apply_agent_states(self.board.id, &updates) {
-                    Ok(changes) => {
-                        for change in changes {
-                            if let Ok(Some(item)) = self.store.get_item(self.board.id, &change.key)
-                            {
-                                refresh_item_badges(
-                                    &herdr,
-                                    &self.store,
-                                    &item,
-                                    self.workspace_mode(),
-                                );
-                            }
-                        }
+        match sync_agents(&mut self.store, &herdr, std::slice::from_ref(&self.board)) {
+            Ok(sync) => {
+                self.view.agent_status = agent_status_by_pane(&sync.agents);
+                for changes in sync.boards {
+                    match changes {
+                        Ok(changes) => refresh_changed_badges(
+                            &herdr,
+                            &self.store,
+                            &self.board,
+                            &changes.items,
+                            self.workspace_mode(),
+                        ),
+                        Err(error) => problems.push(format!("agent sync: {error:#}")),
                     }
-                    Err(error) => problems.push(format!("agent sync: {error}")),
-                }
-                if let Err(error) = self.store.abort_stale_reviews(self.board.id, &updates) {
-                    problems.push(format!("review sync: {error}"));
-                }
-                if let Err(error) = self.store.abort_stale_finalizes(self.board.id, &updates) {
-                    problems.push(format!("finalize sync: {error}"));
                 }
             }
             Err(error) => {
                 self.view.agent_status.clear();
-                problems.push(format!("agents: {error}"));
+                problems.push(format!("agents: {error:#}"));
             }
         }
 

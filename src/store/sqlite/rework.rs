@@ -2,6 +2,7 @@
 
 use rusqlite::{Connection, params};
 
+use super::agents::link_payload;
 use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
@@ -93,12 +94,14 @@ impl Store {
                     ],
                 )?;
                 tx.execute(
-                    "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![
                         item.id,
                         now_rfc3339(),
                         EventKind::Started.as_str(),
-                        agent.agent_name
+                        agent.agent_name,
+                        link_payload()
                     ],
                 )?;
             }

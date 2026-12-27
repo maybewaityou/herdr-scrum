@@ -35,6 +35,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Ready. The error shows the end of the command's output, and the item's history
   keeps it as a `preparation_failed` event. Every start does all of this again.
   The TUI shows the current step on the card and the CLI prints it to stderr.
+- An agent's status reaches the board as soon as it changes, even while neither
+  the TUI nor `sync --watch` runs. The plugin has an event hook for Herdr's
+  `pane.agent_status_changed`. Agents that do not work on a board cause no
+  write, even if they have the pane id of a linked agent in another Herdr
+  session. Simultaneous events apply and announce a change only once. With
+  `notifications.enabled = true` the hook sends the notification. Herdr reports
+  no change when the pane of a working agent is closed; the next sync notices.
 - `item rework KEY "reason"` (or `--from-file FILE`, `-` for stdin) returns an
   item from Review for Rework in one step: it moves the item to In Progress,
   tells the Developer Agent why and keeps the reason in the item's history. If
@@ -62,6 +69,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `sync --watch` reports every change that agents caused since its previous poll,
+  not only those it made itself, because the event hook usually gets there first.
+  This covers its output, `--json`, `--notify` and `--capture`. A `sync` without
+  `--watch` still reports only its own changes.
 - `f` follows the agent whose turn it is: the Finalizer while a merge is under
   way, the Reviewer during a review, otherwise the Developer Agent. If that agent
   is not running, `f` goes to its tab, its workspace or the item's worktree, whose

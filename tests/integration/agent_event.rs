@@ -1,0 +1,496 @@
+//! The plugin's event hook: an agent's status reaches the board while neither
+//! the TUI nor `sync --watch` runs.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
+use serde_json::Value;
+
+use crate::common::{
+    fake_herdr, list_agent, make_executable, scrum_json, scrum_json_with_fake, write_config,
+};
+
+const AGENT: &str = "dev";
+const PANE: &str = "w1:p1";
+
+/// A board with S-1 in progress, whose agent `dev` works in pane `w1:p1`.
+struct Board {
+    temp: tempfile::TempDir,
+    state: PathBuf,
+    config: PathBuf,
+    project: PathBuf,
+    herdr: PathBuf,
+    log: PathBuf,
+}
+
+impl Board {
+    fn new() -> Self {
+        let board = Self::empty();
+        for args in [
+            &["item", "new", "retry uploads", "--json"][..],
+            &["item", "move", "S-1", "ready", "--json"],
+            &["item", "move", "S-1", "in-progress", "--json"],
+            &[
+                "item", "link", "S-1", "--pane", PANE, "--agent", AGENT, "--json",
+            ],
+        ] {
+            board.json(args);
+        }
+        board.age_item(60);
+        board
+    }
+
+    /// Everything but the database.
+    fn empty() -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state = temp.path().join("state");
+        let config = temp.path().join("config");
+        let project = temp.path().join("demo");
+        for dir in [&state, &project] {
+            fs::create_dir_all(dir).expect("dir");
+        }
+        write_config(&config, "");
+        let (herdr, log) = fake_herdr(temp.path());
+        Self {
+            temp,
+            state,
+            config,
+            project,
+            herdr,
+            log,
+        }
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        scrum_json_with_fake(
+            &self.state,
+            &self.config,
+            &self.project,
+            &self.herdr,
+            &self.log,
+            None,
+            args,
+        )
+    }
+
+    fn database(&self) -> Connection {
+        Connection::open(self.state.join("scrum.db")).expect("open database")
+    }
+
+    /// Pretend that the last change of S-1 is `secs` seconds ago.
+    fn age_item(&self, secs: u32) {
+        self.database()
+            .execute(
+                "UPDATE item SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1)",
+                [format!("-{secs} seconds")],
+            )
+            .expect("age the item");
+    }
+
+    fn command(&self, args: &[String]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        command
+            .args(args)
+            .current_dir(&self.project)
+            .env("HERDR_PLUGIN_STATE_DIR", &self.state)
+            .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// The hook as Herdr starts it for an event from `pane`.
+    fn hook(&self, pane: &str) -> Command {
+        let mut command = self.command(&hook_args());
+        command.env(
+            "HERDR_PLUGIN_EVENT_JSON",
+            serde_json::json!({
+                "event": "pane_agent_status_changed",
+                "data": {
+                    "type": "pane_agent_status_changed",
+                    "pane_id": pane,
+                    "workspace_id": "w1",
+                    "agent_status": "working",
+                    "agent": "claude",
+                },
+            })
+            .to_string(),
+        );
+        command
+    }
+
+    /// Let the agent of S-1 change to `status`, and wait for the hook.
+    fn agent_changes_to(&self, status: &str) -> String {
+        list_agent(&self.log, AGENT, PANE, status);
+        stdout(self.hook(PANE).output().expect("run the hook"))
+    }
+
+    fn item(&self) -> Value {
+        scrum_json(
+            &self.state,
+            &self.config,
+            &self.project,
+            &["item", "show", "S-1", "--json"],
+        )
+    }
+
+    fn status(&self) -> String {
+        self.item()["item"]["status"]
+            .as_str()
+            .expect("status")
+            .to_string()
+    }
+
+    /// The changes that agent states caused, as `from -> to`.
+    fn agent_moves(&self) -> Vec<String> {
+        let shown = self.item();
+        let events = shown["events"].as_array().expect("events");
+        events
+            .iter()
+            .filter(|event| event["kind"] == "agent_sync")
+            .map(|event| {
+                let status = |field: &str| event[field].as_str().expect("status").to_string();
+                format!("{} -> {}", status("from_status"), status("to_status"))
+            })
+            .collect()
+    }
+
+    /// Notifications are appended to the returned file, one per line.
+    fn log_notifications(&self, enabled: bool) -> PathBuf {
+        let calls = self.temp.path().join("notifications");
+        let script = self.temp.path().join("notify.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
+                calls.display()
+            ),
+        )
+        .expect("write notifier");
+        make_executable(&script);
+        write_config(
+            &self.config,
+            &format!(
+                "[notifications]\nenabled = {enabled}\ncommand = \"{}\"\n",
+                script.display()
+            ),
+        );
+        calls
+    }
+}
+
+/// The arguments of the hook in the plugin manifest.
+fn hook_args() -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("herdr-plugin.toml");
+    let manifest: toml::Table = fs::read_to_string(path)
+        .expect("read manifest")
+        .parse()
+        .expect("parse manifest");
+    let hook = manifest["events"]
+        .as_array()
+        .expect("event hooks")
+        .iter()
+        .find(|hook| hook["on"].as_str() == Some("pane.agent_status_changed"))
+        .expect("a hook for agent status changes");
+    let command: Vec<String> = hook["command"].clone().try_into().expect("command");
+    assert_eq!(command[0], "./target/release/herdr-scrum");
+    command[1..].to_vec()
+}
+
+fn stdout(output: Output) -> String {
+    assert!(output.status.success(), "command failed: {output:?}");
+    String::from_utf8(output.stdout).expect("utf-8")
+}
+
+/// Wait until somebody has read the agents from the fake herdr.
+fn wait_for_agent_list(log: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(log)
+        .unwrap_or_default()
+        .contains("agent list")
+    {
+        assert!(Instant::now() < deadline, "nobody read the agents");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // It logs the call first and answers right after.
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+#[test]
+fn the_board_follows_an_agent_while_it_is_closed() {
+    let board = Board::new();
+    let notifications = board.log_notifications(true);
+
+    let output = board.agent_changes_to("blocked");
+    assert_eq!(
+        output,
+        "[demo] S-1: In Progress -> Blocked (agent blocked)\n"
+    );
+    assert_eq!(board.item()["item"]["blocked_by"], "agent");
+    board.agent_changes_to("working");
+    assert_eq!(board.status(), "in_progress");
+    board.agent_changes_to("done");
+    assert_eq!(board.status(), "review");
+    assert_eq!(board.item()["completion_report"]["state"], "missing");
+
+    assert_eq!(
+        fs::read_to_string(&notifications).expect("notifications"),
+        "herdr-scrum · demo|S-1: In Progress -> Blocked\n\
+         herdr-scrum · demo|S-1: In Progress -> Review · no Completion Report\n"
+    );
+    let calls = fs::read_to_string(&board.log).expect("log");
+    assert!(
+        calls.contains("scrum_status=review"),
+        "the badge follows too: {calls}"
+    );
+}
+
+/// The pane gets a new id when it moves to another workspace.
+#[test]
+fn an_agent_is_recognised_by_name_in_another_pane() {
+    let board = Board::new();
+    list_agent(&board.log, AGENT, "w7:p3", "done");
+    stdout(board.hook("w7:p3").output().expect("run the hook"));
+    assert_eq!(board.status(), "review");
+}
+
+#[test]
+fn an_agent_without_a_board_writes_nothing() {
+    let board = Board::new();
+    let database = board.database();
+    let version = || -> i64 {
+        // Changes as soon as another connection has written something.
+        database
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .expect("data version")
+    };
+    let before = version();
+    for name in ["someone-else", ""] {
+        list_agent(&board.log, name, "w5:p1", "done");
+        let output = board.hook("w5:p1").output().expect("run the hook");
+        assert_eq!(stdout(output), "");
+    }
+    assert_eq!(version(), before);
+    assert_eq!(board.status(), "in_progress");
+
+    // The same hook does write for the agent of S-1.
+    board.agent_changes_to("done");
+    assert_ne!(version(), before);
+}
+
+/// Every Herdr session numbers its panes from `w1:p1`, and all sessions share
+/// the plugin with its database.
+#[test]
+fn an_agent_of_another_herdr_session_is_not_mistaken_for_the_linked_one() {
+    let board = Board::new();
+    let link = ["item", "link", "S-1", "--pane", PANE].map(String::from);
+    stdout(
+        board
+            .command(&link)
+            .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
+            .output()
+            .expect("link"),
+    );
+    list_agent(&board.log, "", PANE, "done");
+    let hook_in = |socket: &str| {
+        let output = board
+            .hook(PANE)
+            .env("HERDR_SOCKET_PATH", socket)
+            .output()
+            .expect("run the hook");
+        stdout(output);
+        board.status()
+    };
+
+    assert_eq!(hook_in("/sessions/play/herdr.sock"), "in_progress");
+    assert_eq!(hook_in("/sessions/work/herdr.sock"), "review");
+}
+
+/// The agent that a Rework starts takes over the link, so the session has to be
+/// recorded for it as well.
+#[test]
+fn an_agent_started_for_a_rework_is_known_by_its_herdr_session() {
+    let board = Board::new();
+    board.json(&["item", "move", "S-1", "review", "--json"]);
+    let rework = ["item", "rework", "S-1", "no tests"].map(String::from);
+    stdout(
+        board
+            .command(&rework)
+            .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
+            .output()
+            .expect("rework"),
+    );
+    board.age_item(60);
+    let shown = board.item();
+    let pane = shown["item"]["pane_id"].as_str().expect("pane");
+    assert_ne!(
+        shown["item"]["agent_name"], AGENT,
+        "a new agent has the link"
+    );
+    list_agent(&board.log, "", pane, "done");
+    let hook_in = |socket: &str| {
+        let output = board
+            .hook(pane)
+            .env("HERDR_SOCKET_PATH", socket)
+            .output()
+            .expect("run the hook");
+        stdout(output);
+        board.status()
+    };
+
+    assert_eq!(hook_in("/sessions/play/herdr.sock"), "in_progress");
+    assert_eq!(hook_in("/sessions/work/herdr.sock"), "review");
+}
+
+#[test]
+fn an_agent_without_a_board_neither_creates_nor_upgrades_the_database() {
+    let board = Board::empty();
+    list_agent(&board.log, "someone-else", "w5:p1", "done");
+    let run = || stdout(board.hook("w5:p1").output().expect("run the hook"));
+
+    run();
+    let files: Vec<_> = fs::read_dir(&board.state).expect("state dir").collect();
+    assert!(files.is_empty(), "{files:?}");
+
+    board.json(&["item", "new", "unrelated", "--json"]);
+    let database = board.database();
+    database
+        .pragma_update(None, "user_version", 20)
+        .expect("pretend to be older");
+    run();
+    let version: i64 = database
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, 20);
+}
+
+#[test]
+fn simultaneous_events_apply_a_change_once() {
+    let board = Board::new();
+    let notifications = board.log_notifications(true);
+    list_agent(&board.log, AGENT, PANE, "done");
+
+    let hooks: Vec<Child> = (0..8)
+        .map(|_| board.hook(PANE).spawn().expect("start the hook"))
+        .collect();
+    let reports: Vec<String> = hooks
+        .into_iter()
+        .map(|hook| stdout(hook.wait_with_output().expect("wait for the hook")))
+        .filter(|output| !output.is_empty())
+        .collect();
+
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(board.agent_moves(), ["in_progress -> review"]);
+    let sent = fs::read_to_string(&notifications).expect("notifications");
+    assert_eq!(sent.lines().count(), 1, "{sent}");
+}
+
+/// The hook for `blocked` has read the agents when the agent goes on working.
+/// The hook for `working` must not finish before it.
+#[test]
+fn a_slow_hook_does_not_bring_back_an_outdated_status() {
+    let board = Board::new();
+    let slow = board.temp.path().join("slow-herdr");
+    fs::write(
+        &slow,
+        format!(
+            "#!/bin/sh\nreply=$('{}' \"$@\")\n[ \"$2\" = list ] && sleep 1\nprintf '%s\\n' \"$reply\"\n",
+            board.herdr.display()
+        ),
+    )
+    .expect("write slow herdr");
+    make_executable(&slow);
+
+    list_agent(&board.log, AGENT, PANE, "blocked");
+    let first = board
+        .hook(PANE)
+        .env("HERDR_BIN_PATH", &slow)
+        .spawn()
+        .expect("start the first hook");
+    wait_for_agent_list(&board.log);
+    board.agent_changes_to("working");
+    stdout(first.wait_with_output().expect("wait for the first hook"));
+
+    assert_eq!(board.status(), "in_progress");
+    assert_eq!(
+        board.agent_moves(),
+        ["in_progress -> blocked", "blocked -> in_progress"]
+    );
+}
+
+/// `idle` does not count within 20 seconds of the item's last change, and no
+/// other event follows.
+#[test]
+fn an_agent_that_stops_soon_after_a_change_reaches_review_later() {
+    let board = Board::new();
+    board.age_item(18);
+    let started = Instant::now();
+    board.agent_changes_to("idle");
+    assert_eq!(board.status(), "review");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// The hook is first to see almost every change, but `--notify` and `--json`
+/// belong to the watcher.
+#[test]
+fn a_watcher_reports_what_the_hook_changed() {
+    let board = Board::new();
+    let notifications = board.log_notifications(false);
+    list_agent(&board.log, AGENT, PANE, "working");
+    let args = [
+        "sync",
+        "--watch",
+        "--notify",
+        "--capture",
+        "--json",
+        "--interval",
+        "3s",
+        "--polls",
+        "2",
+    ];
+    let watcher = board
+        .command(&args.map(String::from))
+        .spawn()
+        .expect("start the watcher");
+    wait_for_agent_list(&board.log);
+    let hook = board.agent_changes_to("done");
+    assert_eq!(
+        hook,
+        "[demo] S-1: In Progress -> Review (agent done) · no Completion Report\n"
+    );
+    assert!(
+        !notifications.exists(),
+        "notifications are off for the hook"
+    );
+
+    let output = stdout(watcher.wait_with_output().expect("wait for the watcher"));
+    let changes: Value = serde_json::from_str(&output).expect("one line of JSON");
+    assert_eq!(
+        changes,
+        serde_json::json!([{
+            "key": "S-1", "from": "in_progress", "to": "review", "agent_status": "done",
+        }])
+    );
+    assert_eq!(
+        fs::read_to_string(&notifications).expect("notifications"),
+        "herdr-scrum|S-1: In Progress -> Review · no Completion Report\n"
+    );
+    let shown = board.item();
+    let events = shown["events"].as_array().expect("events");
+    assert!(events.iter().any(|event| event["kind"] == "agent_output"));
+}
+
+#[test]
+fn the_hook_explains_that_only_herdr_runs_it() {
+    let board = Board::empty();
+    let output = board.command(&hook_args()).output().expect("run");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("only Herdr runs this command"), "{stderr}");
+}

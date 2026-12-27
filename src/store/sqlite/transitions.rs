@@ -59,6 +59,7 @@ pub(super) fn await_linked_agent(
     Ok(())
 }
 
+/// Change an item's status and record why. Returns the id of the event.
 pub(super) fn apply_transition(
     tx: &rusqlite::Transaction<'_>,
     item: &Item,
@@ -66,7 +67,7 @@ pub(super) fn apply_transition(
     blocked_by: Option<BlockedBy>,
     event_kind: EventKind,
     note: Option<&str>,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
     let event_kind = event_kind.as_str();
     let now = now_rfc3339();
     let blocked_by = blocked_by.map(BlockedBy::as_str);
@@ -91,6 +92,7 @@ pub(super) fn apply_transition(
             note
         ],
     )?;
+    let event_id = tx.last_insert_rowid();
 
     if is_terminal(item.status) && !is_terminal(to) {
         rehome_from_closed_sprint(tx, item, to, &now)?;
@@ -102,7 +104,7 @@ pub(super) fn apply_transition(
         end_review_visit(tx, item.id, &now, "closed by item move")?;
     }
 
-    Ok(())
+    Ok(event_id)
 }
 
 /// Moving back into the queue or cancelling ends a run. Reopening an accepted

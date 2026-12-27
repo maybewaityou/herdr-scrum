@@ -133,6 +133,8 @@ mod tests {
 
     fn change(to: Status) -> AgentSyncChange {
         AgentSyncChange {
+            board_id: 1,
+            event_id: 1,
             key: "S-1".to_string(),
             from: Status::InProgress,
             to,
