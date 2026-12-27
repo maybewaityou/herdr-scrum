@@ -655,7 +655,7 @@ mod tests {
             ("done", "z"),
             ("mark", "+"),
             ("filter", " "),
-            ("toggle_details", "z"),
+            ("toggle_details", "Z"),
         ]
         .map(|(name, key)| (name.to_string(), key.to_string()));
         view.keymap = Keymap::from_config(&keys.into());
@@ -665,7 +665,7 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("Space Filter"), "{line}");
-        assert!(line.contains("⏎ Full details  • z Details  • "), "{line}");
+        assert!(line.contains("⏎ Full details  • Z Details  • "), "{line}");
         view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
         assert!(footer(&view, 1).ends_with("Q Quit"));
     }

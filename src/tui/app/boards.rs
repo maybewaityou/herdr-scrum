@@ -476,7 +476,7 @@ mod tests {
         let config = dir.path().join("config.toml");
         let write = |agent: &str| {
             let text = format!(
-                "[keys]\nboards = \"O\"\n[review]\nagent = \"claude\"\n\
+                "[keys]\nboards = \"Z\"\n[review]\nagent = \"claude\"\n\
                  [boards.web-2.review]\nagent = \"{agent}\"\n"
             );
             std::fs::write(&config, text).expect("config");
@@ -499,21 +499,21 @@ mod tests {
         // The key from the config, and not the one it has by default.
         press(&mut app, "o");
         assert_eq!(app.view.active_modal(), None);
-        press(&mut app, "O");
+        press(&mut app, "Z");
         assert_eq!(app.view.active_modal(), Some(Modal::Boards));
-        press(&mut app, "O");
+        press(&mut app, "Z");
         assert_eq!(app.view.active_modal(), None);
 
-        press(&mut app, "Oj\n");
+        press(&mut app, "Zj\n");
         assert_eq!(app.board.slug, "web-2");
         assert_eq!(reviewer(&mut app), "codex");
         assert!(app.view.show_details, "the panel belongs to the window");
 
         // A board that is back goes by the config as it is by then.
-        press(&mut app, "Oj\n");
+        press(&mut app, "Zj\n");
         assert_eq!(reviewer(&mut app), "claude");
         write("gemini");
-        press(&mut app, "Oj\n");
+        press(&mut app, "Zj\n");
         assert_eq!(reviewer(&mut app), "gemini");
     }
 

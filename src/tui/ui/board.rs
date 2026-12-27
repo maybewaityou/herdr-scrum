@@ -1184,9 +1184,9 @@ pub(super) mod tests {
             TEST_LOCALE.set(Some(locale));
             view.boards = vec![listed_board(1, "api"), listed_board(2, "web")];
             view.boards[1].overview.your_turns = (1..=57).map(|id| format!("S-{id}")).collect();
-            let keys = [("boards".to_string(), "O".to_string())];
+            let keys = [("boards".to_string(), "Z".to_string())];
             view.keymap = Keymap::from_config(&keys.into());
-            let whole = ["57 (O)", "57（O）"];
+            let whole = ["57 (Z)", "57（Z）"];
             for turns in [0, 3] {
                 view.your_turns = (1..=turns).map(|id| format!("S-{id}")).collect();
                 for width in 20..=200 {
