@@ -439,7 +439,8 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
 `◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority.
+`5·P1` or only the priority. In its title it shortens the status and keeps the number of
+items: `In Pr… (12)`.
 
 The board can run the whole sprint loop without the CLI:
 

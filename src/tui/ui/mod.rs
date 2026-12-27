@@ -275,6 +275,15 @@ fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
+/// `name (count)` in at most `width` terminal columns. Only the name is cut.
+fn fit_count(name: &str, count: usize, width: usize) -> String {
+    let count = format!(" ({count})");
+    let room = width.saturating_sub(count.len());
+    let name = fit_line(Line::from(name.to_string()), room);
+    // Marked as cut if not even the count fits: part of a number would be wrong.
+    fit_line(Line::from(format!("{name}{count}")), width).to_string()
+}
+
 fn active_style() -> Style {
     Style::default()
         .fg(on_accent())

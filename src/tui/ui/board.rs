@@ -11,7 +11,7 @@ use super::help::key_label;
 use super::i18n::{fill, tr};
 use super::theme::{accent, muted_border, muted_text, on_accent, selection_bg};
 use super::wrap::{clamped, hanging};
-use super::{fit_line, pending_label, step_label};
+use super::{fit_count, fit_line, pending_label, step_label};
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, Sprint, SprintState,
     Status,
@@ -494,6 +494,18 @@ fn selected_offset(cards: &[Vec<Line<'_>>], selected: usize, viewport: u16, widt
     top.saturating_add(selected_height).saturating_sub(viewport)
 }
 
+/// The status of a column and its number of items, in `width` terminal columns.
+/// Without room for all of it, the blanks around it go first, then the end of the
+/// status.
+fn column_title(status: &str, count: usize, width: usize) -> String {
+    let title = format!(" {status} ({count}) ");
+    if Span::raw(&title).width() <= width {
+        title
+    } else {
+        fit_count(status, count, width)
+    }
+}
+
 /// `areas` are those of the columns in [`board_layout`].
 pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) {
     for (index, (column, column_area)) in view.columns().into_iter().zip(areas).enumerate() {
@@ -507,16 +519,16 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
 
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(border_style)
-            .title(Span::styled(
-                format!(" {} ({}) ", tr(column.label()), items.len()),
-                if selected_column {
-                    Style::default().fg(accent()).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::Gray)
-                },
-            ));
+            .border_style(border_style);
         let inner = block.inner(*column_area);
+        let block = block.title(Span::styled(
+            column_title(tr(column.label()), items.len(), usize::from(inner.width)),
+            if selected_column {
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Gray)
+            },
+        ));
 
         let cards: Vec<Vec<Line<'static>>> = items
             .iter()
@@ -617,7 +629,7 @@ mod tests {
         StopCause, Waiting,
     };
     use crate::service::PreparationStep;
-    use crate::tui::app::{BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
+    use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -1542,6 +1554,128 @@ mod tests {
             .collect();
         assert!(shown.contains("Archived"));
         assert!(shown.contains("stashed"));
+    }
+
+    /// The column titles of a board with `counts[i]` items in the column at `i`:
+    /// what stands in the top border between the corners of each column.
+    fn column_titles(width: u16, counts: &[usize]) -> Vec<String> {
+        let mut view = sample_view();
+        let item = view.items.remove(0);
+        view.show_cancelled = counts.len() > 6;
+        view.show_archived = counts.len() > 7;
+        for (column, count) in view.columns().into_iter().zip(counts) {
+            let mut item = item.clone();
+            match column {
+                BoardColumn::Status(status) => item.status = status,
+                BoardColumn::Archived => {
+                    item.archived_at = Some("2026-12-20T00:00:00Z".to_string());
+                }
+            }
+            view.items.extend(std::iter::repeat_n(item, *count));
+        }
+        let area = Rect::new(0, 0, width, 24);
+        let columns = board_layout(&view, area).columns;
+        assert_eq!(columns.len(), counts.len());
+        let cells = screen_cells(width, area.height, |frame| draw(frame, &view));
+        let title = |column: Rect| {
+            let row = &cells[usize::from(column.y)];
+            let border = &row[usize::from(column.left())..usize::from(column.right())];
+            assert_eq!((&*border[0], &*border[border.len() - 1]), ("┌", "┐"));
+            let title = border[1..border.len() - 1].concat();
+            title.trim_end_matches('─').to_string()
+        };
+        columns.into_iter().map(title).collect()
+    }
+
+    #[test]
+    fn a_narrow_column_cuts_its_status_and_keeps_its_count() {
+        let six = [5, 12, 12, 0, 103, 1000];
+        let eight = [5, 12, 12, 0, 103, 1000, 7, 48];
+        for (locale, in_six, in_eight) in [
+            (
+                Locale::En,
+                [
+                    "Backlog (5)",
+                    " Ready (12) ",
+                    "In Pr… (12)",
+                    "Blocked (0)",
+                    "Review (103)",
+                    "Done (1000)",
+                ],
+                [
+                    "Bac… (5)",
+                    "Re… (12)",
+                    "In… (12)",
+                    "Blo… (0)",
+                    "R… (103)",
+                    "… (1000)",
+                    "Can… (7)",
+                    "Ar… (48)",
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    " 待办 (5) ",
+                    " 就绪 (12) ",
+                    "进行中 (12)",
+                    " 阻塞 (0) ",
+                    " 评审 (103) ",
+                    "完成 (1000)",
+                ],
+                [
+                    "待办 (5)",
+                    "就… (12)",
+                    "进… (12)",
+                    "阻塞 (0)",
+                    "… (103)",
+                    "… (1000)",
+                    "已… (7)",
+                    "已… (48)",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            assert_eq!(column_titles(80, &six), in_six);
+            assert_eq!(column_titles(80, &eight), in_eight);
+        }
+    }
+
+    #[test]
+    fn a_wide_column_has_its_whole_status_and_count() {
+        let counts = [5, 12, 12, 0, 103, 7, 1, 48];
+        for (locale, titles) in [
+            (
+                Locale::En,
+                [
+                    " Backlog (5) ",
+                    " Ready (12) ",
+                    " In Progress (12) ",
+                    " Blocked (0) ",
+                    " Review (103) ",
+                    " Done (7) ",
+                    " Cancelled (1) ",
+                    " Archived (48) ",
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    " 待办 (5) ",
+                    " 就绪 (12) ",
+                    " 进行中 (12) ",
+                    " 阻塞 (0) ",
+                    " 评审 (103) ",
+                    " 完成 (7) ",
+                    " 已取消 (1) ",
+                    " 已归档 (48) ",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            assert_eq!(column_titles(120, &counts[..6]), titles[..6]);
+            assert_eq!(column_titles(160, &counts), titles);
+        }
     }
 
     #[test]
