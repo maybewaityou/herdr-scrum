@@ -294,7 +294,7 @@ impl NoteForm {
     }
 }
 
-/// Follow-up prompt sent to the agent linked to an item.
+/// Prompt sent to the agent linked to an item.
 #[derive(Debug, Clone)]
 pub struct PromptForm {
     pub item_key: String,

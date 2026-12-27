@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
+use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
@@ -94,6 +95,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let text = with_note(outcome);
             lines.extend(field("review", &text, plain));
         }
+        if let Some(follow_ups) = item_follow_ups(view, &item.key) {
+            lines.extend(field("follow-ups", &follow_ups, plain));
+        }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
             lines.extend(field("accepted", &accepted, plain));
         }
@@ -174,6 +178,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .find(|candidate| candidate.id == parent_id)
         {
             lines.extend(field("parent", &parent.key, plain));
+        }
+        if let Some(origin) = item_origin(view, &item.key) {
+            lines.extend(field("from", &origin, plain));
         }
         let children: Vec<&str> = view
             .items
@@ -342,6 +349,11 @@ pub(super) fn draw_item_detail(
         }
     }
 
+    if let Some(follow_ups) = item_follow_ups(view, &item.key) {
+        detail_section(&mut lines, "Follow-ups");
+        lines.extend(section_text(&follow_ups, Style::default(), text_width));
+    }
+
     let round = view.checks.get(&item.id);
     let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
     if round.is_some() || dod.is_some() {
@@ -368,6 +380,9 @@ pub(super) fn draw_item_detail(
         None => tr("backlog").to_string(),
     };
     lines.extend(field("sprint", &sprint_label));
+    if let Some(origin) = item_origin(view, &item.key) {
+        lines.extend(field("from", &origin));
+    }
     if !item.labels.is_empty() {
         lines.extend(field("labels", &item.labels.join(", ")));
     }

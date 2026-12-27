@@ -19,6 +19,7 @@ mod dod;
 mod facilitator;
 mod finalize;
 mod focus;
+mod follow_ups;
 mod import_export;
 mod increment;
 mod items;
