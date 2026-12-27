@@ -151,6 +151,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the meantime; the reason was lost.
 - An item whose agent ran `item unblock` itself no longer stays In Progress after
   the agent stops, if no sync had seen the agent work in between.
+- An item handed back to an agent that is already working no longer stays In
+  Progress, without a notification, after the agent stops while the board is
+  closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
+  what the agent is doing, as do the same actions in the TUI. If it is Waiting for
+  Approval, the item shows as Blocked at once and the command says so.
 
 ## [0.3.0] - 2026-12-26
 

@@ -7,7 +7,7 @@ use super::forms::{
 use super::{App, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
-use crate::service::{FocusError, focus_item, refresh_item_badges, show_diff};
+use crate::service::{FocusError, focus_item, refresh_item_badges, show_diff, unblock_item};
 use crate::tui::ui;
 
 /// Moves with blocking semantics reuse the block/unblock note prompts, so a
@@ -320,26 +320,38 @@ impl App {
             return;
         };
         let note = clean_option(&form.text);
+        let key = form.item_key.as_str();
         let result = match form.action {
-            NoteAction::Block => {
-                self.store
-                    .block_item(self.board.id, &form.item_key, note.as_deref())
-            }
-            NoteAction::Unblock => {
-                self.store
-                    .unblock_item(self.board.id, &form.item_key, note.as_deref(), None)
-            }
+            NoteAction::Block => self
+                .store
+                .block_item(self.board.id, key, note.as_deref())
+                .map(|item| {
+                    refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
+                    format!("{key} blocked")
+                })
+                .map_err(anyhow::Error::from),
+            NoteAction::Unblock => unblock_item(
+                &mut self.store,
+                &self.board,
+                &self.config,
+                key,
+                note.as_deref(),
+                None,
+            )
+            .map(|outcome| {
+                let mut message = format!("{key} unblocked");
+                for warning in &outcome.warnings {
+                    message.push_str(&format!(" · {warning}"));
+                }
+                message
+            }),
         };
 
         match result {
-            Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
-                self.view.info(match form.action {
-                    NoteAction::Block => format!("{} blocked", item.key),
-                    NoteAction::Unblock => format!("{} unblocked", item.key),
-                });
+            Ok(message) => {
+                self.view.info(message);
                 self.view.note_form = None;
-                self.pending_select = Some(item.key);
+                self.pending_select = Some(form.item_key);
                 self.reload_requested = true;
             }
             Err(error) => {
@@ -390,6 +402,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::Status;
+    use crate::service::sync_agents;
     use crate::tui::app::forms::{NoteAction, RenameForm};
     use crate::tui::app::test_support::*;
 
@@ -482,6 +495,63 @@ mod tests {
         assert!(app.view.note_form.is_none());
         assert!(app.view.status_is_error);
         assert!(app.view.status.contains("only Blocked items"));
+    }
+
+    /// The event hook does not run again for an agent that is already at work,
+    /// so the wait for it has to be over when `u` is done, not a reload later.
+    #[test]
+    fn unblocking_notices_that_the_agent_is_already_at_work() {
+        for (agent, status, waits) in [
+            ("working", Status::InProgress, false),
+            ("done", Status::InProgress, true),
+            ("blocked", Status::Blocked, false),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let herdr = herdr_listing(temp.path(), "w9:p1", agent);
+            let mut app = test_app();
+            let key = app
+                .store
+                .create_item(app.board.id, &sample_new_item("work"), None)
+                .unwrap()
+                .key;
+            app.store
+                .move_item(app.board.id, &key, Status::Ready)
+                .unwrap();
+            app.store
+                .start_item_link(app.board.id, &key, "w9", "w9:p1", None, "dev")
+                .unwrap();
+            app.store
+                .block_item(app.board.id, &key, Some("which key?"))
+                .unwrap();
+            app.load_items().unwrap();
+            app.select_item(&key);
+
+            app.open_note_form(NoteAction::Unblock);
+            app.submit_note();
+
+            assert!(!app.view.status_is_error, "{}", app.view.status);
+            let item = app.store.get_item(app.board.id, &key).unwrap().unwrap();
+            assert_eq!(item.status, status, "agent is {agent}");
+            assert_eq!(item.awaiting_agent_work, waits, "agent is {agent}");
+            assert_eq!(
+                app.view.status.contains("Waiting for Approval"),
+                agent == "blocked",
+                "{}",
+                app.view.status
+            );
+
+            // What the hook does when the agent stops.
+            herdr_listing(temp.path(), "w9:p1", "done");
+            let boards = std::slice::from_ref(&app.board);
+            sync_agents(&mut app.store, &herdr, boards).unwrap();
+            let item = app.store.get_item(app.board.id, &key).unwrap().unwrap();
+            let stopped = if waits {
+                Status::InProgress
+            } else {
+                Status::Review
+            };
+            assert_eq!(item.status, stopped, "agent was {agent}");
+        }
     }
 
     #[test]

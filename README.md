@@ -1144,6 +1144,11 @@ on any board cause no write. If an agent goes idle within the grace period, the
 hook waits until it is over. Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
 
+An item that you hand back to its agent, with `item move KEY in-progress`,
+`item unblock` or `item rework`, stays In Progress until the agent has worked on
+it and stopped, even if it had stopped before. If the agent is Waiting for
+Approval at that moment, the item becomes Blocked and the command says so.
+
 `sync --watch` syncs on an interval (default 10s; `--interval 5s`, `1m`, `1h`).
 It is still needed for what no agent triggers: the Facilitator, automatic
 backups and the reminder about an overdue sprint. It reports every change that
