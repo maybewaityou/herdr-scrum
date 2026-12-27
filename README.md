@@ -65,6 +65,41 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 Every `herdr plugin update` installs into a new directory and then moves this
 link along.
 
+### Going back to an older version
+
+A new version may change the database schema, and an older version may not work
+with the result. The first command of the new version therefore backs up the
+database before it upgrades it. If the backup fails, for example because the disk
+is full, the database stays as it is and the command says why.
+
+The backups are complete SQLite files next to `scrum.db` in the state directory
+(`herdr-scrum doctor` prints its path). `scrum-v20-20261226-153000.db` has schema
+v20 and was made on 2026-12-26 at 15:30:00 UTC. The newest three are kept; rename
+one to keep it for longer. The [changelog](CHANGELOG.md) says which release
+introduced which schema.
+
+To go back, for example to 0.3.0 with schema v20:
+
+1. Close the board and stop every `herdr-scrum sync --watch`. Let no agent use the
+   board until you are done.
+2. Install the old version first. The new one would upgrade the backup again:
+
+   ```bash
+   herdr plugin install maybewaityou/herdr-scrum --ref v0.3.0 --yes
+   ```
+
+3. Put the backup in place of the database. `scrum.db-wal` and `scrum.db-shm`
+   belong to the upgraded database and have to go with it:
+
+   ```bash
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum
+   mkdir upgraded && mv scrum.db* upgraded/
+   cp scrum-v20-20261226-153000.db scrum.db
+   ```
+
+Changes made after the upgrade are only in `upgraded/`. Delete it once you no
+longer need them.
+
 ## Local development
 
 ```bash
@@ -960,7 +995,8 @@ description, acceptance, external ref, labels) and `--limit`.
 Automatic backups are written by `sync` (including `--watch`) and when the TUI
 starts, when `[backup] dir` is set and the interval has elapsed. Files are
 named `board-<slug>-<YYYYMMDD-HHMMSS>.json`, use the same format as `backup`,
-and the newest `keep` files are retained.
+and the newest `keep` files are retained. The backup before a schema upgrade is a
+different one: see [Going back to an older version](#going-back-to-an-older-version).
 
 `sync` maps agent states onto linked items: `working → In Progress`,
 `blocked → Blocked (by agent)`, and `done`/`idle → Review` (idle only counts

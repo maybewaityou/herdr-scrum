@@ -1,5 +1,9 @@
 //! Fixtures shared by the store tests.
 
+use std::path::Path;
+
+use rusqlite::Connection;
+
 use super::Store;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
@@ -7,6 +11,13 @@ use crate::domain::{Board, Item, ItemFinalize, ItemKind, ItemReview, NewItem, St
 
 pub(super) fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
+}
+
+/// Create a database that the first version left behind, with one item.
+pub(super) fn v1_database(path: &Path) {
+    let conn = Connection::open(path).expect("open v1");
+    conn.execute_batch(include_str!("../../../tests/fixtures/scrum-v1.sql"))
+        .expect("v1 schema");
 }
 
 pub(super) fn board(store: &mut Store) -> Board {

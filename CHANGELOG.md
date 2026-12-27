@@ -35,6 +35,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Ready. The error shows the end of the command's output, and the item's history
   keeps it as a `preparation_failed` event. Every start does all of this again.
   The TUI shows the current step on the card and the CLI prints it to stderr.
+- The database is backed up before its schema is upgraded, because an upgrade
+  cannot be undone. The backup is a complete SQLite file in the state directory,
+  such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
+  be made, the database is not upgraded and the error says why. The README
+  explains how to go back to an older version with it.
 
 ### Changed
 

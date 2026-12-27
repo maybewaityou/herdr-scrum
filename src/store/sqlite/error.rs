@@ -29,6 +29,18 @@ pub enum StoreError {
     )]
     LiveBoardInDebugBuild(PathBuf),
 
+    #[error(
+        "the database was not upgraded from schema v{from} to v{to} and is unchanged, \
+         because it could not be backed up to {}: {reason}",
+        .dir.display()
+    )]
+    UpgradeBackupFailed {
+        from: i64,
+        to: i64,
+        dir: PathBuf,
+        reason: String,
+    },
+
     #[error("board not found: {0}")]
     BoardNotFound(String),
 
