@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::{
@@ -108,15 +108,6 @@ pub(super) fn judged_review() -> ItemReview {
         ],
         ..finished_review(ReviewState::Rejected)
     }
-}
-
-pub(super) fn card_text(lines: &[Line<'static>]) -> String {
-    lines
-        .iter()
-        .flat_map(|line| line.spans.iter())
-        .map(|span| span.content.as_ref())
-        .collect::<Vec<_>>()
-        .join("")
 }
 
 pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {

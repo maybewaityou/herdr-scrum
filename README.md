@@ -426,6 +426,21 @@ shows every item. The header names the view.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
+A card shows what you need to scan the board; the details have the rest:
+
+```
+S-5 ◎  5pt · P1       key, marks, points and priority
+  Sync as soon as     title, on at most two lines
+  an agent change…
+  ⚠ needs you         what needs you comes first
+  ● working           status of its agent
+  due 2026-12-31      checks, review, merge, due date
+```
+
+The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
+`◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
+`5·P1` or only the priority.
+
 The board can run the whole sprint loop without the CLI:
 
 - `S` opens the sprint form: days, goal and a **start now / plan only** mode.
@@ -1599,11 +1614,13 @@ same cumulative flow diagram in the TUI. For a closed sprint whose items have
 since moved away, the rebuild undercounts.
 
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
-statuses, with each cell listing the item keys in that status. Lanes are grouped
-by item kind by default; `g` cycles kind, label and agent. Grouping by label
-lists an item in each of its label lanes. The overlay reads the items currently
-shown on the board (respecting the view and filter), skips archived and
-cancelled items, and closes with Esc or `q`.
+statuses, with each cell listing the item keys in that status. Keys that do not
+fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
+shows only the number, such as `+5`. Lanes are grouped by item kind by default;
+`g` cycles kind, label and agent. Grouping by label lists an item in each of its
+label lanes. The overlay reads the items currently shown on the board (respecting
+the view and filter), skips archived and cancelled items, and closes with Esc or
+`q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
 Sprint Review now, and once that is written, whether to go on with the
