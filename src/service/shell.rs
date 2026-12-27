@@ -10,9 +10,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::command_path::{CommandPath, PLUGIN_VARIABLE, command_path};
+use crate::process::Running;
 
 /// How much of the output is kept.
 const OUTPUT_TAIL_CHARS: usize = 2000;
+/// How often what a running command has written is passed on.
+const LIVE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Runs the command `$1`, and kills it with everything it started as soon as
 /// there is a line on stdin, or stdin ends because herdr-scrum is gone.
@@ -98,18 +101,20 @@ pub(super) fn run_supervised(
     live: &mut dyn Write,
 ) -> io::Result<ShellRun> {
     let (log, mut output) = output_file()?;
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()?;
+    let mut running = Running::spawn(
+        command
+            .stdin(Stdio::piped())
+            .stdout(log.try_clone()?)
+            .stderr(log),
+    )?;
 
     let started = Instant::now();
     let mut status = None;
     let mut shown = 0;
-    while status.is_none() && started.elapsed() < timeout {
-        std::thread::sleep(Duration::from_millis(50));
-        status = child.try_wait()?;
+    while status.is_none()
+        && let Some(left) = timeout.checked_sub(started.elapsed())
+    {
+        status = running.wait_for(left.min(LIVE_INTERVAL))?;
         // Only what is there now: a command can write faster than this copies.
         let size = output.metadata()?.len();
         let mut new = Read::by_ref(&mut output).take(size - shown);
@@ -121,10 +126,10 @@ pub(super) fn run_supervised(
     // before the kill.
     let output = read_tail(&mut output)?;
     if status.is_none() {
-        if let Some(mut stdin) = child.stdin.take() {
+        if let Some(mut stdin) = running.take_stdin() {
             let _ = stdin.write_all(b"\n");
         }
-        child.wait()?;
+        running.wait()?;
     }
     Ok(ShellRun { status, output })
 }

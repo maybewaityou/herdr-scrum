@@ -195,6 +195,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
+  Herdr needs about 2 ms, and one operation often makes several. The board now goes on as
+  soon as `herdr` has answered. The same goes for checks, the setup of a worktree and the
+  planner, which could take 50 ms longer than necessary.
 - Starting an agent takes five seconds longer: the board makes sure that it has no
   question of its own before it sends the brief.
 - When an agent does not start or does not get its brief, the message gives the reason
@@ -254,6 +258,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before.
+- In `worktree` mode the Reviewer and the Finalizer do not repeat them either, which saves
+  up to two full runs per item. Once every check has passed on the commit under review,
+  the brief lists the results and asks the Reviewer to spend its time on the code, the
+  acceptance criteria and trying the change out. It may leave those entries out of
+  `--dod-json`: they are filled in from the results, marked with `checked_commit`. An entry
+  that it reports as unmet stays unmet. The Finalizer goes straight to `item finalize
+  finish` if the Base Branch has no new commits, and tests as before if it has.
 - The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in
@@ -366,6 +377,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Neither do dry runs.
 - Automatic backups of a board no longer delete those of another one whose slug starts
   the same, such as `api` and `api-client`, or take them for its own and skip a backup.
+- What you write in your editor is no longer lost when it cannot be saved. If a field is
+  wrong, the title is empty, the database refuses the item or the editor exits with an
+  error, `item edit` and `e` in the TUI keep the text. They say which fields are wrong
+  and where the text is, and the next edit of the item goes on from it, with the reason
+  above the text. Until then the details of the item show the reason and where it is.
+  Emptying the file discards it. `retro write --draft` keeps your notes in the same way,
+  also when you answer no, and then does not ask the planner again. In the forms of the
+  TUI and its Retrospective, the text stays there if the editor fails.
+- `item edit` without flags and `e` no longer drop a line above `# Description` that is no
+  field, such as a misspelled name or a description without its heading. They say so
+  instead of saving the item without it.
+- An item can only be open in one editor at a time. The second one used to overwrite what
+  the first one had saved.
+- `$VISUAL` or `$EDITOR` counts as not set if it is empty. The text itself used to be run
+  as a command.
 - Sending a message with `p` in the TUI no longer stops the board until Herdr answers,
   which can take up to 90 seconds. The form closes at once and the card says
   `messaging…`; until the message has arrived, other actions such as a second message, a

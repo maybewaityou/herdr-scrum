@@ -1,8 +1,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use super::dto::{
@@ -11,6 +10,7 @@ use super::dto::{
     WorkspaceList, WorktreeCreated, WorktreeList,
 };
 use crate::config;
+use crate::process::output_within;
 
 /// Read-only calls answer quickly; a wedged server must not freeze the TUI.
 ///
@@ -54,12 +54,6 @@ fn takes_long(args: &[&str]) -> bool {
             | (Some("worktree"), Some("create" | "open"))
             | (Some("plugin"), Some("pane"))
     )
-}
-
-fn read_all(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
-    let mut buffer = Vec::new();
-    pipe.read_to_end(&mut buffer)?;
-    Ok(buffer)
 }
 
 #[derive(Debug, Clone)]
@@ -532,69 +526,10 @@ impl Herdr {
     }
 
     fn run_output(&self, args: &[&str], timeout: Duration) -> Result<Output, HerdrError> {
-        let mut child = Command::new(&self.bin)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(HerdrError::Spawn)?;
-
-        let stdout = child.stdout.take().ok_or_else(|| {
-            HerdrError::Spawn(std::io::Error::other("stdout pipe was not captured"))
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            HerdrError::Spawn(std::io::Error::other("stderr pipe was not captured"))
-        })?;
-
-        // Drain both pipes concurrently; `Command::output()` would block on a
-        // child that fills a pipe, and there would be no way to time it out.
-        let stdout_reader = std::thread::spawn(move || read_all(stdout));
-        let stderr_reader = std::thread::spawn(move || read_all(stderr));
-
-        let deadline = Instant::now() + timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        // Do not join: a grandchild could still hold the write
-                        // end. Dropping detaches the readers; they exit when
-                        // the pipes close.
-                        drop(stdout_reader);
-                        drop(stderr_reader);
-                        return Err(HerdrError::Timeout {
-                            command: format!("{} {}", self.bin, args.join(" ")),
-                            secs: timeout.as_secs(),
-                        });
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(source) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    drop(stdout_reader);
-                    drop(stderr_reader);
-                    return Err(HerdrError::Spawn(source));
-                }
-            }
-        };
-
-        let stdout = stdout_reader
-            .join()
-            .map_err(|_| HerdrError::Spawn(std::io::Error::other("stdout reader panicked")))?
-            .map_err(HerdrError::Spawn)?;
-        let stderr = stderr_reader
-            .join()
-            .map_err(|_| HerdrError::Spawn(std::io::Error::other("stderr reader panicked")))?
-            .map_err(HerdrError::Spawn)?;
-
-        Ok(Output {
-            status,
-            stdout,
-            stderr,
+        let mut command = Command::new(&self.bin);
+        output_within(command.args(args), timeout)?.ok_or_else(|| HerdrError::Timeout {
+            command: format!("{} {}", self.bin, args.join(" ")),
+            secs: timeout.as_secs(),
         })
     }
 

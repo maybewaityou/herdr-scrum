@@ -99,6 +99,7 @@ pub fn move_one(
                     language: config.agent_language(),
                     auto_review: options.accepting,
                     returns_unmerged: auto_review::is_on(config, board),
+                    dod: config.dod_for(&board.slug).items.clone(),
                 },
             )?;
             if let Some(mut started) = started {

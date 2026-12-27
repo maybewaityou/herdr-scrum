@@ -4,6 +4,8 @@ On 2026-12-27 the human decided that an item approved by a **Reviewer** may go t
 
 When an item is approved, its checks have run, an independent agent has judged every **Acceptance Criterion**, and the Finalizer still tests the work together with its Base Branch. A human who only confirms that adds a wait and no judgement, and every item that depends on this one waits as well.
 
+The Finalizer leaves that test out in one case, which the human agreed to on the same day: every check of the Definition of Done has passed on the item's commit, and merging the Base Branch into it brings in nothing new. What enters the Base Branch then is the very commit that was checked, so another run could only repeat a known result. For the same reason the Reviewer of that commit does not run the checks again. Without a result, with a failed check or uncommitted changes, outside of `worktree` mode, and as soon as the merge brings in a commit, they test as before.
+
 The price is that work enters the Base Branch before anyone has looked at it. A criterion that is wrong or missing, and a Reviewer that errs, are only noticed afterwards. So is a bad resolution of a merge conflict: the Finalizer makes it after the review. These rules limit the damage:
 
 - **Only reviewed work is accepted.** The checkout has to be at the commit that the Reviewer was given, without uncommitted changes, and the Finalizer may only add merges with the Base Branch. New files count as changes even if the user has Git hide them, and a repository without a commit is not taken for a board without Git.
@@ -21,6 +23,7 @@ Both settings are off by default, and a board can turn either off for itself.
 - **Keep the human's acceptance** (ADR 0002): rejected as the only way to work. It remains the default, and each board can keep it.
 - **Accept in the process that records the verdict**, as `auto_done` used to: rejected. That process belongs to the Reviewer, whose sandbox may keep it from reaching Herdr, and then no Finalizer starts. The acceptance is a recorded step of the Automatic Review instead. Any process that reaches Herdr can take it, normally the next sync, and only one of them does.
 - **Merge without the Finalizer**, as a Reviewer has already judged the item: rejected. The Reviewer sees the item's branch, not what it becomes together with the Base Branch.
+- **Test after every merge**, also when it brings in nothing new, as the Finalizer did at first: rejected. In one Sprint that was so for 6 of 18 merges. Each run took more than a minute and slowed down the agents that worked at the same time, and it tested a commit that had already passed.
 - **Leave every failed merge to the human**: rejected. Several agents work at the same time, so an item often passes its review and then fails together with what was merged in the meantime. The human could only pass the Finalizer's note on to the agent, which takes no judgement.
 - **Return an item after every failed merge**: rejected. No change to the item helps against a missing permission or a Base Branch whose own tests fail, and a round of Rework would hide that from the human.
 - **Let the Finalizer change the code**: rejected. That change would enter the Base Branch without a review.

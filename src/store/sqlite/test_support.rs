@@ -150,6 +150,7 @@ pub(super) fn start_test_review_for(
             head_ref: None,
             commit: None,
             auto_review,
+            settled: &[],
         })
         .expect("start review")
 }

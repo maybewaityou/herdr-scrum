@@ -61,6 +61,7 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             language: config.agent_language(),
             auto_review: None,
             returns_unmerged: false,
+            dod: config.dod_for(&board.slug).items.clone(),
         },
     )?
     .ok_or_else(|| {
