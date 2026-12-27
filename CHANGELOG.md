@@ -66,8 +66,29 @@ intends to follow [Semantic Versioning](https://semver.org/).
   gives `D` to another action, that entry is ignored now; choose another character.
 - `item focus KEY` jumps in Herdr to whoever is working on the item, as `f` does
   in the TUI.
+- When a sprint closes while the TUI is open, with `X`, from the CLI or because it
+  was overdue, the board asks whether to hold its Sprint Review now, and then its
+  Retrospective. Both can be skipped; `I` and `T` open them later.
+- `T` in the TUI opens the Retrospective: the sprint's data, what was returned
+  from Review or blocked, the time in each stage, and your notes. `d` has the
+  planner backend draft the notes from the board's records, `e` opens them in
+  `$EDITOR` and `w` writes the document. A draft has to go through the editor
+  before it can be written, and only the actions you select become `improvement`
+  items in the Product Backlog.
+- `retro write --draft` does the same in the CLI. Without a terminal, or with
+  `--json`, it only prints the draft. `retro write --from FILE` (`-` for stdin)
+  takes edited notes; actions marked `[x]` go into the Product Backlog.
+- The Retrospective document has new sections: *Rework* with the reasons, *Time in
+  each stage*, and the unfinished items that went back to the Product Backlog,
+  whose impediments used to be missing.
 
 ### Changed
+
+- `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
+  started, instead of always the active or last closed one. `T` does the same.
+- `T` on the board is now taken by the new `retro` action. If you had bound
+  another action to `T` under `[keys]`, that binding is ignored until you also
+  bind `retro` to a free key.
 
 - `sync --watch` reports every change that agents caused since its previous poll,
   not only those it made itself, because the event hook usually gets there first.
@@ -118,6 +139,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Writing the Sprint Review with `w` in the TUI now records that it was held, so
+  the Facilitator stops reminding you, and no longer replaces an existing document
+  without asking.
+- `sprint review` no longer counts as held when it only prints the review
+  (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
 - `f` without a selected item no longer claims that the item has no agent.
 - The Base Branch only gets work that passed its tests. The finalizer used to

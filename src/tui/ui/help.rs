@@ -121,6 +121,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("F", "cumulative flow for the active/closed sprint"),
             ("W", "swimlanes by kind/label/agent"),
             ("I", "sprint review: increment + feedback"),
+            ("T", "retrospective: what happened + your notes"),
             ("G", "requirements → sprint planner"),
         ],
     },
@@ -159,6 +160,29 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("r", "refresh"),
             ("w", "write Markdown"),
             ("Esc / q / t", "close"),
+        ],
+    },
+    HelpSection {
+        title: "Sprint Review (I)",
+        keys: &[
+            ("j / k  ↑ / ↓", "scroll"),
+            ("a", "add feedback to the Product Backlog"),
+            ("w", "write docs/review, counts as held"),
+            ("r", "refresh"),
+            ("Esc / q / I", "close"),
+        ],
+    },
+    HelpSection {
+        title: "Retrospective (T)",
+        keys: &[
+            ("j / k  ↑ / ↓", "scroll"),
+            ("d", "draft the notes with the planner"),
+            ("e", "edit the notes in $EDITOR"),
+            ("Tab / Shift-Tab", "next / previous action"),
+            ("Space", "select the action for the Product Backlog"),
+            ("w", "write docs/retro, counts as held"),
+            ("r", "refresh"),
+            ("Esc / q / T", "close"),
         ],
     },
     HelpSection {

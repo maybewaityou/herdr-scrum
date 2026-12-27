@@ -266,7 +266,8 @@ herdr-scrum report cycle --format json
 herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
 herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
-# 回顾模板(docs/retro/<冲刺名>.md)
+# 回顾(docs/retro/<冲刺名>.md)与可跟踪的行动项
+herdr-scrum retro write --draft      # 规划后端起草笔记,由你修改
 herdr-scrum retro write --sprint sprint-1
 herdr-scrum retro write --sprint sprint-1 --force --edit
 herdr-scrum retro add-action --sprint sprint-1 "PR 控制在 300 行以内"
@@ -462,7 +463,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -658,8 +659,9 @@ standup_at = "off"
   取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
   无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
 
-`sprint review` 与 `retro write` 会在冲刺上记录举行时间(`review_held_at`、`retro_held_at`)。
-哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
+(`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
 
 ### 产品目标(Product Goal)
 
@@ -770,11 +772,17 @@ auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 TUI 中按 `W` 打开泳道图:行为泳道、列为六种状态,格子内是该状态下的工作项 key。默认按工作项类型分组,按 `g` 可在类型、标签、Agent 之间循环;按标签分组时一个工作项会出现在它的每个标签泳道中。泳道图读取的是当前看板正在显示的工作项(受冲刺视图与过滤影响),归档项和已取消项不显示;`Esc` 或 `q` 关闭。
 
-`retro write` 会在 `docs/retro/<冲刺名>.md`(或用 `--out`)生成 Markdown 回顾模板,包含日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成工作项,以及空的"What went well / What to improve / Action items"小节。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
+TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问是否现在整理 Sprint Review;写完后再询问是否接着整理回顾。两步都可以跳过,之后随时按 `I` 和 `T` 打开。它们针对正在查看的冲刺(`V`),否则针对活跃冲刺或最近关闭的冲刺。
+
+`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
+
+加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
+
+TUI 中按 `T` 可以做同样的事:`d` 在后台起草,`e` 在编辑器中打开笔记,`Tab` 和 `Space` 选择行动项,`w` 写入。草稿必须先经过编辑器,`w` 才会写入。文档已存在时,由你选择覆盖还是保留。退出看板之前,尚未写入的笔记可以再按 `T` 恢复。
 
 回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也可用于 `item new --kind`。
 
-`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档。配置
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。配置
 
 ```toml
 [sprint_review]
@@ -830,6 +838,8 @@ TUI 的工作项操作与 CLI 对应:
 | `item list --status cancelled` | `C` 切换 Cancelled 列 |
 | `item list --include-archived` | `H` 切换 Archived 列 |
 | `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
+| `sprint review` | `I`(`a` 添加反馈,`w` 写入文档) |
+| `retro write` | `T`(`d` 由规划后端起草,`e` 编辑笔记,`w` 写入文档) |
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
 | `report cfd` | `F`(活跃冲刺或最近关闭冲刺的累积流图) |
 | — | `W`(按类型/标签/Agent 分组的泳道图,`g` 切换维度) |

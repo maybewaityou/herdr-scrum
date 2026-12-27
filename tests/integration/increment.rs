@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::common::{git, git_init, scrum, scrum_json, walk_to_review, write_config};
+use crate::common::{fake_planner, git, git_init, scrum, scrum_json, walk_to_review, write_config};
 
 #[test]
 fn m7_retro_write_generates_a_template() {
@@ -359,4 +359,74 @@ fn retro_actions_become_improvements_and_carry_into_the_next_retro() {
         &["retro", "actions", "--all", "--json"],
     );
     assert_eq!(all.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_drafted_retro_is_written_only_after_the_human_edited_it() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    let planner = fake_planner(
+        temp.path(),
+        r#"Here it is: {"went_well": ["S-1 shipped"], "to_improve": ["Slow reviews"],
+            "actions": ["Smaller items", "Review daily"]}"#,
+    );
+    write_config(
+        &config,
+        &format!(
+            "[sprint_planner]\ncommand = \"{}\"\nargs = [\"--fake\"]\n",
+            planner.display()
+        ),
+    );
+    let run = |args: &[&str]| scrum(&state, &config, &project, args);
+    let json = |args: &[&str]| scrum_json(&state, &config, &project, args);
+    let document = project.join("docs/retro/s1.md");
+    json(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
+
+    // Without a terminal the draft is only printed.
+    let drafted = json(&["retro", "write", "--draft", "--json"]);
+    assert_eq!(drafted["written"], false);
+    assert_eq!(drafted["draft"]["went_well"], "- S-1 shipped");
+    assert_eq!(drafted["draft"]["actions"][0]["selected"], false);
+    let printed = run(&["retro", "write", "--draft"]);
+    assert!(printed.status.success(), "{printed:?}");
+    let draft = String::from_utf8(printed.stdout).expect("utf-8");
+    assert_eq!(drafted["markdown"], draft.as_str());
+    assert!(!document.exists());
+    let current = json(&["sprint", "current", "--json"]);
+    assert!(current["sprint"]["retro_held_at"].is_null(), "{current}");
+    let actions = json(&["retro", "actions", "--json"]);
+    assert_eq!(actions.as_array().unwrap().len(), 0, "{actions}");
+
+    // The human picks one action and rewords an observation.
+    let notes = draft
+        .replace("- [ ] Review daily", "- [x] Review daily")
+        .replace("Slow reviews", "Reviews waited two days");
+    let notes_file = temp.path().join("notes.md");
+    fs::write(&notes_file, notes).expect("notes");
+    let from = ["retro", "write", "--from", notes_file.to_str().unwrap()];
+    let written = json(&[&from[..], &["--json"]].concat());
+    assert_eq!(written["written"], true);
+    assert_eq!(written["actions"].as_array().unwrap().len(), 1);
+    let actions = json(&["retro", "actions", "--json"]);
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+    assert_eq!(actions[0]["title"], "Review daily");
+    assert_eq!(actions[0]["external_ref"], "retro:s1");
+    let text = fs::read_to_string(&document).expect("document");
+    assert!(text.contains("- Reviews waited two days\n"), "{text}");
+    assert!(text.contains("Review daily — Backlog\n"), "{text}");
+    assert!(text.contains("\n- Smaller items\n"), "{text}");
+    let current = json(&["sprint", "current", "--json"]);
+    assert!(current["sprint"]["retro_held_at"].is_string(), "{current}");
+
+    // A second time nothing changes, neither the document nor the backlog.
+    let again = run(&from);
+    assert!(!again.status.success(), "{again:?}");
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
+    assert_eq!(fs::read_to_string(&document).unwrap(), text);
+    let actions = json(&["retro", "actions", "--json"]);
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
 }

@@ -209,7 +209,7 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
 - [ ] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
   Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。
 - [x] **升级前备份**(来自 M13 的 Retro):升级数据库结构之前先备份,备份失败就不升级。
-- [ ] **整理 Review 与 Retro**:关闭冲刺后看板询问是否整理;Retro 可以由规划后端起草,人修改并挑选行动项
+- [x] **整理 Review 与 Retro**:关闭冲刺后看板询问是否整理;Retro 可以由规划后端起草,人修改并挑选行动项
   (见 [ADR 0001](adr/0001-facilitator-never-decides.md))。
 
 **验收**:一个工作项被 Reviewer 退回后自动返工并再次审核,人只收到「等待接受」一条通知;连续退回 2 轮后停在

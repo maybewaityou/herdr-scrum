@@ -8,7 +8,11 @@ use super::view::{
     BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView, SwimlaneGroup,
     SwimlaneView,
 };
-use crate::domain::{Completion, Sprint};
+use crate::domain::{Completion, ScrumEvent, Sprint};
+use crate::service::increment::{
+    SprintReview, add_feedback, build_sprint_review, render_sprint_review_markdown, review_doc_path,
+};
+use crate::service::sprint_events::{DocumentOutcome, write_document};
 use crate::service::{attach_sprint_goal, build_standup_report, render_standup_markdown};
 use crate::store::{ItemFilter, SprintFilter, StoreError};
 use crate::tui::ui;
@@ -267,33 +271,20 @@ impl App {
     /// Write the Markdown report next to the repository (or in the current
     /// directory when the board has no repo root).
     /// The sprint a review covers: the active one, else the last closed.
-    fn review_sprint(&self) -> anyhow::Result<Sprint> {
-        match self.store.current_sprint(self.board.id)? {
-            Some(sprint) => Ok(sprint),
-            None => self
-                .store
-                .last_closed_sprint(self.board.id)?
-                .ok_or_else(|| anyhow::anyhow!("no active or closed sprint")),
-        }
+    fn sprint_review_snapshot(&self, sprint: &Sprint) -> anyhow::Result<SprintReview> {
+        build_sprint_review(&self.store, &self.config, &self.board, sprint)
     }
 
-    fn sprint_review_snapshot(&self) -> anyhow::Result<crate::service::increment::SprintReview> {
-        let sprint = self.review_sprint()?;
-        crate::service::increment::build_sprint_review(
-            &self.store,
-            &self.config,
-            &self.board,
-            &sprint,
-        )
-    }
-
-    pub(super) fn open_sprint_review(&mut self) {
-        match self.sprint_review_snapshot() {
+    /// `retro_next` when the sprint has just closed.
+    pub(super) fn open_sprint_review(&mut self, sprint: &Sprint, retro_next: bool) {
+        match self.sprint_review_snapshot(sprint) {
             Ok(review) => {
                 self.view.sprint_review = Some(SprintReviewView {
                     review,
                     scroll: 0,
                     feedback_input: None,
+                    existing: None,
+                    retro_next,
                     message: None,
                 });
                 self.view.info(
@@ -305,9 +296,11 @@ impl App {
     }
 
     pub(super) fn add_review_feedback(&mut self, text: &str) {
-        let result = self.review_sprint().and_then(|sprint| {
-            crate::service::increment::add_feedback(&mut self.store, &self.board, &sprint, text)
-        });
+        let Some(view) = &self.view.sprint_review else {
+            return;
+        };
+        let sprint = &view.review.sprint;
+        let result = add_feedback(&mut self.store, &self.board, sprint, text);
         let message = match result {
             Ok(item) => {
                 self.reload_requested = true;
@@ -319,7 +312,10 @@ impl App {
     }
 
     pub(super) fn refresh_sprint_review(&mut self, message: Option<String>) {
-        let snapshot = self.sprint_review_snapshot();
+        let Some(view) = &self.view.sprint_review else {
+            return;
+        };
+        let snapshot = self.sprint_review_snapshot(&view.review.sprint);
         if let Some(view) = &mut self.view.sprint_review {
             match snapshot {
                 Ok(review) => {
@@ -331,28 +327,76 @@ impl App {
         }
     }
 
-    pub(super) fn write_sprint_review(&mut self) {
-        let Some(view) = &self.view.sprint_review else {
+    pub(super) fn write_sprint_review(&mut self, overwrite: bool) {
+        let Some(view) = &mut self.view.sprint_review else {
             return;
         };
-        let markdown = crate::service::increment::render_sprint_review_markdown(&view.review);
-        let message =
-            match crate::service::increment::review_doc_path(&self.board, &view.review.sprint) {
-                Some(path) => {
-                    let written = path
-                        .parent()
-                        .map(std::fs::create_dir_all)
-                        .unwrap_or(Ok(()))
-                        .and_then(|()| std::fs::write(&path, markdown));
-                    match written {
-                        Ok(()) => format!("wrote {}", path.display()),
-                        Err(error) => format!("write: {error}"),
-                    }
+        let review = &view.review;
+        let Some(path) = review_doc_path(&self.board, &review.sprint) else {
+            view.message =
+                Some(ui::tr("not written: the board has no repository root").to_string());
+            return;
+        };
+        let outcome = write_document(
+            &mut self.store,
+            &review.sprint,
+            ScrumEvent::SprintReview,
+            &path,
+            overwrite,
+            |_| Ok(render_sprint_review_markdown(review)),
+        );
+        let shown = self.shown_path(&path);
+        match outcome {
+            Ok(DocumentOutcome::Written) => {
+                let message = ui::fill("wrote {}", std::slice::from_ref(&shown));
+                self.after_sprint_review(message, Some(shown));
+            }
+            Ok(DocumentOutcome::Kept) => {
+                if let Some(view) = &mut self.view.sprint_review {
+                    view.existing = Some(shown);
                 }
-                None => "write: the board has no repository root".to_string(),
-            };
-        if let Some(view) = &mut self.view.sprint_review {
-            view.message = Some(message);
+            }
+            Err(error) => {
+                if let Some(view) = &mut self.view.sprint_review {
+                    view.message = Some(format!("write: {error:#}"));
+                }
+            }
+        }
+    }
+
+    pub(super) fn keep_sprint_review(&mut self) {
+        let Some(view) = &mut self.view.sprint_review else {
+            return;
+        };
+        let sprint_id = view.review.sprint.id;
+        match self
+            .store
+            .record_scrum_event_held(sprint_id, ScrumEvent::SprintReview)
+        {
+            Ok(()) => {
+                let message = ui::tr("the document stays as it is and counts as held");
+                self.after_sprint_review(message.to_string(), None);
+            }
+            Err(error) => view.message = Some(format!("write: {error}")),
+        }
+    }
+
+    /// The Sprint Review was held. After the end of a sprint the Retrospective
+    /// is next; otherwise the overlay stays open.
+    fn after_sprint_review(&mut self, message: String, wrote: Option<String>) {
+        match &mut self.view.sprint_review {
+            Some(view) if !view.retro_next => view.message = Some(message),
+            _ => self.finish_sprint_review(message, wrote),
+        }
+    }
+
+    /// Close the overlay, and go on to the Retrospective if that is next.
+    pub(super) fn finish_sprint_review(&mut self, message: String, wrote: Option<String>) {
+        if let Some(view) = self.view.sprint_review.take() {
+            self.view.info(message);
+            if view.retro_next {
+                self.ask_about(&view.review.sprint, ScrumEvent::Retrospective, wrote);
+            }
         }
     }
 

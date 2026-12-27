@@ -40,6 +40,7 @@ pub enum KeyAction {
     Cfd,
     Swimlane,
     SprintReview,
+    Retro,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +82,7 @@ pub struct Keymap {
     cfd: char,
     swimlane: char,
     sprint_review: char,
+    retro: char,
 }
 
 impl Default for Keymap {
@@ -123,15 +125,17 @@ impl Default for Keymap {
             cfd: 'F',
             swimlane: 'W',
             sprint_review: 'I',
+            retro: 'T',
         }
     }
 }
 
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
-    // First, because it came later than the others: once it is bound elsewhere,
-    // an action that a user had on `w` before keeps that key.
+    // First, because they came later than the others: once they are bound
+    // elsewhere, an action that a user had on `w` or `T` before keeps that key.
     ("rework", KeyAction::Rework),
+    ("retro", KeyAction::Retro),
     ("new_item", KeyAction::NewItem),
     ("edit", KeyAction::Edit),
     ("move", KeyAction::Move),
@@ -239,6 +243,7 @@ impl Keymap {
             KeyAction::Cfd => self.cfd,
             KeyAction::Swimlane => self.swimlane,
             KeyAction::SprintReview => self.sprint_review,
+            KeyAction::Retro => self.retro,
         }
     }
 
@@ -281,6 +286,7 @@ impl Keymap {
             KeyAction::Cfd => self.cfd = character,
             KeyAction::Swimlane => self.swimlane = character,
             KeyAction::SprintReview => self.sprint_review = character,
+            KeyAction::Retro => self.retro = character,
         }
     }
 }
@@ -312,16 +318,22 @@ mod tests {
     }
 
     #[test]
-    fn w_can_go_to_another_action_once_rework_moves() {
-        let bind = |keys: &[(&str, &str)]| {
+    fn the_key_of_a_later_action_is_free_once_that_moves() {
+        let bind = |keys: &[(&str, &str)], character| {
             let keys = keys
                 .iter()
                 .map(|(name, key)| (name.to_string(), key.to_string()));
-            Keymap::from_config(&keys.collect()).action_for('w')
+            Keymap::from_config(&keys.collect()).action_for(character)
         };
-        for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
-            assert_eq!(bind(&[(name, "w")]), Some(KeyAction::Rework));
-            assert_eq!(bind(&[(name, "w"), ("rework", "y")]), Some(action));
+        for (key, later, moved) in [
+            ("w", "rework", KeyAction::Rework),
+            ("T", "retro", KeyAction::Retro),
+        ] {
+            let character = key.chars().next().unwrap();
+            for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
+                assert_eq!(bind(&[(name, key)], character), Some(moved));
+                assert_eq!(bind(&[(name, key), (later, "y")], character), Some(action));
+            }
         }
     }
 

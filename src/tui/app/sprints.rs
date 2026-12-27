@@ -250,6 +250,7 @@ impl App {
                 }
                 self.view.info(message);
                 self.reload_requested = true;
+                self.ask_about_events(&summary.sprint);
             }
             Err(error) => {
                 self.view.pending_close_sprint = None;

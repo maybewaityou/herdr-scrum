@@ -42,6 +42,7 @@ impl App {
                     form.text = text;
                 }
             }
+            TextTarget::Retro => self.apply_retro_text(&text),
         }
     }
 
