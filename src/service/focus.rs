@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::boot::waiting_agent;
 use super::start::{item_label, worktree_branch};
 use crate::domain::{Board, FinalizeState, Item, ItemFinalize, ItemReview, Status};
 use crate::herdr::client::HerdrError;
@@ -182,7 +183,12 @@ pub fn focus_item(
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let seat = Seat::of(store, &item)?;
+    let mut seat = Seat::of(store, &item)?;
+    // Nothing goes on before that one has an answer.
+    let waiting = waiting_agent(herdr, board, &item).and_then(|agent| agent.name);
+    if waiting.is_some() {
+        seat.agent = waiting;
+    }
     let focused = |place| {
         Ok(Focused {
             key: item.key.clone(),

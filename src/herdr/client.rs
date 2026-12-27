@@ -25,7 +25,7 @@ fn timeout_for(args: &[&str]) -> Duration {
     let action = args.get(1).copied();
     let long = matches!(
         (args.first().copied(), action),
-        (Some("agent"), Some("start" | "prompt"))
+        (Some("agent"), Some("start" | "prompt" | "wait"))
             | (Some("workspace" | "tab"), Some("create"))
             | (Some("worktree"), Some("create" | "open"))
             | (Some("plugin"), Some("pane"))
@@ -239,6 +239,26 @@ impl Herdr {
         }
     }
 
+    /// Whether an agent comes to wait for an answer within `time`. Returns as soon
+    /// as it does.
+    pub fn agent_blocks_within(&self, target: &str, time: Duration) -> Result<bool, HerdrError> {
+        let time = time.as_millis().to_string();
+        let args = [
+            "agent",
+            "wait",
+            target,
+            "--until",
+            "blocked",
+            "--timeout",
+            &time,
+        ];
+        match self.run_ok(&args) {
+            Ok(()) => Ok(true),
+            Err(error) if error.code() == Some("timeout") => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn agent_prompt(&self, target: &str, text: &str) -> Result<Agent, HerdrError> {
         let result: AgentResult = self.run_json(&["agent", "prompt", target, text])?;
         Ok(result.agent)
@@ -391,6 +411,10 @@ impl Herdr {
     pub fn pane_zoom(&self, pane_id: &str, on: bool) -> Result<(), HerdrError> {
         let mode = if on { "--on" } else { "--off" };
         self.run_ok(&["pane", "zoom", pane_id, mode])
+    }
+
+    pub fn pane_close(&self, pane_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["pane", "close", pane_id])
     }
 
     /// Set a token that stays for as long as the pane does.
@@ -666,6 +690,13 @@ impl HerdrError {
         matches!(self, Self::Command { message, .. } if message.starts_with("agent_blocked"))
     }
 
+    /// Whether an agent did not get through its start because it waits for an answer.
+    /// It is still there. The code alone does not say that.
+    pub fn is_blocked_at_start(&self) -> bool {
+        self.code() == Some("agent_not_ready")
+            && matches!(self, Self::Command { message, .. } if message.contains("is blocked"))
+    }
+
     /// The error without the command line, which for a prompt holds all of its
     /// text.
     pub fn reason(&self) -> String {
@@ -827,6 +858,7 @@ echo '{{"result":{{"plugin_pane":{{"entrypoint":"diff","pane":{{"pane_id":"w1:p2
     fn timeout_for_classifies_write_commands() {
         assert_eq!(timeout_for(&["agent", "start"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["agent", "prompt"]), WRITE_TIMEOUT);
+        assert_eq!(timeout_for(&["agent", "wait"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["workspace", "create"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["tab", "create"]), WRITE_TIMEOUT);
         assert_eq!(timeout_for(&["agent", "list"]), READ_TIMEOUT);

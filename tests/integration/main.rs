@@ -31,4 +31,5 @@ mod scripts;
 mod sprints;
 mod start;
 mod sync;
+mod waiting_at_start;
 mod watch;

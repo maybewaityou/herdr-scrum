@@ -537,6 +537,26 @@ agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
 - `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
 - 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
 
+### Agent 启动时要你确认
+
+Agent 接手工作之前,可能先有自己的问题要问。例如 Codex 第一次在某个仓库里运行时,会问你是否信任这个目录。这只能由你回答:此时不会发送任务简报,看板会停下并说明,例如:
+
+> S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it (`f` on the board), then start the review again (`v`)
+
+1. 在工作项上按 `f`,或运行 `herdr-scrum item focus S-1`,跳到这个 Agent(它的标签页一直开着),在那里回答。
+2. 按提示里的键重新启动。原来的标签页随即关闭,新启动的 Agent 会收到任务简报:
+
+| 谁在问 | 工作项停在 | 重新启动 |
+|---|---|---|
+| 审核者,包括[自动审核](#自动审核automatic-review)请的 | Review | `v`,或 `item review start S-1` |
+| 你启动的工作项的实现 Agent | Ready | `s`,或 `item start S-1` |
+| [返工](#返工rework)时新启动的实现 Agent | Review | `w`,或 `item rework S-1 "原因"` |
+| 收尾 Agent(Finalizer) | Review | `d`,或 `item move S-1 done` |
+
+Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每个仓库只会遇到一次。工作项历史里保留这条说明。只有像自动审核那样,不是你当场要求启动 Agent 时,才会[通知](#通知)你;否则命令或看板会直接显示。
+
+为了发现这类问题,每次启动都会在发送简报前多观察新 Agent 五秒。因为其他原因没能启动时,提示会说明原因,标签页也会关闭。
+
 ### 完工报告(Completion Report)
 
 Agent 停下不等于完工:它可能只是在提问。因此任务简报要求它明确报告,最后一步是运行:
@@ -643,6 +663,7 @@ enforce = "block"
 - 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
 - 审核者没有给出结论就退出或停下。不会另请一个,也不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
 - 校验被中断、审核者启动不了,或工作项退不回去,例如它的 Agent 正在等待审批(Waiting for Approval)。
+- 审核者[启动时要你确认](#agent-启动时要你确认)。这时卡片会直接说明:「⚠ codex 在 demo 等你确认：先按 f，再按 v」。
 
 其他细节:
 
@@ -880,7 +901,7 @@ auto_done = false   # true:审核通过后自动接受,不需要你操作(自动
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
 
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 

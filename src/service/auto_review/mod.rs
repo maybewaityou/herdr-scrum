@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use anyhow::anyhow;
 use jiff::{SignedDuration, Timestamp};
 
+use super::boot::is_waiting;
 use super::dod::{check_dir, clean_commit, head, is_clean};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
@@ -857,7 +858,10 @@ impl<'a> Conductor<'a> {
         let outcome = match asked {
             Ok(outcome) => outcome,
             Err(error) => {
-                let note = AutoReview::NOT_STARTED.replace("{}", &format!("{error:#}"));
+                let note = match format!("{error:#}") {
+                    why if is_waiting(&error) => why,
+                    why => AutoReview::NOT_STARTED.replace("{}", &why),
+                };
                 return self.stop(review, StopCause::Failed, Some(&note));
             }
         };

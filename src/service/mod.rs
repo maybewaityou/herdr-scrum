@@ -2,6 +2,7 @@ pub mod auto_review;
 pub mod backup;
 pub mod badges;
 pub mod board_pane;
+mod boot;
 pub mod cleanup;
 mod completion;
 pub mod diff;

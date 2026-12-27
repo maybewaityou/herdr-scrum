@@ -249,16 +249,16 @@ fn forget_approval(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError>
 pub(super) const WITHOUT_VERDICT: &str =
     "a.step = 'stopped' AND a.stop_cause = 'no_verdict' AND a.superseded_at IS NULL";
 
-/// End an Automatic Review that has no verdict or could not accept the item, now
-/// that a human has started somebody who sees to that. It does not need them any
-/// more.
+/// End an Automatic Review that has no verdict, could not start or return somebody,
+/// or could not accept the item, now that a human has started somebody who sees to
+/// that. It does not need them any more.
 pub(super) fn end_for_human(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         &format!(
             "UPDATE auto_review AS a SET superseded_at = ?1
              WHERE a.item_id = ?2 AND a.superseded_at IS NULL
                AND (({WITHOUT_VERDICT}) OR a.step = 'accepting'
-                    OR (a.step = 'stopped' AND a.stop_cause = 'not_accepted'))"
+                    OR (a.step = 'stopped' AND a.stop_cause IN ('failed', 'not_accepted')))"
         ),
         params![now_rfc3339(), item_id],
     )?;

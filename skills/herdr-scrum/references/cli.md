@@ -116,6 +116,17 @@ command exits with the end of the output, and the item stays in Ready with a
 start again; every start repeats the preparation. `--dry-run` runs nothing and
 reports the command as `.setup`.
 
+If the new agent has a question of its own before it takes any work, such as whether
+to trust the repository, it gets no brief. The command fails with `... is Waiting for
+Approval in <repository>; answer it ..., then start the item again`, the agent's tab
+stays open, and the item stays in Ready. Only the human answers such a question: relay
+the message, and never confirm it for them, for example with `herdr agent send-keys`.
+Afterwards the same command starts the item and closes that tab. `item review start`,
+`item rework` and `item move <key> done` with a finalizer behave alike and leave the
+item in Review. The history keeps the reason, here and when an agent does not start for
+another reason: as `start_failed` for `item start` and `item rework`, and as
+`review_cancelled` or `finalize_cancelled` otherwise.
+
 ### `item rework`
 
 `item rework` returns an item from `Review` to `In Progress`, gives the reason to
@@ -171,8 +182,10 @@ reads stdin; passing both a message and `--from-file` is an error.
 
 `item focus` moves the user's Herdr focus to the Finalizer while a finalize is
 pending, to the Reviewer while a review is pending, and otherwise to the
-Developer Agent. If that agent is not running, it tries the agent's tab, then
-its workspace, then the item's worktree, whose workspace it reopens if needed.
+Developer Agent. An agent that has a question at its start (see
+[`item start`](#item-start)) comes first. If the agent is not running, it tries the
+agent's tab, then its workspace, then the item's worktree, whose workspace it reopens
+if needed.
 
 - `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
   and `target` (the agent name, the Herdr id or the worktree path).

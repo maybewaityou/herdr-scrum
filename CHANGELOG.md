@@ -150,6 +150,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Starting an agent takes five seconds longer: the board makes sure that it has no
+  question of its own before it sends the brief.
+- When an agent does not start or does not get its brief, the message gives the reason
+  without the whole `herdr` command. The history keeps it as well, for an item in Ready
+  as a new `start_failed` event.
 - You are only notified when an item needs you, and only once, whether the event hook,
   the background timer, a TUI or a `sync` notices it first. Before, `sync` announced
   every item that it moved to Review or Blocked, and nobody did when an open TUI was
@@ -251,6 +256,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that has a question of its own at its start, as Codex does the first time it
+  runs in a repository, no longer gets its brief typed into that question, where the
+  Enter after it could have answered for you. Whether Herdr notices the question at once
+  or a moment later, the outcome is now the same for a Reviewer, a Developer Agent and a
+  Finalizer: the notification, the card and the details say in one sentence which agent
+  waits, in which repository and what to do. Its tab stays open, `f` leads there, and
+  once you have answered, the usual key starts it again and closes that tab. Automatic
+  Review used to stop with a long command as the reason, or to wait for ten minutes.
+- A brief that could not be delivered no longer ends up in the item's history and in the
+  notification, together with the token of the Reviewer or Finalizer.
+- When Automatic Review could not start a Reviewer and you then started a review
+  yourself, the card no longer goes on saying that Automatic Review needs you.
 - Writing the Sprint Review with `w` in the TUI now records that it was held, so
   the Facilitator stops reminding you, and no longer replaces an existing document
   without asking.
