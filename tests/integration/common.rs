@@ -2,9 +2,11 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use rustix::process::setsid;
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::Value;
@@ -729,12 +731,19 @@ pub fn open_terminal() -> (File, File) {
     (File::from(user), program)
 }
 
+/// Give `command` a session of its own, so that it is not in the terminal in which the
+/// tests run. The board would take the size of that one instead of the one it is shown in.
+pub fn in_own_session(command: &mut Command) -> &mut Command {
+    // SAFETY: `setsid` may be called between fork and exec.
+    unsafe { command.pre_exec(|| Ok(setsid().map(|_| ())?)) }
+}
+
 /// Run `program` in a terminal and press `keys`, of which the last one quits.
 /// Returns what it wrote to the terminal. Ctrl-C (`\x03`) quits the board from
 /// anywhere; a `q` that ends up in an input would leave the test waiting forever.
 pub fn run_in_terminal(mut program: Command, keys: &str) -> String {
     let (mut pty, terminal) = open_terminal();
-    let mut running = program
+    let mut running = in_own_session(&mut program)
         .stdin(terminal.try_clone().expect("clone the terminal"))
         .stdout(terminal.try_clone().expect("clone the terminal"))
         .stderr(terminal)

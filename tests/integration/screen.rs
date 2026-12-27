@@ -51,7 +51,8 @@ impl Screen {
 
         let (user, terminal) = open_terminal();
         let end = || terminal.try_clone().expect("clone the terminal");
-        let board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let board = in_own_session(&mut board)
             .arg("board")
             .current_dir(path("project"))
             .env("HERDR_PLUGIN_STATE_DIR", path("state"))
