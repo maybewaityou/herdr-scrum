@@ -229,6 +229,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         let verdict = ReviewVerdict::Rejected;
@@ -303,6 +304,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         for key in ['w', 'v'] {

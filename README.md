@@ -974,6 +974,7 @@ enforce = "block"
   (entries are matched by `text` or 1-based `index`). With `enforce` other
   than `off`, an approval must cover every entry and may not approve an unmet
   one (`block` rejects such a verdict, `warn` records it with a warning).
+  Entries whose checks [have passed](#passed-checks) may be left out.
 - Accepting Review → Done (CLI `item move`, bulk moves, the TUI `d` dialog,
   and `review.auto_done`) runs every entry that has a `check` in the item's
   checkout (its worktree in `worktree` mode, otherwise the board repository).
@@ -986,6 +987,13 @@ enforce = "block"
 - A check that has passed on the commit in the checkout is not run on it again.
   That needs a checkout without uncommitted changes, untracked files included;
   a changed command counts as another check.
+- <a id="passed-checks"></a>In `worktree` mode the reviewer and the finalizer do not
+  repeat them either, once every check has passed on the item's commit. The review brief
+  lists the results and asks the reviewer to read the code, run the tests that belong to
+  the acceptance criteria and try the change out instead. Entries that the reviewer does
+  not report are filled in from the results; in `--json` they have a `checked_commit`. If
+  it reports one as unmet, that counts. The finalizer still tests if the merge brings in
+  new commits.
 - `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
   show each entry as `[x]` met, `[!]` failing or `[ ]` unverified. `item show` and
   the details also show the command of a failed check and the end of its output.
@@ -1511,7 +1519,9 @@ review.
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. In the item's worktree, the agent merges
 the item's Base Branch into its branch and runs the tests, then calls `item
-finalize finish`. An item that an older version started has no recorded Base
+finalize finish`. It does not test if the merge brings in nothing new and every
+Definition of Done check [has passed](#passed-checks) on the item's commit: that is
+exactly what gets merged. An item that an older version started has no recorded Base
 Branch and gets the one a start would use now. The finish command merges the
 tested work into the Base Branch with `merge_args` (default `--no-ff`), removes
 the Git worktree, clears the item link, moves Review → Done, deletes the item's

@@ -858,6 +858,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("finalize must finish first");
         assert!(
