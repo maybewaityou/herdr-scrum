@@ -26,6 +26,8 @@ struct Backup<'a> {
     items: Vec<Item>,
     /// events keyed by item key
     events: BTreeMap<String, Vec<ItemEvent>>,
+    /// ids of the events that are what the human did
+    events_by_human: Vec<i64>,
     dependencies: Vec<ItemDependency>,
     /// Active and historical Product Goals, newest first.
     product_goals: Vec<ProductGoal>,
@@ -50,6 +52,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
             by_id.get(&item.id).cloned().unwrap_or_default(),
         );
     }
+    let events_by_human = store.events_by_human(board.id)?;
     let dependencies = store.list_dependencies(board.id)?;
     let product_goals = store.product_goals(board.id)?;
 
@@ -64,6 +67,7 @@ pub fn build_backup(store: &Store, board: &Board) -> anyhow::Result<String> {
         sprints,
         items,
         events,
+        events_by_human,
         dependencies,
         product_goals,
     };

@@ -58,8 +58,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   necessary, and clears a filter that hides it. It goes by the same rules as the
   notifications, but needs no setting, and an item counts until you have dealt with it.
   An agent, Reviewer or Finalizer that is Waiting for Approval counts right away. What
-  somebody is at work on does not count, nor does an item that you blocked yourself; one
-  that you blocked before this version does, until you unblock it.
+  somebody is at work on does not count, nor does an item that you blocked yourself.
+  The database moves to schema v29 to record what you did yourself, and backups carry it.
+  What happened before the upgrade, or is in an older backup, does not always tell who did
+  it. A block then counts as yours, and a Completion Report as the agent's if the item had
+  one.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on

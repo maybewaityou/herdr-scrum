@@ -39,11 +39,6 @@ fn nobody_at_work() -> String {
     )
 }
 
-/// SQL: whether the human did what an `event` is about, see [`mark_own`].
-fn by_human(event: &str) -> String {
-    format!("COALESCE(json_extract({event}.payload_json, '$.by_human'), 0)")
-}
-
 /// Nobody has to notify the human of an event: they know of it.
 pub(super) fn mark_known(tx: &Transaction<'_>, event_id: i64) -> Result<(), StoreError> {
     tx.execute(
@@ -56,15 +51,12 @@ pub(super) fn mark_known(tx: &Transaction<'_>, event_id: i64) -> Result<(), Stor
 /// The human did what an event is about, or it only takes back what they or
 /// Automatic Review had begun. They know of it, and it does not make it their turn.
 ///
-/// `announced_at` alone does not tell: it has only seconds, so an event that they
-/// were notified of at once looks the same. A backup does not have this mark, and
-/// neither do events from before it existed. Those count as done by somebody else.
+/// `item.blocked_by` does not tell: it is `human` for every declared block, also for
+/// one that the agent declared.
 pub(super) fn mark_own(tx: &Transaction<'_>, event_id: i64) -> Result<(), StoreError> {
     mark_known(tx, event_id)?;
     tx.execute(
-        "UPDATE item_event
-         SET payload_json = json_set(COALESCE(payload_json, '{}'), '$.by_human', json('true'))
-         WHERE id = ?1",
+        "UPDATE item_event SET by_human = 1 WHERE id = ?1",
         [event_id],
     )?;
     Ok(())
@@ -106,9 +98,8 @@ impl Store {
         value: &dyn ToSql,
     ) -> Result<Vec<TurnEvent>, StoreError> {
         let kinds: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
-        let by_human = by_human("e");
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT e.id, i.key, e.kind, e.to_status, e.note, {by_human} AS by_human,
+            "SELECT e.id, i.key, e.kind, e.to_status, e.note, e.by_human,
                     EXISTS (SELECT 1 FROM auto_review a
                             WHERE a.item_id = i.id AND a.superseded_at IS NULL
                               AND a.review_id = (SELECT MAX(r.id) FROM item_review r
@@ -157,9 +148,9 @@ impl Store {
     pub fn your_turns(&self, board_id: i64, by: Automation) -> Result<HashSet<String>, StoreError> {
         // What the human does changes whose turn it is only if they block the item.
         // Otherwise it still waits for what it waited for before.
-        let decisive = format!("last.kind = 'blocked' OR NOT {}", by_human("last"));
+        let decisive = "last.kind = 'blocked' OR NOT last.by_human";
         let kinds = Automation::lasting();
-        let last = self.last_events(board_id, &kinds, &decisive, &nobody_at_work(), &by.review)?;
+        let last = self.last_events(board_id, &kinds, decisive, &nobody_at_work(), &by.review)?;
         let waiting = self.waiting_agents(board_id)?;
         Ok(last
             .into_iter()
@@ -167,6 +158,17 @@ impl Store {
             .map(|event| event.key)
             .chain(waiting.into_iter().map(|agent| agent.key))
             .collect())
+    }
+
+    /// The ids of the events of a board that are what the human did, for a backup.
+    pub fn events_by_human(&self, board_id: i64) -> Result<Vec<i64>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.id FROM item_event e JOIN item i ON i.id = e.item_id
+             WHERE i.board_id = ?1 AND e.by_human
+             ORDER BY e.id",
+        )?;
+        let rows = stmt.query_map([board_id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Get to be the only process that notifies the human of an event.
@@ -193,6 +195,7 @@ mod tests {
     use super::*;
 
     use crate::domain::{AgentStatus, AutoReview, Board, Item, ReviewVerdict, StopCause};
+    use crate::store::migrations;
     use crate::store::sqlite::test_support::*;
     use crate::store::{AgentStateUpdate, EntryVerdicts, FirstStep, NextStep};
 
@@ -505,6 +508,117 @@ mod tests {
             start_test_review(&mut store, board.id, key);
             store.cancel_review(board.id, key, None, caller).unwrap();
             assert!(!is_your_turn(&store, &board), "cancelled");
+        }
+    }
+
+    /// Go back to the schema that did not record what the human did, and upgrade.
+    fn upgrade_from_v28(store: &Store) {
+        store
+            .conn
+            .execute_batch(
+                "ALTER TABLE item_event DROP COLUMN by_human;
+                 PRAGMA user_version = 28;",
+            )
+            .expect("downgrade");
+        migrations::migrate(&store.conn).expect("upgrade");
+    }
+
+    /// The human is told of everything there is, `seconds` after it happened.
+    fn notify(store: &Store, seconds: i64) {
+        let at = rfc3339(Timestamp::now() - SignedDuration::from_secs(seconds));
+        store
+            .conn
+            .execute(
+                "UPDATE item_event SET at = ?1 WHERE announced_at IS NULL",
+                [at],
+            )
+            .expect("age");
+        store
+            .conn
+            .execute(
+                "UPDATE item_event SET announced_at = ?1 WHERE announced_at IS NULL",
+                [now_rfc3339()],
+            )
+            .expect("notify");
+    }
+
+    #[test]
+    fn what_the_human_did_before_an_upgrade_is_not_their_turn() {
+        type Did = fn(&mut Store, &Board, &str);
+        let not_theirs: [(&str, Did); 5] = [
+            ("blocked", |store, board, key| {
+                store.block_item(board.id, key, None, None).unwrap();
+            }),
+            ("blocked again", |store, board, key| {
+                store.block_item(board.id, key, None, PANE).unwrap();
+                notify(store, 5);
+                store.unblock_item(board.id, key, None, None).unwrap();
+                store.block_item(board.id, key, None, None).unwrap();
+            }),
+            ("cancelled a review", |store, board, key| {
+                store.move_item(board.id, key, Status::Review).unwrap();
+                start_test_review(store, board.id, key);
+                store.cancel_review(board.id, key, None, None).unwrap();
+            }),
+            ("reported without an agent", |store, board, key| {
+                store.unlink_item(board.id, key).unwrap();
+                report(store, board, None);
+            }),
+            ("reported after reopening it", |store, board, key| {
+                report(store, board, PANE);
+                store.move_item(board.id, key, Status::Done).unwrap();
+                store.move_item(board.id, key, Status::InProgress).unwrap();
+                report(store, board, None);
+            }),
+        ];
+        for (what, did) in not_theirs {
+            let mut store = store();
+            let (board, item) = in_progress(&mut store);
+            did(&mut store, &board, &item.key);
+            assert!(!is_your_turn(&store, &board), "{what}, before");
+            upgrade_from_v28(&store);
+            assert!(!is_your_turn(&store, &board), "{what}, after");
+        }
+    }
+
+    #[test]
+    fn what_waited_for_the_human_before_an_upgrade_still_does() {
+        type Did = fn(&mut Store, &Board, &str);
+        let theirs: [(&str, Did); 6] = [
+            ("the agent is blocked", |store, board, key| {
+                store.block_item(board.id, key, None, PANE).unwrap();
+            }),
+            ("they were told of that", |store, board, key| {
+                store.block_item(board.id, key, None, PANE).unwrap();
+                notify(store, 5);
+            }),
+            ("the agent reported", |store, board, _| {
+                report(store, board, PANE);
+            }),
+            ("they were told of that at once", |store, board, _| {
+                report(store, board, PANE);
+                notify(store, 0);
+            }),
+            ("they cancelled the review of it", |store, board, key| {
+                report(store, board, PANE);
+                notify(store, 0);
+                start_test_review(store, board.id, key);
+                store.cancel_review(board.id, key, None, None).unwrap();
+            }),
+            ("the Reviewer gave up", |store, board, key| {
+                store.move_item(board.id, key, Status::Review).unwrap();
+                start_test_review(store, board.id, key);
+                let reviewer = Some("w10:p1");
+                store.cancel_review(board.id, key, None, reviewer).unwrap();
+            }),
+        ];
+        for (what, did) in theirs {
+            let mut store = store();
+            let (board, item) = in_progress(&mut store);
+            did(&mut store, &board, &item.key);
+            assert!(is_your_turn(&store, &board), "{what}, before");
+            upgrade_from_v28(&store);
+            assert!(is_your_turn(&store, &board), "{what}, after");
         }
     }
 
