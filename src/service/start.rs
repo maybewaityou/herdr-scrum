@@ -7,12 +7,14 @@ use anyhow::{Context, anyhow};
 use serde::Serialize;
 
 use crate::config::{AgentLanguage, WorkspaceMode};
-use crate::domain::{Board, DodItem, Item, Status};
+use crate::domain::{Board, Completion, DodItem, Item, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
 use crate::store::{NewReview, Store};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
+use super::completion::{report_instructions, review_section};
+use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::worktree::{base_branch_for_start, local_branch_exists, started_base_branch};
 
@@ -196,6 +198,7 @@ pub fn start_item(
             worktree_path: None,
             prompt: build_prompt_with_dod(
                 item,
+                &board.slug,
                 repo_root,
                 options
                     .prompt_template
@@ -261,6 +264,7 @@ pub fn start_item(
         .unwrap_or_else(|| repo_root.to_string());
     let prompt = build_prompt_with_dod(
         &item,
+        &board.slug,
         &prompt_repo,
         options
             .prompt_template
@@ -407,10 +411,12 @@ pub fn request_review(
         .and_then(|_| started_base_branch(repo, item, options.base_branch.as_deref()).ok());
     let herdr = Herdr::new();
     let token = agent_token();
+    let completion = store.completion(item)?;
 
     if options.dry_run {
         let prompt = build_review_prompt(
             item,
+            completion.as_ref(),
             repo_root,
             &board.slug,
             &token,
@@ -492,6 +498,7 @@ pub fn request_review(
         .unwrap_or_else(|| repo_root.to_string());
     let prompt = build_review_prompt(
         item,
+        completion.as_ref(),
         &prompt_repo,
         &board.slug,
         &token,
@@ -581,6 +588,7 @@ pub(crate) fn agent_token() -> String {
 #[allow(clippy::too_many_arguments)]
 fn build_review_prompt(
     item: &Item,
+    completion: Option<&Completion>,
     repo_root: &str,
     board_slug: &str,
     token: &str,
@@ -596,6 +604,8 @@ fn build_review_prompt(
     };
     let acceptance = item.acceptance.as_deref().unwrap_or(none);
     let description = item.description.as_deref().unwrap_or(none);
+    let report = review_section(completion, language);
+    let scrum = own_command();
     let inspect = match (language.is_chinese(), branch, base_branch) {
         (true, Some(branch), Some(base)) => format!(
             "`git log --oneline {base}..{branch}` 和 `git diff {base}...{branch}`（`{base}` 是它的基础分支）"
@@ -635,7 +645,8 @@ fn build_review_prompt(
 优先级：P{priority}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
-你是一名独立审核者。实现 Agent 已完成工作，工作项当前处于 Review 状态。\n\n\
+{report}\n\n\
+你是一名独立审核者。工作项当前处于 Review 状态。\n\n\
 规则：\n\
 - 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
 - 对照每条验收标准检查实现。\n\
@@ -644,12 +655,12 @@ fn build_review_prompt(
 - 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\
 - 不要盲目通过。缺少证据时请驳回，并说明缺少什么。\n\n\
 用下面的命令记录恰好一条结论（token 证明你是审核者）：\n\
-  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
-  herdr-scrum --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
 审核通过后，工作项仍停留在 Review 等待人工接受，除非启用了 review.auto_done。\
 驳回同样停留在 Review，由人决定下一步。\n\n\
 如果无法完成审核，运行：\n\
-  herdr-scrum --board {board_slug} item review cancel {key}\n\n\
+  {scrum} --board {board_slug} item review cancel {key}\n\n\
 你的最终消息必须总结结论和证据。",
             key = item.key,
             title = item.title,
@@ -671,7 +682,8 @@ Type: {kind}\n\
 Priority: P{priority}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
-You are the independent reviewer. The implementing agent finished and the item is in Review.\n\n\
+{report}\n\n\
+You are the independent reviewer. The item is in Review.\n\n\
 Rules:\n\
 - Review only. Do not modify code, commit, push, or move the item.\n\
 - Check the implementation against every acceptance criterion.\n\
@@ -680,12 +692,12 @@ Rules:\n\
 - Never print or share the token; use it only in the finish/cancel commands below.\n\
 - Do not approve on faith. If evidence is missing, reject and say what is missing.\n\n\
 Record exactly one verdict with this command (the token proves you are the reviewer):\n\
-  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
-  herdr-scrum --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
 An approval keeps the item in Review for a human to accept unless review.auto_done is enabled. \
 A rejection also leaves it in Review; a human decides the next move.\n\n\
 If you cannot complete the review, run:\n\
-  herdr-scrum --board {board_slug} item review cancel {key}\n\n\
+  {scrum} --board {board_slug} item review cancel {key}\n\n\
 Your final message must summarize the verdict and the evidence.",
             key = item.key,
             title = item.title,
@@ -702,7 +714,9 @@ Your final message must summarize the verdict and the evidence.",
 
     if !dod.is_empty() {
         prompt.push_str("\n\n");
-        prompt.push_str(&review_dod_section(dod, board_slug, &item.key, language));
+        prompt.push_str(&review_dod_section(
+            dod, &scrum, board_slug, &item.key, language,
+        ));
     }
     if let Some(directive) = language.reply_directive() {
         prompt.push_str("\n\n");
@@ -714,6 +728,7 @@ Your final message must summarize the verdict and the evidence.",
 /// The reviewer's Definition of Done duty: judge every entry and report it.
 fn review_dod_section(
     dod: &[DodItem],
+    scrum: &str,
     board_slug: &str,
     key: &str,
     language: &AgentLanguage,
@@ -733,14 +748,14 @@ fn review_dod_section(
         format!(
             "完成定义（Definition of Done）：\n{checklist}\n\
 逐条判断上面的每一项是否满足（有校验命令的请亲自运行），并在 finish 命令中加入 `--dod-json`，例如：\n\
-  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
 任何一项不满足时不得通过审核；请驳回并说明原因。"
         )
     } else {
         format!(
             "Definition of Done:\n{checklist}\n\
 Judge every entry above (run the check commands yourself) and pass `--dod-json` to the finish command, for example:\n\
-  herdr-scrum --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
+  {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --dod-json '[{example}]' --token <token>\n\
 Do not approve while any entry is unmet; reject and explain which entry fails."
         )
     }
@@ -1326,8 +1341,8 @@ Acceptance criteria:\n{acceptance}\n\n\
 Instructions:\n\
 - Implement the item in this repository.\n\
 - Run the relevant tests.\n\
-{commit_instructions}- Do not mark the item done yourself. When finished, leave a short summary; a human will review and accept it.\n\
-- If you are blocked, ask a clear question and wait.\n";
+{commit_instructions}- Do not mark the item done yourself; a human will review and accept it.\n\
+{report_instructions}";
 
 /// Chinese counterpart of [`DEFAULT_PROMPT_TEMPLATE`].
 pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
@@ -1342,8 +1357,8 @@ pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
 要求：\n\
 - 在本仓库中实现该工作项。\n\
 - 运行相关测试。\n\
-{commit_instructions}- 不要自行把工作项标记为完成。完成后留下简短总结；由人工审核并接受。\n\
-- 如果被阻塞，请提出明确的问题并等待。\n";
+{commit_instructions}- 不要自行把工作项标记为完成；由人工审核并接受。\n\
+{report_instructions}";
 
 /// Pick the built-in task brief for a language.
 pub fn default_prompt_template(language: &AgentLanguage) -> &'static str {
@@ -1365,6 +1380,7 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "acceptance",
     "commit_instructions",
     "definition_of_done",
+    "report_instructions",
 ];
 
 /// Commit step that `worktree` mode must always carry.
@@ -1395,7 +1411,7 @@ fn build_prompt(
     mode: WorkspaceMode,
     language: &AgentLanguage,
 ) -> String {
-    build_prompt_with_dod(item, repo_root, template, mode, language, &[])
+    build_prompt_with_dod(item, "demo", repo_root, template, mode, language, &[])
 }
 
 /// The `{definition_of_done}` section: a heading plus checklist, or empty
@@ -1416,6 +1432,7 @@ fn dod_brief_section(dod: &[DodItem], language: &AgentLanguage) -> String {
 
 fn build_prompt_with_dod(
     item: &Item,
+    board_slug: &str,
     repo_root: &str,
     template: &str,
     mode: WorkspaceMode,
@@ -1435,6 +1452,7 @@ fn build_prompt_with_dod(
         WorkspaceMode::Worktree => worktree_commit_instruction(language),
         WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
     };
+    let report = report_instructions(&own_command(), board_slug, &item.key, language);
     let values = [
         ("key", item.key.clone()),
         ("title", item.title.clone()),
@@ -1452,6 +1470,7 @@ fn build_prompt_with_dod(
         ),
         ("commit_instructions", commit_instructions.to_string()),
         ("definition_of_done", dod_brief_section(dod, language)),
+        ("report_instructions", report.clone()),
     ];
     let mut prompt = expand_prompt_template(template, &values);
     // Like the commit step, the DoD is part of the contract: a custom brief
@@ -1473,6 +1492,16 @@ fn build_prompt_with_dod(
             "\nCommit requirement:\n"
         });
         prompt.push_str(commit_instruction);
+    }
+    // Without these steps the board could not tell a finished agent from one
+    // that stopped to ask a question.
+    if !prompt.contains(&report) {
+        prompt.push_str(if language.is_chinese() {
+            "\n报告要求：\n"
+        } else {
+            "\nReporting:\n"
+        });
+        prompt.push_str(&report);
     }
     if let Some(directive) = language.reply_directive() {
         prompt.push_str("\n\n");
@@ -1672,6 +1701,35 @@ mod tests {
     }
 
     #[test]
+    fn every_brief_says_once_how_to_report() {
+        let command = "--board demo item move S-12 review --summary";
+        for (template, appended) in [
+            (DEFAULT_PROMPT_TEMPLATE, false),
+            ("Do {key}.\n{report_instructions}Thanks.", false),
+            ("Do {key}.", true),
+        ] {
+            let prompt = build_prompt(
+                &item(),
+                "/repo",
+                template,
+                WorkspaceMode::Shared,
+                &AgentLanguage::English,
+            );
+            assert_eq!(prompt.matches(command).count(), 1, "{prompt}");
+            assert_eq!(prompt.contains("\nReporting:\n"), appended, "{prompt}");
+        }
+        let zh = build_prompt(
+            &item(),
+            "/repo",
+            DEFAULT_PROMPT_TEMPLATE_ZH,
+            WorkspaceMode::Shared,
+            &AgentLanguage::Chinese,
+        );
+        assert_eq!(zh.matches(command).count(), 1, "{zh}");
+        assert!(!zh.contains("报告要求"), "{zh}");
+    }
+
+    #[test]
     fn shared_custom_brief_gets_no_commit_step() {
         let prompt = build_prompt(
             &item(),
@@ -1688,15 +1746,18 @@ mod tests {
     fn custom_template_expands_every_placeholder() {
         let template =
             "{key}|{title}|{kind}|{priority}|{points}|{repo_root}|{description}|{acceptance}";
+        let prompt = build_prompt(
+            &item(),
+            "/repo",
+            template,
+            WorkspaceMode::Shared,
+            &AgentLanguage::English,
+        );
         assert_eq!(
-            build_prompt(
-                &item(),
-                "/repo",
-                template,
-                WorkspaceMode::Shared,
-                &AgentLanguage::English
-            ),
-            "S-12|Fix login timeout|task|2|3|/repo|Session expires too early.|Users stay signed in for 24h."
+            prompt.lines().next(),
+            Some(
+                "S-12|Fix login timeout|task|2|3|/repo|Session expires too early.|Users stay signed in for 24h."
+            )
         );
     }
 
@@ -1706,6 +1767,7 @@ mod tests {
             let branch = Some("scrum/demo/s-12");
             build_review_prompt(
                 &item(),
+                None,
                 "/repo",
                 "demo",
                 "token",
@@ -1741,7 +1803,7 @@ mod tests {
             WorkspaceMode::Shared,
             &AgentLanguage::English,
         );
-        assert_eq!(prompt, "hello {nope} S-12");
+        assert_eq!(prompt.lines().next(), Some("hello {nope} S-12"));
         assert_eq!(
             unknown_prompt_placeholders("hello {nope} {key} {nope}"),
             vec!["nope"]
@@ -1754,16 +1816,14 @@ mod tests {
         item.description = None;
         item.acceptance = None;
         item.points = None;
-        assert_eq!(
-            build_prompt(
-                &item,
-                "/r",
-                "{points}/{description}/{acceptance}",
-                WorkspaceMode::Shared,
-                &AgentLanguage::English
-            ),
-            "(none)/(none)/(none)"
+        let en = build_prompt(
+            &item,
+            "/r",
+            "{points}/{description}/{acceptance}",
+            WorkspaceMode::Shared,
+            &AgentLanguage::English,
         );
+        assert_eq!(en.lines().next(), Some("(none)/(none)/(none)"));
         let zh = build_prompt(
             &item,
             "/r",

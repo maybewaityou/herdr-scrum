@@ -9,8 +9,8 @@ use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::apply_transition;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AGENT_GONE, AgentStatus, BlockedBy, EventKind, Item, Status, agent_sync_transition,
-    ensure_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, EventKind, Item, Status,
+    agent_sync_transition, ensure_transition,
 };
 
 fn find_agent_update<'a>(
@@ -186,8 +186,22 @@ impl Store {
         reason: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
+        let mut item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        // An agent may need approval to run `item block`, and a sync meanwhile
+        // blocks the item for that. By the time the command runs the approval
+        // is over: record that first, so the reason starts its own block.
+        if item.status == Status::Blocked && item.blocked_by == Some(BlockedBy::Agent) {
+            apply_transition(
+                &tx,
+                &item,
+                Status::InProgress,
+                None,
+                EventKind::AgentSync,
+                Some(AGENT_WORKING),
+            )?;
+            item.status = Status::InProgress;
+        }
         ensure_transition(item.status, Status::Blocked)?;
         apply_transition(
             &tx,
@@ -202,11 +216,18 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// End a declared block. `caller_pane` is the Herdr pane the request comes
+    /// from.
+    ///
+    /// An agent that unblocks its own item is already at work. For anyone else
+    /// the agent has yet to continue, so until it does, its old idle/done must
+    /// not send the item to Review.
     pub fn unblock_item(
         &mut self,
         board_id: i64,
         key: &str,
         note: Option<&str>,
+        caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -227,7 +248,8 @@ impl Store {
             || item.pane_id.is_some()
             || item.tab_id.is_some()
             || item.agent_name.is_some();
-        if link_present {
+        let by_own_agent = caller_pane.is_some() && caller_pane == item.pane_id.as_deref();
+        if link_present && !by_own_agent {
             tx.execute(
                 "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
                 params![item.id],
@@ -351,6 +373,38 @@ mod tests {
 
         let unlinked = store.unlink_item(board.id, &item.key).unwrap();
         assert_eq!(unlinked.blocked_by, None);
+    }
+
+    #[test]
+    fn an_agent_can_block_an_item_after_its_approval_prompt_did() {
+        let mut store = store();
+        let board = board(&mut store);
+        let key = item_in_review(&mut store, board.id, "needs a key").key;
+        store.move_item(board.id, &key, Status::InProgress).unwrap();
+        // A sync sees the agent wait for approval to run `item block`.
+        store
+            .apply_agent_states(
+                board.id,
+                &[AgentStateUpdate {
+                    pane_id: Some("w9:p1".to_string()),
+                    agent_name: Some("scrum-s-1".to_string()),
+                    status: AgentStatus::Blocked,
+                }],
+            )
+            .unwrap();
+
+        let blocked = store
+            .block_item(board.id, &key, Some("which key?"))
+            .expect("block");
+        assert_eq!(blocked.status, Status::Blocked);
+        assert_eq!(blocked.blocked_by, Some(BlockedBy::Human));
+        let events = store.events_for_item(blocked.id).unwrap();
+        let last = events.last().unwrap();
+        assert_eq!(last.from_status, Some(Status::InProgress));
+        assert_eq!(last.note.as_deref(), Some("which key?"));
+
+        // A declared block is not declared twice.
+        assert!(store.block_item(board.id, &key, None).is_err());
     }
 
     #[test]
@@ -557,7 +611,7 @@ mod tests {
         assert_eq!(item.blocked_by, Some(BlockedBy::Human));
 
         let item = store
-            .unblock_item(board.id, &item.key, Some("key arrived"))
+            .unblock_item(board.id, &item.key, Some("key arrived"), None)
             .expect("unblock");
         assert_eq!(item.status, Status::InProgress);
         assert_eq!(item.blocked_by, None);
@@ -573,7 +627,7 @@ mod tests {
             Err(StoreError::Transition(_))
         ));
         assert!(matches!(
-            store.unblock_item(board.id, &ready.key, None),
+            store.unblock_item(board.id, &ready.key, None, None),
             Err(StoreError::ItemNotBlocked(_))
         ));
     }
@@ -713,7 +767,7 @@ mod tests {
             .move_item(board.id, &item.key, Status::Blocked)
             .unwrap();
         store
-            .unblock_item(board.id, &item.key, Some("resume"))
+            .unblock_item(board.id, &item.key, Some("resume"), Some("w1:p1"))
             .unwrap();
 
         let item = store.get_item(board.id, &item.key).unwrap().unwrap();

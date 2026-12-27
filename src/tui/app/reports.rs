@@ -8,7 +8,7 @@ use super::view::{
     BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView, SwimlaneGroup,
     SwimlaneView,
 };
-use crate::domain::Sprint;
+use crate::domain::{Completion, Sprint};
 use crate::service::{attach_sprint_goal, build_standup_report, render_standup_markdown};
 use crate::store::{ItemFilter, SprintFilter, StoreError};
 use crate::tui::ui;
@@ -178,11 +178,13 @@ impl App {
         }
     }
 
-    /// Stamp identifying the current review/finalize round for an item.
+    /// Stamp identifying the current Completion Report and review/finalize
+    /// round for an item.
     ///
     /// The detail overlay is a snapshot; comparing this before and after a
-    /// reload lets an async verdict (`finalized`, `finalize failed`, a review
-    /// result) refresh the overlay once, without reshuffling text every poll.
+    /// reload lets a new report or an async verdict (`finalized`, `finalize
+    /// failed`, a review result) refresh the overlay once, without reshuffling
+    /// text every poll.
     pub(super) fn detail_stamp_for(&self, item_id: i64) -> String {
         let review = self
             .view
@@ -208,7 +210,12 @@ impl App {
                 )
             })
             .unwrap_or_default();
-        format!("{review}|{finalize}")
+        let completion = match self.view.completions.get(&item_id) {
+            Some(Completion::Reported { event_id, .. }) => event_id.to_string(),
+            Some(Completion::Missing) => "missing".to_string(),
+            None => String::new(),
+        };
+        format!("{review}|{finalize}|{completion}")
     }
 
     /// Reload an open detail overlay from the store, keeping its scroll offset.

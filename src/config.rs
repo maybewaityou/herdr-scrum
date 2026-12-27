@@ -679,11 +679,12 @@ fn non_blank(value: Option<&String>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Desktop notifications sent by `sync` when an item reaches Review or Blocked.
+/// Desktop notifications when an agent's item reaches Review or Blocked, sent by
+/// `sync` or by the agent's own `item move --summary` and `item block`.
 ///
-/// Disabled by default. When `command` is set it is invoked as
-/// `<command> <title> <body>`; otherwise the platform default is used
-/// (`osascript` on macOS, `notify-send` on Linux).
+/// Disabled by default; `sync --notify` turns on only those that `sync` sends.
+/// When `command` is set it is invoked as `<command> <title> <body>`; otherwise
+/// the platform default is used (`osascript` on macOS, `notify-send` on Linux).
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct NotificationsConfig {

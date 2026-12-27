@@ -50,6 +50,15 @@ impl AgentStatus {
 /// Label recorded on a sync change when the linked agent is no longer listed.
 pub const AGENT_GONE: &str = "gone";
 
+/// Why the sync moved an item to In Progress.
+pub const AGENT_WORKING: &str = "agent working";
+
+/// Why the sync moved an item to Review. An agent that reports its completion
+/// moves the item itself, so an item the sync still finds in progress has no
+/// Completion Report.
+const STOPPED: &str = "agent stopped without a Completion Report";
+const EXITED: &str = "agent exited without a Completion Report";
+
 /// How long a freshly started/linked run is protected from the agent's
 /// initial `idle` state. Covers the window between `agent prompt` returning
 /// and the agent actually transitioning to `working`.
@@ -90,14 +99,14 @@ pub fn agent_sync_transition(
         // Herdr only lists live agents. A linked item whose agent or pane
         // disappeared (agent exited, workspace closed) would otherwise stay
         // In Progress forever; bring it back for a human instead.
-        None if settled && is_active_work(item) => Some((Status::Review, None, "agent exited")),
+        None if settled && is_active_work(item) => Some((Status::Review, None, EXITED)),
         None => None,
         Some(AgentStatus::Working)
             if item.status == Status::Ready
                 || (item.status == Status::Blocked
                     && item.blocked_by == Some(BlockedBy::Agent)) =>
         {
-            Some((Status::InProgress, None, "agent working"))
+            Some((Status::InProgress, None, AGENT_WORKING))
         }
         Some(AgentStatus::Blocked) if item.status == Status::InProgress => {
             Some((Status::Blocked, Some(BlockedBy::Agent), "agent blocked"))
@@ -107,15 +116,15 @@ pub fn agent_sync_transition(
                 && item.blocked_by != Some(BlockedBy::Human)
                 && !item.awaiting_agent_work =>
         {
-            Some((Status::Review, None, "agent done"))
+            Some((Status::Review, None, STOPPED))
         }
         // A finished turn is reported as `done` until the user has seen it,
-        // then as `idle`. Treat idle as completion, but only after a short
+        // then as `idle`. Treat idle as a stop, but only after a short
         // grace period so the immediate reload after `start`/`link` (agent
         // still idle, prompt not yet picked up) cannot bounce the item into
         // Review.
         Some(AgentStatus::Idle) if settled && is_active_work(item) && !item.awaiting_agent_work => {
-            Some((Status::Review, None, "agent finished"))
+            Some((Status::Review, None, STOPPED))
         }
         Some(_) => None,
     }
@@ -247,7 +256,7 @@ mod tests {
         let mut active = item(Status::InProgress, JUST_NOW);
         assert_eq!(
             decide(&active, Some(AgentStatus::Done)),
-            Some((Status::Review, "agent done"))
+            Some((Status::Review, STOPPED))
         );
         active.awaiting_agent_work = true;
         assert_eq!(decide(&active, Some(AgentStatus::Done)), None);
@@ -262,12 +271,9 @@ mod tests {
         let settled = item(Status::InProgress, LONG_AGO);
         assert_eq!(
             decide(&settled, Some(AgentStatus::Idle)),
-            Some((Status::Review, "agent finished"))
+            Some((Status::Review, STOPPED))
         );
-        assert_eq!(
-            decide(&settled, None),
-            Some((Status::Review, "agent exited"))
-        );
+        assert_eq!(decide(&settled, None), Some((Status::Review, EXITED)));
     }
 
     #[test]

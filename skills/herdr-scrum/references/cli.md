@@ -41,6 +41,7 @@ Consequences for agents:
 | `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
+| `item move <key> review (--summary TEXT\|--summary-file FILE) [--json]` | Move to Review with a Completion Report |
 | `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
 | `item rank <key> (--top\|--after KEY) [--json]` | Reorder inside the same status + priority group |
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
@@ -148,6 +149,22 @@ Any item can be the parent of another; no new `kind` is introduced.
 - Events are recorded as `parent_changed` on the child.
 - Backups carry `parent_id`; restore remaps the old ids to the restored board
   and validates the hierarchy for cycles.
+
+### Completion Report
+
+`item move <key> review --summary TEXT` moves an item to Review and records the
+summary as a `completion_reported` event. `--summary-file FILE` reads it from a
+file, `-` from stdin; the two flags exclude each other.
+
+- Only for one item and only with `review`; an empty summary is an error.
+- An item that is already in Review gets the new report without a move.
+- `item show --json` returns `completion_report`:
+  `{"state": "reported", "at": "...", "summary": "..."}`, or
+  `{"state": "missing"}` when the item is in Review only because its agent stopped
+  or exited, or `null`.
+- Only a report since the item last entered In Progress counts. Older ones are
+  still in `events`.
+- The review brief contains the current report, or says that there is none.
 
 ### Bulk moves and ordering
 
@@ -604,8 +621,9 @@ finalize whose agent exited.
 
 `sync` is normally driven by the board/Herdr workflow. It maps
 `working → In Progress`, `blocked → Blocked (by agent)`, and `done`/`idle →
-Review`; an item never goes straight to Done. `--json` returns the list of
-changes (empty when nothing changed).
+Review`; an item never goes straight to Done. An item that `sync` moves to Review
+is marked as having no Completion Report, because its agent only stopped.
+`--json` returns the list of changes (empty when nothing changed).
 
 When `[backup] dir` is configured, `sync` (and the TUI on startup) writes a
 timestamped full-board backup once the interval elapses, keeping the newest
@@ -614,10 +632,12 @@ timestamped full-board backup once the interval elapses, keeping the newest
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
 human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. `--notify` (or
-`notifications.enabled`) announces Review/Blocked transitions. `--capture`
-records recent agent output for every item whose status changed (`agent_output`
-event, 2 KB cap). Agents should not run `--watch` and should not poll `sync`
-in a loop.
+`notifications.enabled`) announces Review/Blocked transitions that `sync` makes.
+With `notifications.enabled`, `item move KEY review --summary` and `item block`
+announce theirs when the item's own agent runs them; a failed notification is
+only a warning on stderr. `--capture` records recent agent output for every item
+whose status changed (`agent_output` event, 2 KB cap). Agents should not run
+`--watch` and should not poll `sync` in a loop.
 
 ## Configuration relevant to agents
 
