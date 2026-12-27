@@ -4,12 +4,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::{fill, tr};
 use super::theme::{accent, green, muted_text, red, yellow};
-use super::wrap::hanging;
-use super::{centered_rect, clear_popup, points_label};
+use super::wrap::{blanks, hanging, hanging_lines, wrapped};
+use super::{centered_rect, clear_popup, keep_in_range, max_scroll, points_label};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> bool {
@@ -42,6 +42,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
         .constraints([Constraint::Min(5), Constraint::Length(shown_rows + 2)])
         .split(inner);
 
+    let width = usize::from(chunks[0].width);
     let mut lines = Vec::new();
     for message in &planner.messages {
         let (prefix, prefix_style, body_style) = match message.role {
@@ -62,23 +63,15 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
             ),
             ChatRole::Error => ("! ", Style::default().fg(red()), Style::default().fg(red())),
         };
-        let mut text = message.text.split('\n');
-        lines.push(Line::from(vec![
-            Span::styled(prefix, prefix_style),
-            Span::styled(text.next().unwrap_or_default(), body_style),
-        ]));
-        lines.extend(text.map(|line| Line::styled(line, body_style)));
+        let prefix = Span::styled(prefix, prefix_style);
+        let blank = blanks(&prefix);
+        lines.extend(hanging(prefix, blank, &message.text, body_style, width));
         lines.push(Line::from(""));
     }
 
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let width = chunks[0].width.max(1);
-    let total = paragraph.line_count(width);
-    let max_scroll = total
-        .saturating_sub(usize::from(chunks[0].height))
-        .min(usize::from(u16::MAX)) as u16;
-    let offset = max_scroll.saturating_sub(planner.scroll_back);
-    frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
+    let max_scroll = max_scroll(&lines, chunks[0].height);
+    let offset = max_scroll - keep_in_range(&planner.scroll_back, max_scroll);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
     let title = if planner.busy {
         Span::styled(
@@ -120,15 +113,15 @@ pub(super) fn draw_planner_preview(
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
+    let width = usize::from(inner.width);
     let mut lines = Vec::new();
     if let Some(goal) = &preview.plan.goal {
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("{}  ", tr("Goal")),
-                Style::default().fg(muted_text()),
-            ),
-            Span::raw(goal.as_str()),
-        ]));
+        let label = Span::styled(
+            format!("{}  ", tr("Goal")),
+            Style::default().fg(muted_text()),
+        );
+        let blank = blanks(&label);
+        lines.extend(hanging(label, blank, goal, Style::default(), width));
     }
     lines.push(Line::from(fill(
         "Timebox  {} days  ·  {} items  ·  {} points",
@@ -155,11 +148,12 @@ pub(super) fn draw_planner_preview(
             .as_deref()
             .map(|key| fill("reuse {}  ", &[key]))
             .unwrap_or_default();
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("{:>2}. ", index + 1),
-                Style::default().fg(muted_text()),
-            ),
+        let number = Span::styled(
+            format!("{:>2}. ", index + 1),
+            Style::default().fg(muted_text()),
+        );
+        let blank = blanks(&number);
+        let item = Line::from(vec![
             Span::styled(
                 format!("[{}] ", tr(item.kind.as_str())),
                 Style::default().fg(accent()),
@@ -174,15 +168,14 @@ pub(super) fn draw_planner_preview(
                 Style::default().fg(accent()),
             ),
             Span::raw(item.title.as_str()),
-        ]));
+        ]);
+        lines.extend(hanging_lines(number, blank, [item], width));
     }
 
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let max_scroll = paragraph
-        .line_count(inner.width.max(1))
-        .saturating_sub(usize::from(inner.height))
-        .min(usize::from(u16::MAX)) as u16;
-    frame.render_widget(paragraph.scroll((preview.scroll.min(max_scroll), 0)), inner);
+    let lines = wrapped(lines, width);
+    let max_scroll = max_scroll(&lines, inner.height);
+    let offset = keep_in_range(&preview.scroll, max_scroll);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
 
@@ -244,6 +237,8 @@ mod tests {
             find("without passwords"),
             find("add a login").map(|row| row + 1)
         );
+        // Aligned behind the name of who wrote it.
+        assert!(find("     without passwords").is_some(), "{rows:#?}");
         assert_eq!(find("  second _"), find("> first").map(|row| row + 1));
         // On the underscore: two frames, the indent and the text come before it.
         assert_eq!(usize::from(cursor.x), 2 + "  second ".len());
@@ -270,7 +265,7 @@ mod tests {
                 14,
             )
             .expect("plan"),
-            scroll: 0,
+            scroll: Default::default(),
         });
 
         terminal
