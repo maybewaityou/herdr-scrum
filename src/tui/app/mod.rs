@@ -190,8 +190,9 @@ pub struct App {
     /// `finalized` / `finalize failed` verdict appears without pressing `r`.
     detail_stamp: Option<String>,
     last_refresh: Instant,
-    /// Last mtime observed for the SQLite database and its WAL file.
-    db_mtime: Option<std::time::SystemTime>,
+    /// `Store::data_version` from before the last reload read anything, `None`
+    /// if it could not be read.
+    data_version: Option<i64>,
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -236,7 +237,7 @@ impl App {
             retro_work: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
-            db_mtime: None,
+            data_version: None,
         };
         app.reload();
         app
@@ -256,35 +257,12 @@ impl App {
         self.show_waiting_reports();
     }
 
-    /// True when another process changed the SQLite database or its WAL.
-    fn db_changed(&mut self) -> bool {
-        let stamp = self.db_stamp();
-        let Some(stamp) = stamp else {
-            return false;
-        };
-        if self.db_mtime != Some(stamp) {
-            self.db_mtime = Some(stamp);
-            return true;
-        }
-        false
-    }
-
-    fn db_stamp(&self) -> Option<std::time::SystemTime> {
-        let path = self.store.path()?;
-        let wal = {
-            let mut value = path.as_os_str().to_os_string();
-            value.push("-wal");
-            std::path::PathBuf::from(value)
-        };
-        let mut stamp = None;
-        for candidate in [path.to_path_buf(), wal] {
-            if let Ok(modified) = std::fs::metadata(&candidate).and_then(|meta| meta.modified()) {
-                stamp = Some(stamp.map_or(modified, |current: std::time::SystemTime| {
-                    current.max(modified)
-                }));
-            }
-        }
-        stamp
+    /// True when another connection has written since the last reload began.
+    fn db_changed(&self) -> bool {
+        // An error says nothing about changes; the next regular reload shows it.
+        self.store
+            .data_version()
+            .is_ok_and(|version| self.data_version != Some(version))
     }
 
     /// Load the items of the current `SprintView`.
@@ -366,6 +344,9 @@ impl App {
     }
 
     pub fn reload(&mut self) {
+        // Before anything is read: the calls to Herdr below take time, and what
+        // others write meanwhile has to cause another reload.
+        self.data_version = self.store.data_version().ok();
         let herdr = Herdr::new();
         if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
             self.view.herdr_version = herdr
@@ -571,7 +552,6 @@ impl App {
         }
         self.view.clamp_details_scroll();
         self.last_refresh = Instant::now();
-        self.db_mtime = self.db_stamp();
     }
 }
 
@@ -579,18 +559,16 @@ impl App {
 mod tests {
     use super::*;
 
-    use std::collections::HashMap;
-    use std::sync::mpsc::{self};
-    use std::time::Instant;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
 
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    use crate::config::Config;
     use crate::domain::{Completion, Status};
     use crate::store::Store;
     use crate::tui::app::keymap::KeyAction;
     use crate::tui::app::test_support::*;
-    use crate::tui::app::view::{BoardView, SprintView};
+    use crate::tui::app::view::SprintView;
 
     #[test]
     fn reload_picks_up_config_edits_and_keeps_the_last_good_config() {
@@ -792,7 +770,7 @@ mod tests {
             .store
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
-        app.db_mtime = app.db_stamp();
+        app.reload();
         app.starting.insert("S-1".to_string(), SpawnKind::Start);
 
         // The worker writes through its own connection, then reports.
@@ -901,49 +879,96 @@ mod tests {
         assert_eq!(app.view.status, "", "only once");
     }
 
-    #[test]
-    fn db_changes_from_another_connection_are_detected() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("scrum.db");
-        let mut store = Store::open(&path).expect("store");
-        let board = store
+    /// An app on a database that other connections can open too, and a Herdr
+    /// that runs `script` whenever the app calls it.
+    fn app_on_disk(dir: &Path, script: &str) -> (App, PathBuf) {
+        herdr_running(dir, script);
+        let path = dir.join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
-        let (start_tx, start_rx) = mpsc::channel();
-        let (planner_tx, planner_rx) = mpsc::channel();
-        let mut app = App {
-            view: BoardView::default(),
-            store,
-            board: board.clone(),
-            config: Config::default(),
-            config_path: None,
-            should_quit: false,
-            reload_requested: false,
-            edit_requested: None,
-            long_text_request: None,
-            pending_select: None,
-            last_move: None,
-            starting: HashMap::new(),
-            start_tx,
-            start_rx,
-            planner_tx,
-            planner_rx,
-            waiting_reports: Vec::new(),
-            start_report: StartReport::default(),
-            rework_drafts: HashMap::new(),
-            retro_work: HashMap::new(),
-            detail_stamp: None,
-            last_refresh: Instant::now(),
-            db_mtime: None,
-        };
-        app.db_mtime = app.db_stamp();
+        app.reload();
+        (app, path)
+    }
 
+    fn titles(app: &App) -> Vec<&str> {
+        let items = app.view.items.iter();
+        items.map(|item| item.title.as_str()).collect()
+    }
+
+    #[test]
+    fn only_writes_of_other_connections_cause_a_reload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut app, path) = app_on_disk(dir.path(), "exit 0");
+        let board_id = app.board.id;
         let mut other = Store::open(&path).expect("second store");
-        other
-            .create_item(board.id, &sample_new_item("external write"), None)
-            .expect("item");
+        assert!(!app.db_changed(), "opening the database changes nothing");
 
-        assert!(app.db_changed(), "a write from another connection is seen");
-        assert!(!app.db_changed(), "the stamp is updated after detection");
+        // The first reload after this writes too: the snapshot of the sprint.
+        let sprint = app.store.start_sprint(board_id, "s1", 7, None).unwrap();
+        let create = |store: &mut Store, title| {
+            store
+                .create_item(board_id, &sample_new_item(title), Some(sprint.id))
+                .expect("item");
+        };
+        create(&mut app.store, "own");
+        assert!(!app.db_changed());
+        app.reload();
+        assert_eq!(app.store.list_snapshots(sprint.id).unwrap().len(), 1);
+        assert!(!app.db_changed());
+
+        create(&mut app.store, "own 2");
+        create(&mut other, "external");
+        create(&mut app.store, "own 3");
+        assert!(app.db_changed(), "own writes do not hide it");
+        app.reload_if_changed();
+        assert_eq!(titles(&app), ["own", "own 2", "external", "own 3"]);
+        assert!(!app.db_changed());
+    }
+
+    #[test]
+    fn a_write_during_a_reload_is_shown_right_after_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Herdr answers the call that follows the last read of the items only
+        // once the other connection has written.
+        let script = r#"cd "$(dirname "$0")"
+            case "$*" in *report-metadata*) [ -e hold ] || exit 0;; *) exit 0;; esac
+            touch waiting
+            while [ -e hold ]; do sleep 0.01; done"#;
+        let (mut app, path) = app_on_disk(dir.path(), script);
+        app.store
+            .create_item(app.board.id, &sample_new_item("own"), None)
+            .expect("item");
+        app.store
+            .claim_board_workspace(app.board.id, "w1")
+            .expect("workspace");
+        let hold = dir.path().join("hold");
+        std::fs::write(&hold, "").expect("hold");
+        let waiting = dir.path().join("waiting");
+        let board_id = app.board.id;
+        let other = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !waiting.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let created = Store::open(&path).and_then(|mut store| {
+                store.create_item(board_id, &sample_new_item("external"), None)
+            });
+            // Let the reload go on whatever happened.
+            std::fs::remove_file(hold).expect("release");
+            created.expect("item");
+            waiting.exists()
+        });
+
+        app.reload();
+        assert!(other.join().expect("writer"), "Herdr was not called");
+        assert_eq!(titles(&app), ["own"], "written after the read");
+
+        app.reload_if_changed();
+        assert_eq!(titles(&app), ["own", "external"]);
+        assert!(!app.db_changed(), "one more reload is enough");
     }
 }
