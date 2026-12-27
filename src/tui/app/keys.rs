@@ -79,7 +79,7 @@ impl App {
             KeyAction::Rename => self.open_rename_form(),
             KeyAction::Link => self.open_link_form(),
             KeyAction::Unlink => self.open_unlink(),
-            KeyAction::Focus => self.focus_selected_agent(),
+            KeyAction::Focus => self.focus_selected_item(),
             KeyAction::Plan => self.plan_selected_item(),
             KeyAction::Archive => self.archive_marked(),
             KeyAction::RankUp => self.rank_selected(false),

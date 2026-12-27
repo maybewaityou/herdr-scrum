@@ -40,9 +40,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- `item focus KEY` jumps in Herdr to whoever is working on the item, as `f` does
+  in the TUI.
 
 ### Changed
 
+- `f` follows the agent whose turn it is: the Finalizer while a merge is under
+  way, the Reviewer during a review, otherwise the Developer Agent. If that agent
+  is not running, `f` goes to its tab, its workspace or the item's worktree, whose
+  workspace it reopens if necessary. If nothing is left, it says why, for example
+  that the item has not been started or that its worktree went with the merge.
+- The TUI footer shows `f`. It drops the least important hints until the rest
+  fits, so narrow terminals show more of them than before.
 - An item that is edited while it starts in `worktree` mode is briefed as it is
   when the agent starts, and one that has left Ready by then is not started.
 - Task briefs tell the agent to report with that command when it is finished,
@@ -78,6 +87,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- `f` without a selected item no longer claims that the item has no agent.
 - The Base Branch only gets work that passed its tests. The finalizer used to
   merge in the main checkout and test afterwards, so a failure left the merge on
   the Base Branch. Now it merges the Base Branch into the item's branch in the

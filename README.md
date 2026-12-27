@@ -161,7 +161,8 @@ resolved from the current workspace's repo, then created on first use.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
-#        n new · s start · v review · m move · d done · / filter · r reload)
+#        n new · s start · f focus · v review · m move · d done · / filter ·
+#        r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -244,6 +245,9 @@ herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
 herdr-scrum item prompt S-1 --from-file review-notes.md
 # Also record the agent's recent terminal output as an event
 herdr-scrum item prompt S-1 "Run the full suite." --capture
+
+# Jump in Herdr to the agent working on an item, or to its tab or worktree
+herdr-scrum item focus S-1
 
 # Manual link / unlink
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
@@ -1106,6 +1110,14 @@ item has no linked agent, and it does **not** retry `agent_blocked` or
 `agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
 opens the same prompt form.
 
+`item focus`, or `f` in the TUI, jumps to where an item is being worked on: to
+the Finalizer while a merge is under way, to the Reviewer during a review, and
+otherwise to the Developer Agent. If that agent is not running, it goes to the
+tab the agent was in, then to its workspace. If the workspace is closed as well
+but the item's worktree still exists, the worktree is opened again. When there
+is nowhere to go, the message says why: the item has not been started, for
+example, or its worktree was removed after the merge.
+
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,
 capped at 2 KB. `sync --capture` does the same for every item whose status
@@ -1239,6 +1251,7 @@ TUI item actions mirror the CLI:
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |
+| `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |

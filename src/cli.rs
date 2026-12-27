@@ -140,6 +140,9 @@ pub enum ItemCommand {
     Finalize(ItemFinalizeArgs),
     /// Send a follow-up prompt to the item's linked agent
     Prompt(ItemPromptArgs),
+    /// Jump in Herdr to the agent working on an item, or to its tab,
+    /// workspace or worktree when that agent is not running
+    Focus(ItemFocusArgs),
     /// Link an item to an existing workspace/pane/agent
     Link(ItemLinkArgs),
     /// Clear an item's workspace/pane/agent link
@@ -599,6 +602,15 @@ pub struct ItemPromptArgs {
         value_name = "LINES"
     )]
     pub capture: Option<u32>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemFocusArgs {
+    /// Item key, for example S-12
+    pub key: String,
 
     #[arg(long)]
     pub json: bool,

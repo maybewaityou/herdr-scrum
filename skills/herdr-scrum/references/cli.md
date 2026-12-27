@@ -47,6 +47,7 @@ Consequences for agents:
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
 | `item block <key> [--reason TEXT] [--json]` | Mark blocked and record a reason |
 | `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
+| `item focus <key> [--json]` | **Human-only**: jump in Herdr to the agent working on the item |
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
@@ -125,6 +126,19 @@ reads stdin; passing both a message and `--from-file` is an error.
   warning, not a prompt failure.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
+
+### `item focus`
+
+`item focus` moves the user's Herdr focus to the Finalizer while a finalize is
+pending, to the Reviewer while a review is pending, and otherwise to the
+Developer Agent. If that agent is not running, it tries the agent's tab, then
+its workspace, then the item's worktree, whose workspace it reopens if needed.
+
+- `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
+  and `target` (the agent name, the Herdr id or the worktree path).
+- With nowhere to go it exits with status 1 and says why: the item has not been
+  started, its worktree is gone after the merge, or everything is closed.
+- It changes nothing on the board.
 
 ### Cross-board transfer
 

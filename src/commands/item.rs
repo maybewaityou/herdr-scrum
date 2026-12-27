@@ -5,9 +5,9 @@ use jiff::ZonedDateTime;
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
-    ItemEstimateArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs,
-    ItemRankArgs, ItemRefineArgs, ItemShowArgs, ItemStartArgs, ItemTransferArgs, ItemUnblockArgs,
-    ItemUnlinkArgs, SprintArg,
+    ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs,
+    ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemShowArgs, ItemStartArgs, ItemTransferArgs,
+    ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::{Completion, Item, ItemEvent, ItemKind, NewItem, Status};
@@ -17,7 +17,7 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
     MoveOptions, StartOptions, StartOutcome, StartUpdate, clear_item_badges, edit_item_interactive,
-    move_many, move_one, notify_agent_move, prompt_item, refresh_item_badges,
+    focus_item, move_many, move_one, notify_agent_move, prompt_item, refresh_item_badges,
     refresh_workspace_summary, release_managed_tab, report_completion, start_items,
     startable_items,
 };
@@ -33,6 +33,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
         ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
         ItemCommand::Prompt(args) => prompt(args, ctx),
+        ItemCommand::Focus(args) => focus(args, ctx),
         ItemCommand::Link(args) => link(args, ctx),
         ItemCommand::Unlink(args) => unlink(args, ctx),
         ItemCommand::Edit(args) => edit(args, ctx),
@@ -857,6 +858,20 @@ fn read_text_file(path: &str) -> anyhow::Result<String> {
     } else {
         std::fs::read_to_string(path).with_context(|| format!("read {path}"))
     }
+}
+
+fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&focused)?);
+    } else {
+        println!("{}", focused.message());
+    }
+
+    Ok(())
 }
 
 fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {

@@ -107,6 +107,7 @@ to see each board's `slug` and `repo_root`.
 9. **Do not hand-edit links or drive other agents.** `item link`,
    `item unlink`, and `item prompt` are for the human and the Herdr workflow;
    leave them alone unless the user explicitly asks you to relay a message.
+   `item focus` switches what the user sees in Herdr; run it only when asked to.
 10. **Respect dependencies.** `item move ... in-progress` fails while a blocker
     is open. Pick work with `item list --ready --json`. Do not pass `--force`
     unless the user explicitly asks.

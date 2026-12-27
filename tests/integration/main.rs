@@ -11,6 +11,7 @@ mod doctor;
 mod dod;
 mod facilitator;
 mod finalize;
+mod focus;
 mod import_export;
 mod increment;
 mod items;
