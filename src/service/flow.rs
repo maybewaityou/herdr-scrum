@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::Serialize;
 
 use crate::config::Config;
@@ -70,6 +70,24 @@ pub fn enforce_timebox(
         sprint: sprint.name,
         days,
     }))
+}
+
+/// How often a sync in the background repeats that a sprint is overdue.
+const OVERDUE_REMINDER_EVERY: SignedDuration = SignedDuration::from_hours(1);
+
+/// Whether a sync that nobody asked for should mention `outcome` now. That an
+/// overdue sprint was mentioned is remembered across processes.
+pub fn timebox_reminder_due(
+    store: &mut Store,
+    board: &Board,
+    outcome: &TimeboxOutcome,
+) -> anyhow::Result<bool> {
+    match outcome {
+        TimeboxOutcome::Closed(_) => Ok(true),
+        TimeboxOutcome::Overdue { sprint, .. } => {
+            Ok(store.claim_reminder(board.id, "overdue", sprint, OVERDUE_REMINDER_EVERY)?)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

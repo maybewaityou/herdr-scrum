@@ -13,6 +13,8 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 
 Release builds have no such guard. Set both variables yourself for `cargo run --release`, `target/release/herdr-scrum` and `scripts/seed-demo.sh`, whose `--reset` wipes the database. A development build that opens the real database migrates its schema, and the installed release may be older.
 
+`watch install` registers a real job with launchd or systemd, even for a throwaway database. Run `watch uninstall` with the same two variables before you delete the directory. Integration tests put stand-ins for `launchctl` and `systemctl` on `PATH`.
+
 `HERDR_BIN_PATH` replaces the `herdr` binary. Integration tests point it at the fake in `tests/integration/common.rs`; do the same for any command that starts agents.
 
 ## Checks

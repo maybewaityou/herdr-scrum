@@ -205,8 +205,8 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   前半部分(DoD 检查,`[review] auto`)已完成,Reviewer 与自动 Rework 待做。
 - [x] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
   关闭正在工作的 Agent 的窗格不触发这个事件,由下一次同步处理。
-- [ ] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
-  不用常驻进程,因为插件更新不会重启旧进程。
+- [x] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
+  不用常驻进程,因为插件更新不会重启旧进程。冲刺超期提醒只写入它的日志,是否改成通知由「只在轮到人时通知」决定。
 - [ ] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
   Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。
 - [x] **升级前备份**(来自 M13 的 Retro):升级数据库结构之前先备份,备份失败就不升级。

@@ -75,6 +75,10 @@ _Avoid_: Blocked by human
 The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it.
 _Avoid_: Blocked by agent, agent blocked
 
+**Background Timer**:
+What has the operating system sync every **Board** once a minute and run the **Facilitator**, whether or not anyone has a board open.
+_Avoid_: Daemon, watcher, cron job
+
 **Escalation**:
 A **Facilitator** notice that brings an **Impediment** or a **Waiting for Approval** to the human after it has lasted past its threshold.
 _Avoid_: Alert, nudge

@@ -10,25 +10,48 @@ use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
+use crate::config::{own_herdr_socket, socket_path};
 use crate::domain::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, Status,
     agent_settles_in, agent_sync_transition, ensure_transition,
 };
 
-/// The items of a board that agent states can move.
+/// The items of a board that the agent states of this Herdr server can move.
 fn linked_items(conn: &Connection, board_id: i64) -> Result<Vec<Item>, StoreError> {
+    let here = on_this_server();
     let mut stmt = conn.prepare(&format!(
-        "SELECT {ITEM_COLUMNS} FROM item
+        "SELECT {ITEM_COLUMNS} FROM item i
          WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
-           AND archived_at IS NULL"
+           AND archived_at IS NULL AND {here}"
     ))?;
-    let rows = stmt.query_map([board_id], map_item)?;
+    let rows = stmt.query_map(params![board_id, this_server()], map_item)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// SQL: the Herdr server that the link of the item `i` is about, if it says so.
+const LINK_SERVER: &str = "(SELECT json_extract(e.payload_json, '$.herdr_socket')
+                            FROM item_event e
+                            WHERE e.item_id = i.id AND e.kind IN ('started', 'linked')
+                            ORDER BY e.id DESC LIMIT 1)";
+
+/// The Herdr server that a sync asks, also when it runs outside Herdr.
+pub(super) fn this_server() -> String {
+    socket_path().to_string_lossy().into_owned()
+}
+
+/// SQL condition: the link of the item `i` can be about the Herdr server `?2`,
+/// for which the caller passes [`this_server`].
+///
+/// Every Herdr session is a server of its own and numbers its tabs and panes
+/// from 1. An agent of another one is not listed here, which does not mean that
+/// it is gone, and a tab with the same id is somebody else's.
+pub(super) fn on_this_server() -> String {
+    format!("?2 = COALESCE({LINK_SERVER}, ?2)")
 }
 
 /// Which Herdr server a link is about, for `boards_of_agent`.
 pub(super) fn link_payload() -> Option<String> {
-    let socket = crate::config::own_herdr_socket()?;
+    let socket = own_herdr_socket()?;
     Some(serde_json::json!({ "herdr_socket": socket }).to_string())
 }
 
@@ -411,7 +434,7 @@ impl Store {
         pane_id: &str,
         agent_name: Option<&str>,
     ) -> Result<Vec<Board>, StoreError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
              FROM board WHERE id IN (
                SELECT i.board_id FROM item i
@@ -425,15 +448,10 @@ impl Store {
                  SELECT item_id FROM item_finalize
                  WHERE state = 'pending' AND (pane_id = ?1 OR agent = ?2)
                )
-               AND ?3 IS COALESCE(
-                 (SELECT json_extract(e.payload_json, '$.herdr_socket')
-                  FROM item_event e
-                  WHERE e.item_id = i.id AND e.kind IN ('started', 'linked')
-                  ORDER BY e.id DESC LIMIT 1),
-                 ?3)
+               AND ?3 IS COALESCE({LINK_SERVER}, ?3)
              )
-             ORDER BY id",
-        )?;
+             ORDER BY id"
+        ))?;
         let rows = stmt.query_map(params![pane_id, agent_name, herdr_socket], map_board)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -564,7 +582,7 @@ mod tests {
         // The Developer Agent `scrum-s-1` in w9:p1.
         let key = item_in_review(&mut store, board.id, "linked").key;
         let slugs = |store: &Store, pane: &str, name: Option<&str>| {
-            let socket = crate::config::own_herdr_socket();
+            let socket = own_herdr_socket();
             let boards = store
                 .boards_of_agent(socket.as_deref(), pane, name)
                 .unwrap();

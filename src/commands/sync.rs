@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use serde::Serialize;
@@ -13,8 +12,9 @@ use crate::domain::{Board, EventKind, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, CheckStep};
 use crate::service::facilitator::facilitate;
-use crate::service::flow::{TimeboxOutcome, enforce_timebox};
+use crate::service::flow::{TimeboxOutcome, enforce_timebox, timebox_reminder_due};
 use crate::service::notify::{no_report_suffix, notification_title, notify};
+use crate::service::watch::hold_watcher;
 use crate::service::{
     AgentChanges, agent_status_by_pane, auto_backup, cleanup_finished_rounds, clear_item_badges,
     notify_change, refresh_board_badges, release_managed_tab, sync_agents, truncate_output,
@@ -25,8 +25,6 @@ use crate::store::{AgentSyncChange, Store};
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_INTERVAL: Duration = Duration::from_secs(3600);
-/// How often `sync --watch` repeats the overdue-sprint reminder.
-const TIMEBOX_REMINDER_EVERY: Duration = Duration::from_secs(3600);
 
 pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
@@ -83,6 +81,10 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 outcome.badged
             );
         }
+        // What the sync has changed is still worth reporting.
+        if let Err(error) = run_facilitator(&mut store, &board, config, &sync.agents, args.json) {
+            eprintln!("warning: {}{error:#}", prefix(label));
+        }
     }
 
     if args.json {
@@ -112,6 +114,13 @@ impl Target {
         match self {
             Target::Board(_) => None,
             Target::AllBoards => Some(board.slug.as_str()),
+        }
+    }
+
+    fn board(&self) -> Option<&Board> {
+        match self {
+            Target::Board(board) => Some(board),
+            Target::AllBoards => None,
         }
     }
 
@@ -198,7 +207,7 @@ pub(super) fn review_warnings(
 }
 
 /// Poll forever. A transient Herdr failure is reported and retried instead of
-/// killing a watcher the user may have put in a launchd/systemd unit.
+/// killing the watcher.
 ///
 /// Every poll is its own operation and re-reads the plugin config, so edits
 /// (workspace mode, timebox, notifications, facilitator) apply without
@@ -222,10 +231,12 @@ fn watch(
         );
     }
 
+    // Only for `doctor`, which would miss this watcher without it.
+    let _running = hold_watcher(store, target.board())
+        .inspect_err(|error| eprintln!("warning: `doctor` will not see this watcher: {error}"));
+
     let herdr = Herdr::new();
     let mut last_event = store.last_event_id()?;
-    // An overdue sprint is a standing reminder, not a per-poll message.
-    let mut last_timebox_reminder: HashMap<i64, Option<std::time::Instant>> = HashMap::new();
     let mut polls = 0u32;
     loop {
         if polls > 0 {
@@ -238,10 +249,7 @@ fn watch(
             Ok((agents, boards)) => {
                 for poll in boards {
                     let prefix = prefix(target.label(&poll.board));
-                    let reminder = last_timebox_reminder.entry(poll.board.id).or_insert(None);
-                    if let Err(error) =
-                        watch_board(store, poll, target, args, &config, &agents, reminder)
-                    {
+                    if let Err(error) = watch_board(store, poll, target, args, &config, &agents) {
                         eprintln!("sync: {prefix}{error:#}");
                     }
                 }
@@ -254,6 +262,26 @@ fn watch(
         }
         std::thread::sleep(interval);
     }
+}
+
+/// The sync of the Background Timer: one poll of `sync --watch --all-boards`.
+/// A board that fails does not keep the others from being synced.
+pub(super) fn sync_all_once(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+    let target = Target::AllBoards;
+    let args = SyncArgs::default();
+    let mut last_event = store.last_event_id()?;
+    let (agents, boards) = poll(store, &Herdr::new(), &target, &mut last_event)?;
+    let mut errors = Vec::new();
+    for poll in boards {
+        let slug = poll.board.slug.clone();
+        if let Err(error) = watch_board(store, poll, &target, &args, config, &agents) {
+            errors.push(format!("[{slug}] {error:#}"));
+        }
+    }
+    if !errors.is_empty() {
+        bail!(errors.join("; "));
+    }
+    Ok(())
 }
 
 /// What one watch poll found on a board.
@@ -302,7 +330,6 @@ fn watch_board(
     args: &SyncArgs,
     config: &Config,
     agents: &[Agent],
-    last_timebox_reminder: &mut Option<std::time::Instant>,
 ) -> anyhow::Result<()> {
     let board = &poll.board;
     let label = target.label(board);
@@ -314,19 +341,10 @@ fn watch_board(
         eprintln!("warning: {}{warning}", prefix(label));
     }
     print_check_steps(&outcome.check_steps, label, args.json);
-    match &outcome.timebox {
-        Some(closed @ TimeboxOutcome::Closed(_)) => {
-            eprintln!("warning: {}{}", prefix(label), closed.message());
-            *last_timebox_reminder = None;
-        }
-        Some(overdue) => {
-            let due = last_timebox_reminder.is_none_or(|at| at.elapsed() >= TIMEBOX_REMINDER_EVERY);
-            if due {
-                eprintln!("warning: {}{}", prefix(label), overdue.message());
-                *last_timebox_reminder = Some(std::time::Instant::now());
-            }
-        }
-        None => *last_timebox_reminder = None,
+    if let Some(timebox) = &outcome.timebox
+        && timebox_reminder_due(store, board, timebox)?
+    {
+        eprintln!("warning: {}{}", prefix(label), timebox.message());
     }
     if let Err(error) = auto_backup(store, board, &config.backup) {
         eprintln!("backup: {}{error}", prefix(label));
@@ -355,40 +373,50 @@ fn watch_board(
     } else {
         print_changes(changes, label);
     }
+    run_facilitator(store, board, config, agents, args.json)
+}
 
-    // The Facilitator only runs after a successful sync, so it never
-    // escalates from item states Herdr has already moved past.
+/// The last step of every sync, if the board has the Facilitator on. It only
+/// runs after a successful sync, so it never escalates from item states Herdr
+/// has already moved past.
+fn run_facilitator(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    agents: &[Agent],
+    json: bool,
+) -> anyhow::Result<()> {
     let settings = config.facilitator_for(&board.slug);
-    if settings.enabled {
-        let agent_status = agent_status_by_pane(agents);
-        let notices = facilitate(
-            store,
-            board,
-            &settings,
-            Timestamp::now(),
-            &TimeZone::system(),
-            &agent_status,
-        )
-        .context("facilitator")?;
-        for notice in &notices {
-            let line = format!(
-                "[{}] {}: {}",
-                notice.board,
-                notice.kind.label(),
-                notice.body.replace('\n', " · ")
-            );
-            if args.json {
-                eprintln!("{line}");
-            } else {
-                println!("{line}");
-            }
-            if let Err(error) = notify(
-                &config.notifications,
-                &notification_title(Some(&notice.board)),
-                &notice.body,
-            ) {
-                eprintln!("notification: {error}");
-            }
+    if !settings.enabled {
+        return Ok(());
+    }
+    let notices = facilitate(
+        store,
+        board,
+        &settings,
+        Timestamp::now(),
+        &TimeZone::system(),
+        &agent_status_by_pane(agents),
+    )
+    .context("facilitator")?;
+    for notice in &notices {
+        let line = format!(
+            "[{}] {}: {}",
+            notice.board,
+            notice.kind.label(),
+            notice.body.replace('\n', " · ")
+        );
+        if json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+        if let Err(error) = notify(
+            &config.notifications,
+            &notification_title(Some(&notice.board)),
+            &notice.body,
+        ) {
+            eprintln!("notification: {error}");
         }
     }
     Ok(())

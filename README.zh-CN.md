@@ -50,7 +50,7 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
   jq -r '.result.plugins[0].plugin_root')/target/release/herdr-scrum" ~/.local/bin/
 ```
 
-每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。
+每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。[后台定时任务](#后台定时任务)也会跟着更新。卸载插件之前,先用 `herdr-scrum watch uninstall` 移除定时任务。
 
 ### 退回旧版本
 
@@ -60,7 +60,7 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 
 以退回 0.3.0(schema v20)为例:
 
-1. 关闭看板,停掉所有 `herdr-scrum sync --watch`。完成之前不要让 Agent 使用看板。
+1. 关闭看板,停掉所有 `herdr-scrum sync --watch`,并运行 `herdr-scrum watch uninstall`,否则后台定时任务会在一分钟内把数据库再升级一次。完成之前不要让 Agent 使用看板。
 2. 先安装旧版本,否则新版本会把备份再升级一次:
 
    ```bash
@@ -285,7 +285,11 @@ herdr-scrum sprint review --sprint sprint-1 --print
 herdr-scrum sync --json
 # 不打开 TUI 也持续同步;进入 Review/Blocked 时通知并捕获输出
 herdr-scrum sync --watch --interval 10s --notify --capture
-# 一个进程覆盖所有看板;开启 [facilitator] 时同时运行 Facilitator
+# 由 launchd 或 systemd 每分钟同步一次所有看板,并运行 Facilitator
+herdr-scrum watch install
+herdr-scrum watch status        # 是否正常、上次什么时候运行(--json)
+herdr-scrum watch uninstall
+# 做同样的事,但只在这条命令运行期间有效
 herdr-scrum sync --watch --all-boards
 herdr-scrum badges
 
@@ -634,7 +638,7 @@ enforce = "block"
 
 - **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
 - **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
-- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次)。配置
+- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。配置
 
   ```toml
   [sprint]
@@ -649,7 +653,7 @@ enforce = "block"
 
 ### Facilitator(推动者)
 
-Facilitator 在 `sync --watch` 运行期间代行 Scrum Master 的推动工作:没人盯着看板时,
+Facilitator 在后台代行 Scrum Master 的推动工作:没人盯着看板时,
 卡住的 Agent、当天的进展和该开的 Scrum 事件也不会被漏掉。它只通知人并记录自己的事件,
 目前不给 Agent 发消息,并且从不改变工作项的状态、顺序、点数或冲刺范围
 ([ADR 0001](docs/adr/0001-facilitator-never-decides.md);术语见
@@ -667,9 +671,12 @@ impediment_after_hours = 4   # Impediment 多久后升级
 standup_at = "off"
 ```
 
-用 `herdr-scrum sync --watch --all-boards` 运行(一个进程覆盖所有看板,通知标题为
-`herdr-scrum · <看板>`),或用 `sync --watch` 只覆盖当前看板。通知使用
-`[notifications] command` 或系统默认方式,与 `--notify` 无关。
+它是每次同步的最后一步,所以需要有东西定期同步:用 `herdr-scrum watch install` 安装
+[后台定时任务](#后台定时任务)即可。`sync --watch` 运行期间也会运行它,单次 `sync` 则运行一次。
+它们可以同时运行,不会重复提醒。如果某个看板开启了 Facilitator,却既没有定时任务也没有
+`sync --watch` 在运行它,`doctor` 会给出警告。
+
+通知标题为 `herdr-scrum · <看板>`,使用 `[notifications] command` 或系统默认方式,与 `--notify` 无关。
 
 - **Escalation(障碍升级)**:Agent 处于 Waiting for Approval(`blocked_by = agent`)
   满 10 分钟时升级,每段等待只通知一次(Agent 恢复后重新计时);Impediment
@@ -687,6 +694,21 @@ standup_at = "off"
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
 除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+
+### 后台定时任务
+
+```bash
+herdr-scrum watch install
+```
+
+安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。每次都会重新读取配置,所以改动马上生效。
+
+- 只需安装一次。插件更新后,它会改用新版本。
+- `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。
+- Herdr 没有运行时,它什么都不做。这期间到点的站会摘要会在当天晚些时候补发。
+- 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装则是默认会话。Facilitator 会检查所有会话的工作项。
+- 它按安装时那个 shell 的 `PATH` 查找 `herdr`、`git` 和你的通知命令。如果其中之一换了位置,重新运行 `watch install`。
+- 在 Linux 上,用户定时器只在你登录期间运行;用 `loginctl enable-linger` 可以让它一直运行。
 
 ### 产品目标(Product Goal)
 
@@ -730,7 +752,9 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 
-`sync --watch` 按间隔同步(默认 10 秒;`--interval 5s`、`1m`、`1h`)。不由 Agent 触发的事仍然需要它:Facilitator、自动备份和冲刺超期提醒。它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
+不由 Agent 触发的事需要定期同步:Facilitator 和自动备份。[后台定时任务](#后台定时任务)每分钟做一次。`sync --watch` 在运行期间按你选的间隔做(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
+
+同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项会保持原样,直到那个会话里有同步运行。
 
 `notifications.enabled = true` 会在工作项进入 Review 或 Blocked 时发送桌面通知,钩子写入的变化也会通知。没有这项设置时,可以用 `sync --watch --notify`。通知失败只写到 stderr,不会中断监听。
 

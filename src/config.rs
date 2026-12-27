@@ -1177,6 +1177,15 @@ impl Config {
         }
     }
 
+    /// Whether any board can have a Facilitator.
+    pub fn facilitator_in_use(&self) -> bool {
+        self.facilitator.resolve().enabled
+            || self
+                .boards
+                .keys()
+                .any(|slug| self.facilitator_for(slug).enabled)
+    }
+
     /// Definition of Ready for a board: its override, else the global `[dor]`.
     pub fn dor_for(&self, board_slug: &str) -> &DorConfig {
         self.boards
@@ -1201,7 +1210,7 @@ fn warn_config_error(error: &ConfigError) {
     }
 }
 
-fn home_dir() -> PathBuf {
+pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
@@ -1238,8 +1247,16 @@ pub fn own_herdr_socket() -> Option<String> {
     std::env::var("HERDR_SOCKET_PATH").ok()
 }
 
+/// The socket of the Herdr server that the `herdr` command talks to from here:
+/// outside Herdr that of the default session.
 pub fn socket_path() -> PathBuf {
-    env_path("HERDR_SOCKET_PATH").unwrap_or_else(|| home_dir().join(".config/herdr/herdr.sock"))
+    env_path("HERDR_SOCKET_PATH").unwrap_or_else(|| xdg_config_home().join("herdr/herdr.sock"))
+}
+
+pub fn xdg_config_home() -> PathBuf {
+    env_path("XDG_CONFIG_HOME")
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| home_dir().join(".config"))
 }
 
 const CONFIG_DIR: &str = "HERDR_PLUGIN_CONFIG_DIR";
@@ -1251,6 +1268,11 @@ pub fn plugin_config_dir() -> PathBuf {
 
 pub fn plugin_state_dir() -> PathBuf {
     env_path(STATE_DIR).unwrap_or_else(default_state_dir)
+}
+
+/// Whether this is the state directory of the live board.
+pub fn state_dir_is_default() -> bool {
+    plugin_state_dir() == default_state_dir()
 }
 
 fn default_config_dir() -> PathBuf {

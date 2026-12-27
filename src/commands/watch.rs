@@ -1,0 +1,151 @@
+use anyhow::{Context, bail};
+use jiff::{SignedDuration, ZonedDateTime};
+
+use super::sync::sync_all_once;
+use crate::cli::{WatchArgs, WatchCommand};
+use crate::config::{self, Config};
+use crate::domain::facilitator::format_lasted;
+use crate::herdr::HerdrError;
+use crate::service::watch::{BackgroundTimer, LastRun, RunResult, TimerStatus};
+use crate::store::Store;
+
+pub fn run(args: WatchArgs) -> anyhow::Result<()> {
+    let timer = BackgroundTimer::new();
+    match args.command {
+        WatchCommand::Install => install(&timer),
+        WatchCommand::Uninstall => uninstall(&timer),
+        WatchCommand::Status(args) if args.json => {
+            println!("{}", serde_json::to_string_pretty(&timer.status())?);
+            Ok(())
+        }
+        WatchCommand::Status(_) => {
+            print_status(&timer.status());
+            Ok(())
+        }
+        WatchCommand::Run => run_once(&timer),
+    }
+}
+
+fn install(timer: &BackgroundTimer) -> anyhow::Result<()> {
+    // Every run would fail with what is wrong here, and nobody would see it.
+    let config = Config::try_load()?;
+    // Also keeps a debug build from replacing the timer of the live board.
+    Store::open_default().context("open scrum database")?;
+    timer.install().context(
+        "the background timer is not installed; \
+         `herdr-scrum sync --watch --all-boards` does the same while it runs",
+    )?;
+
+    let status = timer.status();
+    println!(
+        "installed the background timer: every minute {} syncs all boards and runs the Facilitator",
+        status.scheduler
+    );
+    print_details(&status);
+    if !config.facilitator_in_use() {
+        println!(
+            "the Facilitator is off; to get escalations and reminders, set `[facilitator] \
+             enabled = true` in {}",
+            config::plugin_config_dir().join("config.toml").display()
+        );
+    }
+    Ok(())
+}
+
+fn uninstall(timer: &BackgroundTimer) -> anyhow::Result<()> {
+    if cfg!(debug_assertions) && !config::state_dir_is_set() {
+        bail!("a debug build does not remove the background timer of the live board");
+    }
+    if timer.uninstall()? {
+        println!("removed the background timer");
+    } else {
+        println!("the background timer is not installed");
+    }
+    Ok(())
+}
+
+fn print_status(status: &TimerStatus) {
+    println!("background timer: {}", describe(status));
+    if status.installed {
+        print_details(status);
+    }
+}
+
+fn print_details(status: &TimerStatus) {
+    if let Some(program) = &status.program {
+        println!("  runs: {}", program.display());
+    }
+    println!("  unit: {}", status.unit.display());
+    println!("  log:  {}", status.log);
+}
+
+/// One line, also for `doctor`.
+pub(super) fn describe(status: &TimerStatus) -> String {
+    if !status.installed {
+        return "not installed (`herdr-scrum watch install`)".to_string();
+    }
+    if let Some(problem) = &status.problem {
+        return format!("WARNING {problem}");
+    }
+    let last_run = match &status.last_run {
+        None => "has not run yet".to_string(),
+        Some(run) => {
+            let result = match run.result {
+                RunResult::HerdrNotRunning => ", but Herdr was not running",
+                RunResult::Ok | RunResult::Failed => "",
+            };
+            format!("last run {} ago{result}", run.age().map_or("?".into(), ago))
+        }
+    };
+    format!("on ({}, every minute; {last_run})", status.scheduler)
+}
+
+fn ago(age: SignedDuration) -> String {
+    if age.as_secs() < 60 {
+        format!("{}s", age.as_secs().max(0))
+    } else {
+        format_lasted(age)
+    }
+}
+
+/// What the timer runs. Nobody watches, so it only prints what is new, and
+/// leaves the result for `watch status` and `doctor`.
+fn run_once(timer: &BackgroundTimer) -> anyhow::Result<()> {
+    timer.rotate_log();
+    let log_size = timer.log_size();
+
+    let result = sync_once();
+    let run = match &result {
+        Ok(()) => LastRun::now(RunResult::Ok, None),
+        Err(error) if herdr_is_not_running(error) => LastRun::now(RunResult::HerdrNotRunning, None),
+        Err(error) => LastRun::now(RunResult::Failed, Some(format!("{error:#}"))),
+    };
+    let known = timer.last_run().and_then(|last| last.error);
+    timer.record(&run).context("record the run")?;
+    if let Some(error) = &run.error
+        && known.as_ref() != Some(error)
+    {
+        eprintln!("sync: {error}");
+    }
+    // The lines that a sync prints do not say when. The journal does, but the
+    // log file of launchd does not.
+    if timer.log_size() > log_size {
+        println!("-- {}", ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S"));
+    }
+    if run.result == RunResult::Failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn sync_once() -> anyhow::Result<()> {
+    let config = Config::try_load()?;
+    let mut store = Store::open_default().context("open scrum database")?;
+    sync_all_once(&mut store, &config)
+}
+
+fn herdr_is_not_running(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<HerdrError>()
+        .is_some_and(HerdrError::is_not_running)
+}

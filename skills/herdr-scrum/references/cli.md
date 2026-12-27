@@ -470,6 +470,9 @@ in one SQLite transaction.
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
+| `watch install\|uninstall` | Set up or remove the background timer; a human decides that |
+| `watch status [--json]` | Whether the background timer works and when it last ran (read-only) |
+| `watch run` | What the background timer runs; agents must not run it |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--archived] [--json]` | List active (or archived) boards (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
@@ -739,8 +742,13 @@ When `[backup] dir` is configured, `sync` (and the TUI on startup) writes a
 timestamped full-board backup once the interval elapses, keeping the newest
 `keep` files.
 
-`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a
-human-run launchd/systemd unit; with `--json` it prints one NDJSON array per
+The last step of every `sync` is the Facilitator, on boards that have it on: it may
+notify the human and record `escalated` events. With `--json` its lines go to stderr.
+A sync only judges agents of the Herdr session it runs in; items whose agent was
+started in another session stay as they are.
+
+`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
+wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
 TUI applied first. `--notify` announces the Review/Blocked transitions among
@@ -750,6 +758,19 @@ theirs when the item's own agent runs them; a failed notification is only a
 warning on stderr. `--capture` records recent agent output for every item whose
 status changed (`agent_output` event, 2 KB cap). Agents should not run `--watch`
 and should not poll `sync` in a loop.
+
+### `watch`
+
+`watch install` has launchd (macOS) or a systemd user timer (Linux) run `watch run`
+every minute: one sync of every board, with the Facilitator, that prints only what is
+new. It changes the user's system, so do not install or remove it unless the user asks.
+Plugin updates move it to the new version. It uses the `PATH` and the Herdr session of
+the shell that installs it.
+
+`watch status --json` returns `scheduler`, `installed`, `problem` (`null` while it
+works), `last_run` (`at`, `result`: `ok`, `herdr_not_running` or `failed`, and
+`error`), `program`, `unit` and `log`. `doctor` prints the same in one line, and warns
+when the Facilitator is on for a board but nothing runs it.
 
 ## Configuration relevant to agents
 
@@ -820,4 +841,5 @@ TUI.
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
+| `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

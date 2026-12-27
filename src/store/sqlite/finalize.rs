@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
-use super::agents::{AgentStateUpdate, clear_link};
+use super::agents::{AgentStateUpdate, clear_link, on_this_server, this_server};
 use super::error::StoreError;
 use super::items::query_item;
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
@@ -350,15 +350,17 @@ impl Store {
     /// that left older tabs behind are cleaned up too. The cleanup pass nulls
     /// `tab_id` after closing so the row is not revisited.
     pub fn finalizes_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemFinalize>, StoreError> {
+        let here = on_this_server();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1
                AND f.state <> 'pending'
                AND f.tab_id IS NOT NULL
+               AND {here}
              ORDER BY f.id ASC"
         ))?;
-        let rows = stmt.query_map([board_id], map_finalize)?;
+        let rows = stmt.query_map(params![board_id, this_server()], map_finalize)?;
         let mut finalizes = Vec::new();
         for row in rows {
             finalizes.push(row?);
@@ -382,12 +384,13 @@ impl Store {
         live: &[AgentStateUpdate],
     ) -> Result<Vec<String>, StoreError> {
         let pending: Vec<(i64, String, ItemFinalize)> = {
+            let here = on_this_server();
             let mut stmt = self.conn.prepare(&format!(
                 "SELECT i.key, {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
                  JOIN item i ON i.id = f.item_id
-                 WHERE i.board_id = ?1 AND f.state = 'pending'"
+                 WHERE i.board_id = ?1 AND f.state = 'pending' AND {here}"
             ))?;
-            let rows = stmt.query_map([board_id], |row| {
+            let rows = stmt.query_map(params![board_id, this_server()], |row| {
                 Ok((row.get::<_, String>(0)?, map_finalize(row)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
