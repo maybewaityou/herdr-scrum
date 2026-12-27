@@ -1603,7 +1603,7 @@ fn build_prompt_with_dod(
 
 /// Expand `{name}` placeholders in one pass. Unknown placeholders are kept
 /// verbatim so a typo is visible instead of silently disappearing.
-fn expand_prompt_template(template: &str, values: &[(&str, String)]) -> String {
+pub(super) fn expand_prompt_template(template: &str, values: &[(&str, String)]) -> String {
     let mut output = String::with_capacity(template.len());
     let mut rest = template;
 

@@ -18,6 +18,7 @@
 - Agent 状态会回传到看板,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
+- 接受之前,用你自己选的 diff 工具查看工作项的改动
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
   随后由 CLI 合并、移除 worktree、把工作项移入 Done,最后关闭实现 agent 的 workspace/tab/pane。
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
@@ -130,7 +131,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
-#       n 新建 · s 启动 · m 移动 · d 完成 · / 过滤 · r 重载)
+#       n 新建 · s 启动 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -454,7 +455,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -517,6 +518,44 @@ herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试
 这条命令把工作项移到 Review 并保存总结(较长时用 `--summary-file FILE`,`-` 表示标准输入)。`item show`、TUI 详情和审核简报都会显示这份报告。Agent 受阻时,先运行 `item block S-12 --reason "..."` 再提问,得到答复后运行 `item unblock S-12`。简报里的命令写明了看板,并指向生成简报的那个版本。
 
 没有报告就停下的工作项仍会进入 Review,以免无人注意,但会被标明:卡片上显示 `⚠ no report`(中文界面为 `⚠ 未报告完工`),详情、Done 确认框、`item show`、审核简报和通知里也有说明。如果 Agent 只是有问题,答复它即可;它在 Review 中也能补交报告,标记随之消失。工作项回到 In Progress 后,旧报告只保留在历史里。
+
+### 查看改动
+
+在 TUI 中按 `D` 查看工作项改了什么,接受之前先看一眼。看板不自带 diff 查看器,而是在盖住看板的 Herdr 窗格里运行你配置的命令,工作目录是工作项的 worktree。命令结束后回到看板。
+
+```toml
+[ui]
+diff_command = "git diff {base}...{branch}"   # 默认值
+```
+
+| 占位符 | 值 |
+|---|---|
+| `{base}` | 工作项的基础分支 |
+| `{branch}` | 工作项的分支 |
+| `{worktree}` | 工作项 worktree 的路径 |
+| `{key}` | 工作项的 key,例如 `S-12` |
+| `{board}` | 看板的 slug,用于 `herdr-scrum --board` |
+
+- 命令由 `sh` 运行。值在需要时会自动加引号,不要自己再加。
+- 默认命令显示接受后会合并的内容,因此不包含未提交的改动。
+- 只有以 `worktree` 模式启动的工作项才有可以比较的分支。worktree 移除后,不含 `{worktree}` 的命令仍然可用,改在主检出中运行。
+- 命令失败,或在两秒内结束时(diff 不满一屏时分页器会直接退出),窗格会等你按 Enter 再关闭。
+
+想逐行写评论,并把评论作为 Rework 退回,可以使用 [`plannotator-tui`](https://github.com/plannotator/plannotator-tui):
+
+```toml
+[ui]
+diff_command = '''
+notes=$(mktemp) &&
+PLANNOTATOR_TUI_DELIVER_CMD="sed '/^Treat the findings above/,\$d' >> $notes" \
+  plannotator-tui review {worktree} --base {base} &&
+if [ -s "$notes" ]; then
+  herdr-scrum --board {board} item rework {key} --from-file - < "$notes"
+fi
+'''
+```
+
+写好评论后按 `E` 发送。按 `q` 退出后,`item rework` 会把工作项连同全部评论退回给它的 Agent;没有评论就什么也不做。`plannotator-tui` 会在末尾附加一段说明,要求 Agent 先不要改代码,所以这里用 `sed` 去掉它。窗格要能在 Herdr 服务端的 `PATH` 中找到这两个程序;`herdr-scrum` 的链接方法见[安装](#安装)。
 
 ### 完成定义(Definition of Done)
 
@@ -656,6 +695,7 @@ mouse = true
 theme = "default"   # 或 "mono"
 locale = "en"       # 或 "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+diff_command = "git diff {base}...{branch}"   # 见「查看改动」
 
 [keys]
 new_item = "n"
@@ -752,6 +792,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
 | `item start`(多个 key) | Space 标记后,`s` 一起启动 |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单) |
+| — | `D`(工作项的改动;见[查看改动](#查看改动)) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item link` | `L` |
@@ -830,7 +871,7 @@ MIT,详见 [LICENSE](LICENSE)。
 ## 目录结构
 
 - `herdr-plugin.toml` — Herdr 插件清单
-- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`)
+- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`)
 - `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
 - `src/domain/` — 看板/工作项/冲刺类型以及状态机
 - `src/store/` — SQLite schema、迁移与仓储层

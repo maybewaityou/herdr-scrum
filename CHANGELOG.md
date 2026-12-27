@@ -40,6 +40,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
+  in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
+  can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
+  the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
+  gives `D` to another action, that entry is ignored now; choose another character.
 
 ### Changed
 

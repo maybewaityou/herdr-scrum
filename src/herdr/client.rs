@@ -252,14 +252,20 @@ impl Herdr {
         self.run_json(&["pane", "list"])
     }
 
-    /// Open one of this plugin's panes, where its manifest entry places it.
+    /// Open one of this plugin's panes, where its manifest entry places it, with
+    /// `env` added to its environment.
     pub fn plugin_pane_open(
         &self,
         entrypoint: &str,
         cwd: &Path,
+        env: &[(&str, &str)],
     ) -> Result<PluginPaneOpened, HerdrError> {
         let cwd = cwd.to_string_lossy();
-        self.run_json(&[
+        let env: Vec<String> = env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let mut args = vec![
             "plugin",
             "pane",
             "open",
@@ -269,7 +275,11 @@ impl Herdr {
             entrypoint,
             "--cwd",
             &cwd,
-        ])
+        ];
+        for variable in &env {
+            args.extend(["--env", variable]);
+        }
+        self.run_json(&args)
     }
 
     /// Focus a plugin pane, switching to its workspace and tab.
@@ -640,6 +650,36 @@ echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agen
             .expect_err("fails at once");
 
         assert_eq!(calls(temp.path()), 1);
+    }
+
+    #[test]
+    fn a_plugin_pane_gets_its_environment_unchanged() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let args = temp.path().join("args");
+        let herdr = Herdr {
+            bin: script(
+                temp.path(),
+                &format!(
+                    r#"#!/bin/sh
+printf '%s\n' "$@" > '{}'
+echo '{{"result":{{"plugin_pane":{{"entrypoint":"diff","pane":{{"pane_id":"w1:p2"}}}}}}}}'
+"#,
+                    args.display()
+                ),
+            ),
+        };
+
+        let opened = herdr
+            .plugin_pane_open("diff", Path::new("/work tree"), &[("RUN", "a 'b' $c=d")])
+            .expect("opens");
+
+        assert_eq!(opened.plugin_pane.pane.pane_id, "w1:p2");
+        let args = std::fs::read_to_string(args).expect("args");
+        let expected = format!(
+            "plugin\npane\nopen\n--plugin\n{}\n--entrypoint\ndiff\n--cwd\n/work tree\n--env\nRUN=a 'b' $c=d\n",
+            config::PLUGIN_ID
+        );
+        assert_eq!(args, expected);
     }
 
     #[test]

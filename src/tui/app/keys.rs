@@ -72,6 +72,7 @@ impl App {
             KeyAction::Move => self.open_move_picker(),
             KeyAction::Start => self.open_start_form(),
             KeyAction::Review => self.open_review_form(),
+            KeyAction::Diff => self.show_selected_diff(),
             KeyAction::Prompt => self.open_prompt_form(),
             KeyAction::Done => self.request_done(),
             KeyAction::Block => self.open_note_form(NoteAction::Block),

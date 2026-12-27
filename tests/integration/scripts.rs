@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// `scripts/refresh-cli-link.sh` as it lies in one installation of the plugin.
 fn install(root: &Path, number: &str) -> PathBuf {
@@ -70,4 +70,39 @@ fn an_update_leaves_every_other_cli_alone() {
     fs::write(&link, "a copy").expect("a real file");
     build(&new, &root);
     assert_eq!(fs::read_to_string(&link).expect("file"), "a copy");
+}
+
+/// What `scripts/show-diff.sh` prints around `command`, when nobody presses a key.
+fn show_diff(command: &str) -> String {
+    let output = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/show-diff.sh"))
+        .env("HERDR_SCRUM_DIFF_COMMAND", command)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the script");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    String::from_utf8(output.stdout).expect("utf-8")
+}
+
+#[test]
+fn the_diff_pane_closes_after_a_tool_that_was_used() {
+    assert_eq!(show_diff("sleep 2.1; echo shown"), "shown\n");
+}
+
+/// That is how Git ends when the pager is left before it has read everything.
+#[test]
+fn the_diff_pane_closes_after_leaving_a_long_diff_early() {
+    assert_eq!(show_diff("sleep 2.1; kill -PIPE $$"), "");
+}
+
+#[test]
+fn the_diff_pane_stays_when_the_tool_ends_at_once() {
+    let output = show_diff("echo shown");
+    assert!(output.starts_with("shown\n\necho shown\n"), "{output}");
+    assert!(output.contains("Exit code 0. Press Enter"), "{output}");
+}
+
+#[test]
+fn the_diff_pane_stays_when_the_tool_fails() {
+    let output = show_diff("sleep 2.1; exit 4");
+    assert!(output.contains("Exit code 4. Press Enter"), "{output}");
 }

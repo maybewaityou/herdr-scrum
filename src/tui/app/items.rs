@@ -7,7 +7,7 @@ use super::forms::{
 use super::{App, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
-use crate::service::refresh_item_badges;
+use crate::service::{refresh_item_badges, show_diff};
 use crate::tui::ui;
 
 /// Moves with blocking semantics reuse the block/unblock note prompts, so a
@@ -358,6 +358,21 @@ impl App {
             Err(error) => self.view.error(format!("focus: {error}")),
         }
     }
+
+    /// Looking at the changes alters nothing, so this also works on archived
+    /// items and in a closed sprint.
+    pub(super) fn show_selected_diff(&mut self) {
+        let Some(item) = self.view.selected_item().cloned() else {
+            self.view.error(ui::tr("no item selected").to_string());
+            return;
+        };
+        match show_diff(&Herdr::new(), &self.board, &item, &self.config) {
+            Ok(()) => self
+                .view
+                .info(format!("{}: {}", item.key, ui::tr("diff opened in a pane"))),
+            Err(error) => self.view.error(format!("diff: {error:#}")),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -401,6 +416,20 @@ mod tests {
 
         assert_eq!(app.board.name, "Demo");
         assert!(app.view.rename_form.is_some());
+    }
+
+    /// None of these get as far as Herdr.
+    #[test]
+    fn the_diff_key_says_why_there_is_nothing_to_show() {
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('D'), KeyModifiers::SHIFT);
+        assert!(app.view.status_is_error);
+        assert_eq!(app.view.status, "no item selected");
+
+        app.view = blocked_view();
+        app.handle_key(KeyCode::Char('D'), KeyModifiers::SHIFT);
+        assert!(app.view.status_is_error);
+        assert_eq!(app.view.status, "diff: board demo has no repository");
     }
 
     #[test]

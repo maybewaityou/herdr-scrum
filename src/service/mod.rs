@@ -3,6 +3,7 @@ pub mod badges;
 pub mod board_pane;
 pub mod cleanup;
 mod completion;
+pub mod diff;
 pub mod dod;
 pub mod edit;
 pub mod facilitator;
@@ -28,6 +29,7 @@ pub use badges::{
 };
 pub use board_pane::{BoardPane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
+pub use diff::show_diff;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion};
