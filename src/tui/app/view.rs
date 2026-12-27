@@ -295,6 +295,22 @@ impl BoardColumn {
             BoardColumn::Status(Status::Cancelled) | BoardColumn::Archived
         )
     }
+
+    /// Bring the items of this column from the order of the store, which is by
+    /// priority and rank, into the order that the board shows. Done and Archived
+    /// are for looking back, so they have the latest on top. Among items of the
+    /// same time the order of the store remains.
+    pub fn sort(self, items: &mut [&Item]) {
+        match self {
+            BoardColumn::Status(Status::Done) => {
+                items.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
+            }
+            BoardColumn::Archived => {
+                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
+            }
+            BoardColumn::Status(_) => {}
+        }
+    }
 }
 
 /// How far a column is scrolled, always by whole cards. Only drawing knows how
@@ -853,23 +869,13 @@ impl BoardView {
 
     /// Everything in a column, whatever the filter.
     fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
-        match column {
-            BoardColumn::Status(status) => self
-                .items
-                .iter()
-                .filter(|item| item.archived_at.is_none() && item.status == status)
-                .collect(),
-            BoardColumn::Archived => {
-                let mut items: Vec<&Item> = self
-                    .items
-                    .iter()
-                    .filter(|item| item.archived_at.is_some())
-                    .collect();
-                // Most recently archived first.
-                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
-                items
-            }
-        }
+        let is_in_column = |item: &&Item| match column {
+            BoardColumn::Status(status) => item.archived_at.is_none() && item.status == status,
+            BoardColumn::Archived => item.archived_at.is_some(),
+        };
+        let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
+        column.sort(&mut items);
+        items
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {
@@ -1126,6 +1132,7 @@ mod tests {
 
     const READY: usize = 1;
     const REVIEW: usize = 4;
+    const DONE: usize = 5;
 
     fn selected_id(view: &BoardView) -> Option<i64> {
         view.selected_item().map(|item| item.id)
@@ -1220,6 +1227,70 @@ mod tests {
         items.swap(5, 1);
         view.refresh_items(items);
         assert_eq!((selected_id(&view), view.selected_row), (Some(6), 1));
+    }
+
+    /// The same items, with these done at the given minute.
+    fn done_at(view: &BoardView, minutes: &[(i64, u32)]) -> Vec<Item> {
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if let Some((_, minute)) = minutes.iter().find(|(id, _)| *id == item.id) {
+                item.status = Status::Done;
+                item.completed_at = Some(format!("2026-12-27T10:{minute:02}:00Z"));
+            }
+        }
+        items
+    }
+
+    fn ids(view: &BoardView, column: usize) -> Vec<i64> {
+        let items = view.items_in_column(column).into_iter();
+        items.map(|item| item.id).collect()
+    }
+
+    #[test]
+    fn only_done_has_what_was_completed_last_on_top() {
+        let mut view = two_columns();
+        // The store has them in this order, by priority and rank.
+        view.items.swap(0, 8);
+        view.items = done_at(&view, &[(2, 5), (4, 30), (6, 5), (7, 59), (12, 30)]);
+        // As in a board from elsewhere: nobody knows when.
+        view.items[2].status = Status::Done;
+
+        assert_eq!(ids(&view, DONE), [7, 4, 12, 2, 6, 3]);
+        assert_eq!(ids(&view, READY), [9, 5, 8, 1]);
+        assert_eq!(ids(&view, REVIEW), [11, 13]);
+
+        // In any other column the time does not matter.
+        for item in &mut view.items {
+            if item.status == Status::Done {
+                item.status = Status::Cancelled;
+            }
+        }
+        view.toggle_cancelled();
+        assert_eq!(ids(&view, 6), [2, 3, 4, 6, 7, 12]);
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_item_when_others_are_completed() {
+        let mut view = two_columns();
+        view.items = done_at(&view, &[(2, 10), (4, 20), (6, 30)]);
+        view.select(DONE, 1);
+        assert_eq!(selected_id(&view), Some(4));
+
+        let items = done_at(&view, &[(8, 40)]);
+        view.refresh_items(items);
+        assert_eq!(ids(&view, DONE), [8, 6, 4, 2]);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(4), 2));
+
+        // Also from the top, and while the selection is in another column.
+        view.select(DONE, 0);
+        let items = done_at(&view, &[(9, 50)]);
+        view.refresh_items(items);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(8), 1));
+        view.select_column(READY);
+        let items = done_at(&view, &[(11, 55)]);
+        view.refresh_items(items);
+        view.select_column(DONE);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(8), 2));
     }
 
     #[test]

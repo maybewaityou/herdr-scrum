@@ -610,7 +610,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::{Completion, Status};
-    use crate::service::install_plugin;
+    use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
     use crate::test_script::write_script;
     use crate::tui::app::keymap::KeyAction;
@@ -837,6 +837,70 @@ mod tests {
         other.close_sprint(board_id).unwrap();
         assert_eq!(keys(&mut app), ["S-1", "S-2", "S-3"]);
         assert_eq!(app.view.sprint_view, SprintView::All);
+    }
+
+    #[test]
+    fn a_completed_item_is_on_top_of_done_and_stays_selected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let board_id = app.board.id;
+        for key in ["S-1", "S-2", "S-3", "S-4"] {
+            app.store
+                .create_item(board_id, &sample_new_item(key), None)
+                .expect("item");
+        }
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store.move_item(board_id, "S-3", status).expect("move");
+        }
+        for key in ["S-1", "S-2", "S-4"] {
+            finish(&mut app.store, board_id, key);
+        }
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE item SET completed_at = '2020-01-0' || id || 'T08:00:00Z'
+                 WHERE status = 'done'",
+                [],
+            )
+            .unwrap();
+        let done = |app: &App| {
+            let items = app.view.items_in_column(5).into_iter();
+            items.map(|item| item.key.clone()).collect::<Vec<_>>()
+        };
+        app.reload();
+        assert_eq!(done(&app), ["S-4", "S-2", "S-1"]);
+
+        app.select_item("S-3");
+        // As the worker behind `d` does, which has a connection of its own.
+        let moved = move_one(
+            &mut Store::open(&path).expect("second store"),
+            &app.board,
+            &app.config,
+            "S-3",
+            Status::Done,
+            MoveOptions {
+                skip_herdr: true,
+                ..MoveOptions::default()
+            },
+        );
+        let update = agents::accepted("S-3".to_string(), moved, &app.view.keymap);
+        app.start_tx.send(update).expect("send");
+        app.poll_start_results();
+        app.reload();
+
+        assert_eq!(
+            done(&app),
+            ["S-3", "S-4", "S-2", "S-1"],
+            "{}",
+            app.view.status
+        );
+        assert_eq!((app.view.selected_col, app.view.selected_row), (5, 0));
     }
 
     #[test]
