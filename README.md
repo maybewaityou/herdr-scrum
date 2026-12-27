@@ -1351,10 +1351,12 @@ board that is open, never the config file.
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready. In a narrow window the most useful ones stay, and `?` and `q` are
-always there; `?` lists every key with its default. The line above the columns
-shows what an action came to, or why a key did nothing, until you press the next
-key. What a background start or merge reports while a form or another overlay is
-open appears once that is closed.
+always there; `?` lists every key with its default. While a form or another
+overlay is open, the footer shows the keys of that instead, and the one that
+closes it is always there. The line above the columns shows what an action came
+to, or why a key did nothing, until you press the next key. What a background
+start or merge reports while a form or another overlay is open appears once that
+is closed.
 
 `[ui] theme = "mono"` switches the TUI to terminal-default colours; the
 default palette is Tokyo Night. Unknown names fall back to the default.

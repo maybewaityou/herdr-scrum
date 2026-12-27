@@ -175,8 +175,8 @@ impl App {
                         text: String::new(),
                     });
                     self.view.info(match action {
-                        NoteAction::Block => "block: type a reason (Enter to submit)".to_string(),
-                        NoteAction::Unblock => "unblock: type a note (Enter to submit)".to_string(),
+                        NoteAction::Block => "block: type a reason".to_string(),
+                        NoteAction::Unblock => "unblock: type a note".to_string(),
                     });
                     return;
                 }

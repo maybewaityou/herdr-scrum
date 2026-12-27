@@ -67,7 +67,7 @@ impl Default for PlannerView {
             session: new_planner_session(),
             messages: vec![ChatMessage {
                 role: ChatRole::Assistant,
-                text: "Describe what this sprint should achieve. I will ask clarifying questions, then press Ctrl+G to draft a plan.".to_string(),
+                text: "Describe what this sprint should achieve. I will ask clarifying questions. Once they are answered, generate the plan.".to_string(),
             }],
             input: String::new(),
             busy: false,
