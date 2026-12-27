@@ -20,3 +20,12 @@ toml = "1.2.3"
 [dev-dependencies]
 rustix = { version = "1.1.6", features = ["pty", "termios"] }
 tempfile = "3.27.0"
+
+# The tests draw thousands of screens, which takes most of their time without this. Only
+# the crates that do the work are optimized: a build from scratch stays about as fast.
+[profile.dev.package]
+compact_str.opt-level = 1
+hashbrown.opt-level = 1
+kasuari.opt-level = 1
+ratatui-core.opt-level = 1
+ratatui-widgets.opt-level = 1
