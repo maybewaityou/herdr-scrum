@@ -120,7 +120,7 @@ impl App {
         );
         Ok(StandupView {
             report,
-            scroll: 0,
+            scroll: Default::default(),
             message: None,
         })
     }
@@ -139,15 +139,7 @@ impl App {
         }
     }
 
-    pub(super) fn scroll_standup(&mut self, delta: i32) {
-        if let Some(standup) = &mut self.view.standup {
-            let next = i32::from(standup.scroll) + delta;
-            standup.scroll = next.clamp(0, i32::from(u16::MAX)) as u16;
-        }
-    }
-
     /// Snapshot the selected item (plus its events) into the detail overlay.
-    /// Rendering clamps the scroll offset, so End can simply ask for u16::MAX.
     pub(super) fn open_item_detail(&mut self) {
         let Some(item) = self.view.selected_item().cloned() else {
             self.view.error(status_text!("no item selected"));
@@ -161,16 +153,9 @@ impl App {
         self.view.item_detail = Some(ItemDetailView {
             item,
             events,
-            scroll: 0,
+            scroll: Default::default(),
         });
         self.detail_stamp = Some(stamp);
-    }
-
-    pub(super) fn scroll_item_detail(&mut self, delta: i32) {
-        if let Some(detail) = &mut self.view.item_detail {
-            let next = i32::from(detail.scroll) + delta;
-            detail.scroll = next.clamp(0, i32::from(u16::MAX)) as u16;
-        }
     }
 
     /// Stamp identifying the current Completion Report, the review, finalize
@@ -298,7 +283,7 @@ impl App {
             Ok(review) => {
                 self.view.sprint_review = Some(SprintReviewView {
                     review,
-                    scroll: 0,
+                    scroll: Default::default(),
                     feedback_input: None,
                     existing: None,
                     retro_next,
@@ -470,14 +455,14 @@ mod tests {
         let detail = app.view.item_detail.as_ref().expect("detail overlay");
         assert_eq!(detail.item.key, "S-7");
         assert_eq!(detail.events.len(), 2);
-        assert_eq!(detail.scroll, 0);
+        assert_eq!(detail.scroll.get(), 0);
 
         // Scrolling is clamped at zero and does not mutate the board.
         app.handle_key(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(app.view.item_detail.as_ref().unwrap().scroll, 0);
+        assert_eq!(app.view.item_detail.as_ref().unwrap().scroll.get(), 0);
         app.handle_key(KeyCode::Down, KeyModifiers::NONE);
         app.handle_key(KeyCode::PageDown, KeyModifiers::NONE);
-        assert_eq!(app.view.item_detail.as_ref().unwrap().scroll, 11);
+        assert_eq!(app.view.item_detail.as_ref().unwrap().scroll.get(), 11);
 
         // Esc closes the overlay instead of quitting the app.
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
@@ -504,7 +489,7 @@ mod tests {
         app.view.item_detail = Some(ItemDetailView {
             item: item.clone(),
             events,
-            scroll: 11,
+            scroll: 11.into(),
         });
 
         // A background task finishes while the overlay is open.
@@ -517,7 +502,7 @@ mod tests {
         let detail = app.view.item_detail.as_ref().expect("detail stays open");
         assert_eq!(detail.item.status, Status::Ready);
         assert_eq!(detail.events.len(), 2, "move event is picked up");
-        assert_eq!(detail.scroll, 11, "the scroll offset is preserved");
+        assert_eq!(detail.scroll.get(), 11, "the scroll offset is preserved");
         assert!(!app.should_quit);
     }
 
@@ -531,7 +516,7 @@ mod tests {
         app.view.item_detail = Some(ItemDetailView {
             item: item.clone(),
             events,
-            scroll: 0,
+            scroll: Default::default(),
         });
         app.store
             .move_item(app.board.id, &item.key, Status::Ready)
@@ -550,7 +535,7 @@ mod tests {
         app.view.item_detail = Some(ItemDetailView {
             item,
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         // Point the snapshot at a key that is not in the store.
         if let Some(detail) = &mut app.view.item_detail {
@@ -725,17 +710,17 @@ mod tests {
         app.handle_key(KeyCode::Down, KeyModifiers::NONE);
         app.handle_key(KeyCode::Char('j'), KeyModifiers::NONE);
         app.handle_key(KeyCode::PageDown, KeyModifiers::NONE);
-        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(9));
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll.get()), Some(9));
 
         app.handle_key(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(6));
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll.get()), Some(6));
 
         app.handle_key(KeyCode::Home, KeyModifiers::NONE);
-        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(0));
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll.get()), Some(0));
 
         // Scrolling up cannot go negative.
         app.handle_key(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll), Some(0));
+        assert_eq!(app.view.standup.as_ref().map(|s| s.scroll.get()), Some(0));
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.standup.is_none());

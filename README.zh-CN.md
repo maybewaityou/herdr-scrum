@@ -996,7 +996,7 @@ TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问�
 
 `retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
 
-加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
+加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。如果你选择不写入,或者文档无法写入,笔记会保留下来,下次 `retro write --draft` 从这份笔记继续,不再请规划器重新起草。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
 
 TUI 中按 `T` 可以做同样的事:`d` 在后台起草,`e` 在编辑器中打开笔记,`Tab` 和 `Space` 选择行动项,`w` 写入。草稿必须先经过编辑器,`w` 才会写入。文档已存在时,由你选择覆盖还是保留。退出看板之前,尚未写入的笔记可以再按 `T` 恢复。
 
@@ -1023,6 +1023,8 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 `sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
 
 `item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 或 `Esc` 结束输入并保留过滤;之后按 `Esc` 或 `c` 清除过滤,选中的工作项保持选中。
+
+在编辑器里写好的内容,即使无法保存也不会丢失,无论是字段填错、标题为空、数据库拒绝保存,还是编辑器以错误状态退出。提示会写明哪个字段不对,以及内容保存在哪个文件(在状态目录的 `unsaved/` 中)。再次编辑同一个工作项(`item edit KEY` 或 `e`)会从这份内容继续,开头写明原因。在此之前,工作项的完整详情(`Enter`)会显示原因和这个文件的位置。要放弃这份内容,清空文件即可。保存成功后文件会被删除。在看板的表单中,编辑器出错时内容会留在表单里。`$VISUAL` 或 `$EDITOR` 为空等同于没有设置。
 
 TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
 
@@ -1087,7 +1089,7 @@ Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 `import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
 `backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
 
-详情面板(`i`)显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)和 Home / End 可滚动;面板隐藏时这些键不起作用,再次显示时从头开始。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动;但异步评审或收尾从 pending 进入最终状态时,浮层会自动就地刷新一次(保留滚动位置),让 `finalized` / `finalize failed` 结果和备注直接出现。面板和浮层都保留描述、完工报告以及审核者和收尾 Agent 备注里的换行与缩进,长行折行后保持对齐。
+详情面板(`i`)显示最近十条事件以及任何事件备注(阻塞原因、解除阻塞备注)。当内容超过面板高度时,`J` / `K`(或 PageDown / PageUp)和 Home / End 可滚动;面板隐藏时这些键不起作用,再次显示时从头开始。在卡片上按 Enter 会以只读浮层打开同一份信息,并包含完整事件历史、时间戳以及自动换行的 Description / Acceptance 文本;`j`/`k`、PageUp/PageDown、Home/End 滚动,`r` 就地刷新快照(保留滚动位置),Esc / Enter 关闭。后台自动刷新不会改动浮层内容,避免阅读时文字跳动;但异步评审或收尾从 pending 进入最终状态时,浮层会自动就地刷新一次(保留滚动位置),让 `finalized` / `finalize failed` 结果和备注直接出现。面板和浮层都保留描述、完工报告以及审核者和收尾 Agent 备注里的换行与缩进,长行折行后保持对齐。站会、Sprint Review、回顾和规划器里的长行也是如此。
 
 在 `m` 选择器中移动时仍保持阻塞语义:选择 Blocked 会打开与 `b` 相同的原因为提示框,并记录 `blocked_by=human`;把被阻塞的工作项移回 In Progress 会打开与 `u` 相同的备注提示框。
 

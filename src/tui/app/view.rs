@@ -17,7 +17,7 @@ use crate::domain::{
     SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{SprintPlan, StandupReport};
+use crate::service::{KeptText, SprintPlan, StandupReport};
 use crate::tui::ui::{StatusText, status_text};
 
 /// Which slice of items the board is showing.
@@ -61,8 +61,9 @@ pub struct PlannerView {
     pub messages: Vec<ChatMessage>,
     pub input: String,
     pub busy: bool,
-    /// Lines scrolled up from the bottom; 0 follows the newest message.
-    pub scroll_back: u16,
+    /// Lines scrolled up from the bottom; 0 follows the newest message. Drawing
+    /// keeps it in range, like every `scroll` below.
+    pub scroll_back: Cell<u16>,
 }
 
 impl Default for PlannerView {
@@ -79,7 +80,7 @@ impl Default for PlannerView {
             }],
             input: String::new(),
             busy: false,
-            scroll_back: 0,
+            scroll_back: Cell::default(),
         }
     }
 }
@@ -96,7 +97,7 @@ impl PlannerView {
             role,
             text: text.into(),
         });
-        self.scroll_back = 0;
+        self.scroll_back.set(0);
     }
 }
 
@@ -108,20 +109,20 @@ pub(super) fn new_planner_session() -> String {
 #[derive(Debug, Clone)]
 pub struct PromptPreview {
     pub text: String,
-    pub scroll: u16,
+    pub scroll: Cell<u16>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlannerPreview {
     pub plan: SprintPlan,
-    pub scroll: u16,
+    pub scroll: Cell<u16>,
 }
 
 /// Sprint Review overlay: the Increment summary plus a feedback input.
 #[derive(Debug, Clone)]
 pub struct SprintReviewView {
     pub review: crate::service::increment::SprintReview,
-    pub scroll: u16,
+    pub scroll: Cell<u16>,
     /// `Some` while typing a feedback entry.
     pub feedback_input: Option<String>,
     /// The document that exists already, while the human decides about it.
@@ -200,7 +201,7 @@ impl RetroView {
 #[derive(Debug, Clone)]
 pub struct StandupView {
     pub report: StandupReport,
-    pub scroll: u16,
+    pub scroll: Cell<u16>,
     /// Feedback from `w` (or a failed refresh), shown in the overlay footer.
     pub message: Option<StatusText>,
 }
@@ -261,7 +262,7 @@ pub struct SwimlaneView {
 pub struct ItemDetailView {
     pub item: Item,
     pub events: Vec<ItemEvent>,
-    pub scroll: u16,
+    pub scroll: Cell<u16>,
 }
 
 /// A rendered board column.
@@ -335,6 +336,8 @@ pub struct BoardView {
     pub your_turns: HashSet<String>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
+    /// What the human wrote about an item and is not saved, per item id.
+    pub unsaved: HashMap<i64, KeptText>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
     pub not_ready: HashMap<i64, Vec<Message>>,
     /// Item key -> operation currently being spawned in the background.
@@ -410,8 +413,9 @@ pub struct BoardView {
     pub swimlane: Option<SwimlaneView>,
     /// Full key-binding reference overlay, opened with `?`.
     pub help_open: bool,
-    /// Vertical offset of the help overlay, in rendered lines.
-    pub help_scroll: u16,
+    /// Vertical offset of the help overlay, in rendered lines. Drawing keeps it in
+    /// range.
+    pub help_scroll: Cell<u16>,
     /// What the last action came to; empty from the next key on. A reload
     /// leaves it alone.
     pub status: StatusText,
@@ -1022,7 +1026,8 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
         .filter(|note| !note.is_empty())
 }
 
-/// Move an offset that drawing will bring back into range if it went too far.
+/// Move an offset that drawing will bring back into range if it went too far. The
+/// board is drawn after every key, so the next one starts from there.
 pub(super) fn scroll_by(offset: &Cell<u16>, lines: i16) {
     offset.set(offset.get().saturating_add_signed(lines));
 }

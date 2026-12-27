@@ -472,7 +472,7 @@ mod tests {
                 app.view.planner_open = true;
                 app.view.planner_preview = Some(PlannerPreview {
                     plan: parse_plan(plan, 14).expect("plan"),
-                    scroll: 0,
+                    scroll: Default::default(),
                 });
             }),
             ("a list over a form", |app| {

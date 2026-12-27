@@ -1351,6 +1351,18 @@ pub fn board_pane_lock() -> PathBuf {
     std::env::temp_dir().join("herdr-scrum-tests-board-pane.lock")
 }
 
+/// Where a text from the human's editor is kept until it is saved.
+#[cfg(not(test))]
+pub fn unsaved_dir() -> PathBuf {
+    plugin_state_dir().join("unsaved")
+}
+
+/// Unit tests must not find the texts of whoever runs them.
+#[cfg(test)]
+pub fn unsaved_dir() -> PathBuf {
+    std::env::temp_dir().join("herdr-scrum-tests-unsaved")
+}
+
 pub fn db_path() -> PathBuf {
     plugin_state_dir().join("scrum.db")
 }

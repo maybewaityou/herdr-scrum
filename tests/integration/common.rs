@@ -2,9 +2,12 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::fd::BorrowedFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 
+use rustix::process::{ioctl_tiocsctty, setsid};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::Value;
@@ -729,19 +732,37 @@ pub fn open_terminal() -> (File, File) {
     (File::from(user), program)
 }
 
+/// Have `command` be the first process in `terminal`. Without a terminal of its own it
+/// would still find the one that the tests run in, and take the size of that.
+pub fn in_terminal(mut command: Command, terminal: &File) -> Command {
+    let handle = || Stdio::from(terminal.try_clone().expect("clone the terminal"));
+    command.stdin(handle()).stdout(handle()).stderr(handle());
+    // SAFETY: both functions may be called between fork and exec, and stdin is open.
+    unsafe {
+        command.pre_exec(|| {
+            setsid()?;
+            Ok(ioctl_tiocsctty(BorrowedFd::borrow_raw(0))?)
+        });
+    }
+    command
+}
+
 /// Run `program` in a terminal and press `keys`, of which the last one quits.
 /// Returns what it wrote to the terminal. Ctrl-C (`\x03`) quits the board from
 /// anywhere; a `q` that ends up in an input would leave the test waiting forever.
-pub fn run_in_terminal(mut program: Command, keys: &str) -> String {
+pub fn run_in_terminal(program: Command, keys: &str) -> String {
+    let (status, output) = try_in_terminal(program, keys);
+    assert!(status.success(), "{status}: {output}");
+    output
+}
+
+/// Like [`run_in_terminal`], for a program that may fail.
+pub fn try_in_terminal(program: Command, keys: &str) -> (ExitStatus, String) {
     let (mut pty, terminal) = open_terminal();
-    let mut running = program
-        .stdin(terminal.try_clone().expect("clone the terminal"))
-        .stdout(terminal.try_clone().expect("clone the terminal"))
-        .stderr(terminal)
-        .spawn()
-        .expect("run the program");
-    // It keeps the terminal open.
-    drop(program);
+    let mut program = in_terminal(program, &terminal);
+    let mut running = program.spawn().expect("run the program");
+    // Both keep the terminal open.
+    drop((program, terminal));
 
     // The board writes nothing before it is ready for keys, and can only exit once
     // everything it wrote is read. On Linux the end of that is an error.
@@ -750,7 +771,5 @@ pub fn run_in_terminal(mut program: Command, keys: &str) -> String {
     pty.write_all(keys.as_bytes()).expect("press the keys");
     let _ = pty.read_to_end(&mut output);
     let status = running.wait().expect("wait for the program");
-    let output = String::from_utf8_lossy(&output).into_owned();
-    assert!(status.success(), "{status}: {output}");
-    output
+    (status, String::from_utf8_lossy(&output).into_owned())
 }

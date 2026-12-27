@@ -1,8 +1,9 @@
 //! What to do on the command line about something that was refused.
 
-use crate::service::{NotStartable, Refusal};
+use crate::service::{NotStartable, Refusal, Unsaved};
 
-/// Add the way out to a [`Refusal`]. Other errors stay as they are.
+/// Add the way out to a [`Refusal`] or an item that is [`Unsaved`]. Other errors stay as
+/// they are.
 pub fn with_advice(error: anyhow::Error) -> anyhow::Error {
     match explained(&error) {
         Some(text) => anyhow::Error::msg(text),
@@ -16,6 +17,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             .iter()
             .map(|problem| explained(problem).unwrap_or_else(|| problem.to_string()));
         return Some(lines.collect::<Vec<_>>().join("\n"));
+    }
+    if let Some(unsaved @ Unsaved { what: key, .. }) = error.downcast_ref() {
+        return Some(format!("{unsaved}\n`item edit {key}` goes on from there"));
     }
     let refusal: &Refusal = error.downcast_ref()?;
     let advice = match refusal {

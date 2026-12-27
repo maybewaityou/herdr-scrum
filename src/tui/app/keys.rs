@@ -11,7 +11,7 @@ use super::App;
 use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
-use super::view::{ChatRole, Modal};
+use super::view::{ChatRole, Modal, scroll_by};
 use crate::tui::ui::{self, status_text};
 
 impl App {
@@ -97,7 +97,7 @@ impl App {
             KeyAction::Reload => self.reload_requested = true,
             KeyAction::Help => {
                 self.view.help_open = true;
-                self.view.help_scroll = 0;
+                self.view.help_scroll.set(0);
             }
             KeyAction::Quit => self.should_quit = true,
             KeyAction::SprintStart => self.open_sprint_form(),
@@ -214,13 +214,13 @@ impl App {
                 );
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
-                if let Some(preview) = &mut self.view.planner_preview {
-                    preview.scroll = preview.scroll.saturating_sub(3);
+                if let Some(preview) = &self.view.planner_preview {
+                    scroll_by(&preview.scroll, -3);
                 }
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
-                if let Some(preview) = &mut self.view.planner_preview {
-                    preview.scroll = preview.scroll.saturating_add(3);
+                if let Some(preview) = &self.view.planner_preview {
+                    scroll_by(&preview.scroll, 3);
                 }
             }
             _ => {}
@@ -240,12 +240,8 @@ impl App {
             KeyCode::Backspace => {
                 self.view.planner.input.pop();
             }
-            KeyCode::Up | KeyCode::PageUp => {
-                self.view.planner.scroll_back = self.view.planner.scroll_back.saturating_add(3);
-            }
-            KeyCode::Down | KeyCode::PageDown => {
-                self.view.planner.scroll_back = self.view.planner.scroll_back.saturating_sub(3);
-            }
+            KeyCode::Up | KeyCode::PageUp => scroll_by(&self.view.planner.scroll_back, 3),
+            KeyCode::Down | KeyCode::PageDown => scroll_by(&self.view.planner.scroll_back, -3),
             KeyCode::Char(character) => self.view.planner.input.push(character),
             _ => {}
         }
@@ -258,20 +254,12 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') => {
                 self.view.help_open = false;
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.view.help_scroll = self.view.help_scroll.saturating_sub(1);
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.view.help_scroll = self.view.help_scroll.saturating_add(1);
-            }
-            KeyCode::PageUp => {
-                self.view.help_scroll = self.view.help_scroll.saturating_sub(10);
-            }
-            KeyCode::PageDown => {
-                self.view.help_scroll = self.view.help_scroll.saturating_add(10);
-            }
-            KeyCode::Home => self.view.help_scroll = 0,
-            KeyCode::End => self.view.help_scroll = u16::MAX,
+            KeyCode::Up | KeyCode::Char('k') => scroll_by(&self.view.help_scroll, -1),
+            KeyCode::Down | KeyCode::Char('j') => scroll_by(&self.view.help_scroll, 1),
+            KeyCode::PageUp => scroll_by(&self.view.help_scroll, -10),
+            KeyCode::PageDown => scroll_by(&self.view.help_scroll, 10),
+            KeyCode::Home => self.view.help_scroll.set(0),
+            KeyCode::End => self.view.help_scroll.set(u16::MAX),
             _ => {}
         }
     }
@@ -312,18 +300,17 @@ impl App {
     }
 
     fn key_standup(&mut self, code: KeyCode) {
+        let Some(standup) = &self.view.standup else {
+            return;
+        };
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t') => {
                 self.view.standup = None;
                 self.view.info(status_text!("standup closed"));
             }
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => self.scroll_standup(-3),
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => self.scroll_standup(3),
-            KeyCode::Home => {
-                if let Some(standup) = &mut self.view.standup {
-                    standup.scroll = 0;
-                }
-            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&standup.scroll, -3),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&standup.scroll, 3),
+            KeyCode::Home => standup.scroll.set(0),
             KeyCode::Char('r') => self.refresh_standup(),
             KeyCode::Char('w') => self.write_standup(),
             _ => {}
@@ -333,25 +320,20 @@ impl App {
     /// The detail overlay is read-only, so it only needs closing and
     /// scrolling; nothing behind it can be mutated.
     fn key_item_detail(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        let Some(detail) = &self.view.item_detail else {
+            return;
+        };
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
                 self.view.item_detail = None;
                 self.view.info(status_text!("details closed"));
             }
-            KeyCode::Up | KeyCode::Char('k') => self.scroll_item_detail(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.scroll_item_detail(1),
-            KeyCode::PageUp => self.scroll_item_detail(-10),
-            KeyCode::PageDown => self.scroll_item_detail(10),
-            KeyCode::Home => {
-                if let Some(detail) = &mut self.view.item_detail {
-                    detail.scroll = 0;
-                }
-            }
-            KeyCode::End => {
-                if let Some(detail) = &mut self.view.item_detail {
-                    detail.scroll = u16::MAX;
-                }
-            }
+            KeyCode::Up | KeyCode::Char('k') => scroll_by(&detail.scroll, -1),
+            KeyCode::Down | KeyCode::Char('j') => scroll_by(&detail.scroll, 1),
+            KeyCode::PageUp => scroll_by(&detail.scroll, -10),
+            KeyCode::PageDown => scroll_by(&detail.scroll, 10),
+            KeyCode::Home => detail.scroll.set(0),
+            KeyCode::End => detail.scroll.set(u16::MAX),
             // Re-snapshot on the reload key so a task that finished in the
             // background can be read without closing and reopening the
             // overlay. Background refreshes keep the snapshot stable.
@@ -367,7 +349,7 @@ impl App {
     }
 
     fn key_prompt_preview(&mut self, code: KeyCode) {
-        let Some(preview) = &mut self.view.prompt_preview else {
+        let Some(preview) = &self.view.prompt_preview else {
             return;
         };
         match code {
@@ -375,13 +357,9 @@ impl App {
                 self.view.prompt_preview = None;
                 self.view.info(status_text!("dry run preview closed"));
             }
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
-                preview.scroll = preview.scroll.saturating_sub(3);
-            }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
-                preview.scroll = preview.scroll.saturating_add(3);
-            }
-            KeyCode::Home => preview.scroll = 0,
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&preview.scroll, -3),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&preview.scroll, 3),
+            KeyCode::Home => preview.scroll.set(0),
             _ => {}
         }
     }
@@ -537,13 +515,9 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('I') => {
                 self.finish_sprint_review(status_text!("sprint review closed"), None);
             }
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
-                view.scroll = view.scroll.saturating_sub(3);
-            }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
-                view.scroll = view.scroll.saturating_add(3);
-            }
-            KeyCode::Home => view.scroll = 0,
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&view.scroll, -3),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&view.scroll, 3),
+            KeyCode::Home => view.scroll.set(0),
             KeyCode::Char('a') => view.feedback_input = Some(String::new()),
             KeyCode::Char('w') => self.write_sprint_review(false),
             KeyCode::Char('r') => self.refresh_sprint_review(None),

@@ -24,7 +24,7 @@ use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{PreparationStep, StandupItem, parse_plan};
+use crate::service::{KeptText, PreparationStep, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, Modal, NewItemField,
@@ -114,7 +114,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.item_detail = Some(ItemDetailView {
         events: view.events.get(&item.id).cloned().unwrap_or_default(),
         item,
-        scroll: 0,
+        scroll: Default::default(),
     });
 }
 
@@ -394,6 +394,13 @@ fn items(screens: &mut Screens) {
             view.agent_status.insert("1:3".into(), status.to_string());
         });
     }
+    screens.item("unsaved", |view| {
+        let kept = KeptText {
+            problem: text("标题为空"),
+            path: "docs/S-1.md".to_string(),
+        };
+        view.unsaved.insert(1, kept);
+    });
     screens.item("not ready", |view| {
         let problems = [
             "no acceptance criteria",
