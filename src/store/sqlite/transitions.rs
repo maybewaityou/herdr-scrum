@@ -11,19 +11,20 @@ use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use crate::domain::{BlockedBy, EventKind, Item, Status, ensure_transition};
 
-/// One human-initiated move inside an open transaction.
+/// One human-initiated move inside an open transaction, which the history has as `kind`.
 pub(super) fn move_in_tx(
     tx: &rusqlite::Transaction<'_>,
     board_id: i64,
     key: &str,
     to: Status,
+    kind: EventKind,
 ) -> Result<(), StoreError> {
     let item =
         query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     ensure_transition(item.status, to)?;
 
     let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
-    apply_transition(tx, &item, to, blocked_by, EventKind::Moved, None)?;
+    apply_transition(tx, &item, to, blocked_by, kind, None)?;
     // A link belongs to the current run. Leaving the active flow (or
     // reopening an accepted item) must drop it, otherwise the next start is
     // rejected as "already linked" for a workspace that is long gone.

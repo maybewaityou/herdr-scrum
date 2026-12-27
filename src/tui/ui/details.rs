@@ -644,7 +644,8 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
     };
 
     let kind = padded(event_label(event), 14);
-    Line::from(format!("  {}  {kind} {transition}", event.at))
+    let at = format_timestamp(&event.at);
+    Line::from(format!("  {at}  {kind} {transition}"))
 }
 
 #[cfg(test)]
@@ -652,7 +653,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::{auto_review_text, draw_details, draw_item_detail, panel_label};
+    use super::{auto_review_text, draw_details, draw_item_detail, format_timestamp, panel_label};
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
         DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
@@ -718,6 +719,42 @@ mod tests {
         assert!(contents.contains("M1 read-only board"));
         assert!(contents.contains("need API key"));
         assert!(contents.contains("created"));
+    }
+
+    #[test]
+    fn the_history_has_the_same_local_time_as_the_item() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let at = "2026-12-27T12:20:11Z".to_string();
+        view.items[0].created_at = at.clone();
+        let events = vec![ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: at.clone(),
+            kind: "move_undone".to_string(),
+            from_status: Some(Status::Backlog),
+            to_status: Some(Status::Ready),
+            note: None,
+        }];
+        view.events.insert(1, events.clone());
+        let local = format_timestamp(&at);
+        assert_ne!(local, at);
+        let entry = format!("  {local}  move_undone    backlog -> ready");
+        let text = panel(&view).join("\n");
+        assert!(text.contains(&entry), "{text}");
+
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events,
+            scroll: Default::default(),
+        });
+        let overlay = render(&view, 60);
+        assert!(overlay.contains(&entry), "{overlay}");
+        assert!(
+            overlay.contains(&format!("created      {local}")),
+            "{overlay}"
+        );
+        assert!(!overlay.contains(&at), "{overlay}");
     }
 
     #[test]

@@ -471,10 +471,18 @@ fn commands_that_only_read_leave_no_board_behind() {
             let text = |bytes: &[u8]| {
                 let text = String::from_utf8(bytes.to_vec()).expect("utf-8");
                 // The board and its directory differ, of course.
-                text.replace(real(repo).to_str().unwrap(), "<repo>")
+                let text = text
+                    .replace(real(repo).to_str().unwrap(), "<repo>")
                     .replace("board api", "board web")
                     .replace("· api", "· web")
-                    .replace("\"api\"", "\"web\"")
+                    .replace("\"api\"", "\"web\"");
+                // `standup` looks back from now, and the next second may have begun
+                // since the last run.
+                let Some((before, since)) = text.split_once("\nSince: ") else {
+                    return text;
+                };
+                let (_, after) = since.split_once('\n').expect("the end of the line");
+                format!("{before}\nSince: <a day ago>\n{after}")
             };
             (
                 output.status.code(),

@@ -1501,9 +1501,9 @@ Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set
 `[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
 last single-item move while its state has not changed (batch moves are not
-undone). The board also asks SQLite whether another process (for example the
-CLI) has written, and then reloads within about 250 ms. What is written while it
-reloads is shown right after that.
+undone); the item's history records that as a `move_undone` event. The board also asks
+SQLite whether another process (for example the CLI) has written, and then reloads
+within about 250 ms. What is written while it reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
 
 <a id="marked-items"></a>
@@ -2029,9 +2029,9 @@ without writing. Herdr workspace/pane/tab/agent links are **not** restored — r
 `item start` again after restoring.
 
 The Details panel (`i`) shows the last ten events and any event notes (block
-reasons, unblock notes). `J` / `K` (or PageDown / PageUp) and Home / End scroll it
-when the content is taller than the panel; they do nothing while it is hidden, and
-it always appears from the top. Press Enter on a card to open the same information as a
+reasons, unblock notes), with times in your local time zone. `J` / `K` (or PageDown /
+PageUp) and Home / End scroll it when the content is taller than the panel; they do
+nothing while it is hidden, and it always appears from the top. Press Enter on a card to open the same information as a
 read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 `r` reloads the snapshot in place (keeping the scroll position), and Esc /

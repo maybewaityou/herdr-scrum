@@ -77,6 +77,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::Created => "创建",
         EventKind::Edited => "编辑",
         EventKind::Moved => "移动",
+        EventKind::MoveUndone => "撤销移动",
         EventKind::Planned => "调整冲刺",
         EventKind::AddedToSprint => "加入冲刺",
         EventKind::RemovedFromSprint => "移出冲刺",
