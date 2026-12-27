@@ -1659,9 +1659,22 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars whose `|`
 marks the ideal burndown position, or JSON with `--format json`. `--out` writes
-to a file. In the TUI, `B` opens the same burndown as a chart (actual and ideal
-lines) over the board; Esc or `q` closes it. Snapshots are plotted against the
-sprint's real dates, so a day without a snapshot leaves a visible gap.
+to a file.
+
+`B` opens the same burndown as a chart in the TUI; Esc or `q` closes it. It has
+three lines, and the legend beside the chart, or above it in a narrow window,
+shows their values on the day of the latest snapshot:
+
+- `●` and a solid line: the remaining points.
+- `◇` and a dashed line: the scope, which is the remaining and the done points
+  together.
+- a dotted line: the ideal, from the capacity on the first day to 0 on the last
+  day of the sprint.
+
+Each `●` and `◇` is a snapshot, at its real date, so a day without a mark has no
+snapshot. The first and the last date under the chart are the start and the end
+of the sprint, and a vertical line marks today. An overdue sprint goes on to the
+right of its end.
 
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,

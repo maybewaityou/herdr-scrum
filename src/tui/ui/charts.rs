@@ -1,20 +1,19 @@
 //! Burndown, cumulative flow and swimlane overlays.
 
+use jiff::ToSpan;
 use jiff::civil::Date;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::symbols::Marker;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Axis, Block, BorderType, Borders, Chart, Dataset, Fill, GraphType, Paragraph,
-};
+use ratatui::widgets::canvas::{Canvas, Painter};
+use ratatui::widgets::{Block, BorderType, Borders, Fill, Paragraph};
 
 use super::i18n::{fill, tr};
-use super::theme::{accent, muted_border, muted_text, status_color, yellow};
+use super::theme::{muted_border, muted_text, status_color, text};
 use super::wrap::wrapped;
 use super::{centered_rect, clear_popup, fit_count, fit_line, padded};
-use crate::domain::{CfdPoint, Item, SprintSnapshot, Status};
+use crate::domain::{CfdPoint, Item, SprintSnapshot, SprintState, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
 pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
@@ -29,11 +28,6 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
     if inner.height < 6 {
         return;
     }
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Min(3)])
-        .split(inner);
 
     let mut header = vec![Line::from(format!(
         "{} → {} · {}",
@@ -53,140 +47,432 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
             last.done_points
         )));
     }
-    frame.render_widget(Paragraph::new(header), chunks[0]);
+    let [top, body] =
+        Layout::vertical([Constraint::Length(header.len() as u16), Constraint::Min(3)])
+            .areas(inner);
+    frame.render_widget(Paragraph::new(header), top);
 
-    if burndown.snapshots.is_empty() {
+    let Some(last) = burndown.snapshots.last() else {
         let text =
             "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active.";
-        draw_no_chart(frame, tr(text), chunks[1]);
+        draw_no_chart(frame, tr(text), body);
+        return;
+    };
+    let Some(days) = BurndownDays::of(burndown) else {
+        return;
+    };
+
+    // Never over the chart: a line can be anywhere in it.
+    let curves = burndown_curves(burndown, &days);
+    let entries = burndown_legend(last, &curves);
+    let column = legend_column(&entries);
+    let width = column.iter().map(Line::width).max().unwrap_or(0) as u16;
+    let (chart, area, legend) = if body.width >= BURNDOWN_WIDTH + 2 + width {
+        let [chart, side] = Layout::horizontal([Constraint::Min(0), Constraint::Length(width)])
+            .spacing(2)
+            .areas(body);
+        (chart, side, column)
+    } else {
+        let rows = legend_rows(&entries, usize::from(body.width));
+        let [above, chart] =
+            Layout::vertical([Constraint::Length(rows.len() as u16), Constraint::Min(0)])
+                .areas(body);
+        (chart, above, rows)
+    };
+    draw_burndown_chart(frame, &curves, &days, chart);
+    frame.render_widget(Paragraph::new(legend), area);
+}
+
+/// The columns that the burndown needs beside its legend. In a narrower window the
+/// legend goes above it.
+const BURNDOWN_WIDTH: u16 = 40;
+
+/// The days of the burndown, counted from the first one of the sprint.
+struct BurndownDays {
+    start: Date,
+    /// The last day of the sprint.
+    end: i64,
+    /// The last day of the chart: an overdue sprint goes on after its end.
+    last: i64,
+    /// If it is in the chart.
+    today: Option<i64>,
+}
+
+impl BurndownDays {
+    fn of(burndown: &BurndownView) -> Option<Self> {
+        let sprint = &burndown.sprint;
+        let snapshots = || {
+            burndown
+                .snapshots
+                .iter()
+                .filter_map(|it| it.day.parse().ok())
+        };
+        let (start, end) = sprint
+            .date_range()
+            .or_else(|| Some((snapshots().next()?, snapshots().next_back()?)))?;
+        let offset = |day: Date| i64::from((day - start).get_days());
+        let today = offset(burndown.today);
+        let end = offset(end).max(0);
+        let mut last = snapshots().map(offset).fold(end, i64::max);
+        if sprint.state == SprintState::Active {
+            last = last.max(today);
+        }
+        let today = (0..=last).contains(&today).then_some(today);
+        Some(Self {
+            start,
+            end,
+            last,
+            today,
+        })
+    }
+
+    fn offset(&self, snapshot: &SprintSnapshot) -> Option<i64> {
+        let day: Date = snapshot.day.parse().ok()?;
+        Some(i64::from((day - self.start).get_days())).filter(|day| *day >= 0)
+    }
+
+    /// The date of a day, without the year.
+    fn label(&self, day: i64) -> String {
+        let date = self.start.saturating_add(day.days());
+        date.strftime("%m-%d").to_string()
+    }
+}
+
+/// A line of the burndown. Colour alone does not tell it from the others: each has
+/// marks or gaps of its own.
+struct Curve {
+    name: &'static str,
+    color: Color,
+    /// What marks each of its points.
+    mark: Option<&'static str>,
+    /// How many dots are drawn, and how many are then left out.
+    dash: (usize, usize),
+    /// What stands for it in the legend.
+    swatch: &'static str,
+    /// Days and story points.
+    points: Vec<(i64, u32)>,
+    /// Its value on the day of the last snapshot.
+    latest: u32,
+}
+
+/// The lines from the bottom up: a later one covers those before it.
+///
+/// The colours mean the same as in the cumulative flow. What remains is green as work in
+/// progress, not blue, which is Done there, and the scope has the colour of the total.
+fn burndown_curves(burndown: &BurndownView, days: &BurndownDays) -> Vec<Curve> {
+    let (sprint, snapshots) = (&burndown.sprint, &burndown.snapshots);
+    let last = snapshots.last();
+    let curve = |value: fn(&SprintSnapshot) -> u32| -> (Vec<(i64, u32)>, u32) {
+        let points = snapshots.iter();
+        let points = points.filter_map(|it| Some((days.offset(it)?, value(it))));
+        (points.collect(), last.map_or(0, value))
+    };
+    let mut curves = Vec::new();
+    let total = sprint.ideal_burndown_total(snapshots).unwrap_or(0);
+    // A single day is no line.
+    if total > 0 && days.end > 0 {
+        let latest = last.and_then(|last| sprint.ideal_remaining(&last.day, total));
+        curves.push(Curve {
+            name: tr("ideal"),
+            color: muted_border(),
+            mark: None,
+            dash: (1, 3),
+            swatch: "⠄ ⠄",
+            points: vec![(0, total), (days.end, 0)],
+            latest: latest.unwrap_or(0.0).round() as u32,
+        });
+    }
+    // Scope (remaining + done): a rising line is work added mid-sprint, which
+    // the remaining line alone would make look like slower delivery.
+    let (points, latest) = curve(|it| it.remaining_points + it.done_points);
+    curves.push(Curve {
+        name: tr("scope"),
+        color: text().fg.unwrap_or_default(),
+        mark: Some("◇"),
+        dash: (3, 3),
+        swatch: "⠤◇⠤",
+        points,
+        latest,
+    });
+    let (points, latest) = curve(|it| it.remaining_points);
+    curves.push(Curve {
+        name: tr("remaining"),
+        color: status_color(Status::InProgress),
+        mark: Some("●"),
+        dash: (1, 0),
+        swatch: "⠤●⠤",
+        points,
+        latest,
+    });
+    curves
+}
+
+/// What the lines mean, with their values on the day of the last snapshot.
+fn burndown_legend(last: &SprintSnapshot, curves: &[Curve]) -> Vec<LegendEntry> {
+    let title = format!("{} {}", short_day(&last.day), tr("Points"));
+    let mut entries = vec![(None, title, None)];
+    for curve in curves.iter().rev() {
+        let swatch = Span::styled(curve.swatch, curve.color);
+        entries.push((Some(swatch), curve.name.to_string(), Some(curve.latest)));
+    }
+    entries
+}
+
+/// Where days and points are in the chart.
+struct Plot {
+    area: Rect,
+    days: i64,
+    points: u64,
+}
+
+impl Plot {
+    /// The dot for a day and points, from the top left. Braille has two by four in a
+    /// cell. Points are in the middle of a row, where the numbers beside the axis are.
+    fn dot(&self, day: i64, points: u64) -> (usize, usize) {
+        let place = |value: f64, all: f64, dots: u16| {
+            (value * f64::from(dots) / all.max(1.0)).round() as usize
+        };
+        let (columns, rows) = (self.area.width, self.area.height.saturating_sub(1));
+        let above = self.points.saturating_sub(points);
+        (
+            place(
+                day as f64,
+                self.days as f64,
+                (columns * 2).saturating_sub(1),
+            ),
+            place(above as f64, self.points as f64, rows * 4) + 2,
+        )
+    }
+
+    /// The cell of that dot on the screen.
+    fn cell(&self, day: i64, points: u64) -> (u16, u16) {
+        let (x, y) = self.dot(day, points);
+        (self.area.x + (x / 2) as u16, self.area.y + (y / 4) as u16)
+    }
+
+    /// The dots of a line, in their order.
+    fn dots(&self, curve: &Curve) -> Vec<(usize, usize)> {
+        let ends: Vec<_> = curve
+            .points
+            .iter()
+            .map(|(day, points)| self.dot(*day, u64::from(*points)))
+            .collect();
+        let mut dots = Vec::new();
+        for pair in ends.windows(2) {
+            let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
+            let steps = x1.abs_diff(x2).max(y1.abs_diff(y2)).max(1);
+            let at = |from: usize, to: usize, step: usize| {
+                (from * (steps - step) + to * step + steps / 2) / steps
+            };
+            dots.extend((0..steps).map(|step| (at(x1, x2, step), at(y1, y2, step))));
+        }
+        dots.extend(ends.last());
+        let (drawn, left_out) = curve.dash;
+        let mut place = 0..;
+        dots.retain(|_| {
+            place
+                .next()
+                .is_some_and(|it| it % (drawn + left_out) < drawn)
+        });
+        dots
+    }
+}
+
+fn draw_burndown_chart(frame: &mut Frame, curves: &[Curve], days: &BurndownDays, area: Rect) {
+    let points = curves.iter().flat_map(|curve| &curve.points);
+    let max = points.map(|(_, points)| *points).max().unwrap_or(0);
+    // Above the chart is a row for today, and below it are the axis and the dates.
+    let above = u16::from(days.today.is_some());
+    let rows = area.height.saturating_sub(above + 2);
+    let (step, steps) = point_steps(max, rows);
+    let top = step * u64::from(steps);
+    // The numbers are the same number of rows apart.
+    let rows = match rows.saturating_sub(1) / steps {
+        0 => rows,
+        apart => apart * steps + 1,
+    };
+    let [labels, rest] = Layout::horizontal([
+        Constraint::Length(top.to_string().len() as u16),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    let [today_row, framed, days_row, _] = Layout::vertical([
+        Constraint::Length(above),
+        Constraint::Length(rows + 1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+    ])
+    .areas(rest);
+    let axes = Block::default()
+        .borders(Borders::LEFT | Borders::BOTTOM)
+        .border_style(Style::default().fg(muted_border()));
+    let plot = Plot {
+        area: axes.inner(framed),
+        days: days.last,
+        points: top,
+    };
+    frame.render_widget(axes, framed);
+    if plot.area.is_empty() {
         return;
     }
 
-    // Plot against the sprint's real dates so a day without a snapshot leaves
-    // a real gap instead of being squeezed out of the line.
-    let range = burndown.sprint.date_range();
-    let series = |value: fn(&SprintSnapshot) -> u32| -> Vec<(f64, f64)> {
-        match range {
-            Some((start, _)) => burndown
-                .snapshots
-                .iter()
-                .filter_map(|snapshot| {
-                    let day: Date = snapshot.day.parse().ok()?;
-                    let offset = i64::from((day - start).get_days());
-                    Some((offset as f64, f64::from(value(snapshot))))
-                })
-                .collect(),
-            None => burndown
-                .snapshots
-                .iter()
-                .enumerate()
-                .map(|(index, snapshot)| (index as f64, f64::from(value(snapshot))))
-                .collect(),
-        }
-    };
-    let data = series(|snapshot| snapshot.remaining_points);
-    // Scope (remaining + done): a rising line is work added mid-sprint, which
-    // the remaining line alone would make look like slower delivery.
-    let scope = series(|snapshot| snapshot.remaining_points + snapshot.done_points);
-    let days = burndown
-        .sprint
-        .total_days()
-        .and_then(|days| usize::try_from(days).ok())
-        .unwrap_or_else(|| burndown.snapshots.len().max(1))
-        .max(1);
-    let max_x = (days - 1).max(1) as f64;
-    let ideal_total = burndown
-        .sprint
-        .ideal_burndown_total(&burndown.snapshots)
-        .unwrap_or(0);
-    let ideal: Vec<(f64, f64)> = if ideal_total > 0 {
-        vec![(0.0, f64::from(ideal_total)), (max_x, 0.0)]
-    } else {
-        Vec::new()
-    };
-    let max_y = f64::from(
-        burndown
-            .snapshots
-            .iter()
-            .map(|snapshot| snapshot.remaining_points + snapshot.done_points)
-            .max()
-            .unwrap_or(0)
-            .max(ideal_total)
-            .max(1),
-    );
-    let x_labels: Vec<Line<'static>> = match range {
-        Some((start, _)) => {
-            // One slot per day keeps every label aligned with its date; long
-            // sprints thin the labels out but keep the empty slots.
-            let step = days.div_ceil(14);
-            let mut labels = vec![Line::from(""); days];
-            for snapshot in &burndown.snapshots {
-                if let Ok(day) = snapshot.day.parse::<Date>() {
-                    let offset = i64::from((day - start).get_days());
-                    if offset >= 0 {
-                        let index = offset as usize;
-                        if index < labels.len() && index.is_multiple_of(step) {
-                            labels[index] = Line::from(short_day(&snapshot.day).to_string());
-                        }
-                    }
-                }
-            }
-            labels
-        }
-        None => burndown
-            .snapshots
-            .iter()
-            .map(|snapshot| Line::from(short_day(&snapshot.day).to_string()))
-            .collect(),
-    };
-
-    let mut datasets = Vec::new();
-    if !ideal.is_empty() {
-        datasets.push(
-            Dataset::default()
-                .name(tr("ideal"))
-                .marker(Marker::Braille)
-                .graph_type(GraphType::Line)
-                .style(Style::default().fg(muted_text()))
-                .data(&ideal),
+    for points in (0..=steps).map(|index| u64::from(index) * step) {
+        let (_, y) = plot.cell(0, points);
+        let label = Paragraph::new(points.to_string())
+            .right_aligned()
+            .style(Style::default().fg(muted_text()));
+        frame.render_widget(label, Rect::new(labels.x, y, labels.width, 1));
+        frame.render_widget(
+            Fill::new("┤").style(muted_border()),
+            Rect::new(framed.x, y, 1, 1),
         );
     }
-    datasets.push(
-        Dataset::default()
-            .name(tr("scope"))
-            .marker(Marker::Braille)
-            .graph_type(GraphType::Line)
-            .style(Style::default().fg(yellow()))
-            .data(&scope),
-    );
-    datasets.push(
-        Dataset::default()
-            .name(tr("remaining"))
-            .marker(Marker::Dot)
-            .graph_type(GraphType::Line)
-            .style(Style::default().fg(accent()))
-            .data(&data),
-    );
-    datasets.push(
-        Dataset::default()
-            .marker(Marker::Dot)
-            .graph_type(GraphType::Scatter)
-            .style(Style::default().fg(accent()))
-            .data(&data),
-    );
-    let chart = Chart::new(datasets)
-        .x_axis(Axis::default().bounds([0.0, max_x]).labels(x_labels))
-        .y_axis(
-            Axis::default()
-                .bounds([0.0, max_y])
-                .labels(vec![Line::from("0"), Line::from(format!("{max_y:.0}"))]),
-        )
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(tr("Remaining")),
+
+    // The last date is that of the end, also if the chart goes on after it.
+    let label_width = 5;
+    let dates = plot.area.width.saturating_sub(1) / (label_width + 3);
+    let every = (days.last.max(1) - 1) / i64::from(dates.max(1)) + 1;
+    let between = (1..days.end).filter(|day| day % every == 0);
+    let mut taken: Vec<u16> = Vec::new();
+    for day in [0, days.end].into_iter().chain(between) {
+        let (x, _) = plot.cell(day, 0);
+        let date = centered_at(x, label_width, plot.area);
+        if taken
+            .iter()
+            .any(|other| other.abs_diff(date.x) <= label_width)
+        {
+            continue;
+        }
+        taken.push(date.x);
+        let style = if day == 0 || day == days.end {
+            text()
+        } else {
+            Style::default().fg(muted_text())
+        };
+        let label = Line::from(days.label(day)).style(style);
+        frame.render_widget(
+            label,
+            Rect {
+                y: days_row.y,
+                ..date
+            },
         );
-    frame.render_widget(chart, chunks[1]);
+        frame.render_widget(
+            Fill::new("┬").style(muted_border()),
+            Rect::new(x, plot.area.bottom(), 1, 1),
+        );
+    }
+    if let Some(today) = days.today {
+        let (x, _) = plot.cell(today, 0);
+        let label = Line::from(format!("{} {}", tr("today"), days.label(today))).style(text());
+        let place = centered_at(x, label.width() as u16, plot.area);
+        frame.render_widget(
+            label,
+            Rect {
+                y: today_row.y,
+                ..place
+            },
+        );
+        frame.render_widget(
+            Fill::new("┊").style(muted_border()),
+            Rect::new(x, plot.area.y, 1, plot.area.height),
+        );
+    }
+
+    let lines = Canvas::default().paint(|context| {
+        for curve in curves {
+            let mut painter = Painter::from(&mut *context);
+            for (x, y) in plot.dots(curve) {
+                painter.paint(x, y, curve.color);
+            }
+            context.layer();
+        }
+    });
+    frame.render_widget(lines, plot.area);
+    for curve in curves {
+        let Some(mark) = curve.mark else {
+            continue;
+        };
+        for (day, points) in &curve.points {
+            let (x, y) = plot.cell(*day, u64::from(*points));
+            frame.render_widget(Fill::new(mark).style(curve.color), Rect::new(x, y, 1, 1));
+        }
+    }
+}
+
+/// How far the numbers beside `rows` rows are apart, and how many of them follow the 0.
+/// They are whole and round, and at least one is below the top, which is not under `max`.
+fn point_steps(max: u32, rows: u16) -> (u64, u16) {
+    let most = (rows.saturating_sub(1) / 2).clamp(2, 6);
+    let mut unit = 1;
+    loop {
+        for step in [unit, 2 * unit, 5 * unit] {
+            let steps = u64::from(max).div_ceil(step).max(2);
+            if steps <= u64::from(most) {
+                return (step, steps as u16);
+            }
+        }
+        unit *= 10;
+    }
+}
+
+/// `width` columns with column `x` in the middle, or as near to it as `area` permits.
+fn centered_at(x: u16, width: u16, area: Rect) -> Rect {
+    let width = width.min(area.width);
+    let start = x.saturating_sub(width / 2);
+    let start = start.clamp(area.x, area.right() - width);
+    Rect::new(start, area.y, width, 1)
+}
+
+/// What a legend says about one mark: how it looks, what it means and its number.
+/// The title has no mark.
+type LegendEntry = (Option<Span<'static>>, String, Option<u32>);
+
+/// The entries below each other, with their numbers aligned.
+fn legend_column(entries: &[LegendEntry]) -> Vec<Line<'static>> {
+    // A swatch has a blank behind it.
+    let width = |swatch: &Option<Span>| swatch.as_ref().map_or(0, |swatch| swatch.width() + 1);
+    let label_width = entries
+        .iter()
+        .map(|(swatch, label, _)| width(swatch) + Span::raw(label).width())
+        .max()
+        .unwrap_or(0);
+    let numbers = entries.iter().filter_map(|(_, _, number)| *number);
+    let digits = numbers.max().unwrap_or(0).to_string().len();
+    entries
+        .iter()
+        .map(|(swatch, label, number)| {
+            let label = fit_width(label, label_width - width(swatch));
+            let number = number.map(|number| number.to_string()).unwrap_or_default();
+            legend_line(swatch, format!("{label} {number:>digits$}"))
+        })
+        .collect()
+}
+
+/// The entries beside each other, on as few lines of `width` columns as possible.
+fn legend_rows(entries: &[LegendEntry], width: usize) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line> = Vec::new();
+    for (swatch, label, number) in entries {
+        let number = number
+            .map(|number| format!(" {number}"))
+            .unwrap_or_default();
+        let entry = legend_line(swatch, format!("{label}{number}"));
+        match rows.last_mut() {
+            Some(row) if row.width() + 3 + entry.width() <= width => {
+                row.spans.push(Span::raw("   "));
+                row.spans.extend(entry.spans);
+            }
+            _ => rows.push(entry),
+        }
+    }
+    rows
+}
+
+fn legend_line(swatch: &Option<Span<'static>>, text: String) -> Line<'static> {
+    let swatch = swatch.iter().cloned();
+    let mut spans: Vec<_> = swatch.flat_map(|swatch| [swatch, Span::raw(" ")]).collect();
+    spans.push(Span::raw(text));
+    Line::from(spans)
 }
 
 /// Why there is no chart, in the place of it.
@@ -256,39 +542,14 @@ pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
 /// What the bands mean, in the order in which they are stacked, with the counts
 /// of the latest day and their total.
 fn cfd_legend(last: &CfdPoint) -> Vec<Line<'static>> {
-    let total = stacked(last)[CFD_BANDS.len() - 1];
-    let mut rows = vec![(
-        None,
-        format!("{} {}", short_day(&last.day), tr("Items")),
-        total,
-    )];
+    let title = format!("{} {}", short_day(&last.day), tr("Items"));
+    let mut entries = vec![(None, title, Some(stacked(last)[CFD_BANDS.len() - 1]))];
     for (status, fill) in CFD_BANDS.iter().rev() {
         let swatch = Span::styled(*fill, status_color(*status));
-        rows.push((
-            Some(swatch),
-            tr(status.label()).to_string(),
-            count_on(last, *status),
-        ));
+        let label = tr(status.label()).to_string();
+        entries.push((Some(swatch), label, Some(count_on(last, *status))));
     }
-    // A swatch and the blank behind it take two columns.
-    let width = |swatch: &Option<Span>| if swatch.is_some() { 2 } else { 0 };
-    let label_width = rows
-        .iter()
-        .map(|(swatch, label, _)| width(swatch) + Span::raw(label).width())
-        .max()
-        .unwrap_or(0);
-    let digits = total.to_string().len();
-    rows.into_iter()
-        .map(|(swatch, label, count)| {
-            let label = fit_width(&label, label_width - width(&swatch));
-            let mut spans = Vec::new();
-            if let Some(swatch) = swatch {
-                spans.extend([swatch, Span::raw(" ")]);
-            }
-            spans.push(Span::raw(format!("{label} {count:>digits$}")));
-            Line::from(spans)
-        })
-        .collect()
+    legend_column(&entries)
 }
 
 /// Every day as a column of stacked bands. Days take the same width, so that a
@@ -574,13 +835,20 @@ fn short_day(day: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
+    use jiff::ToSpan;
+    use jiff::civil::Date;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
     use ratatui::text::Span;
 
-    use super::{CFD_BANDS, band_heights, draw_cfd, draw_swimlane, fit_keys, fit_width, stacked};
-    use crate::domain::{CfdPoint, Item, Status};
+    use super::{
+        BURNDOWN_WIDTH, BurndownDays, CFD_BANDS, Plot, band_heights, burndown_curves,
+        draw_burndown, draw_cfd, draw_swimlane, fit_keys, fit_width, point_steps, stacked,
+    };
+    use crate::domain::{CfdPoint, Item, Sprint, SprintSnapshot, SprintState, Status};
     use crate::tui::app::{BoardView, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
@@ -608,6 +876,7 @@ mod tests {
                     done_points: 5,
                 },
             ],
+            today: "2026-12-02".parse().expect("date"),
         });
         terminal
             .draw(|frame| draw(frame, &view))
@@ -629,6 +898,7 @@ mod tests {
         view.burndown = Some(BurndownView {
             sprint: burndown_sprint(),
             snapshots: Vec::new(),
+            today: "2026-12-02".parse().expect("date"),
         });
         terminal
             .draw(|frame| draw(frame, &view))
@@ -644,6 +914,325 @@ mod tests {
             contents.contains("No snapshots recorded"),
             "contents: {contents}"
         );
+    }
+
+    /// A sprint of `length` days from 2026-12-01 on, with what remained and was done on
+    /// each day that has a snapshot. The capacity is 20 points.
+    fn burndown_view(
+        length: i64,
+        snapshots: &[(i64, u32, u32)],
+        today: i64,
+        state: SprintState,
+    ) -> BurndownView {
+        let date = |day: i64| Date::constant(2026, 12, 1) + day.days();
+        BurndownView {
+            sprint: Sprint {
+                ends_on: date(length - 1).to_string(),
+                state,
+                ..burndown_sprint()
+            },
+            snapshots: snapshots
+                .iter()
+                .map(|(day, remaining_points, done_points)| SprintSnapshot {
+                    sprint_id: 1,
+                    day: date(*day).to_string(),
+                    remaining_points: *remaining_points,
+                    done_points: *done_points,
+                })
+                .collect(),
+            today: date(today),
+        }
+    }
+
+    /// The burndown alone on a screen, above the row of the footer.
+    fn burndown_cells(width: u16, height: u16, burndown: &BurndownView) -> Vec<Vec<String>> {
+        let area = Rect::new(0, 0, width, height - 1);
+        screen_cells(width, height, |frame| draw_burndown(frame, burndown, area))
+    }
+
+    /// The columns and rows in which the lines are, from the axes around them.
+    fn burndown_plot(cells: &[Vec<String>]) -> (Range<usize>, Range<usize>) {
+        let (bottom, axis) = cells
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| Some((y, row.iter().position(|cell| cell == "└")?)))
+            .expect("axis");
+        let line = cells[bottom][axis + 1..].iter();
+        let width = line.take_while(|cell| ["─", "┬"].contains(&cell.as_str()));
+        let rows = (0..bottom).rev();
+        let height = rows.take_while(|y| ["│", "┤"].contains(&cells[*y][axis].as_str()));
+        let (width, height) = (width.count(), height.count());
+        (axis + 1..axis + 1 + width, bottom - height..bottom)
+    }
+
+    /// The numbers beside the axis from the top down, each with its row.
+    fn burndown_numbers(cells: &[Vec<String>]) -> Vec<(usize, u32)> {
+        let (columns, rows) = burndown_plot(cells);
+        rows.filter(|y| cells[*y][columns.start - 1] == "┤")
+            .map(|y| {
+                let before = cells[y][..columns.start - 1].concat();
+                let number = before.rsplit(['│', ' ']).next().expect("number");
+                (y, number.parse().expect("a whole number"))
+            })
+            .collect()
+    }
+
+    /// The dates below the axis, each with the column of its mark on the axis.
+    fn burndown_dates(cells: &[Vec<String>]) -> Vec<(usize, String)> {
+        let (columns, rows) = burndown_plot(cells);
+        let dates = cells[rows.end + 1][columns.clone()].concat();
+        let marks = columns.filter(|x| cells[rows.end][*x] == "┬");
+        let dates: Vec<_> = marks
+            .zip(dates.split_whitespace().map(str::to_string))
+            .collect();
+        assert!(dates.iter().all(|(_, date)| date.len() == 5), "{dates:?}");
+        dates
+    }
+
+    #[test]
+    fn the_legend_of_the_burndown_is_never_over_the_chart() {
+        // The scope ends in the top right corner, where the legend used to be, and
+        // what remains is at the bottom.
+        let snapshots: Vec<_> = (0..14).map(|day| (day, 26 - 2 * day as u32, 34)).collect();
+        let snapshots = [&[(0, 20, 0)], &snapshots[1..]].concat();
+        let burndown = burndown_view(14, &snapshots, 13, SprintState::Active);
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for width in 40..=160 {
+                for height in [24, 40] {
+                    let place = format!("{locale:?} {width}x{height}");
+                    let cells = burndown_cells(width, height, &burndown);
+                    let (columns, rows) = burndown_plot(&cells);
+                    assert!(columns.len() >= 26, "{place}");
+                    let in_plot = |x: usize, y: usize| columns.contains(&x) && rows.contains(&y);
+
+                    // Nothing but lines and marks is in the chart, and every day has both
+                    // marks as soon as days have a column of their own.
+                    let mut marks = [0, 0];
+                    let mut outside = String::new();
+                    for (y, row) in cells.iter().enumerate() {
+                        for (x, cell) in row.iter().enumerate() {
+                            if !in_plot(x, y) {
+                                outside.push_str(cell);
+                                continue;
+                            }
+                            marks[0] += usize::from(cell == "●");
+                            marks[1] += usize::from(cell == "◇");
+                            let known = [" ", "●", "◇", "┊"].contains(&cell.as_str())
+                                || ("\u{2800}"..="\u{28ff}").contains(&cell.as_str());
+                            assert!(known, "{place}: {cell}");
+                        }
+                    }
+                    // On the first day nothing is done, so both are in the same place.
+                    assert_eq!(marks, [14, 13], "{place}");
+                    for (swatch, name, value) in [
+                        ("⠤●⠤", "remaining", 0),
+                        ("⠤◇⠤", "scope", 34),
+                        ("⠄ ⠄", "ideal", 0),
+                    ] {
+                        let entry = format!("{swatch} {}", tr(name));
+                        let after = outside.split_once(&entry).expect(&place).1;
+                        let number = after.split_whitespace().next().expect(&place);
+                        let number = number.trim_end_matches('│');
+                        assert_eq!(number, value.to_string(), "{place}: {name}");
+                    }
+                    // Beside the chart if that leaves it enough room.
+                    let row = cells.iter().position(|row| row.concat().contains("⠤●⠤"));
+                    if rows.contains(&row.expect(&place)) {
+                        assert!(columns.len() + 4 >= BURNDOWN_WIDTH.into(), "{place}");
+                    } else {
+                        assert!(width < 70, "{place}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_burndown_has_whole_numbers_at_equal_distances() {
+        for rows in 0..60 {
+            for max in (0..1000).chain([99_999, 100_001, u32::MAX]) {
+                let (step, steps) = point_steps(max, rows);
+                let top = step * u64::from(steps);
+                assert!(top >= u64::from(max), "{max} in {rows}: {step} x {steps}");
+                assert!(
+                    (2..=6).contains(&steps),
+                    "{max} in {rows}: {step} x {steps}"
+                );
+                // No more room above than one step, unless a number between is needed.
+                assert!(steps == 2 || top - step < u64::from(max), "{max} in {rows}");
+            }
+        }
+        for (remaining, done) in [(0, 0), (1, 0), (3, 1), (18, 5), (90, 41), (900, 77)] {
+            let snapshots = [(0, remaining, done), (4, remaining / 2, done)];
+            let mut burndown = burndown_view(14, &snapshots, 4, SprintState::Active);
+            burndown.sprint.capacity_points = None;
+            for (width, height) in [(80, 24), (100, 30), (160, 50)] {
+                let place = format!("{remaining} {width}x{height}");
+                let cells = burndown_cells(width, height, &burndown);
+                let numbers = burndown_numbers(&cells);
+                assert!(numbers.len() >= 3, "{place}: {numbers:?}");
+                assert_eq!(numbers.last().map(|(_, number)| *number), Some(0));
+                let (y, top) = numbers[0];
+                assert!(top >= remaining + done, "{place}: {numbers:?}");
+                let (rows, step) = (numbers[1].0 - y, top - numbers[1].1);
+                for pair in numbers.windows(2) {
+                    assert_eq!(pair[1].0 - pair[0].0, rows, "{place}: {numbers:?}");
+                    assert_eq!(pair[0].1 - pair[1].1, step, "{place}: {numbers:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_of_the_burndown_is_beside_its_number() {
+        let snapshots = [(0, 20, 0), (3, 15, 5), (6, 10, 10), (9, 5, 15), (13, 0, 20)];
+        let burndown = burndown_view(14, &snapshots, 13, SprintState::Active);
+        for (width, height) in [(80, 30), (120, 40), (160, 50)] {
+            let cells = burndown_cells(width, height, &burndown);
+            let (columns, rows) = burndown_plot(&cells);
+            let numbers = burndown_numbers(&cells);
+            let shown: Vec<u32> = numbers.iter().map(|(_, number)| *number).collect();
+            assert_eq!(shown, [20, 15, 10, 5, 0], "{width}x{height}");
+            let marks: Vec<_> = columns
+                .clone()
+                .flat_map(|x| rows.clone().map(move |y| (x, y)))
+                .filter(|(x, y)| cells[*y][*x] == "●")
+                .collect();
+            let at: Vec<usize> = marks.iter().map(|(_, y)| *y).collect();
+            let expected: Vec<usize> = numbers.iter().map(|(y, _)| *y).collect();
+            assert_eq!(at, expected, "{width}x{height}");
+            assert_eq!(marks[0].0, columns.start);
+            assert_eq!(marks[4].0, columns.end - 1);
+        }
+    }
+
+    #[test]
+    fn the_burndown_shows_the_start_the_end_and_today() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for length in [2, 3, 7, 14, 30, 31] {
+                for today in [0, 1, length / 2, length - 1] {
+                    let snapshots = [(0, 20, 0), (today.max(1), 8, 12)];
+                    let burndown = burndown_view(length, &snapshots, today, SprintState::Active);
+                    for width in (80..=160).step_by(5) {
+                        let place = format!("{locale:?} {length} days, {today}, {width}");
+                        let cells = burndown_cells(width, 30, &burndown);
+                        let (columns, rows) = burndown_plot(&cells);
+                        let dates = burndown_dates(&cells);
+                        let (first, last) = (&dates[0], &dates[dates.len() - 1]);
+                        assert_eq!(first, &(columns.start, "12-01".to_string()), "{place}");
+                        let end = (columns.end - 1, format!("12-{length:02}"));
+                        assert_eq!(last, &end, "{place}");
+
+                        // A line from the label down to the axis, except where a mark is.
+                        let above = cells[rows.start - 1][columns.clone()].concat();
+                        let label = format!("{} 12-{:02}", tr("today"), today + 1);
+                        assert_eq!(above.trim(), label, "{place}");
+                        let on_line: Vec<usize> = columns
+                            .clone()
+                            .filter(|x| rows.clone().any(|y| cells[y][*x] == "┊"))
+                            .collect();
+                        let of_all = (columns.len() - 1) as f64 / (length - 1) as f64;
+                        let expected = columns.start as f64 + today as f64 * of_all;
+                        assert_eq!(on_line.len(), 1, "{place}: {on_line:?}");
+                        assert!((on_line[0] as f64 - expected).abs() <= 1.0, "{place}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_overdue_burndown_goes_on_after_the_end_of_the_sprint() {
+        let snapshots = [(0, 20, 0), (13, 8, 12), (17, 2, 18)];
+        let mut burndown = burndown_view(14, &snapshots, 18, SprintState::Active);
+        let marks = |cells: &[Vec<String>]| -> Vec<usize> {
+            let (columns, rows) = burndown_plot(cells);
+            let marked = |x: &usize| rows.clone().any(|y| cells[y][*x] == "●");
+            columns.filter(marked).collect()
+        };
+        let cells = burndown_cells(100, 30, &burndown);
+        let dates = burndown_dates(&cells);
+        let (end, date) = dates.last().expect("dates");
+        assert_eq!(date, "12-14");
+        let marked = marks(&cells);
+        assert_eq!((marked.len(), marked[1]), (3, *end));
+        let screen = cells.concat().concat();
+        assert!(screen.contains("today 12-19"), "{screen}");
+
+        // Once it is closed, only what was recorded matters.
+        burndown.sprint.state = SprintState::Closed;
+        let cells = burndown_cells(100, 30, &burndown);
+        assert_eq!(
+            marks(&cells).last(),
+            Some(&(burndown_plot(&cells).0.end - 1))
+        );
+        let screen = cells.concat().concat();
+        assert!(!screen.contains("today"), "{screen}");
+    }
+
+    #[test]
+    fn no_two_lines_of_the_burndown_look_alike() {
+        let snapshots = [(0, 20, 4), (6, 9, 17)];
+        let burndown = burndown_view(14, &snapshots, 6, SprintState::Active);
+        let days = BurndownDays::of(&burndown).expect("days");
+        let curves = burndown_curves(&burndown, &days);
+        assert_eq!(curves.len(), 3);
+        let plot = Plot {
+            area: Rect::new(0, 0, 40, 11),
+            days: days.last,
+            points: 30,
+        };
+        for (index, curve) in curves.iter().enumerate() {
+            // Without the marks, the share of the dots still tells them apart.
+            let steps = curve.points.windows(2).map(|pair| {
+                let from = plot.dot(pair[0].0, pair[0].1.into());
+                let to = plot.dot(pair[1].0, pair[1].1.into());
+                from.0.abs_diff(to.0).max(from.1.abs_diff(to.1))
+            });
+            let all = steps.sum::<usize>() + 1;
+            let (drawn, left_out) = curve.dash;
+            let expected = all * drawn / (drawn + left_out);
+            assert!(
+                plot.dots(curve).len().abs_diff(expected) <= drawn,
+                "{index}"
+            );
+            assert_eq!(Span::raw(curve.swatch).width(), 3);
+            assert_eq!(
+                curve.mark.is_some_and(|it| curve.swatch.contains(it)),
+                index > 0
+            );
+            for other in &curves[index + 1..] {
+                assert_ne!(curve.mark, other.mark);
+                assert_ne!(curve.dash, other.dash);
+                assert_ne!(curve.swatch, other.swatch);
+                assert_ne!(curve.color, other.color);
+            }
+        }
+    }
+
+    #[test]
+    fn a_burndown_in_a_tiny_window_or_of_a_single_day_is_drawn() {
+        let overdue = burndown_view(1, &[(0, 5, 0), (400, 2, 3)], 500, SprintState::Active);
+        let single = burndown_view(1, &[(0, 5, 0)], 0, SprintState::Active);
+        // From before the sprint, whose start was moved.
+        let early = burndown_view(14, &[(-3, 9, 0), (2, 5, 0)], -1, SprintState::Planned);
+        for burndown in [&overdue, &single, &early] {
+            for width in [1, 2, 3, 5, 8, 12, 17, 24, 38, 59] {
+                for height in 2..30 {
+                    burndown_cells(width, height, burndown);
+                }
+            }
+        }
+        let cells = burndown_cells(80, 24, &single);
+        assert_eq!(
+            burndown_dates(&cells),
+            [(burndown_plot(&cells).0.start, "12-01".into())]
+        );
+        assert!(!cells.concat().concat().contains("ideal"));
+        let cells = burndown_cells(80, 24, &early);
+        assert!(!cells.concat().concat().contains("today"));
     }
 
     #[test]
