@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::help::key_label;
 use super::i18n::{fill, tr};
-use super::theme::{accent, on_accent, selection_bg};
+use super::theme::{accent, muted_border, muted_text, on_accent, selection_bg};
 use super::{fit_line, pending_label, step_label};
 use crate::domain::{
     AutoReview, CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState,
@@ -326,7 +326,7 @@ fn card_lines(
             ReviewState::Pending => Color::Yellow,
             ReviewState::Approved => Color::Green,
             ReviewState::Rejected => Color::Red,
-            ReviewState::Cancelled => Color::DarkGray,
+            ReviewState::Cancelled => muted_text(),
         };
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{}", tr(review.state.label())),
@@ -340,7 +340,7 @@ fn card_lines(
             FinalizeState::Pending => Color::Yellow,
             FinalizeState::Completed => Color::Green,
             FinalizeState::Failed => Color::Red,
-            FinalizeState::Cancelled => Color::DarkGray,
+            FinalizeState::Cancelled => muted_text(),
         };
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{}", tr(finalize.state.label())),
@@ -418,7 +418,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         let border_style = if selected_column {
             Style::default().fg(accent())
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(muted_border())
         };
 
         let block = Block::default()
@@ -450,7 +450,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         if cards.is_empty() {
             lines.push(Line::from(Span::styled(
                 format!("  {}", tr("empty")),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(muted_text()),
             )));
         }
         for card in cards {

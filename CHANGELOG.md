@@ -418,6 +418,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `S-20 S-21 +3`, or shows only the number if it is too narrow for a key. A long lane
   name ends in `…` and keeps its number of items, and an emoji in it no longer shifts
   the columns.
+- The key hints in the overlays of the TUI, the `FIELD` / `VALUE` headings of its forms,
+  `empty` in a column, the secondary text in the details and the borders of the columns
+  that are not selected can be seen in the default theme. They used the terminal's dark
+  gray, which Tokyo Night makes almost as dark as its background. The key hints now have
+  the colour of those in the footer. `theme = "mono"` still uses only the colours of the
+  terminal, with gray instead of dark gray for the text.
 
 ## [0.3.0] - 2026-12-26
 
