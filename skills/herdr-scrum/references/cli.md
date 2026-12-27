@@ -868,7 +868,9 @@ somebody else here. Moves, `item finalize finish`, `item unlink`, `item archive`
 item open and write no badges. A warning on stderr says where it is, also with `--json`:
 `the tab of S-1 stays open in the Herdr session work`. With a Finalizer, the move to Done
 gives it right away and `item finalize finish --json` has it in `warnings`. `item start`
-and `item rework` begin with a new agent in this session and give the same warning.
+and `item rework` begin with a new agent in this session and give the same warning. When
+Automatic Review accepts or returns such an item, nobody may see what it prints, so the
+history has the warning too, as a `tab_left_open` event (`item show --json` → `.events`).
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per

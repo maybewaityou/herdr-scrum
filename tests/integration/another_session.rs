@@ -4,13 +4,14 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Command, Output};
 
 use rusqlite::Connection;
 use serde_json::Value;
 
+use crate::auto_accept::ACCEPT;
 use crate::auto_review::{Board, succeeded};
-use crate::common::{finalize_token_from_log, list_agent};
+use crate::common::{finalize_token_from_log, list_agent, review_token_from_log};
 use crate::notifications::finalizer;
 
 const WORK: &str = "/sessions/work/herdr.sock";
@@ -20,6 +21,14 @@ const SHARED: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n";
 const PER_ITEM: &str = "[boards.demo]\nworkspace_mode = \"per-item\"\n";
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
 const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+/// Automatic Review returns what is reported.
+const FAILING: &str = r#"
+[review]
+auto = true
+[dod]
+enforce = "block"
+items = [{ text = "tests pass", check = "false" }]
+"#;
 const AUTO_CLOSE: &str = "[sprint]\nauto_close = true\n";
 
 const HINT: &str = "warning: the tab of S-1 stays open in the Herdr session work\n";
@@ -49,10 +58,7 @@ impl<'a> Session<'a> {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        let mut command = self.board.command(args);
-        command
-            .env("HERDR_SOCKET_PATH", self.socket)
-            .env("FAKE_HERDR_LOG", &self.log);
+        let mut command = self.here(self.board.command(args));
         command.output().expect("run herdr-scrum")
     }
 
@@ -68,6 +74,20 @@ impl<'a> Session<'a> {
         let output = self.run(args);
         assert!(!output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stderr).expect("UTF-8")
+    }
+
+    /// What the newest tab was told to run.
+    fn newest_tab(&self) -> String {
+        let told = self.calls(&["pane run "]).pop().expect("a tab");
+        told.splitn(4, ' ').last().expect("a command").to_string()
+    }
+
+    /// `command` in this session.
+    fn here(&self, mut command: Command) -> Command {
+        command
+            .env("HERDR_SOCKET_PATH", self.socket)
+            .env("FAKE_HERDR_LOG", &self.log);
+        command
     }
 
     /// What was asked of this session that begins with one of `kinds`.
@@ -439,6 +459,144 @@ fn a_rework_starts_a_new_agent_instead_of_telling_somebody_else() {
     let said = play.ok(&["item", "move", "S-1", "cancelled"]);
     assert_eq!(play.closed(), ["tab close w9:t2"]);
     assert!(!said.contains("stays open"), "{said}");
+}
+
+/// What Automatic Review does with S-1 in its tab of the session `play`, and what the
+/// tab says. It accepts the item if a Reviewer has `approved` it; otherwise the checks
+/// fail and it returns the item.
+///
+/// The tab is opened in the session of the item. With `relinked`, somebody links the
+/// item to an agent in `work` before the tab gets to its step.
+fn automatic_step(config: &str, approved: bool, relinked: bool) -> (Board, String) {
+    let settings = if approved { ACCEPT } else { FAILING };
+    let board = two_sessions(&format!("{settings}{config}"));
+    let [work, play] = [Session::work(&board), Session::play(&board)];
+    let link = |session: &Session<'_>, tab: &str, pane: &str| {
+        let ids = ["--workspace", "w9", "--tab", tab, "--pane", pane];
+        session.ok(&[&["item", "link", "S-1", "--agent", "dev"][..], &ids].concat());
+    };
+    link(&play, "w9:t7", "w9:p7");
+    play.ok(&["item", "move", "S-1", "review"]);
+    if approved {
+        play.ok(&["item", "review", "start", "S-1"]);
+        let token = review_token_from_log(&play.log);
+        let verdict = ["item", "review", "finish", "S-1", "--verdict", "approved"];
+        play.ok(&[&verdict[..], &["--token", &token]].concat());
+    }
+    let step = play.newest_tab();
+    if relinked {
+        link(&work, "w9:t1", "w9:p1");
+    }
+    work.forget_calls();
+    play.forget_calls();
+    let step = play.here(board.shell(&step)).output();
+    let transcript = succeeded(step.expect("run the tab's command"));
+    (board, transcript)
+}
+
+/// Nobody may see the transcript before its tab closes, so the history has it as well.
+fn has_the_hint(board: &Board, transcript: &str) {
+    assert_eq!(transcript.matches(HINT).count(), 1, "{transcript}");
+    let shown = board.show();
+    let events = shown["events"].as_array().expect("events");
+    let mut left_open = events
+        .iter()
+        .filter(|event| event["kind"] == "tab_left_open");
+    let note = left_open.next().expect("an event")["note"].clone();
+    assert_eq!(format!("warning: {}\n", note.as_str().unwrap()), HINT);
+    assert!(left_open.next().is_none(), "{events:?}");
+}
+
+fn has_no_hint(board: &Board, transcript: &str) {
+    assert!(!transcript.contains("stays open"), "{transcript}");
+    assert_eq!(board.events("tab_left_open"), 0);
+}
+
+fn an_automatic_rework_leaves_it_alone(mode: &str) {
+    let (board, transcript) = automatic_step(mode, false, true);
+    assert_eq!(status(&board), "in_progress", "{transcript}");
+    assert_eq!(board.events("auto_rework_requested"), 1);
+    has_the_hint(&board, &transcript);
+
+    assert_eq!(Session::work(&board).calls(&[""]), [""; 0]);
+    let play = Session::play(&board);
+    assert_eq!(play.closed(), [""; 0]);
+    assert_eq!(play.calls(&["agent prompt dev"]), [""; 0]);
+    // Its new agent is here, and the only badges are those of the new place.
+    let calls = play.calls(&[""]);
+    let started = calls.iter().position(|it| it.starts_with("agent start"));
+    let before = &calls[..started.expect("a new agent")];
+    assert!(
+        !before.iter().any(|it| it.contains("report-metadata")),
+        "{before:?}"
+    );
+    let marked = play.marked().join("\n");
+    let pane = board.show()["item"]["pane_id"].clone();
+    let pane = format!("pane report-metadata {} ", pane.as_str().expect("a pane"));
+    assert!(marked.contains(&pane), "{marked}");
+    assert!(!marked.contains("--clear-token"), "{marked}");
+}
+
+#[test]
+fn an_automatic_rework_leaves_a_tab_in_another_session_open() {
+    an_automatic_rework_leaves_it_alone(SHARED);
+}
+
+#[test]
+fn an_automatic_rework_leaves_the_badges_of_a_workspace_in_another_session() {
+    an_automatic_rework_leaves_it_alone(PER_ITEM);
+}
+
+fn an_automatic_acceptance_leaves_it_alone(config: &str) {
+    let (board, transcript) = automatic_step(config, true, true);
+    // With a Finalizer, the merge comes next.
+    let merges = config.contains("[finalize]");
+    let expected = if merges { "review" } else { "done" };
+    assert_eq!(status(&board), expected, "{transcript}");
+    let accepted = board.show()["automatic_acceptance"].clone();
+    assert_eq!(accepted["kind"], "auto_accepted", "{accepted}");
+    has_the_hint(&board, &transcript);
+
+    let play = Session::play(&board);
+    if merges {
+        let token = finalize_token_from_log(&play.log);
+        let said = play.ok(&["item", "finalize", "finish", "S-1", "--token", &token]);
+        assert!(said.contains(HINT), "{said}");
+        assert_eq!(status(&board), "done");
+    }
+    assert_eq!(Session::work(&board).calls(&[""]), [""; 0]);
+    assert_eq!(play.closed(), [""; 0]);
+    assert_eq!(play.marked(), [""; 0]);
+}
+
+#[test]
+fn an_automatic_acceptance_leaves_a_tab_in_another_session_open() {
+    an_automatic_acceptance_leaves_it_alone(SHARED);
+}
+
+#[test]
+fn an_automatic_acceptance_leaves_the_badges_of_a_workspace_in_another_session() {
+    an_automatic_acceptance_leaves_it_alone(PER_ITEM);
+}
+
+#[test]
+fn an_automatic_merge_leaves_a_tab_in_another_session_open() {
+    an_automatic_acceptance_leaves_it_alone(&format!("{FINALIZE}{SHARED}"));
+}
+
+#[test]
+fn an_automatic_step_closes_a_tab_in_the_same_session() {
+    for approved in [true, false] {
+        let (board, transcript) = automatic_step(SHARED, approved, false);
+        let expected = if approved { "done" } else { "in_progress" };
+        assert_eq!(status(&board), expected, "{transcript}");
+        has_no_hint(&board, &transcript);
+        let play = Session::play(&board);
+        assert_eq!(play.closed(), ["tab close w9:t7"]);
+        let marked = play.marked().join("\n");
+        let cleared = "pane report-metadata w9:p7 --source maybewaityou.scrum --clear-token";
+        assert!(marked.contains(cleared), "{marked}");
+    }
 }
 
 #[test]

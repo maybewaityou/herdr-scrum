@@ -1589,7 +1589,9 @@ from. The board shows the state of all of them.
 Every session numbers its workspaces, tabs and panes from 1. What an item has in another
 session is therefore left alone: when you finish, cancel, archive, unlink or transfer the
 item, or close its sprint, its tab stays open and gets no badges, and a line such as
-`the tab of S-1 stays open in the Herdr session work` says where to close it.
+`the tab of S-1 stays open in the Herdr session work` says where to close it. When
+Automatic Review accepts or returns such an item, the line is in its tab and, as a
+`tab_left_open` event, in the item's history and details.
 `item prompt` and `item focus` name the session and do nothing else. `item start` and
 `item rework` begin with a new agent in this session, to which the item belongs from then
 on; the old agent goes on until you stop it. In `shared` mode the board has a workspace

@@ -103,6 +103,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DodChecked => "完成定义校验",
         EventKind::DodCheckInterrupted => "校验被中断",
         EventKind::AutoReviewStopped => "自动审核停下",
+        EventKind::TabLeftOpen => "标签页未关",
         EventKind::DodBypassed => "跳过完成定义",
         EventKind::DorBypassed => "跳过就绪定义",
         EventKind::Refined => "细化",

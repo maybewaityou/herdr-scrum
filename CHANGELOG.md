@@ -468,8 +468,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Done, Cancelled, a merge, `item unlink`, archiving, a transfer and the end of a sprint
   closed that one, and badges were written to its pane. Now the tab of the item stays
   open, and a line such as `the tab of S-1 stays open in the Herdr session work` says
-  where; on the command line it is a warning on stderr. Within one session, and for items
-  that were started before sessions were recorded, nothing changes.
+  where; on the command line it is a warning on stderr. When Automatic Review accepts or
+  returns such an item, the history (`tab_left_open`) and the details keep the line. Within
+  one session, and for items that were started before sessions were recorded, nothing
+  changes.
 - From another session, `item prompt` and `p` refuse to send a message, which could reach
   somebody else's agent, and `item focus` and `f` say in which session the item is. Start
   and Rework begin with a new agent, as before, and no longer ask or close what has the

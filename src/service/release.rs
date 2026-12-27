@@ -5,7 +5,7 @@
 //! else's tab. The human is told which session it is in.
 
 use crate::config::{WorkspaceMode, session_name};
-use crate::domain::{Item, Message};
+use crate::domain::{Item, Message, event_note};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
@@ -54,7 +54,7 @@ impl LeftOpen {
             .iter()
             .map(|(session, keys)| {
                 let template = match keys.len() {
-                    1 => "the tab of {} stays open in the Herdr session {}",
+                    1 => event_note::LEFT_OPEN,
                     _ => "the tabs of {} stay open in the Herdr session {}",
                 };
                 Message::new(template, [keys.join(", "), session.clone()])
