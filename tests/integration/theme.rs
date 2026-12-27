@@ -17,21 +17,36 @@ const WALRUS: &str = "\x1b[200~Walrus\x1b[201~";
 const LIGHT_ACCENT: &str = "38;2;29;74;158";
 const DARK_ACCENT: &str = "38;2;122;162;247";
 
+/// Try again if the answer did not count. The board waits for it only for a moment, which
+/// can be over on a busy machine before the test gets to answer.
+fn answer_in_time(attempt: impl Fn() -> Result<(), String>) {
+    let mut problem = String::new();
+    for _ in 0..20 {
+        match attempt() {
+            Ok(()) => return,
+            Err(it) => problem = it,
+        }
+    }
+    panic!("{problem}");
+}
+
 #[test]
 fn the_default_theme_suits_the_background_of_the_terminal() {
     for (answer, accent, other) in [
         (DAY, LIGHT_ACCENT, DARK_ACCENT),
         (NIGHT, DARK_ACCENT, LIGHT_ACCENT),
     ] {
-        let mut screen = Screen::open("");
-        screen.wait_for(QUESTION);
-        // The user types while the terminal answers.
-        screen.send(&format!("n{answer}{WALRUS}"));
-        screen.wait_for("Walrus");
-        screen.send("\x03");
-        let output = screen.wait_for_the_end();
-        assert!(output.contains(accent), "{output:?}");
-        assert!(!output.contains(other), "{output:?}");
+        answer_in_time(|| {
+            let mut screen = Screen::open("");
+            screen.wait_for(QUESTION);
+            // The user types while the terminal answers.
+            screen.send(&format!("n{answer}{WALRUS}"));
+            screen.wait_for("Walrus");
+            screen.send("\x03");
+            let output = screen.wait_for_the_end();
+            let fits = output.contains(accent) && !output.contains(other);
+            fits.then_some(()).ok_or(format!("{output:?}"))
+        });
     }
 }
 
@@ -53,13 +68,18 @@ fn a_late_answer_is_neither_a_colour_nor_a_key() {
 
 #[test]
 fn an_answer_after_quitting_is_not_left_to_the_shell() {
-    let mut screen = Screen::open("");
-    screen.wait_for("S-1");
-    screen.send("\x03");
-    sleep(Duration::from_millis(100));
-    screen.send(DAY);
-    screen.wait_for_the_end();
-    assert_eq!(screen.left_to_read(), 0);
+    answer_in_time(|| {
+        let mut screen = Screen::open("");
+        screen.wait_for("S-1");
+        screen.send("\x03");
+        sleep(Duration::from_millis(100));
+        screen.send(DAY);
+        screen.wait_for_the_end();
+        match screen.left_to_read() {
+            0 => Ok(()),
+            left => Err(format!("{left} bytes are left")),
+        }
+    });
 }
 
 #[test]

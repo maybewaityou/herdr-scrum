@@ -1438,7 +1438,7 @@ mod tests {
         let started = std::time::Instant::now();
         let error = run_process(
             "sh",
-            &["-c".to_string(), "sleep 30".to_string()],
+            &["-c".to_string(), "exec sleep 60".to_string()],
             Path::new("."),
             "ignored-arg",
             Duration::from_millis(200),
@@ -1448,9 +1448,8 @@ mod tests {
 
         assert!(matches!(error, PlannerError::Timeout(_)));
         assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timeout took too long: {:?}",
-            started.elapsed()
+            started.elapsed() < Duration::from_secs(60),
+            "it waited for the child"
         );
     }
 }

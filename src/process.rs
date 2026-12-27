@@ -139,6 +139,29 @@ pub fn with_enough_time<T>(attempt: impl Fn(Duration) -> Option<T>) -> T {
         .expect("it got far enough within 16 s")
 }
 
+/// The process whose id a script has written to `file`. `None` if it did not get to that.
+#[cfg(test)]
+pub fn pid_in(file: &std::path::Path) -> Option<Pid> {
+    let pid = std::fs::read_to_string(file).ok()?;
+    Pid::from_raw(pid.strip_suffix('\n')?.parse().expect("a pid"))
+}
+
+#[cfg(test)]
+pub fn is_running(pid: Pid) -> bool {
+    rustix::process::test_kill_process(pid).is_ok()
+}
+
+/// Wait until somebody has asked for the exit status of a killed process: it exists for
+/// that long.
+#[cfg(test)]
+pub fn assert_gone(pid: Pid) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while is_running(pid) {
+        assert!(std::time::Instant::now() < deadline, "it is still running");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,11 +171,6 @@ mod tests {
 
     /// More than any machine needs.
     const LONG: Duration = Duration::from_secs(60);
-
-    /// How many seconds longer than their limit the processes here run that nobody ends.
-    /// On macOS they can inherit the pipe of a test that runs next to them, which then
-    /// waits just as long.
-    const LINGER: u64 = 5;
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -168,13 +186,15 @@ mod tests {
 
     #[test]
     fn the_end_is_noticed_at_once() {
-        // Next to a wait without a limit, because a busy machine slows down both.
+        // Next to a wait without a limit, because a busy machine slows down both. That
+        // only ever adds time, so the fastest of many runs shows what the wait itself
+        // takes.
         let time = |run: fn(&mut Command) -> Output| {
             let started = Instant::now();
             assert!(run(&mut Command::new("true")).status.success());
             started.elapsed()
         };
-        let (mut limited, mut unlimited): (Vec<_>, Vec<_>) = (0..41)
+        let (limited, unlimited): (Vec<_>, Vec<_>) = (0..41)
             .map(|_| {
                 let limited = time(|command| {
                     let output = output_within(command, LONG).expect("run");
@@ -183,9 +203,8 @@ mod tests {
                 (limited, time(|command| command.output().expect("run")))
             })
             .unzip();
-        limited.sort();
-        unlimited.sort();
-        let (limited, unlimited) = (limited[20], unlimited[20]);
+        let fastest = |times: Vec<Duration>| times.into_iter().min().expect("41 of them");
+        let (limited, unlimited) = (fastest(limited), fastest(unlimited));
         assert!(
             limited < unlimited + Duration::from_millis(10),
             "{limited:?} instead of {unlimited:?}"
@@ -212,23 +231,24 @@ mod tests {
 
     #[test]
     fn at_the_limit_it_is_killed_even_if_a_child_keeps_the_pipes() {
-        let pid = with_enough_time(|limit| {
+        let script = "sleep 30 & echo $! >child; echo $$ >pid; exec sleep 30";
+        with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
-            let linger = limit.as_secs() + LINGER;
-            let script = format!("sleep {linger} & echo $$ >pid; exec sleep {linger}");
             let started = Instant::now();
 
-            let output = output_within(sh(&script).current_dir(dir.path()), limit).expect("run");
+            let output = output_within(sh(script).current_dir(dir.path()), limit).expect("run");
 
             assert!(output.is_none());
             assert!(started.elapsed() >= limit);
-            assert!(started.elapsed().as_secs() < linger, "it waited");
-            let pid = std::fs::read_to_string(dir.path().join("pid")).ok()?;
-            Some(pid.strip_suffix('\n')?.parse().expect("a pid"))
+            let child = pid_in(&dir.path().join("child"))?;
+            assert!(is_running(child), "it waited");
+            // On macOS it can have inherited the pipe of a test that runs next to this
+            // one, which would wait for it.
+            rustix::process::kill_process(child, rustix::process::Signal::KILL).expect("kill");
+            let pid = pid_in(&dir.path().join("pid"))?;
+            assert!(!is_running(pid), "it was not killed");
+            Some(())
         });
-        let pid = Pid::from_raw(pid).expect("a pid");
-        let gone = rustix::process::test_kill_process(pid);
-        assert_eq!(gone, Err(rustix::io::Errno::SRCH));
     }
 
     #[test]

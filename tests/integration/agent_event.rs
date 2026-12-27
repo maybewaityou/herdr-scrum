@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    PATIENCE, fake_herdr, list_agent, list_agents, scrum_json, scrum_json_with_fake, write_config,
-    write_script,
+    fake_herdr, list_agent, list_agents, scrum_json, scrum_json_with_fake, wait_until,
+    write_config, write_script,
 };
 
 const AGENT: &str = "dev";
@@ -137,9 +137,9 @@ impl Board {
         String::from_utf8(output.stderr).expect("utf-8")
     }
 
-    /// Start a command whose call of `herdr {call}` gets its answer only after
+    /// Start `command`, whose call of `herdr {call}` gets its answer only after
     /// [`PausedCommand::finish`], although the answer is from before.
-    fn pause_at(&self, call: &str, args: &[&str]) -> PausedCommand {
+    fn pause_at(&self, call: &str, command: &mut Command) -> PausedCommand {
         let [script, answered, go] =
             ["pausing-herdr", "answered", "go"].map(|name| self.temp.path().join(name));
         write_script(
@@ -154,17 +154,11 @@ impl Board {
                 go.display()
             ),
         );
-        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-        let child = self
-            .command(&args)
+        let child = command
             .env("HERDR_BIN_PATH", &script)
             .spawn()
             .expect("start herdr-scrum");
-        let deadline = Instant::now() + PATIENCE;
-        while !answered.exists() {
-            assert!(Instant::now() < deadline, "no `herdr {call}`");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_until(call, || answered.exists());
         PausedCommand { child, go }
     }
 
@@ -253,10 +247,19 @@ struct PausedCommand {
 }
 
 impl PausedCommand {
-    fn finish(self) {
+    /// Returns what it prints.
+    fn finish(self) -> String {
         fs::write(&self.go, "").expect("let herdr answer");
-        stdout(self.child.wait_with_output().expect("wait for the command"));
+        stdout(self.child.wait_with_output().expect("wait for the command"))
     }
+}
+
+/// Start `hook` while a paused command keeps the others from reading the agents. It must
+/// not get past that, and has the time to do so if nothing stops it.
+fn start_too_early(mut hook: Command) -> Child {
+    let hook = hook.spawn().expect("start the hook");
+    std::thread::sleep(Duration::from_millis(500));
+    hook
 }
 
 /// The arguments of the hook in the plugin manifest.
@@ -280,20 +283,6 @@ fn hook_args() -> Vec<String> {
 fn stdout(output: Output) -> String {
     assert!(output.status.success(), "command failed: {output:?}");
     String::from_utf8(output.stdout).expect("utf-8")
-}
-
-/// Wait until somebody has read the agents from the fake herdr.
-fn wait_for_agent_list(log: &Path) {
-    let deadline = Instant::now() + PATIENCE;
-    while !fs::read_to_string(log)
-        .unwrap_or_default()
-        .contains("agent list")
-    {
-        assert!(Instant::now() < deadline, "nobody read the agents");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    // It logs the call first and answers right after.
-    std::thread::sleep(Duration::from_millis(300));
 }
 
 #[test]
@@ -470,24 +459,12 @@ fn simultaneous_events_apply_a_change_once() {
 #[test]
 fn a_slow_hook_does_not_bring_back_an_outdated_status() {
     let board = Board::new();
-    let slow = board.temp.path().join("slow-herdr");
-    write_script(
-        &slow,
-        format!(
-            "#!/bin/sh\nreply=$('{}' \"$@\")\n[ \"$2\" = list ] && sleep 1\nprintf '%s\\n' \"$reply\"\n",
-            board.herdr.display()
-        ),
-    );
-
     list_agent(&board.log, AGENT, PANE, "blocked");
-    let first = board
-        .hook(PANE)
-        .env("HERDR_BIN_PATH", &slow)
-        .spawn()
-        .expect("start the first hook");
-    wait_for_agent_list(&board.log);
-    board.agent_changes_to("working");
-    stdout(first.wait_with_output().expect("wait for the first hook"));
+    let first = board.pause_at("agent list", &mut board.hook(PANE));
+    list_agent(&board.log, AGENT, PANE, "working");
+    let second = start_too_early(board.hook(PANE));
+    first.finish();
+    stdout(second.wait_with_output().expect("wait for the second hook"));
 
     assert_eq!(board.status(), "in_progress");
     assert_eq!(
@@ -525,15 +502,13 @@ fn a_watcher_reports_what_the_hook_changed() {
         "--capture",
         "--json",
         "--interval",
-        "3s",
+        "1s",
         "--polls",
         "2",
     ];
-    let watcher = board
-        .command(&args.map(String::from))
-        .spawn()
-        .expect("start the watcher");
-    wait_for_agent_list(&board.log);
+    // It has read the agents and shows them now. The next poll is after the hook.
+    let mut watcher = board.command(&args.map(String::from));
+    let watcher = board.pause_at("pane report-metadata", &mut watcher);
     let hook = board.agent_changes_to("done");
     assert_eq!(
         hook,
@@ -544,7 +519,7 @@ fn a_watcher_reports_what_the_hook_changed() {
         "notifications are off for the hook"
     );
 
-    let output = stdout(watcher.wait_with_output().expect("wait for the watcher"));
+    let output = watcher.finish();
     let changes: Value = serde_json::from_str(&output).expect("one line of JSON");
     assert_eq!(
         changes,
@@ -638,7 +613,8 @@ fn a_rework_notices_an_agent_that_starts_before_the_prompt_returns() {
         board.agent_changes_to("done");
         assert_eq!(board.status(), "review");
 
-        let rework = board.pause_at("agent prompt", &["item", "rework", "S-1", "no tests"]);
+        let rework = ["item", "rework", "S-1", "no tests"].map(String::from);
+        let rework = board.pause_at("agent prompt", &mut board.command(&rework));
         board.agent_changes_to(started_as);
         assert_eq!(board.status(), "review");
         rework.finish();
@@ -657,11 +633,10 @@ fn an_agent_that_stops_while_its_item_is_handed_back_is_not_missed() {
     board.agent_changes_to("working");
     board.run(&["item", "move", "S-1", "review", "--summary", "x"]);
 
-    let hand_back = board.pause_at("agent list", &["item", "move", "S-1", "in-progress"]);
+    let hand_back = ["item", "move", "S-1", "in-progress"].map(String::from);
+    let hand_back = board.pause_at("agent list", &mut board.command(&hand_back));
     list_agent(&board.log, AGENT, PANE, "done");
-    let hook = board.hook(PANE).spawn().expect("start the hook");
-    // Without the lock the hook would be over by then.
-    std::thread::sleep(Duration::from_millis(500));
+    let hook = start_too_early(board.hook(PANE));
     hand_back.finish();
     stdout(hook.wait_with_output().expect("wait for the hook"));
 
