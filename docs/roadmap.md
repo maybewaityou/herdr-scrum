@@ -4,7 +4,7 @@
 > 对照标准:[Scrum Guide 2020](scrum-guide-2020.zh-CN.md)。
 > 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
 > 进展(2026-12-26):M8–M11、M12(Facilitator)第一批与第 5 节的技术债已随 `0.3.0` 发布(schema v20);
-> 下一步是 M13 与 M14。
+> M13 已完成、尚未发布(schema v21,见 [Sprint Review](review/m13-safe-start-and-merge.md));下一步是 M14。
 > 第 2 节「基线」列保留撰写时的状态,「现在」列为 M11 之后的状态。
 
 ## 1. 定位
@@ -198,6 +198,8 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   发给它,不在时在同一个 worktree 里启动新 Agent。
 - [ ] **逐条验收**:验收标准里每个列表项算一条,Reviewer 逐条给结论;有一条不满足就不能通过。
 - [ ] **查看 diff**:TUI 在 Herdr 面板里运行可配置的外部命令,不自带 diff 查看器。
+- [ ] **跳转**:`f` 跳到正在处理工作项的 Agent(Developer Agent、Reviewer 或 Finalizer);Agent 已退出时
+  跳到它的 tab、工作区或 worktree。
 - [ ] **Automatic Review**(默认关闭):明确移到 Review 后先跑 DoD 检查,再请 Reviewer;退回就自动 Rework,
   最多 2 轮,人手动退回后重新计数。Rework 后没有新提交,或 Reviewer 没给结论就退出时,停下并通知人。
 - [ ] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
@@ -205,6 +207,9 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   不用常驻进程,因为插件更新不会重启旧进程。
 - [ ] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、
   Agent(包括 Reviewer 与 Finalizer)Waiting for Approval 过久。
+- [ ] **升级前备份**(来自 M13 的 Retro):升级数据库结构之前先备份,备份失败就不升级。
+- [ ] **整理 Review 与 Retro**:关闭冲刺后看板询问是否整理;Retro 可以由规划后端起草,人修改并挑选行动项
+  (见 [ADR 0001](adr/0001-facilitator-never-decides.md))。
 
 **验收**:一个工作项被 Reviewer 退回后自动返工并再次审核,人只收到「等待接受」一条通知;连续退回 2 轮后停在
 Review 并通知人;看板关着时,Agent 停在审批提示上 10 分钟仍会收到 Escalation。
@@ -233,6 +238,8 @@ base_branch = "develop"
 - 完工报告:`item move S-12 review --summary "..."` 或 `--summary-file -`
 - 返工:`item rework S-12 --from-file -`,TUI 按 `w`
 - 查看 diff:TUI 按 `D`
+- 跳转:`item focus S-12`,TUI 按 `f`
+- Retro:`retro write --draft`,TUI 按 `T`
 - 后台任务:`watch install`、`watch uninstall`、`watch status`
 
 ## 5. 技术债(重构计划)
