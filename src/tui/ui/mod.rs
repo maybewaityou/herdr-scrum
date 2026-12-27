@@ -4,6 +4,8 @@
 //! keys that work now. Each overlay family lives in its own child module. Layout
 //! helpers shared by the overlays stay here.
 
+use std::cell::Cell;
+
 use ratatui::Frame;
 use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -246,7 +248,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 draw_archive_modal(frame, pending, area);
             }
         }
-        Modal::Help => return draw_help(frame, view.help_scroll, area),
+        Modal::Help => return draw_help(frame, &view.help_scroll, area),
     }
     false
 }
@@ -322,6 +324,14 @@ fn fit_count(name: &str, count: usize, width: usize) -> String {
 fn max_scroll(lines: &[Line<'_>], height: u16) -> u16 {
     let hidden = lines.len().saturating_sub(usize::from(height));
     u16::try_from(hidden).unwrap_or(u16::MAX)
+}
+
+/// The offset to draw at. What is stored goes back into range as well, or the keys
+/// that went past the end would have to be taken back before anything moves again.
+fn keep_in_range(scroll: &Cell<u16>, max_scroll: u16) -> u16 {
+    let offset = scroll.get().min(max_scroll);
+    scroll.set(offset);
+    offset
 }
 
 fn active_style() -> Style {
@@ -452,7 +462,7 @@ mod tests {
                     view.item_detail = Some(ItemDetailView {
                         item: sample_view().items.remove(0),
                         events: Vec::new(),
-                        scroll: 0,
+                        scroll: Default::default(),
                     });
                 }),
             ),
@@ -461,7 +471,7 @@ mod tests {
                 opened(|view| {
                     view.prompt_preview = Some(PromptPreview {
                         text: "brief".to_string(),
-                        scroll: 0,
+                        scroll: Default::default(),
                     });
                 }),
             ),

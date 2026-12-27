@@ -11,7 +11,9 @@ use ratatui::widgets::{
 use super::i18n::{fill, tr};
 use super::theme::{cyan, gray, muted_text};
 use super::wrap::wrapped;
-use super::{active_style, active_text, centered_rect_fixed, clear_popup, max_scroll};
+use super::{
+    active_style, active_text, centered_rect_fixed, clear_popup, keep_in_range, max_scroll,
+};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
     RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
@@ -402,8 +404,7 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     frame.render_widget(Paragraph::new(recipient), chunks[0]);
 
     let last = max_scroll(&reason, chunks[1].height);
-    let offset = form.scroll.get().min(last);
-    form.scroll.set(offset);
+    let offset = keep_in_range(&form.scroll, last);
     frame.render_widget(Paragraph::new(reason).scroll((offset, 0)), chunks[1]);
 
     let button_style = if writing {

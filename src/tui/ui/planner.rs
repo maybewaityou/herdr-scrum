@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::{fill, tr};
 use super::theme::{accent, green, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
-use super::{centered_rect, clear_popup, max_scroll, points_label};
+use super::{centered_rect, clear_popup, keep_in_range, max_scroll, points_label};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> bool {
@@ -70,7 +70,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) -> b
     }
 
     let max_scroll = max_scroll(&lines, chunks[0].height);
-    let offset = max_scroll.saturating_sub(planner.scroll_back);
+    let offset = max_scroll - keep_in_range(&planner.scroll_back, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
     let title = if planner.busy {
@@ -174,7 +174,7 @@ pub(super) fn draw_planner_preview(
 
     let lines = wrapped(lines, width);
     let max_scroll = max_scroll(&lines, inner.height);
-    let offset = preview.scroll.min(max_scroll);
+    let offset = keep_in_range(&preview.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
@@ -265,7 +265,7 @@ mod tests {
                 14,
             )
             .expect("plan"),
-            scroll: 0,
+            scroll: Default::default(),
         });
 
         terminal

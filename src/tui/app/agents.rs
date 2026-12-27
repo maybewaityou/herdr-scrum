@@ -421,7 +421,7 @@ impl App {
             }
             self.view.prompt_preview = Some(PromptPreview {
                 text: prompts.join("\n\n---\n\n"),
-                scroll: 0,
+                scroll: Default::default(),
             });
             let mut status = status_text!("dry run: prompt preview");
             if let Some(warning) = warning {

@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::{WORDING, agent_status_label, fill, tr};
 use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
-use super::{centered_rect_fixed, clear_popup, max_scroll, points_label};
+use super::{centered_rect_fixed, clear_popup, keep_in_range, max_scroll, points_label};
 use crate::service::StandupItem;
 use crate::service::increment::render_sprint_review;
 use crate::service::retro::{action_line, render_data};
@@ -99,7 +99,7 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
     let document = render_sprint_review(&view.review, WORDING);
     let lines = document_lines(&document, usize::from(chunks[0].width));
     let max_scroll = max_scroll(&lines, chunks[0].height);
-    let offset = view.scroll.min(max_scroll);
+    let offset = keep_in_range(&view.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
     let footer = match (&view.feedback_input, &view.message) {
@@ -194,9 +194,9 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> boo
         let last_visible = max_scroll(&lines[..selected.end], height);
         scroll = scroll.max(last_visible).min(first);
     }
-    let max_scroll = max_scroll(&lines, height);
-    let scroll = scroll.min(max_scroll);
     view.scroll.set(scroll);
+    let max_scroll = max_scroll(&lines, height);
+    let scroll = keep_in_range(&view.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), chunks[0]);
 
     let status = if let Some(path) = &view.existing {
@@ -288,7 +288,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         .split(inner);
 
     let max_scroll = max_scroll(&lines, chunks[0].height);
-    let offset = standup.scroll.min(max_scroll);
+    let offset = keep_in_range(&standup.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
     let message = standup.message.as_deref().unwrap_or_default();
@@ -514,7 +514,7 @@ mod tests {
                 )],
                 sprint_goal: None,
             },
-            scroll: 0,
+            scroll: Default::default(),
             message: None,
         });
 

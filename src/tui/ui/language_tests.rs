@@ -114,7 +114,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.item_detail = Some(ItemDetailView {
         events: view.events.get(&item.id).cloned().unwrap_or_default(),
         item,
-        scroll: 0,
+        scroll: Default::default(),
     });
 }
 

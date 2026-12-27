@@ -13,7 +13,10 @@ use super::i18n::{agent_status_label, event_label, fill, history_status, tr, tra
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
-use super::{centered_rect_fixed, clear_popup, max_scroll, padded, pending_label, points_label};
+use super::{
+    centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded, pending_label,
+    points_label,
+};
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
     ItemFinalize, ItemReview, ReviewState, Status, automatic_acceptance,
@@ -228,8 +231,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
 
     let lines = wrapped(lines, width);
     let max_scroll = max_scroll(&lines, area.height.saturating_sub(2));
-    let offset = view.details_scroll.get().min(max_scroll);
-    view.details_scroll.set(offset);
+    let offset = keep_in_range(&view.details_scroll, max_scroll);
     let title = if offset > 0 {
         format!(" {} · {offset}/{max_scroll} ", tr("Details"))
     } else {
@@ -413,7 +415,7 @@ pub(super) fn draw_item_detail(
         .border_type(BorderType::Rounded);
     let inner = block.inner(popup);
     let max_scroll = max_scroll(&lines, inner.height);
-    let offset = detail.scroll.min(max_scroll);
+    let offset = keep_in_range(&detail.scroll, max_scroll);
     let block = block.title(format!(
         " {} · {} · {}{} ",
         tr("Details"),
@@ -662,7 +664,7 @@ mod tests {
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
             }],
-            scroll: 0,
+            scroll: Default::default(),
         });
 
         terminal
@@ -718,7 +720,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events,
-            scroll: 0,
+            scroll: Default::default(),
         });
         let overlay = render(&view, 60);
         assert!(overlay.contains("Completion Report"));
@@ -737,7 +739,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item: item.clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         let without = panel(&view).len();
         let mut review = auto_review(item.id, AutoReviewStep::Reviewing);
@@ -802,7 +804,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item,
             events,
-            scroll: 0,
+            scroll: Default::default(),
         });
         let overlay = render(&view, 60);
         assert!(overlay.contains(accepted), "{overlay}");
@@ -868,7 +870,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         let overlay = render(&view, 60);
         let at = |text: &str| overlay.find(text).unwrap_or_else(|| panic!("no {text}"));
@@ -887,7 +889,7 @@ mod tests {
             view.item_detail = Some(ItemDetailView {
                 item: view.items[0].clone(),
                 events: Vec::new(),
-                scroll: 0,
+                scroll: Default::default(),
             });
             (panel, render(view, 60))
         };
@@ -947,7 +949,7 @@ mod tests {
             view.item_detail = Some(ItemDetailView {
                 item: view.items[0].clone(),
                 events: events.to_vec(),
-                scroll: 0,
+                scroll: Default::default(),
             });
             [panel, render(view, 60)].map(|shown| shown.replace(' ', ""))
         };
@@ -1012,7 +1014,7 @@ mod tests {
                 view.item_detail = Some(ItemDetailView {
                     item: view.items[0].clone(),
                     events: Vec::new(),
-                    scroll: 0,
+                    scroll: Default::default(),
                 });
                 let cells = screen_cells(width, 50, |frame| draw(frame, &view));
                 let overlay = entry_rows(&cells, "[x] ");
@@ -1093,7 +1095,7 @@ mod tests {
         let detail = ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         };
         let panel = screen_cells(width[0], 60, |frame| {
             draw_details(frame, &view, frame.area());
@@ -1198,7 +1200,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events,
-            scroll: 0,
+            scroll: Default::default(),
         });
         for shown in [panel, render(&view, 60)] {
             assert!(shown.contains("finalize failed · finalize-s-1"), "{shown}");
@@ -1238,7 +1240,7 @@ mod tests {
             let detail = ItemDetailView {
                 item: view.items[0].clone(),
                 events: events.clone(),
-                scroll: 0,
+                scroll: Default::default(),
             };
             let cells = screen_cells(80, 90, |frame| match overlay {
                 true => _ = draw_item_detail(frame, &view, &detail, frame.area()),
@@ -1310,7 +1312,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         let overlay = render(&view, 60);
         assert!(pane.contains("acceptance:  1/2"), "{pane}");
@@ -1380,7 +1382,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item,
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         let overlay = screen(&view);
         assert!(overlay.contains("Definition of Done"));
@@ -1412,7 +1414,7 @@ mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         assert!(
             screen(&view).contains("base branch  develop"),

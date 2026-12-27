@@ -510,6 +510,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   aligned with the text above them there, in the planner and in all fields of the details.
   The dialog that closes a sprint grows with a long Sprint Goal, which used to push the
   goal's outcome out of it.
+- The overlays of the TUI scroll back with the first key, however often you went on at the
+  end of the text. In the full details and the help, `End` used to disable `k` and `PageUp`.
+  In the standup, the Sprint Review, the previews and the planner, every key past the end
+  had to be taken back first.
 - With `[ui] locale = "zh"`, everything that the board itself says about an action or a
   reload is in Chinese: in the header and in the standup, Sprint Review and
   Retrospective. Most of it was in English. The errors and warnings of the store, the

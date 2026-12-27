@@ -11,7 +11,10 @@ use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Pa
 use super::i18n::{fill, status_label, tr, translate};
 use super::theme::{accent, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, wrapped};
-use super::{active_style, centered_rect, centered_rect_fixed, clear_popup, max_scroll, padded};
+use super::{
+    active_style, centered_rect, centered_rect_fixed, clear_popup, keep_in_range, max_scroll,
+    padded,
+};
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
     ScrumEvent,
@@ -145,8 +148,7 @@ pub(super) fn draw_done_modal(
     let block = Block::default().borders(Borders::ALL);
     let inner = block.inner(popup);
     let max_scroll = max_scroll(&lines, inner.height);
-    let offset = scroll.get().min(max_scroll);
-    scroll.set(offset);
+    let offset = keep_in_range(scroll, max_scroll);
     let block = block.title(format!(
         " {}{} ",
         tr("Confirm Done"),
@@ -546,7 +548,7 @@ pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, ar
     let lines = preview.text.lines().map(Line::raw);
     let lines = wrapped(lines, usize::from(inner.width));
     let max_scroll = max_scroll(&lines, inner.height);
-    let offset = preview.scroll.min(max_scroll);
+    let offset = keep_in_range(&preview.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
@@ -654,7 +656,7 @@ mod tests {
         let mut view = sample_view();
         view.prompt_preview = Some(PromptPreview {
             text: "You are working on Scrum item S-1".to_string(),
-            scroll: u16::MAX,
+            scroll: u16::MAX.into(),
         });
 
         terminal

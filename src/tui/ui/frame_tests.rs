@@ -1,6 +1,10 @@
 //! Draws every overlay and the panels of the board full of Chinese text, at the usual
 //! widths of a terminal. A character that is drawn one column too far covers the frame.
 
+use std::cell::Cell;
+
+use crossterm::event::{KeyCode, KeyModifiers};
+
 use super::details::draw_details;
 use super::i18n::{Locale, TEST_LOCALE, tr};
 use super::modal_hints::tests::{MODALS, open};
@@ -15,6 +19,7 @@ use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, Un
 use crate::service::retro::ProposedAction;
 use crate::service::standup::{Block, StandupGoal};
 use crate::service::{StandupItem, parse_plan};
+use crate::tui::app::test_support::test_app;
 use crate::tui::app::{BoardView, ChatRole, Modal, ReworkField, SwimlaneGroup};
 
 /// With blanks and narrow characters in it, so that the wide ones start at even and at
@@ -399,6 +404,25 @@ fn the_board_and_its_panel_keep_their_frames_around_chinese_text() {
     }
 }
 
+/// How far the text of `modal` is scrolled: down from the top, but in the planner up
+/// from the end.
+fn scroll_of(view: &BoardView, modal: Modal) -> &Cell<u16> {
+    let scroll = match modal {
+        Modal::Planner => Some(&view.planner.scroll_back),
+        Modal::PlannerPreview => view.planner_preview.as_ref().map(|it| &it.scroll),
+        Modal::Help => Some(&view.help_scroll),
+        Modal::SprintReview => view.sprint_review.as_ref().map(|it| &it.scroll),
+        Modal::Retro => view.retro.as_ref().map(|it| &it.scroll),
+        Modal::Standup => view.standup.as_ref().map(|it| &it.scroll),
+        Modal::ItemDetail => view.item_detail.as_ref().map(|it| &it.scroll),
+        Modal::PendingDone => Some(&view.done_scroll),
+        Modal::PromptPreview => view.prompt_preview.as_ref().map(|it| &it.scroll),
+        Modal::ReworkForm => view.rework_form.as_ref().map(|it| &it.scroll),
+        _ => None,
+    };
+    scroll.unwrap_or_else(|| panic!("{modal:?} does not scroll"))
+}
+
 /// Checks that the last text in the frame ends with `end`, and has `below` rows without
 /// text under it, the frame included.
 fn assert_at_the_end(cells: &[Vec<String>], end: &str, below: usize, place: &str) {
@@ -432,22 +456,12 @@ fn overlays_scroll_to_the_last_line_of_chinese_text_and_no_further() {
             (Modal::ReworkForm, END, 3),
         ] {
             let mut view = full(modal, &text);
-            let far = u16::MAX;
-            view.done_scroll.set(far);
             view.planner.input.clear();
-            view.planner_preview
-                .iter_mut()
-                .for_each(|it| it.scroll = far);
-            view.sprint_review.iter_mut().for_each(|it| it.scroll = far);
-            view.retro.iter().for_each(|it| it.scroll.set(far));
-            view.standup.iter_mut().for_each(|it| it.scroll = far);
-            view.item_detail.iter_mut().for_each(|it| it.scroll = far);
-            view.prompt_preview
-                .iter_mut()
-                .for_each(|it| it.scroll = far);
             if let Some(form) = &mut view.rework_form {
                 form.field = ReworkField::Send;
-                form.scroll.set(far);
+            }
+            if modal != Modal::Planner {
+                scroll_of(&view, modal).set(u16::MAX);
             }
             let place = format!("{modal:?}, {width} columns");
             let cells = screen_cells(width, 24, |frame| {
@@ -462,5 +476,70 @@ fn overlays_scroll_to_the_last_line_of_chinese_text_and_no_further() {
         let cells = screen_cells(width, 12, |frame| draw_details(frame, &view, frame.area()));
         let place = format!("details, {width} columns");
         assert_at_the_end(&cells, &view.herdr_version, 1, &place);
+    }
+}
+
+/// Press the keys as the board does, which draws a frame after each of them. At an end
+/// of the text, further keys must not add up: the first one back has to move it.
+#[test]
+fn the_first_key_back_moves_the_text_after_any_number_past_its_end() {
+    use KeyCode::{Down, End, PageDown, PageUp, Up};
+    TEST_LOCALE.set(Some(Locale::Zh));
+    // The keys on to the end and back from there with the lines that they scroll, and
+    // whether End works. `None` stands for the panel with the details.
+    let (by_3, by_1_and_10) = ([(Up, 3), (PageUp, 3)], [(Up, 1), (PageUp, 10)]);
+    for (modal, on, back, end) in [
+        (Some(Modal::PlannerPreview), PageDown, by_3, false),
+        (
+            Some(Modal::Planner),
+            PageUp,
+            [(Down, 3), (PageDown, 3)],
+            false,
+        ),
+        (Some(Modal::Help), PageDown, by_1_and_10, true),
+        (Some(Modal::SprintReview), PageDown, by_3, false),
+        (Some(Modal::Retro), PageDown, [(Up, 3), (PageUp, 10)], true),
+        (Some(Modal::Standup), PageDown, by_3, false),
+        (Some(Modal::ItemDetail), PageDown, by_1_and_10, true),
+        (Some(Modal::PendingDone), PageDown, by_1_and_10, false),
+        (Some(Modal::PromptPreview), PageDown, by_3, false),
+        (Some(Modal::ReworkForm), PageDown, by_1_and_10, false),
+        (None, PageDown, [(KeyCode::Char('K'), 3), (PageUp, 3)], true),
+    ] {
+        for width in [80, 97, 140] {
+            let text = text_from(usize::from(width));
+            let mut app = test_app();
+            app.view = modal.map_or_else(|| board(&text), |modal| full(modal, &text));
+            app.view.clamp_details_scroll();
+            // The position that is stored after a key and its frame, and the frame.
+            let mut press = |code| {
+                app.handle_key(code, KeyModifiers::NONE);
+                let screen = screen_cells(width, 24, |frame| draw(frame, &app.view));
+                let scroll = modal.map(|modal| scroll_of(&app.view, modal));
+                (scroll.unwrap_or(&app.view.details_scroll).get(), screen)
+            };
+            let place = format!("{modal:?}, {width} columns");
+
+            let mut last = press(on);
+            assert!(last.0 > 0, "{place}: it does not scroll");
+            loop {
+                let next = press(on);
+                if next.0 == last.0 {
+                    break;
+                }
+                assert!(next.0 < 1000, "{place}: {} is past the end", next.0);
+                last = next;
+            }
+            let keys = [on].into_iter().chain(end.then_some(End));
+            for (past, (key, lines)) in keys.flat_map(|past| back.map(|back| (past, back))) {
+                let place = format!("{place}: {past:?}, then {key:?}");
+                for _ in 0..5 {
+                    assert!(press(past) == last, "{place}: the end is not kept");
+                }
+                let (scroll, screen) = press(key);
+                assert_eq!(scroll, last.0.saturating_sub(lines), "{place}");
+                assert!(screen != last.1, "{place}: nothing moved");
+            }
+        }
     }
 }

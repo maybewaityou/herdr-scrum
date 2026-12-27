@@ -1532,7 +1532,7 @@ pub(super) mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         assert!(screen(&view).contains(&text), "the full details");
     }
