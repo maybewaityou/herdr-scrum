@@ -63,6 +63,25 @@ pub struct AgentSyncChange {
 }
 
 impl Store {
+    /// Record the branch an item's worktree is cut from and merged back into.
+    pub fn record_base_branch(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        base_branch: &str,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        let updated = tx.execute(
+            "UPDATE item SET base_branch = ?1 WHERE board_id = ?2 AND key = ?3",
+            params![base_branch, board_id, key],
+        )?;
+        if updated == 0 {
+            return Err(StoreError::ItemNotFound(key.to_string()));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn start_item_link(
         &mut self,
         board_id: i64,

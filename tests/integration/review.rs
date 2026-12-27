@@ -3,7 +3,7 @@
 use std::fs;
 
 use crate::common::{
-    fake_herdr, item_in_review_with_fake, review_token_from_log, scrum, scrum_json,
+    fake_herdr, git_init, item_in_review_with_fake, review_token_from_log, scrum, scrum_json,
     scrum_json_with_fake, write_config,
 };
 
@@ -248,4 +248,34 @@ fn review_start_requires_the_review_status() {
         "stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn the_reviewer_is_told_to_diff_against_the_base_branch() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    write_config(&config, "workspace_mode = \"worktree\"\n");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+    // Has no say any more: the item started from `main`.
+    write_config(
+        &config,
+        "workspace_mode = \"worktree\"\n[worktree]\nbase_branch = \"develop\"\n",
+    );
+
+    let run =
+        |args: &[&str]| scrum_json_with_fake(&state, &config, &project, &herdr, &log, None, args);
+    run(&["item", "review", "start", &key, "--json"]);
+
+    let calls = fs::read_to_string(&log).expect("read fake herdr log");
+    assert!(
+        calls.contains("`git diff main...scrum/demo-project/s-1`"),
+        "{calls}"
+    );
+    let shown = run(&["item", "review", "show", &key, "--json"]);
+    assert_eq!(shown["reviews"][0]["base_ref"], "main", "{shown}");
 }

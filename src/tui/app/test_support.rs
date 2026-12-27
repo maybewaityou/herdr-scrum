@@ -83,6 +83,7 @@ pub(super) fn blocked_view() -> BoardView {
         estimate_minutes: None,
         spent_minutes: None,
         awaiting_agent_work: false,
+        base_branch: None,
         goal_item: false,
     };
 
@@ -192,6 +193,7 @@ pub(super) fn outcome(key: &str) -> StartOutcome {
         tab_label: "[S-1] task".to_string(),
         workspace_mode: "shared".to_string(),
         branch: None,
+        base_branch: None,
         worktree_path: None,
         prompt: "do the work".to_string(),
         agent_args: Vec::new(),

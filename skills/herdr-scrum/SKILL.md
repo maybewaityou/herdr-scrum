@@ -310,8 +310,9 @@ and carries `met` plus an optional `note`.
 Rules for the reviewer role:
 
 - **Read-only.** Do not modify code, commit, push, or move the item.
-- Inspect the actual change (`git status`, `git diff`, `git log`) and run the
-  relevant tests or build commands.
+- Inspect the actual change with the commands in your brief. In `worktree` mode
+  that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
+  Then run the relevant tests or build commands.
 - Check every acceptance criterion. If evidence is missing, reject and say
   what is missing.
 - Record exactly one verdict. An approval keeps the item in Review for a human
@@ -335,10 +336,11 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 
 When the board configures `[finalize] agent`, a Review → Done move starts you
 instead of moving the item. Your brief names the source checkout, the worktree
-branch, the base ref, and the exact commands to call. Merge locally (never push,
-never force), run the relevant checks, and then record the outcome with the
-command from your brief, because another `herdr-scrum` on the machine may be an
-older build:
+branch, the item's Base Branch, and the exact commands to call. Merge into that
+branch even if the configuration names another one by now: the work was cut from
+it. Merge locally (never push, never force), run the relevant checks, and then
+record the outcome with the command from your brief, because another
+`herdr-scrum` on the machine may be an older build:
 
 ```bash
 herdr-scrum --board <board> item finalize finish S-12 \

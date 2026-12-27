@@ -164,6 +164,12 @@ case "$1" in
         path=$(flag_value --path "$@")
         if [ -z "$path" ]; then path="$state/wt-checkout"; fi
         label=$(flag_value --label "$@")
+        # Herdr cuts a new branch from --base, or from HEAD without it. There is
+        # only one checkout here, so a second one stays a fiction.
+        if [ "$2" = create ] && [ ! -e "$path" ]; then
+          base=$(flag_value --base "$@")
+          git -C "$(flag_value --cwd "$@")" worktree add --quiet -b "$branch" "$path" "${base:-HEAD}" 2>/dev/null
+        fi
         printf '%s' "$branch" > "$state/worktree_branch"
         printf '%s' "$path" > "$state/worktree_path"
         printf '%s' "$label" > "$state/worktree_label"
@@ -188,6 +194,10 @@ case "$1" in
         fi
         ;;
       start|prompt)
+        if [ "$2" = start ] && [ -f "$state/agents_broken" ]; then
+          echo '{"error":{"code":"agent_failed","message":"agent did not boot"}}' >&2
+          exit 1
+        fi
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;
@@ -236,16 +246,11 @@ pub fn list_agent(log: &Path, name: &str, pane: &str, status: &str) {
     fs::write(state.join("agents.json"), list.to_string()).expect("write agent list");
 }
 
-/// Worktree mode checks `git rev-parse --is-inside-work-tree` before calling
-/// Herdr, so tests that exercise it need a real Git working tree.
+/// Worktree mode needs a real Git working tree, and a commit on `main` that a
+/// new worktree can start from.
 pub fn git_init(dir: &Path) {
-    let status = Command::new("git")
-        .arg("init")
-        .arg("--quiet")
-        .arg(dir)
-        .status()
-        .expect("run git init");
-    assert!(status.success(), "git init failed in {}", dir.display());
+    git_run(dir, &["init", "--quiet", "-b", "main"]);
+    git_run(dir, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
 }
 
 pub fn scrum(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Output {

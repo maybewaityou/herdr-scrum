@@ -3,14 +3,14 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, finalize_token_from_log, git_run, item_in_review_with_fake, review_token_from_log,
-    scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
+    fake_herdr, finalize_token_from_log, git, git_init, git_run, item_in_review_with_fake,
+    review_token_from_log, scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
 };
 
 #[test]
@@ -186,39 +186,29 @@ struct WorktreeItem {
 impl WorktreeItem {
     const BRANCH: &str = "scrum/demo-project/s-1";
 
+    const CONFIG: &str =
+        "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+
     fn in_review() -> Self {
+        Self::in_review_with(Self::CONFIG, |_| {})
+    }
+
+    /// `prepare` gets the repository, with one commit on `main`, before the item
+    /// starts.
+    fn in_review_with(settings: &str, prepare: impl Fn(&Path)) -> Self {
         let temp = tempfile::tempdir().expect("tempdir");
         let state = temp.path().join("state");
         let config = temp.path().join("config");
         let project = temp.path().join("demo-project");
         fs::create_dir_all(&project).expect("project dir");
-        write_config(
-            &config,
-            "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n",
-        );
-        git_run(&project, &["init", "--quiet", "-b", "main"]);
-        fs::write(project.join("README.md"), "base\n").expect("write readme");
-        git_run(&project, &["add", "README.md"]);
-        git_run(&project, &["commit", "--quiet", "-m", "base"]);
+        write_config(&config, settings);
+        git_init(&project);
+        prepare(&project);
 
         let (herdr, log) = fake_herdr(temp.path());
         item_in_review_with_fake(&state, &config, &project, &herdr, &log);
 
-        // The fake Herdr records the deterministic branch/path but does not
-        // create a checkout, so create a real one where it says it is.
         let checkout = PathBuf::from(format!("{}.state", log.display())).join("wt-checkout");
-        git_run(
-            &project,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "-b",
-                Self::BRANCH,
-                checkout.to_str().unwrap(),
-                "main",
-            ],
-        );
         fs::write(checkout.join("work.txt"), "change\n").expect("write change");
         git_run(&checkout, &["add", "work.txt"]);
         git_run(&checkout, &["commit", "--quiet", "-m", "feature"]);
@@ -264,6 +254,28 @@ impl WorktreeItem {
             .as_str()
             .expect("finalizer workspace")
             .to_string()
+    }
+
+    /// Run the Git commands of the finalizer's brief.
+    fn merge_as_briefed(&self) {
+        let calls = self.herdr_calls();
+        let commands: Vec<&str> = calls
+            .lines()
+            .filter(|line| line.starts_with("git -C "))
+            .collect();
+        assert_eq!(commands.len(), 2, "checkout and merge: {calls}");
+        for command in commands {
+            let output = Command::new("/bin/sh")
+                .args(["-c", command])
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .env("GIT_MERGE_AUTOEDIT", "no")
+                .output()
+                .expect("run a command of the brief");
+            assert!(output.status.success(), "{command}: {output:?}");
+        }
     }
 
     /// Run the finish command exactly as the finalizer's brief gives it. Nothing
@@ -324,13 +336,12 @@ impl WorktreeItem {
 
 #[test]
 fn a_board_merges_into_its_own_base_branch() {
-    let item = WorktreeItem::in_review();
-    write_config(
-        &item.config,
+    let item = WorktreeItem::in_review_with(
         "workspace_mode = \"worktree\"\n\
          [worktree]\nbase_branch = \"main\"\n\
          [finalize]\nagent = \"claude\"\nmerge_args = [\"--no-ff\", \"--log\"]\n\
          [boards.demo-project.worktree]\nbase_branch = \"develop\"\n",
+        |project| git_run(project, &["branch", "develop"]),
     );
 
     item.json(&["item", "move", "S-1", "done", "--json"]);
@@ -344,17 +355,61 @@ fn a_board_merges_into_its_own_base_branch() {
 
 #[test]
 fn the_worktree_base_branch_wins_over_its_finalize_alias() {
-    let item = WorktreeItem::in_review();
-    write_config(
-        &item.config,
+    let item = WorktreeItem::in_review_with(
         "workspace_mode = \"worktree\"\n\
          [worktree]\nbase_branch = \"develop\"\n\
          [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n",
+        |project| git_run(project, &["branch", "develop"]),
     );
 
     item.json(&["item", "move", "S-1", "done", "--json"]);
 
     assert_eq!(item.finalize()["base_ref"], "develop");
+}
+
+/// Its worktree was cut from the old base, so merging into the new one would
+/// bring along whatever the two do not share.
+#[test]
+fn a_started_item_keeps_its_base_branch_when_the_config_changes() {
+    let item = WorktreeItem::in_review_with(WorktreeItem::CONFIG, |project| {
+        git_run(project, &["branch", "develop"]);
+    });
+    write_config(
+        &item.config,
+        "workspace_mode = \"worktree\"\n\
+         [worktree]\nbase_branch = \"develop\"\n\
+         [finalize]\nagent = \"claude\"\n",
+    );
+
+    // A restart goes on in the same worktree.
+    item.json(&["item", "move", "S-1", "in-progress", "--json"]);
+    item.json(&["item", "move", "S-1", "ready", "--json"]);
+    let restarted = item.json(&["item", "start", "S-1", "--json"]);
+    assert_eq!(restarted["base_branch"], "main");
+    item.json(&["item", "move", "S-1", "review", "--json"]);
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+
+    assert_eq!(item.finalize()["base_ref"], "main");
+}
+
+#[test]
+fn without_a_configured_base_the_branch_at_the_start_counts() {
+    let item = WorktreeItem::in_review_with(
+        "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\n",
+        commit_on_other_branch,
+    );
+    git_run(&item.project, &["checkout", "--quiet", "main"]);
+
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    item.merge_as_briefed();
+    item.finish();
+
+    assert_eq!(item.status(), "done");
+    assert_eq!(item.finalize()["base_ref"], "other");
+    assert_eq!(
+        new_commits(&item.project, "main", "other"),
+        "feature\nunrelated"
+    );
 }
 
 #[test]
@@ -396,6 +451,39 @@ fn a_worktree_finalizer_records_done_before_its_workspace_closes() {
     assert_eq!(printed["item"]["status"], "done");
     assert!(!item.worktree_exists());
     assert!(item.herdr_calls().ends_with("workspace close w8\n"));
+}
+
+/// The main checkout often sits on a branch that is ahead of `main`. Those
+/// commits are not the item's, so accepting it must not bring them along.
+#[test]
+fn only_the_items_commits_reach_the_base_branch() {
+    let item = WorktreeItem::in_review_with(WorktreeItem::CONFIG, commit_on_other_branch);
+    git_run(&item.project, &["tag", "before", "main"]);
+
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    item.merge_as_briefed();
+    item.finish();
+
+    assert_eq!(item.status(), "done");
+    assert_eq!(new_commits(&item.project, "before", "main"), "feature");
+}
+
+/// Subjects of the commits `to` has and `from` has not, merges aside, sorted.
+fn new_commits(project: &Path, from: &str, to: &str) -> String {
+    let range = format!("{from}..{to}");
+    let log = git(project, &["log", "--no-merges", "--format=%s", &range]);
+    let mut subjects: Vec<&str> = log.lines().collect();
+    subjects.sort_unstable();
+    subjects.join("\n")
+}
+
+/// Leave the main checkout on `other`, one commit ahead of `main`.
+fn commit_on_other_branch(project: &Path) {
+    git_run(project, &["checkout", "--quiet", "-b", "other"]);
+    git_run(
+        project,
+        &["commit", "--quiet", "--allow-empty", "-m", "unrelated"],
+    );
 }
 
 /// Done cannot be taken back, so a worktree Git refuses to remove has to stop

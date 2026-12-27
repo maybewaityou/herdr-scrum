@@ -22,6 +22,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   before.
 - `base_branch` moved from `[finalize]` to the new `[worktree]` section. The old
   place still works; if both are set, `[worktree]` wins.
+- In `worktree` mode `item start` is refused if the configured `base_branch` does
+  not exist locally, or if none is configured and the main checkout is on a
+  detached HEAD. Before, the finalizer was the first to notice.
+- The reviewer's brief names the exact range to inspect,
+  `git diff <base>...<branch>`, instead of "the branch point".
 
 ### Removed
 
@@ -32,6 +37,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Accepting an item no longer merges commits that are not its own. Worktrees were
+  cut from whatever the main checkout was on, but merged into `base_branch`. Now
+  a start settles the Base Branch (the board's `base_branch`, the global one, then
+  the main checkout's current branch), cuts the worktree from it and records it
+  on the item; the finalizer merges back into the recorded branch, even if the
+  configuration has changed since. `item start`, `item show` and the TUI details
+  show it, and backups carry it. The database moves to schema v21.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
 

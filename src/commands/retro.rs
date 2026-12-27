@@ -457,6 +457,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            base_branch: None,
             goal_item: false,
         }
     }

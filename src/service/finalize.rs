@@ -11,6 +11,7 @@ use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_finalize_tab,
     unique_agent_name, worktree_branch,
 };
+use crate::service::worktree::started_base_branch;
 use crate::store::{NewFinalize, Store};
 
 /// Options for starting a finalizer agent.
@@ -97,15 +98,10 @@ pub fn finalize_target(
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.clone());
 
-    let base_ref = match &worktree {
-        Some(_) => match &settings.base_branch {
-            Some(base) => Some(base.clone()),
-            None => Some(git_current_branch(&source).with_context(|| {
-                "resolve the merge base; set [worktree] base_branch if the source checkout is detached"
-            })?),
-        },
-        None => settings.base_branch.clone(),
-    };
+    let base_ref = worktree
+        .as_ref()
+        .map(|_| started_base_branch(&repo_root, item, settings.base_branch.as_deref()))
+        .transpose()?;
 
     Ok(Some(FinalizeTarget {
         repo: repo_root,
@@ -176,6 +172,7 @@ pub fn request_finalize(
             tab_label: label,
             workspace_mode: "shared".to_string(),
             branch: target.branch.clone(),
+            base_branch: target.base_ref.clone(),
             worktree_path: target.worktree_path(),
             prompt,
             agent_args: options.agent_args.clone(),
@@ -241,6 +238,7 @@ pub fn request_finalize(
         tab_label: label,
         workspace_mode: "shared".to_string(),
         branch: target.branch,
+        base_branch: target.base_ref,
         worktree_path,
         prompt,
         agent_args: options.agent_args.clone(),
@@ -608,18 +606,6 @@ fn item_label(item: &Item) -> String {
         label = label.chars().take(77).collect::<String>() + "...";
     }
     label
-}
-
-fn git_current_branch(repo: &Path) -> anyhow::Result<String> {
-    let output = git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?;
-    let branch = String::from_utf8_lossy(&output).trim().to_string();
-    if branch.is_empty() || branch == "HEAD" {
-        return Err(anyhow!(
-            "the source checkout {} is detached; set [worktree] base_branch",
-            repo.display()
-        ));
-    }
-    Ok(branch)
 }
 
 pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<bool> {
