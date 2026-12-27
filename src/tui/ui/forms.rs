@@ -323,22 +323,74 @@ pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
         NoteAction::Block => (tr("Block"), tr("Reason")),
         NoteAction::Unblock => (tr("Unblock"), tr("Note")),
     };
-    let popup = centered_rect_fixed(60, 7, area);
-    clear_popup(frame, popup);
-
-    let text = Paragraph::new(vec![
-        Line::from(format!("{label}:")),
-        Line::from(format!("{}_", form.text)),
-        Line::from(""),
-        Line::from(tr("[Enter] submit   [Esc] cancel")),
-    ])
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(" {title} {} ", form.item_key)),
+    let title = format!("{title} {}", form.item_key);
+    let keys = tr("[Enter] submit   [Esc] cancel");
+    draw_text_form(
+        frame,
+        60,
+        &title,
+        &format!("{label}:"),
+        &form.text,
+        keys,
+        area,
     );
-    frame.render_widget(text, popup);
+}
+
+/// A form with nothing but one text. It grows with the text, and once that is
+/// taller than the screen it shows the end, where typing goes on.
+fn draw_text_form(
+    frame: &mut Frame,
+    width: u16,
+    title: &str,
+    label: &str,
+    text: &str,
+    keys: &str,
+    area: Rect,
+) {
+    /// Borders, the label, a blank line and the keys.
+    const AROUND_THE_TEXT: u16 = 5;
+
+    let text = long_text(true, text);
+    let total = line_count(&text, width.min(area.width).saturating_sub(2));
+    let height = total
+        .max(2)
+        .saturating_add(AROUND_THE_TEXT)
+        .min(area.height.saturating_sub(4).max(7));
+    let popup = centered_rect_fixed(width, height, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {title} "));
+    let inner = block.inner(popup);
+    clear_popup(frame, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(2),
+        ])
+        .split(inner);
+    frame.render_widget(Paragraph::new(label), chunks[0]);
+    let above = total.saturating_sub(chunks[1].height);
+    frame.render_widget(text.scroll((above, 0)), chunks[1]);
+    frame.render_widget(
+        Paragraph::new(vec![Line::from(""), Line::from(keys)]),
+        chunks[2],
+    );
+}
+
+/// The text of an input that takes several lines.
+fn long_text(writing: bool, text: &str) -> Paragraph<'static> {
+    // A terminal cell cannot hold a tab.
+    let text = active_text(writing, text).replace('\t', "    ");
+    Paragraph::new(text).wrap(Wrap { trim: false })
+}
+
+fn line_count(text: &Paragraph<'_>, width: u16) -> u16 {
+    u16::try_from(text.line_count(width.max(1))).unwrap_or(u16::MAX)
 }
 
 /// The reason can be a whole review, so this form takes as much room as it
@@ -351,14 +403,13 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     let reason = if form.text.is_empty() {
         let hint = tr("(empty: type the reason, or press Enter to open $EDITOR)");
         Paragraph::new(Span::styled(hint, Style::default().fg(muted_text())))
+            .wrap(Wrap { trim: false })
     } else {
-        Paragraph::new(active_text(writing, &form.text))
-    }
-    .wrap(Wrap { trim: false });
+        long_text(writing, &form.text)
+    };
 
     let width = area.width.saturating_sub(8).min(100);
-    let text_width = width.saturating_sub(4).max(1);
-    let total = u16::try_from(reason.line_count(text_width)).unwrap_or(u16::MAX);
+    let total = line_count(&reason, width.saturating_sub(4));
     let height = total
         .max(5)
         .saturating_add(AROUND_THE_REASON)
@@ -409,22 +460,9 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
 }
 
 pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect) {
-    let popup = centered_rect_fixed(70, 8, area);
-    clear_popup(frame, popup);
-
-    let text = Paragraph::new(vec![
-        Line::from(tr("Message:")),
-        Line::from(format!("{}_", form.text)),
-        Line::from(""),
-        Line::from(tr("[Enter] send   [Esc] cancel")),
-    ])
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(" {} {} ", tr("Prompt"), form.item_key)),
-    );
-    frame.render_widget(text, popup);
+    let title = format!("{} {}", tr("Prompt"), form.item_key);
+    let keys = tr("[Enter] send   [Esc] cancel");
+    draw_text_form(frame, 70, &title, tr("Message:"), &form.text, keys, area);
 }
 
 pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, area: Rect) {
@@ -647,6 +685,75 @@ mod tests {
             contents.contains("please add tests"),
             "contents: {contents}"
         );
+    }
+
+    #[test]
+    fn forms_for_one_text_show_its_lines_and_grow_up_to_the_screen() {
+        let prompt = |text: &str| {
+            let mut view = sample_view();
+            view.prompt_form = Some(PromptForm {
+                item_key: "S-1".to_string(),
+                text: text.to_string(),
+            });
+            view
+        };
+        let note = |text: &str| {
+            let mut view = sample_view();
+            view.note_form = Some(NoteForm {
+                item_key: "S-1".to_string(),
+                action: NoteAction::Block,
+                text: text.to_string(),
+            });
+            view
+        };
+        // The rows inside the frame of the form.
+        let rows = |view: &BoardView| -> Vec<String> {
+            let cells = screen_cells(100, 24, |frame| draw(frame, view));
+            let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+            let top = rows.iter().position(|row| row.contains("S-1 ─")).unwrap();
+            let left = rows[top].chars().position(|it| it == '╭').unwrap() + 1;
+            let inside = |row: &String| {
+                let text = row.chars().skip(left).take_while(|it| *it != '│');
+                text.collect::<String>().trim_end().to_string()
+            };
+            let rows = rows[top + 1..].iter();
+            rows.take_while(|row| row.chars().nth(left - 1) != Some('╰'))
+                .map(inside)
+                .collect()
+        };
+
+        assert_eq!(
+            rows(&prompt("first\n\tsecond")),
+            [
+                "Message:",
+                "first",
+                "    second_",
+                "",
+                "[Enter] send   [Esc] cancel"
+            ]
+        );
+        assert_eq!(
+            rows(&note("first\nsecond\n")),
+            [
+                "Reason:",
+                "first",
+                "second",
+                "_",
+                "",
+                "[Enter] submit   [Esc] cancel"
+            ]
+        );
+        // A line that is too long for the form goes on in the next row.
+        let long = rows(&note(&"word ".repeat(30)));
+        assert_eq!(long.concat().matches("word").count(), 30, "{long:?}");
+
+        let lines: Vec<String> = (1..=60).map(|number| format!("line {number}.")).collect();
+        for view in [prompt(&lines.join("\n")), note(&lines.join("\n"))] {
+            let rows = rows(&view);
+            assert_eq!(rows.len(), 18, "{rows:?}");
+            assert_eq!(rows[rows.len() - 3], "line 60._");
+            assert!(rows.last().unwrap().contains("[Esc] cancel"), "{rows:?}");
+        }
     }
 
     #[test]
