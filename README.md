@@ -450,6 +450,13 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 `5·P1` or only the priority. In its title it shortens the status and keeps the number of
 items: `In Pr… (12)`.
 
+A column that is too long for the screen has the number of items out of sight in its
+lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
+and only when the selected card would leave the screen. A refresh keeps the same cards in
+view and the same item selected; a column that is at its top stays there and shows what is
+new. When you leave a column with `h` or `l` and return, the item you had selected there is
+selected again, or one near it if it has left the column.
+
 <a id="your-turn"></a>
 While items wait for you, the header starts with their number, such as
 `⚠ your turn: 3 (y)`. It counts the whole board, also what is off the screen, hidden by
@@ -929,7 +936,7 @@ The item also stays in Review while a review or finalize is pending (unless
 [Automatic Review](#automatic-review) stopped without a verdict or the
 [finalizer](#finalizer-stopped) without a result), and when the reason
 cannot be delivered or the new agent does not start. An open dependency
-stops a Rework like it stops a start; `--force` skips that check.
+stops a Rework like it stops a start; in the CLI, `--force` skips that check.
 
 In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
 Reviewer said, with the unmet Definition of Done entries, which checks failed, or why
@@ -972,7 +979,7 @@ enforce = "block"
   checkout (its worktree in `worktree` mode, otherwise the board repository).
   Failed checks and entries the reviewer marked unmet are failures: `warn`
   prints them and still moves the item, `block` refuses the move.
-  `--force` skips the gate and records a `dod_bypassed` event. Each run is
+  In the CLI, `--force` skips the gate and records a `dod_bypassed` event. Each run is
   stored as a `dod_checked` event with the commit it ran on.
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](#path-of-setup-and-checks).
@@ -1032,8 +1039,8 @@ Good to know:
   which the event hook, the TUI and `sync` all do, then takes the next step.
 - A tab closes once it is done. One with failed checks, or in which something else went
   wrong, stays open until the item leaves Review or is reported again.
-- An item whose checks are running cannot be accepted without `--force`. If their tab
-  is closed before the end, the card says `checks interrupted`.
+- An item whose checks are running cannot be accepted, except with `--force` in the CLI.
+  If their tab is closed before the end, the card says `checks interrupted`.
 - After an `item review start` of your own, a rejection waits for you.
 - With `auto_done` on as well, an approved item does not wait for you either, see
   [Automatic Acceptance](#automatic-acceptance).
@@ -1283,8 +1290,8 @@ Rules are off until configured (and `[boards.<slug>.dor]` overrides them per
 board). Backlog/Ready items that miss a rule show `⚠ not ready` on their TUI
 card and the missing rules in the details panel, `item show` reports them
 (`--json` → `"dor"`), and `item list --not-ready` lists them. Moving Backlog →
-Ready warns (`warn`) or is refused (`block`); `--force` bypasses and records a
-`dor_bypassed` event.
+Ready warns (`warn`) or is refused (`block`); in the CLI, `--force` bypasses and records
+a `dor_bypassed` event.
 
 `item refine KEY` asks the sprint planner's headless backend (read-only) to
 complete the acceptance criteria, estimate the points and, when the item is
@@ -1385,8 +1392,21 @@ shows what an action came to, or why a key did nothing, until you press the next
 key. What a background start or merge reports while a form or another overlay is
 open appears once that is closed.
 
-`[ui] theme = "mono"` switches the TUI to terminal-default colours; the
-default palette is Tokyo Night. Unknown names fall back to the default.
+`[ui] theme` sets the colours of the TUI:
+
+| Value | Colours |
+|---|---|
+| `"default"` | Tokyo Night, in a dark or a light variant to suit the background of your terminal |
+| `"dark"` | always the dark variant |
+| `"light"` | always the light variant |
+| `"mono"` | only the colours that your terminal itself defines |
+
+For `default`, the board asks the terminal for its background once, when it opens; in
+a Herdr pane, Herdr passes on what your terminal said. If there is no answer within
+about a tenth of a second, the board is dark. Set `"light"` if that happens in a light terminal, for
+example over a slow connection. Reopen the board after you change the background or
+this setting. Unknown names mean `default`.
+
 `[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
 form/detail labels, modal titles and hints, and common status-line messages.
 Detailed error strings from the store/CLI remain English, and CLI output stays
@@ -1576,7 +1596,7 @@ review = 5
 [ui]
 refresh_secs = 10   # 1..=300
 mouse = true
-theme = "default"   # or "mono"
+theme = "default"   # follows the terminal; or "dark", "light", "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true: the board opens with the Details panel
@@ -1640,9 +1660,15 @@ sprint's real dates, so a day without a snapshot leaves a visible gap.
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
 `I` in progress, `X` blocked, `V` review, `D` done), or JSON with `--format
-json`. It counts items currently in that sprint and not archived; `F` opens the
-same cumulative flow diagram in the TUI. For a closed sprint whose items have
-since moved away, the rebuild undercounts.
+json`. It counts items currently in that sprint and not archived. For a closed
+sprint whose items have since moved away, the rebuild undercounts.
+
+`F` opens the same cumulative flow diagram in the TUI. Each day is a column in
+which the statuses are stacked, from Done at the bottom to Backlog at the top, so
+its height is the total of that day. The legend to the right of the chart shows
+the colour and the pattern of each status, with the counts of the latest day.
+Every status with items gets at least one row if there is room, so with more
+items than rows the heights are approximate.
 
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
@@ -1800,6 +1826,10 @@ TUI item actions mirror the CLI:
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |
+
+Both have the same rules for a move, a start, a Rework and an acceptance. If one of them
+is in the way, the TUI says what you can do about it on the board. There is no `--force`
+in the TUI; use the CLI for that.
 
 Start, review and finalize runs happen on background workers. After you
 confirm, the card immediately shows `starting…`, `reviewing…` or

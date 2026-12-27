@@ -24,6 +24,7 @@ mod help;
 mod i18n;
 mod modal_hints;
 mod planner;
+mod refusal;
 mod reports;
 mod theme;
 mod wrap;
@@ -32,7 +33,10 @@ mod wrap;
 mod test_support;
 
 pub use self::board::{hit_test, sprint_view_label};
+#[cfg(test)]
+pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, set_locale, status_label, tr, translate};
+pub use self::refusal::explain;
 pub use self::theme::set_theme;
 
 use self::board::{board_layout, draw_columns, draw_header};
@@ -50,9 +54,12 @@ use self::forms::{
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
-use self::theme::{accent, on_accent};
+use self::theme::{accent, on_accent, text};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
+    // For all that is drawn without a colour of its own.
+    let area = frame.area();
+    frame.buffer_mut().set_style(area, text());
     let top = view.active_modal();
     // The planner takes the place of the board.
     if !view.planner_open {
@@ -306,6 +313,7 @@ fn active_style() -> Style {
 /// of the popup would be missing there: such a character becomes a space.
 fn clear_popup(frame: &mut Frame, popup: Rect) {
     frame.render_widget(Clear, popup);
+    frame.buffer_mut().set_style(popup, text());
     let Some(left) = popup.x.checked_sub(1) else {
         return;
     };

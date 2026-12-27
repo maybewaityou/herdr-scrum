@@ -3,17 +3,17 @@
 use jiff::civil::Date;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Axis, Block, BorderType, Borders, Chart, Dataset, GraphType, Paragraph, Wrap,
+    Axis, Block, BorderType, Borders, Chart, Dataset, Fill, GraphType, Paragraph, Wrap,
 };
 
 use super::i18n::tr;
-use super::theme::{accent, muted_text, status_color};
+use super::theme::{accent, muted_border, muted_text, status_color, yellow};
 use super::{centered_rect, clear_popup, fit_count, fit_line};
-use crate::domain::{Item, SprintSnapshot, Status};
+use crate::domain::{CfdPoint, Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
 pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
@@ -158,7 +158,7 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
             .name(tr("scope"))
             .marker(Marker::Braille)
             .graph_type(GraphType::Line)
-            .style(Style::default().fg(Color::Yellow))
+            .style(Style::default().fg(yellow()))
             .data(&scope),
     );
     datasets.push(
@@ -191,6 +191,22 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
     frame.render_widget(chart, chunks[1]);
 }
 
+/// The statuses of the cumulative flow from the bottom up, and what fills the
+/// band of each. Colour alone does not tell them apart: many terminals show
+/// Backlog and Ready in almost the same one, and any two bands can meet when
+/// those between them are empty.
+const CFD_BANDS: [(Status, &str); Status::BOARD.len()] = [
+    (Status::Done, "█"),
+    (Status::Review, "▒"),
+    (Status::Blocked, "╳"),
+    (Status::InProgress, "▓"),
+    (Status::Ready, "▚"),
+    (Status::Backlog, "░"),
+];
+
+/// One number for each of [`CFD_BANDS`], in that order.
+type Bands<T> = [T; CFD_BANDS.len()];
+
 pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
     let popup = centered_rect(90, 80, area);
     clear_popup(frame, popup);
@@ -204,93 +220,203 @@ pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
         return;
     }
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Min(3)])
-        .split(inner);
+    let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    frame.render_widget(
+        Paragraph::new(format!(
+            "{} → {} · {}",
+            cfd.sprint.starts_on, cfd.sprint.ends_on, cfd.sprint.state
+        )),
+        header,
+    );
 
-    let mut header = vec![Line::from(format!(
-        "{} → {} · {}",
-        cfd.sprint.starts_on, cfd.sprint.ends_on, cfd.sprint.state
-    ))];
-    if let Some(last) = cfd.points.last() {
-        let total: u32 = last.counts.iter().map(|(_, count)| *count).sum();
-        header.push(Line::from(format!("{} {total}", tr("Items"))));
-    }
-    frame.render_widget(Paragraph::new(header), chunks[0]);
-
-    if cfd.points.is_empty() {
+    let Some(last) = cfd.points.last() else {
         frame.render_widget(
             Paragraph::new(Line::from(tr(
                 "No status history yet. Items appear once they are in the sprint.",
             )))
             .block(Block::default().borders(Borders::ALL))
             .wrap(Wrap { trim: true }),
-            chunks[1],
+            body,
         );
+        return;
+    };
+
+    // Beside the chart, never over it: its right end has the latest days.
+    let legend = cfd_legend(last);
+    let legend_width = legend.iter().map(Line::width).max().unwrap_or(0) as u16;
+    let [chart, side] = Layout::horizontal([Constraint::Min(0), Constraint::Length(legend_width)])
+        .spacing(2)
+        .areas(body);
+    draw_cfd_chart(frame, &cfd.points, chart);
+    frame.render_widget(Paragraph::new(legend), side);
+}
+
+/// What the bands mean, in the order in which they are stacked, with the counts
+/// of the latest day and their total.
+fn cfd_legend(last: &CfdPoint) -> Vec<Line<'static>> {
+    let total = stacked(last)[CFD_BANDS.len() - 1];
+    let mut rows = vec![(
+        None,
+        format!("{} {}", short_day(&last.day), tr("Items")),
+        total,
+    )];
+    for (status, fill) in CFD_BANDS.iter().rev() {
+        let swatch = Span::styled(*fill, status_color(*status));
+        rows.push((
+            Some(swatch),
+            tr(status.label()).to_string(),
+            count_on(last, *status),
+        ));
+    }
+    // A swatch and the blank behind it take two columns.
+    let width = |swatch: &Option<Span>| if swatch.is_some() { 2 } else { 0 };
+    let label_width = rows
+        .iter()
+        .map(|(swatch, label, _)| width(swatch) + Span::raw(label).width())
+        .max()
+        .unwrap_or(0);
+    let digits = total.to_string().len();
+    rows.into_iter()
+        .map(|(swatch, label, count)| {
+            let label = fit_width(&label, label_width - width(&swatch));
+            let mut spans = Vec::new();
+            if let Some(swatch) = swatch {
+                spans.extend([swatch, Span::raw(" ")]);
+            }
+            spans.push(Span::raw(format!("{label} {count:>digits$}")));
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// Every day as a column of stacked bands. Days take the same width, so that a
+/// single one fills the chart.
+fn draw_cfd_chart(frame: &mut Frame, points: &[CfdPoint], area: Rect) {
+    let tops: Vec<Bands<u32>> = points.iter().map(stacked).collect();
+    let max = tops
+        .iter()
+        .map(|tops| tops[CFD_BANDS.len() - 1])
+        .max()
+        .unwrap_or(0);
+    let max_label = max.to_string();
+
+    let [labels, rest] = Layout::horizontal([
+        Constraint::Length(max_label.len() as u16),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    let [framed, days_row] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(rest);
+    let axes = Block::default()
+        .borders(Borders::LEFT | Borders::BOTTOM)
+        .border_style(Style::default().fg(muted_border()));
+    let plot = axes.inner(framed);
+    frame.render_widget(axes, framed);
+    if plot.is_empty() {
         return;
     }
 
-    let max_x = (cfd.points.len().saturating_sub(1)).max(1) as f64;
-    let max_y = cfd
-        .points
-        .iter()
-        .flat_map(|point| point.counts.iter().map(|(_, count)| *count))
-        .max()
-        .unwrap_or(0)
-        .max(1) as f64;
-    let series: Vec<Vec<(f64, f64)>> = Status::BOARD
-        .iter()
-        .map(|status| {
-            cfd.points
-                .iter()
-                .enumerate()
-                .map(|(index, point)| {
-                    let count = point
-                        .counts
-                        .iter()
-                        .find(|(candidate, _)| candidate == status)
-                        .map(|(_, count)| *count)
-                        .unwrap_or(0);
-                    (index as f64, f64::from(count))
-                })
-                .collect()
-        })
-        .collect();
-    let step = cfd.points.len().div_ceil(14);
-    let x_labels: Vec<Line<'static>> = cfd
-        .points
-        .iter()
-        .enumerate()
-        .map(|(index, point)| {
-            if index.is_multiple_of(step) {
-                Line::from(short_day(&point.day).to_string())
-            } else {
-                Line::from("")
-            }
-        })
-        .collect();
-    let datasets = Status::BOARD
-        .iter()
-        .zip(&series)
-        .map(|(status, data)| {
-            Dataset::default()
-                .name(tr(status.label()))
-                .marker(Marker::Dot)
-                .graph_type(GraphType::Line)
-                .style(Style::default().fg(status_color(*status)))
-                .data(data.as_slice())
-        })
-        .collect::<Vec<_>>();
-    let chart = Chart::new(datasets)
-        .x_axis(Axis::default().bounds([0.0, max_x]).labels(x_labels))
-        .y_axis(
-            Axis::default()
-                .bounds([0.0, max_y])
-                .labels(vec![Line::from("0"), Line::from(format!("{max_y:.0}"))]),
-        )
-        .block(Block::default().borders(Borders::ALL).title(tr("Items")));
-    frame.render_widget(chart, chunks[1]);
+    let rows = cfd_rows(max, plot.height);
+    let mut y_label = |text: String, y: u16| {
+        let label = Paragraph::new(text)
+            .right_aligned()
+            .style(Style::default().fg(muted_text()));
+        frame.render_widget(label, Rect::new(labels.x, y, labels.width, 1));
+    };
+    y_label("0".to_string(), plot.bottom());
+    if max > 0 {
+        y_label(max_label, plot.bottom() - rows);
+    }
+
+    let width = usize::from(plot.width);
+    let left = |day: usize| (day * width / points.len()) as u16;
+    for (day, tops) in tops.iter().enumerate() {
+        let mut y = plot.bottom();
+        for ((status, fill), height) in CFD_BANDS.iter().zip(band_heights(tops, max, rows)) {
+            y -= height;
+            frame.render_widget(
+                Fill::new(*fill).style(status_color(*status)),
+                Rect::new(plot.x + left(day), y, left(day + 1) - left(day), height),
+            );
+        }
+    }
+
+    // From the right, so that the latest day always has its date.
+    let mut free = plot.width;
+    for (day, point) in points.iter().enumerate().rev() {
+        let label = Line::from(short_day(&point.day)).style(Style::default().fg(muted_text()));
+        let label_width = label.width() as u16;
+        let Some(last_start) = plot.width.checked_sub(label_width) else {
+            break;
+        };
+        let middle = (left(day) + left(day + 1)).saturating_sub(1) / 2;
+        let start = middle.saturating_sub(label_width / 2).min(last_start);
+        if start + label_width > free {
+            continue;
+        }
+        frame.render_widget(label, Rect::new(plot.x + start, days_row.y, label_width, 1));
+        frame.render_widget(
+            Fill::new("┬").style(muted_border()),
+            Rect::new(plot.x + middle, plot.bottom(), 1, 1),
+        );
+        // At least one blank between two dates.
+        free = start.saturating_sub(1);
+    }
+}
+
+fn count_on(point: &CfdPoint, status: Status) -> u32 {
+    let counts = point.counts.iter();
+    counts
+        .filter(|(candidate, _)| *candidate == status)
+        .map(|(_, count)| *count)
+        .sum()
+}
+
+/// Where each band of a day ends, in items: those in its status and in all
+/// below it. The last one is the total of the day.
+fn stacked(point: &CfdPoint) -> Bands<u32> {
+    let mut top = 0;
+    CFD_BANDS.map(|(status, _)| {
+        top += count_on(point, status);
+        top
+    })
+}
+
+/// How many of the `height` rows of the chart `max` items take. If there are
+/// enough, every item gets the same number, so that equal counts look equal.
+fn cfd_rows(max: u32, height: u16) -> u16 {
+    match u16::try_from(max) {
+        Ok(max) if (1..=height).contains(&max) => height / max * max,
+        _ => height,
+    }
+}
+
+/// The rows that each band of a day takes if `max` items take `rows`. They add
+/// up to the total of the day. When there are more items than rows, a small
+/// band would vanish between two others; it gets a row of the tallest one.
+fn band_heights(tops: &Bands<u32>, max: u32, rows: u16) -> Bands<u16> {
+    let row = |items: u32| match items {
+        0 => 0,
+        _ => (f64::from(items) * f64::from(rows) / f64::from(max))
+            .round()
+            .max(1.0) as u16,
+    };
+    let (mut heights, mut squeezed) = ([0; CFD_BANDS.len()], Vec::new());
+    let mut below = 0;
+    for (band, top) in tops.iter().enumerate() {
+        heights[band] = row(*top) - row(below);
+        if *top > below && heights[band] == 0 {
+            squeezed.push(band);
+        }
+        below = *top;
+    }
+    for band in squeezed {
+        if let Some(tallest) = heights.iter_mut().max().filter(|height| **height > 1) {
+            *tallest -= 1;
+            heights[band] = 1;
+        }
+    }
+    heights
 }
 
 pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) {
@@ -449,14 +575,16 @@ fn short_day(day: &str) -> &str {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
     use ratatui::text::Span;
 
-    use super::{draw_swimlane, fit_keys, fit_width};
-    use crate::domain::{Item, Status};
+    use super::{CFD_BANDS, band_heights, draw_cfd, draw_swimlane, fit_keys, fit_width, stacked};
+    use crate::domain::{CfdPoint, Item, Status};
     use crate::tui::app::{BoardView, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
     use crate::tui::ui::draw;
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::theme::status_color;
 
     #[test]
     fn renders_burndown_chart_and_empty_state() {
@@ -570,6 +698,220 @@ mod tests {
             contents.contains("No status history yet"),
             "contents: {contents}"
         );
+    }
+
+    /// The days from 2026-12-01 on, each with its counts in the order of
+    /// `Status::BOARD`.
+    fn cfd_view(days: &[[u32; 6]]) -> CfdView {
+        let point = |(day, counts): (usize, &[u32; 6])| CfdPoint {
+            day: format!("2026-12-{:02}", day + 1),
+            counts: Status::BOARD.into_iter().zip(*counts).collect(),
+        };
+        CfdView {
+            sprint: burndown_sprint(),
+            points: days.iter().enumerate().map(point).collect(),
+        }
+    }
+
+    /// The cumulative flow alone on a screen, above the row of the footer.
+    fn cfd_terminal(width: u16, height: u16, cfd: &CfdView) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        let area = Rect::new(0, 0, width, height - 1);
+        terminal
+            .draw(|frame| draw_cfd(frame, cfd, area))
+            .expect("draw");
+        terminal
+    }
+
+    /// The columns of the plot. Each has the symbols above the axis from the
+    /// bottom up, without the blanks on top.
+    fn cfd_columns(cells: &[Vec<String>]) -> Vec<Vec<String>> {
+        let (axis, left) = cells
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| Some((y, row.iter().position(|cell| cell == "└")?)))
+            .expect("axis");
+        let line = cells[axis][left + 1..].iter();
+        let width = line.take_while(|cell| ["─", "┬"].contains(&cell.as_str()));
+        (left + 1..left + 1 + width.count())
+            .map(|x| {
+                let above = (0..axis).rev().map(|y| cells[y][x].clone());
+                above
+                    .take_while(|cell| CFD_BANDS.iter().any(|(_, fill)| fill == cell))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The rows that each of `CFD_BANDS` takes in a column. Fails unless they
+    /// are stacked in that order.
+    fn cfd_heights(column: &[String]) -> Vec<usize> {
+        let of = |fill: &str| column.iter().filter(|cell| *cell == fill).count();
+        let heights: Vec<usize> = CFD_BANDS.iter().map(|(_, fill)| of(fill)).collect();
+        let bands = CFD_BANDS.iter().zip(&heights);
+        let stack: String = bands.map(|((_, fill), rows)| fill.repeat(*rows)).collect();
+        assert_eq!(column.concat(), stack);
+        heights
+    }
+
+    #[test]
+    fn the_cumulative_flow_stacks_done_at_the_bottom_and_ends_at_the_total() {
+        let order = CFD_BANDS.map(|(status, _)| status);
+        let mut board = Status::BOARD;
+        board.reverse();
+        assert_eq!(order, board);
+
+        let days = [[3, 2, 1, 0, 0, 0], [2, 1, 2, 1, 1, 0], [0, 1, 1, 1, 2, 4]];
+        let cfd = cfd_view(&days);
+        let tops: Vec<_> = cfd.points.iter().map(stacked).collect();
+        assert_eq!(
+            tops,
+            [[0, 0, 0, 1, 3, 6], [0, 1, 2, 4, 5, 7], [4, 6, 7, 8, 9, 9]]
+        );
+
+        // Nine items at most: one row for each, or three on the large screen.
+        for (width, height, rows) in [(80, 24, 1), (200, 50, 3)] {
+            let terminal = cfd_terminal(width, height, &cfd);
+            let columns = cfd_columns(&terminal_cells(&terminal));
+            assert!(columns.len() > usize::from(width) / 2, "{}", columns.len());
+            let heights: Vec<_> = columns.iter().map(|column| cfd_heights(column)).collect();
+            for (day, counts) in days.iter().enumerate() {
+                let expected: Vec<usize> =
+                    counts.iter().rev().map(|n| *n as usize * rows).collect();
+                let columns = day * columns.len() / 3..(day + 1) * columns.len() / 3;
+                for column in columns {
+                    assert_eq!(heights[column], expected, "{width}x{height}: {column}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cumulative_flow_has_its_legend_beside_the_data() {
+        // The latest day is the highest, where the legend used to be.
+        let mut days = vec![[1, 1, 1, 0, 0, 0]; 13];
+        days.push([12, 1, 2, 3, 4, 10]);
+        let cfd = cfd_view(&days);
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for (width, height) in [(80, 24), (200, 50)] {
+                let terminal = cfd_terminal(width, height, &cfd);
+                let cells = terminal_cells(&terminal);
+                let buffer = terminal.backend().buffer();
+                let columns = cfd_columns(&cells);
+                let left = cells.iter().find_map(|row| {
+                    let axis = row.iter().position(|cell| cell == "└")?;
+                    Some(axis + 1)
+                });
+                let right = left.expect("axis") + columns.len();
+
+                // All 32 items of the latest day are visible up to the edge.
+                let latest = cfd_heights(columns.last().expect("columns"));
+                assert!(latest.iter().all(|rows| *rows > 0), "{latest:?}");
+                let highest = columns.iter().map(Vec::len).max();
+                assert_eq!(Some(latest.iter().sum()), highest);
+
+                let legend: Vec<String> = cells
+                    .iter()
+                    .map(|row| row[right..].concat().replace('│', ""))
+                    .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .collect();
+                let first = legend
+                    .iter()
+                    .position(|row| *row == format!("12-14 {} 32", tr("Items")))
+                    .unwrap_or_else(|| panic!("{legend:#?}"));
+                let bands = CFD_BANDS.iter().rev().zip([12, 1, 2, 3, 4, 10]);
+                for (row, ((status, fill), count)) in (first + 1..).zip(bands) {
+                    let expected = format!("{fill} {} {count}", tr(status.label()));
+                    assert_eq!(legend[row], expected, "{width}x{height}");
+                    let swatch = (right..usize::from(width)).find(|x| cells[row][*x] == *fill);
+                    let swatch = (swatch.expect("swatch") as u16, row as u16);
+                    assert_eq!(buffer[swatch].fg, status_color(*status));
+                }
+            }
+        }
+    }
+
+    /// The colours of the statuses are the same in every theme, and each
+    /// terminal shows them differently. So the filling alone has to be enough.
+    #[test]
+    fn no_two_bands_of_the_cumulative_flow_look_alike() {
+        for (index, (status, fill)) in CFD_BANDS.iter().enumerate() {
+            assert_eq!(Span::raw(*fill).width(), 1, "{fill}");
+            for (other, other_fill) in &CFD_BANDS[index + 1..] {
+                assert_ne!(fill, other_fill, "{status:?} {other:?}");
+                assert_ne!(status_color(*status), status_color(*other));
+            }
+        }
+        // The chart uses both, also where a band meets one that is not next to it.
+        let cfd = cfd_view(&[[2, 1, 1, 1, 1, 1], [2, 0, 0, 0, 0, 2]]);
+        let terminal = cfd_terminal(80, 24, &cfd);
+        let mut seen = Vec::new();
+        for cell in terminal.backend().buffer().content() {
+            if let Some((status, _)) = CFD_BANDS.iter().find(|(_, fill)| *fill == cell.symbol()) {
+                assert_eq!(cell.fg, status_color(*status));
+                seen.push(*status);
+            }
+        }
+        assert!(Status::BOARD.iter().all(|status| seen.contains(status)));
+    }
+
+    #[test]
+    fn a_single_day_fills_the_cumulative_flow() {
+        let cfd = cfd_view(&[[3, 0, 2, 1, 0, 1]]);
+        for (width, height, rows) in [(80, 24, 2), (200, 50, 4)] {
+            let cells = terminal_cells(&cfd_terminal(width, height, &cfd));
+            let columns = cfd_columns(&cells);
+            assert!(columns.len() > usize::from(width) / 2, "{}", columns.len());
+            for column in &columns {
+                let expected = [1, 0, 1, 2, 0, 3].map(|count| count * rows);
+                assert_eq!(cfd_heights(column), expected, "{width}x{height}");
+            }
+            // Under the axis, not only in the legend.
+            let axis = cells.iter().position(|row| row.concat().contains('└'));
+            let dates = cells[axis.expect("axis") + 1].concat();
+            assert!(dates.contains("12-01"), "{dates}");
+        }
+    }
+
+    #[test]
+    fn a_small_band_stays_visible_among_many_items() {
+        // One blocked item between large bands, with several items per row.
+        for (max, rows) in [(40, 13), (200, 13), (90, 31)] {
+            for done in 0..max - 20 {
+                let tops = [done, done, done + 1, done + 1, max - 9, max];
+                let heights = band_heights(&tops, max, rows);
+                assert_eq!(heights.iter().sum::<u16>(), rows, "{heights:?}");
+                assert_eq!(heights[2], 1, "{done} of {max}: {heights:?}");
+                assert_eq!([heights[1], heights[3]], [0, 0], "{heights:?}");
+            }
+        }
+        // A day with few items is not shown as an empty one.
+        assert_eq!(band_heights(&[0, 0, 0, 0, 0, 1], 200, 13)[5], 1);
+    }
+
+    #[test]
+    fn the_longest_sprint_fits_and_shows_the_latest_date() {
+        for days in [1, 2, 3, 14, 30, 31] {
+            for (width, height) in [(20, 10), (40, 12), (80, 24), (200, 50)] {
+                let cfd = cfd_view(&vec![[1, 0, 0, 0, 0, 1]; days]);
+                let cells = terminal_cells(&cfd_terminal(width, height, &cfd));
+                if width < 80 {
+                    continue;
+                }
+                let columns = cfd_columns(&cells);
+                assert!(columns.iter().all(|column| !column.is_empty()));
+                let axis = cells.iter().position(|row| row.concat().contains('└'));
+                let dates = cells[axis.expect("axis") + 1].concat().replace('│', "");
+                let dates: Vec<&str> = dates.split_whitespace().collect();
+                let latest = format!("12-{days:02}");
+                assert_eq!(dates.last(), Some(&latest.as_str()), "{dates:?}");
+                assert!(dates[1..].iter().all(|date| date.len() == 5), "{dates:?}");
+            }
+        }
+        // Items may all have been moved away or cancelled.
+        let cells = terminal_cells(&cfd_terminal(80, 24, &cfd_view(&[[0; 6]; 3])));
+        assert!(cfd_columns(&cells).iter().all(Vec::is_empty));
     }
 
     #[test]

@@ -262,6 +262,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
   while there are any. It shows the keys set under `[keys]`. In a narrow window the
   hints that help least go first; `?` and `q` always stay.
+- Long columns in the TUI are easier to move through. A column only scrolls when the
+  selected card would leave the screen, up as well as down; it used to keep the card at
+  the bottom, so that you never saw what comes next above it. Its lower border says how
+  many items are out of sight: `↑ 2  ↓ 13`. A column that you leave with `h` or `l`
+  keeps its place, and its item is selected again when you return, or one near it if the
+  item has left the column.
 - While a form, a dialog or another overlay of the TUI is open, the footer shows its keys
   in place of those of the board, which do nothing then or something else. The burndown,
   the cumulative flow, the swimlanes (`g` changes the grouping), the lists in forms and
@@ -270,6 +276,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   never cover the footer. It names what Enter does in the field you are in, and the keys
   to scroll only when there is more to see. In a narrow window the key that closes the
   overlay always stays.
+- The cumulative flow (`F`) stacks the statuses, from Done at the bottom to Backlog at
+  the top, so that it shows the total of each day and where work piles up. Before, it had
+  a separate line for each status. The legend now stands beside the chart with the counts
+  of the latest day. It used to cover the latest days, or was missing in a small window.
+  Each status has a pattern as well as a colour, and a sprint with a single day fills the
+  chart instead of showing a few dots.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -339,6 +351,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The forms for a message to an agent, a block reason and an unblock note grow with their
   text and wrap it, and so does the input of the sprint planner. They used to cut off what
   did not fit into one line. The planner's conversation shows line breaks.
+- A refresh of the TUI no longer moves the selection to another item, or a scrolled
+  column to other cards, when items above them come, go or change places.
 - The TUI filter ignores blanks at its start and end.
 - An agent that has a question of its own at its start, as Codex does the first time it
   runs in a repository, no longer gets its brief typed into that question, where the
@@ -467,6 +481,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
   what the agent is doing, as do the same actions in the TUI. If it is Waiting for
   Approval, the item shows as Blocked at once and the command says so.
+- The TUI no longer advises `--force`, which only the CLI has, when it refuses to move,
+  start, return or accept an item: because of open dependencies, the Definition of
+  Ready, the Definition of Done, checks that are still running, or a finalizer that
+  rules out bulk Done. It says what you can do on the board instead, with your own key
+  bindings, and in Chinese with `[ui] locale = "zh"`. The rules a card misses are
+  translated in the details, too. The errors of the CLI stay as they were.
 - The swimlanes (`W` in the TUI) no longer cut an item key in the middle, which made
   `S-22` look like `S-2`. A cell shows only whole keys and counts the rest, as in
   `S-20 S-21 +3`, or shows only the number if it is too narrow for a key. A long lane
@@ -484,6 +504,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An overlay of the TUI keeps its left border over Chinese titles. Where the border
   covered the right half of a character, it was missing from that row. A character that
   is covered by half is now a space.
+- The board can be read in a light terminal without any settings. Its default colours were
+  made for a dark background, and on a light one the footer almost disappeared. The board
+  now asks the terminal for its background when it opens, also in a Herdr pane, and takes
+  a light variant of Tokyo Night if that suits it. Without a quick answer it is dark, as
+  before, and nothing changes in dark terminals. `[ui] theme = "light"` or `"dark"`
+  decides it for good; `"default"` and `"mono"` still work.
 
 ## [0.3.0] - 2026-12-26
 

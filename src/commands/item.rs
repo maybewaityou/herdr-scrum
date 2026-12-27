@@ -10,10 +10,11 @@ use crate::cli::{
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::refusal::with_advice;
 use crate::commands::sync::print_notices;
 use crate::domain::{
-    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemFinalize, ItemKind, NewItem,
-    ReviewState, ReworkBy, Status, automatic_acceptance, hanging, short_commit,
+    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemFinalize, ItemKind, Message,
+    NewItem, ReviewState, ReworkBy, Status, automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::auto_review::{self, CheckRun, check_item};
@@ -29,7 +30,7 @@ use crate::service::{
 use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
 
 pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    match args.command {
+    let result = match args.command {
         ItemCommand::New(args) => new_item(args, ctx),
         ItemCommand::List(args) => list_items(args, ctx),
         ItemCommand::Show(args) => show_item(args, ctx),
@@ -54,7 +55,8 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Transfer(args) => transfer(args, ctx),
         ItemCommand::Refine(args) => refine_item(args, ctx),
         ItemCommand::Estimate(args) => estimate_item(args, ctx),
-    }
+    };
+    result.map_err(with_advice)
 }
 
 fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -127,7 +129,7 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
         let problems = readiness_problems(&store, &board, config, &updated)?;
         if !problems.is_empty() {
-            println!("  still not ready: {}", problems.join(", "));
+            println!("  still not ready: {}", Message::join(&problems, ", "));
         }
     }
     Ok(())
@@ -425,6 +427,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let acceptance = Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default());
     let dor = if config.dor_for(&board.slug).is_active() {
         let problems = readiness_problems(&store, &board, config, &item)?;
+        let problems: Vec<String> = problems.iter().map(Message::to_string).collect();
         Some(serde_json::json!({ "ready": problems.is_empty(), "problems": problems }))
     } else {
         None
@@ -838,7 +841,7 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for item in &items {
         match results.remove(&item.key) {
             Some(Ok(outcome)) => started.push(outcome),
-            Some(Err(error)) => failed.push((&item.key, error)),
+            Some(Err(error)) => failed.push((&item.key, with_advice(error))),
             None => {}
         }
     }

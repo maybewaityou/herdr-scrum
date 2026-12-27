@@ -55,7 +55,7 @@ pub(super) fn guard_rework(
     force: bool,
 ) -> anyhow::Result<()> {
     store.ensure_reworkable(item)?;
-    guard_blockers(store, board, item, Status::InProgress, force)
+    guard_blockers(store, board, &item.key, Status::InProgress, force)
 }
 
 /// Who would do the Rework of `item`; the error says why it cannot be returned.

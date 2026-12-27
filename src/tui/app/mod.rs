@@ -34,6 +34,8 @@ mod items;
 mod keymap;
 mod keys;
 mod planner;
+#[cfg(test)]
+mod refusal_tests;
 mod reports;
 mod retro;
 mod rework;
@@ -53,13 +55,10 @@ pub use self::forms::{
 #[cfg(test)]
 pub use self::forms::DropdownTarget;
 pub use self::keymap::{KeyAction, Keymap};
-// Only the UI tests name the columns directly.
-#[cfg(test)]
-pub use self::view::BoardColumn;
 pub use self::view::{
-    BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
-    PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView, SprintView,
-    StandupView, SwimlaneGroup, SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Modal,
+    PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView,
+    SprintView, StandupView, SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -290,9 +289,7 @@ impl App {
                     .list_items_for_sprint(self.board.id, id, self.view.show_archived)?
             }
         };
-        self.view.items = items;
-        self.view.clamp_selection();
-        self.view.clamp_details_scroll();
+        self.view.refresh_items(items);
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
         self.view.progress = progress.transpose()?;
