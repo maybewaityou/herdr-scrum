@@ -733,8 +733,8 @@ translations! {
         }
         "capacity" => "容量",
         "remaining" => "剩余",
-        "Remaining" => "剩余",
         "ideal" => "理想",
+        "today" => "今天",
         "done" => "已完成",
         "… +{} lanes" => "… 还有 {} 个泳道",
         "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active." => {

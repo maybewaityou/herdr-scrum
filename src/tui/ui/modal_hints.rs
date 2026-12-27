@@ -194,7 +194,7 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::domain::{CfdPoint, GoalProgress, Sprint, Status};
+    use crate::domain::{CfdPoint, GoalProgress, Sprint, SprintSnapshot, Status};
     use crate::service::StandupReport;
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
@@ -272,8 +272,19 @@ pub(super) mod tests {
                 "↑/↓ Scroll  • ?/Esc Close"
             }
             Modal::Burndown => {
-                let snapshots = Vec::new();
-                view.burndown = Some(BurndownView { sprint, snapshots });
+                let snapshot = |(day, remaining, done): (&str, _, _)| SprintSnapshot {
+                    sprint_id: 1,
+                    day: day.to_string(),
+                    remaining_points: remaining,
+                    done_points: done,
+                };
+                view.burndown = Some(BurndownView {
+                    sprint,
+                    snapshots: [("2026-12-01", 18, 0), ("2026-12-03", 12, 8)]
+                        .map(snapshot)
+                        .into(),
+                    today: "2026-12-03".parse().expect("date"),
+                });
                 "Esc Close"
             }
             Modal::Cfd => {

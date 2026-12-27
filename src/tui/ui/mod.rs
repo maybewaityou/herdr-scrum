@@ -495,6 +495,7 @@ mod tests {
                     view.burndown = Some(BurndownView {
                         sprint: burndown_sprint(),
                         snapshots: Vec::new(),
+                        today: "2026-12-02".parse().expect("date"),
                     });
                 }),
             ),

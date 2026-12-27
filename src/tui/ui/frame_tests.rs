@@ -213,10 +213,11 @@ fn full(modal: Modal, text: &str) -> BoardView {
     view.planner.input = text.repeat(2);
     if let Some(burndown) = &mut view.burndown {
         burndown.sprint = sprint(text);
+        // What it says then is wrapped.
+        burndown.snapshots.clear();
     }
     if let Some(cfd) = &mut view.cfd {
         cfd.sprint = sprint(text);
-        // What it says then is wrapped.
         cfd.points.clear();
     }
     if let Some(swimlane) = &mut view.swimlane {
