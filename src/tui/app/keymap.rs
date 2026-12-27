@@ -43,6 +43,7 @@ pub enum KeyAction {
     SprintReview,
     Retro,
     YourTurn,
+    Boards,
     Depend,
     FollowUps,
 }
@@ -89,6 +90,7 @@ pub struct Keymap {
     sprint_review: char,
     retro: char,
     your_turn: char,
+    boards: char,
     depend: char,
     follow_ups: char,
 }
@@ -136,6 +138,7 @@ impl Default for Keymap {
             sprint_review: 'I',
             retro: 'T',
             your_turn: 'y',
+            boards: 'o',
             depend: 'a',
             follow_ups: 'O',
         }
@@ -145,8 +148,9 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `O`, `a`, `y`, `i`, `w` or
-    // `T` before keeps that key.
+    // they are bound elsewhere, an action that a user had on `o`, `O`, `a`, `y`, `i`, `w`
+    // or `T` before keeps that key.
+    ("boards", KeyAction::Boards),
     ("follow_ups", KeyAction::FollowUps),
     ("depend", KeyAction::Depend),
     ("your_turn", KeyAction::YourTurn),
@@ -263,6 +267,7 @@ impl Keymap {
             KeyAction::SprintReview => self.sprint_review,
             KeyAction::Retro => self.retro,
             KeyAction::YourTurn => self.your_turn,
+            KeyAction::Boards => self.boards,
             KeyAction::Depend => self.depend,
             KeyAction::FollowUps => self.follow_ups,
         }
@@ -318,6 +323,7 @@ impl Keymap {
             KeyAction::SprintReview => self.sprint_review = character,
             KeyAction::Retro => self.retro = character,
             KeyAction::YourTurn => self.your_turn = character,
+            KeyAction::Boards => self.boards = character,
             KeyAction::Depend => self.depend = character,
             KeyAction::FollowUps => self.follow_ups = character,
         }
@@ -363,17 +369,18 @@ mod tests {
             ("T", "retro", KeyAction::Retro),
             ("i", "toggle_details", KeyAction::ToggleDetails),
             ("y", "your_turn", KeyAction::YourTurn),
+            ("o", "boards", KeyAction::Boards),
             ("a", "depend", KeyAction::Depend),
             ("O", "follow_ups", KeyAction::FollowUps),
         ] {
             let character = key.chars().next().unwrap();
             for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
                 assert_eq!(bind(&[(name, key)], character), Some(moved));
-                assert_eq!(bind(&[(name, key), (later, "o")], character), Some(action));
+                assert_eq!(bind(&[(name, key), (later, "x")], character), Some(action));
             }
         }
         // Even one of the other late actions.
-        let keys = [("rework", "i"), ("toggle_details", "o")];
+        let keys = [("rework", "i"), ("toggle_details", "x")];
         assert_eq!(bind(&keys, 'i'), Some(KeyAction::Rework));
     }
 

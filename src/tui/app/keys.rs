@@ -110,6 +110,7 @@ impl App {
             KeyAction::SprintEdit => self.open_sprint_edit_form(),
             KeyAction::SprintClose => self.request_close_sprint(),
             KeyAction::SprintHistory => self.open_sprint_history(),
+            KeyAction::Boards => self.open_boards(),
             KeyAction::Standup => self.open_standup(),
             KeyAction::Planner => self.open_planner(),
             KeyAction::ToggleCancelled => {
@@ -213,6 +214,7 @@ impl App {
             Some(Modal::SprintEditForm) => self.key_sprint_edit_form(code),
             Some(Modal::PendingCloseSprint) => self.key_pending_close_sprint(code),
             Some(Modal::SprintHistory) => self.key_sprint_history(code),
+            Some(Modal::Boards) => self.key_boards(code),
             Some(Modal::EventPrompt) => self.key_event_prompt(code),
             None => self.key_board(code, modifiers),
         }
@@ -651,11 +653,11 @@ mod tests {
     #[test]
     fn the_key_for_the_details_can_be_changed() {
         let mut app = test_app();
-        let keys = [("toggle_details".to_string(), "o".to_string())];
+        let keys = [("toggle_details".to_string(), "x".to_string())];
         app.view.keymap = Keymap::from_config(&keys.into());
         app.handle_key(KeyCode::Char('i'), KeyModifiers::NONE);
         assert!(!app.view.show_details);
-        app.handle_key(KeyCode::Char('o'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
         assert!(app.view.show_details);
     }
 

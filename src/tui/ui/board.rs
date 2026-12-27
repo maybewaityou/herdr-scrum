@@ -1,12 +1,16 @@
 //! The board itself: header, columns, cards and mouse hit-testing.
 
+use std::collections::HashMap;
+
 use jiff::ZonedDateTime;
+use jiff::civil::Date;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
+use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr};
 use super::theme::{
@@ -15,7 +19,7 @@ use super::theme::{
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, step_label};
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, SprintProgress,
+    AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, Sprint, SprintProgress,
     SprintState, Status,
 };
 use crate::tui::app::{
@@ -120,12 +124,34 @@ impl Room {
     }
 }
 
+/// How much time a sprint has left.
+pub(super) struct SprintDays {
+    /// Such as `3d left` or `overdue 2d`.
+    pub label: Option<String>,
+    /// This is its last day, or it should have ended before.
+    pub is_ending: bool,
+}
+
+pub(super) fn sprint_days(sprint: &Sprint, today: Date) -> SprintDays {
+    let days_left = sprint.days_left(today);
+    SprintDays {
+        label: match sprint.days_overdue(today) {
+            Some(days) => Some(fill("overdue {}d", &[days.to_string()])),
+            None => days_left.map(|days| fill("{}d left", &[days.to_string()])),
+        },
+        is_ending: days_left.is_some_and(|days| days <= 1),
+    }
+}
+
 /// The board, the view and its sprint, in at most `width` columns.
 ///
 /// What waits for the human, the progress of the sprint and the days left have their
 /// room first. The others get what is left in this order: the filter and the view, the
 /// key that closes an overdue sprint, the names of the sprint and the board, the Product
 /// Goal, and the dates.
+///
+/// Where the human can change to other boards, the name of this one matters more than
+/// that of its sprint, and more than a view that is the usual one.
 fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     const SEPARATOR: &str = "  ·  ";
     const DOT: &str = " · ";
@@ -137,24 +163,19 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     let badge = bold.fg(on_accent()).bg(accent());
     // What waits comes first, because everything after it can be long.
     let mut title = Line::from(vec![Span::styled(" Scrum ", badge), your_turn(view)]);
-    title.push_span("  ");
 
     let sprint = view.viewed_sprint();
     let today = ZonedDateTime::now().date();
     let active = sprint.filter(|sprint| sprint.state == SprintState::Active);
-    let days_left = active.and_then(|sprint| sprint.days_left(today));
+    let days = active.map(|sprint| sprint_days(sprint, today));
     let overdue = active.and_then(|sprint| sprint.days_overdue(today));
     // An active sprint in its last day gets a warning-coloured header.
-    let is_ending = days_left.is_some_and(|days| days <= 1);
-    let (mark, sprint_style) = if is_ending {
+    let (mark, sprint_style) = if days.as_ref().is_some_and(|days| days.is_ending) {
         ("⚠ ", bold.fg(yellow()))
     } else {
         ("", Style::default())
     };
-    let days = match overdue {
-        Some(days) => Some(fill("overdue {}d", &[days.to_string()])),
-        None => days_left.map(|days| fill("{}d left", &[days.to_string()])),
-    };
+    let days = days.and_then(|days| days.label);
     let progress = match sprint {
         Some(_) => view.progress.map(progress_label),
         None => Some(tr("no active sprint").to_string()),
@@ -163,7 +184,6 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
 
     let taken = [SEPARATOR, mark, &facts.join(DOT), " "];
     let taken: usize = taken.iter().map(|text| Span::raw(*text).width()).sum();
-    let mut room = Room(width.saturating_sub(title.width() + taken));
 
     let filter = if view.filter_mode {
         fill("filter: {}_", &[&view.filter]) + SEPARATOR
@@ -176,17 +196,45 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         Span::raw(filter),
         Span::styled(sprint_view_label(view), bold),
     ]);
-    let mut shown = fit_line(shown, room.0);
-    room.0 = room.0.saturating_sub(shown.width());
-
+    const GAP: &str = "  ";
     let between = Span::raw(SEPARATOR).width();
     let dot = Span::raw(DOT).width();
+    let has_others = view.boards.iter().any(|board| !board.is_open);
+    let is_usual = shown.spans[0].content.is_empty() && view.sprint_view == SprintView::CurrentWork;
+    let name = Span::raw(&view.board_name).width();
+    let least = if is_usual {
+        name.min(LEAST)
+    } else {
+        shown.width()
+    };
+    let wanted = [shown.width() + between + name, least].map(|names| taken + names);
+    let left = width.saturating_sub(title.width() + GAP.len());
+    title.push_span(turns_elsewhere(view, left, wanted));
+    title.push_span(GAP);
+    let mut room = Room(width.saturating_sub(title.width() + taken));
+
+    let mut board = None;
+    let mut before = 0;
+    if has_others && is_usual {
+        board = room.take(&view.board_name, 0, LEAST);
+        before = between;
+    }
+    let mut shown = if board.is_some() && room.0 < before + shown.width() {
+        // Nobody needs a part of the usual.
+        Line::default()
+    } else {
+        let shown = fit_line(shown, room.0);
+        room.0 = room.0.saturating_sub(before + shown.width());
+        shown
+    };
     let close = overdue.and_then(|_| room.take_whole(tr("X to close"), dot));
     // The view of a sprint names it already.
     let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
     let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
-    if let Some(board) = room.take(&view.board_name, between, LEAST) {
-        shown.spans.insert(0, Span::raw(board + SEPARATOR));
+    let board = board.or_else(|| room.take(&view.board_name, between, LEAST));
+    if let Some(board) = board {
+        let separator = if shown.width() > 0 { SEPARATOR } else { "" };
+        shown.spans.insert(0, Span::raw(board + separator));
     }
     let goal = view.product_goal.as_ref().and_then(|goal| {
         let goal = fit_line(Line::from(format!("◆ {goal}")), LONGEST_GOAL);
@@ -214,7 +262,7 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
 }
 
 /// Such as `12/40pt`.
-fn progress_label(progress: SprintProgress) -> String {
+pub(super) fn progress_label(progress: SprintProgress) -> String {
     let (template, done, total) = match progress {
         SprintProgress::Points { done, total } => ("{}/{}pt", done, total),
         SprintProgress::Items { done, total } => ("{}/{} items", done, total),
@@ -233,6 +281,33 @@ fn your_turn(view: &BoardView) -> Span<'static> {
     let text = fill("your turn: {} ({})", &[count.to_string(), key]);
     let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     Span::styled(format!("  ⚠ {text}"), style)
+}
+
+/// How many items wait for the human on the other boards, and the key that lists them.
+/// Empty if there are none.
+///
+/// It gets shorter where it would not leave the first of `wanted` of the `room` to what
+/// follows, and shorter still where that would not even get the second. It is left out
+/// before a number in it would be cut.
+fn turns_elsewhere(view: &BoardView, room: usize, wanted: [usize; 2]) -> Span<'static> {
+    let count = view.turns_elsewhere();
+    if count == 0 {
+        return Span::default();
+    }
+    let key = key_label(view, KeyAction::Boards);
+    // The number of this board, if there is one, says what the shortest is about.
+    let (before, shortest) = match view.turns().next() {
+        Some(_) => (" · ", "+{} ({})"),
+        None => ("  ⚠ ", "others: {} ({})"),
+    };
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
+    let forms = ["other boards: {} ({})", "others: {} ({})", shortest].map(|template| {
+        let text = fill(template, &[count.to_string(), key.clone()]);
+        Span::styled(format!("{before}{text}"), style)
+    });
+    let mut forms = forms.into_iter().zip([wanted[0], wanted[1], 0]);
+    let fits = forms.find(|(form, rest)| form.width() + rest <= room);
+    fits.map_or_else(Span::default, |(form, _)| form)
 }
 
 /// The board does not restart itself: something in it may not be finished. A narrow
@@ -274,8 +349,9 @@ fn status_line(view: &BoardView) -> Line<'static> {
         let count = view.marked.len().to_string();
         parts.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
-    parts.push((operations(view), Style::default().fg(yellow())));
+    parts.push((operations(&view.pending), Style::default().fg(yellow())));
     parts.push((view.notice.to_string(), style(view.notice_is_error)));
+    parts.push((work_elsewhere(view), Style::default().fg(yellow())));
     parts.push((item_count(view), style(false)));
 
     let mut spans = Vec::new();
@@ -309,7 +385,7 @@ fn item_count(view: &BoardView) -> String {
 }
 
 /// What the workers are doing, such as `starting S-1 (running setup)`.
-fn operations(view: &BoardView) -> String {
+pub(super) fn operations(pending: &HashMap<String, PendingOperation>) -> String {
     let operation = |(key, pending): (&String, &PendingOperation)| {
         let kind = tr(pending.kind.label());
         match pending.step.as_ref().and_then(|(step, _)| step_label(step)) {
@@ -317,7 +393,7 @@ fn operations(view: &BoardView) -> String {
             None => format!("{kind} {key}"),
         }
     };
-    let mut operations: Vec<String> = view.pending.iter().map(operation).collect();
+    let mut operations: Vec<String> = pending.iter().map(operation).collect();
     operations.sort_unstable();
     operations.join(", ")
 }
@@ -1027,8 +1103,8 @@ pub(super) mod tests {
     #[test]
     fn the_header_counts_what_waits_for_the_human_at_any_width() {
         for ((locale, mut view), [text, other_key]) in crowded_views().into_iter().zip([
-            ["  ⚠ your turn: 12 (y)  ", "  ⚠ your turn: 11 (o)  "],
-            ["  ⚠ 轮到你：12（y）  ", "  ⚠ 轮到你：11（o）  "],
+            ["  ⚠ your turn: 12 (y)  ", "  ⚠ your turn: 11 (x)  "],
+            ["  ⚠ 轮到你：12（y）  ", "  ⚠ 轮到你：11（x）  "],
         ]) {
             TEST_LOCALE.set(Some(locale));
             view.board_name = "a-board-with-quite-a-long-name-".repeat(3);
@@ -1049,10 +1125,77 @@ pub(super) mod tests {
             // The human has just begun with one of them.
             view.pending
                 .insert("S-12".to_string(), SpawnKind::Finalize.into());
-            let keys = [("your_turn".to_string(), "o".to_string())];
+            let keys = [("your_turn".to_string(), "x".to_string())];
             view.keymap = Keymap::from_config(&keys.into());
             let [title, _] = header(&view, 80);
             assert!(title.contains(other_key), "{title}");
+        }
+    }
+
+    /// Something waits on this board or on others, in an ordinary window.
+    #[test]
+    fn the_header_names_the_board_next_to_what_waits_on_others() {
+        for ((locale, goal), lines) in GOALS.into_iter().zip([
+            [
+                "herdr-scrum  ·  Current work  ·  sprint-12 · 12/40pt · 3d left",
+                "⚠ others: 5 (o)  herdr-scrum  ·  Current work  ·  12/40pt · 3d left",
+                "⚠ your turn: 1 (y) · +5 (o)  herdr-scrum  ·  12/40pt · 3d left",
+                "⚠ your turn: 1 (y) · +5 (o)  herdr-scrum  ·  ⚠ 12/40pt · overdue 3d",
+            ],
+            [
+                "herdr-scrum  ·  当前工作  ·  sprint-12 · 12/40点 · 剩 3 天",
+                "⚠ 其他看板：5（o）  herdr-scrum  ·  当前工作  ·  12/40点 · 剩 3 天",
+                "⚠ 轮到你：1（y） · 其他：5（o）  herdr-scrum  ·  12/40点 · 剩 3 天",
+                "⚠ 轮到你：1（y） · +5（o）  herdr-scrum  ·  ⚠ 12/40点 · 已超期 3 天",
+            ],
+        ]) {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sprint_board(goal, 3);
+            view.product_goal = None;
+            view.boards = (1..=3).map(|id| listed_board(id, "api")).collect();
+            assert_eq!(title(&view, 80), format!("Scrum   {}", lines[0]));
+
+            let turns = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect();
+            view.boards[1].overview.your_turns = turns(&["S-1", "S-2", "S-3"]);
+            view.boards[2].overview.your_turns = turns(&["S-1", "S-2", "S-4"]);
+            // A worker has begun with one of them.
+            let start = SpawnKind::Start.into();
+            view.boards[2].pending.insert("S-4".to_string(), start);
+            // This one is counted as `your turn`, and only there.
+            view.boards[0].overview.your_turns = turns(&["S-1"]);
+            assert_eq!(title(&view, 80), format!("Scrum   {}", lines[1]));
+            view.your_turns = turns(&["S-1"]);
+            assert_eq!(title(&view, 80), format!("Scrum   {}", lines[2]));
+            let late = sprint_with(-2);
+            view.sprint = Some(late.clone());
+            view.sprints = vec![late];
+            assert_eq!(title(&view, 80), format!("Scrum   {}", lines[3]));
+
+            // A filter hides items, so it matters more than the name of the board.
+            view.filter = "retry".to_string();
+            let filter = fill("filter: {}", &["retry"]);
+            assert!(title(&view, 100).contains(&filter), "{}", title(&view, 100));
+        }
+    }
+
+    #[test]
+    fn the_header_never_cuts_what_waits_on_other_boards() {
+        for (locale, mut view) in crowded_views() {
+            TEST_LOCALE.set(Some(locale));
+            view.boards = vec![listed_board(1, "api"), listed_board(2, "web")];
+            view.boards[1].overview.your_turns = (1..=57).map(|id| format!("S-{id}")).collect();
+            let keys = [("boards".to_string(), "Z".to_string())];
+            view.keymap = Keymap::from_config(&keys.into());
+            let whole = ["57 (Z)", "57（Z）"];
+            for turns in [0, 3] {
+                view.your_turns = (1..=turns).map(|id| format!("S-{id}")).collect();
+                for width in 20..=200 {
+                    let [title, _] = header(&view, width);
+                    let is_whole = whole.iter().any(|text| title.contains(text));
+                    assert!(is_whole || !title.contains('5'), "{width}: {title}");
+                    assert!(is_whole || width < 45, "{width}: {title}");
+                }
+            }
         }
     }
 
@@ -1157,6 +1300,18 @@ pub(super) mod tests {
              starting S-2 (copying ignored files (3))  ·  WIP over: Review 3/2  ·  1 items"
         );
         assert_eq!(status_line(&BoardView::default()).to_string(), "0 items");
+
+        // What goes on elsewhere comes after what goes on here.
+        let mut other = listed_board(2, "web");
+        other.has_report = true;
+        view = sample_view();
+        view.boards = vec![listed_board(1, "demo"), other];
+        view.info(StatusText::verbatim("switched to demo"));
+        view.notice = StatusText::verbatim("WIP over: Review 3/2");
+        assert_eq!(
+            status_line(&view).to_string(),
+            "switched to demo  ·  WIP over: Review 3/2  ·  web: a result waits  ·  1 items"
+        );
     }
 
     #[test]

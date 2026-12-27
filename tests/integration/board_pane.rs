@@ -451,3 +451,93 @@ fn quick_presses_open_one_board() {
     assert_eq!(desk.calls("plugin pane open"), 1);
     desk.assert_board_is_seen();
 }
+
+/// The boards of the panes, by the pane.
+fn shown_in(desk: &Desk) -> Vec<(String, String)> {
+    let text = |value: &Value| value.as_str().expect("text").to_string();
+    let boards = desk.boards();
+    let board = |pane: &Value| (text(&pane["pane_id"]), text(&pane["tokens"]["scrum_board"]));
+    boards.iter().map(board).collect()
+}
+
+fn pairs(panes: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |(pane, board): &(&str, &str)| (pane.to_string(), board.to_string());
+    panes.iter().map(own).collect()
+}
+
+/// After a change of boards in a pane, the shortcut finds the pane from the repository of
+/// the new board, and opens another pane from that of the old one.
+#[test]
+fn the_shortcut_finds_the_board_that_the_human_changed_to() {
+    let desk = Desk::new();
+    for (pane, tab) in [("w4:p1", "w4:t1"), ("w5:p1", "w5:t1")] {
+        desk.add_pane(pane, tab);
+    }
+    // Both boards exist, and only that of beta is open.
+    desk.press("alpha");
+    desk.herdr(&["pane", "close", "w1:p2"]);
+    desk.press("beta");
+    let [opened_in, ..] = desk.board();
+
+    desk.run_board("beta", &opened_in, "oj\rq");
+    assert_eq!(shown_in(&desk), pairs(&[(&opened_in, "alpha")]));
+    // It is still the one that the human called here from another workspace.
+    desk.go_to("w4:t1");
+    let said = desk.press("alpha");
+    assert!(said.contains("moved alpha here"), "{said}");
+    let [moved_to, tab, _] = desk.board();
+    assert_eq!(tab, "w4:t1");
+    desk.go_to("w5:t1");
+    let said = desk.press("beta");
+    assert!(said.contains("opened beta"), "{said}");
+    let panes = shown_in(&desk);
+    assert_eq!(panes.len(), 2, "{panes:?}");
+    assert!(
+        panes.contains(&(moved_to.clone(), "alpha".to_string())),
+        "{panes:?}"
+    );
+
+    // There, and back: the pane is known by an older id by now.
+    desk.run_board("alpha", &opened_in, "oj\roj\rq");
+    assert!(shown_in(&desk).contains(&(moved_to, "alpha".to_string())));
+}
+
+/// Then two panes show the same board, and the shortcut stays with the one in the tab.
+#[test]
+fn the_shortcut_prefers_the_board_in_the_tab() {
+    let desk = Desk::new();
+    desk.add_pane("w1:p11", "w1:t2");
+    desk.press("alpha");
+    desk.go_to("w1:t2");
+    desk.press("beta");
+    assert_eq!(
+        shown_in(&desk),
+        pairs(&[("w1:p2", "alpha"), ("w1:p3", "beta")])
+    );
+
+    desk.run_board("beta", "w1:p3", "ok\rq");
+    assert_eq!(
+        shown_in(&desk),
+        pairs(&[("w1:p2", "alpha"), ("w1:p3", "alpha")])
+    );
+    let said = desk.press("alpha");
+    assert!(said.contains("alpha is already open in w1:p3"), "{said}");
+    assert_eq!(desk.calls("pane move"), 0);
+    // Without one in the tab, any will do.
+    desk.press("beta");
+    assert_eq!(desk.calls("plugin pane open"), 3);
+}
+
+/// `herdr-scrum board` also runs in a pane of the user's own. The shortcut never takes
+/// that one away.
+#[test]
+fn a_pane_that_the_shortcut_did_not_open_stays_unmarked() {
+    let desk = Desk::new();
+    desk.press("alpha");
+    desk.press("beta");
+    let before = shown_in(&desk);
+
+    desk.run_board("alpha", "w1:p1", "oj\rq");
+
+    assert_eq!(shown_in(&desk), before);
+}

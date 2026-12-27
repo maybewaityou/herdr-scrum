@@ -1,4 +1,5 @@
-//! The board's pane in Herdr: at most one per board, and it follows the user.
+//! The board's pane in Herdr: the shortcut opens at most one per board, and it follows
+//! the user.
 //!
 //! A pane that is moved keeps its process, and with it whatever the user has
 //! typed, selected or opened on the board.
@@ -97,11 +98,12 @@ pub fn show_board_pane(
     let _lock = lock_board_panes()?;
 
     let here = pressed_in.and_then(|pane| herdr.pane_layout(pane).ok());
-    let panes = herdr.panes().context("look for an open board pane")?.panes;
+    let mut panes = herdr.panes().context("look for an open board pane")?.panes;
+    panes.retain(|pane| pane.tokens.get(BOARD_TOKEN) == Some(&board.slug));
+    // There are several once the user has changed to a board that was open already.
+    // The one that they have in front of them is the one they mean.
+    panes.sort_by_key(|pane| !here.as_ref().is_some_and(|here| here.has(&pane.pane_id)));
     for pane in panes {
-        if pane.tokens.get(BOARD_TOKEN) != Some(&board.slug) {
-            continue;
-        }
         // It can close between the list and this call; then open a new one.
         if let Some(shown) = bring(herdr, &pane, here.as_ref())? {
             return Ok(shown);
@@ -233,6 +235,23 @@ fn rezoom(herdr: &Herdr, tab: &PaneLayout) {
     if tab.zoomed {
         let _ = herdr.pane_zoom(&tab.focused_pane_id, true);
     }
+}
+
+/// Record that the pane `own_pane` shows another board from now on, so that the
+/// shortcut finds it from the repository of that one, and no longer from the one before.
+///
+/// A pane of the user's own, in which they ran `herdr-scrum board`, stays unmarked.
+pub fn change_board_in_pane(herdr: &Herdr, own_pane: &str, board: &Board) -> anyhow::Result<()> {
+    // A shortcut that has just opened the pane has yet to mark it.
+    let _lock = lock_board_panes()?;
+    // The id of a pane that has moved is an old one.
+    let pane = herdr.pane(own_pane).context("look up the board pane")?;
+    if pane.tokens.contains_key(BOARD_TOKEN) {
+        herdr
+            .pane_set_token(&pane.pane_id, BOARD_TOKEN, &board.slug)
+            .with_context(|| format!("mark {} as the board pane", pane.pane_id))?;
+    }
+    Ok(())
 }
 
 /// Take the user back to the pane under the board, which is about to quit in
@@ -436,6 +455,33 @@ esac
         leave_board_pane(&herdr, "w1:p2");
 
         assert!(changes(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn only_a_marked_pane_gets_the_mark_of_the_new_board() {
+        let board = Board {
+            id: 2,
+            slug: "web".to_string(),
+            name: "Web".to_string(),
+            repo_root: None,
+            workspace_id: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            archived_at: None,
+        };
+        let change = |tokens: &str| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let pane = format!(r#"{{"pane_id":"w1:p2","tokens":{{{tokens}}}}}"#);
+            let herdr = herdr(dir.path(), &pane, TAB, true);
+            // The id that the pane had before it moved.
+            change_board_in_pane(&herdr, "w5:p9", &board).expect("change");
+            changes(dir.path())
+        };
+        let [mark] = &change(r#""scrum_board":"api""#)[..] else {
+            panic!("one change");
+        };
+        assert!(mark.starts_with("pane report-metadata w1:p2 "), "{mark}");
+        assert!(mark.contains("--token scrum_board=web"), "{mark}");
+        assert!(change("").is_empty());
     }
 
     fn close(board_focused: bool, moved: bool) -> (Result<(), HerdrError>, Vec<String>) {

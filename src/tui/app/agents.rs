@@ -118,9 +118,10 @@ impl App {
     }
 
     /// Show what a worker or a reload came to. The next key clears the status
-    /// line, so while the human types into an overlay it has to wait.
+    /// line, so while the human types into an overlay or looks at another board it has
+    /// to wait.
     pub(super) fn report(&mut self, text: StatusText, failed: bool) {
-        if self.has_modal() {
+        if self.is_left || self.has_modal() {
             self.waiting_reports.push((text, failed));
         } else {
             self.view.set_status(text, failed);

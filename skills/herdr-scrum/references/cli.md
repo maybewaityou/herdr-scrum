@@ -46,7 +46,14 @@ Consequences for agents:
 - Outside a repository, the board belongs to the current directory.
 - `boards --json` lists `id`, `slug`, `name`, `repo_root`, `workspace_id`,
   `created_at`, `archived_at` and `repo_missing` (there is no directory at
-  `repo_root`; the table says `(missing)`).
+  `repo_root`; the table says `(missing)`). It also has the numbers that the board shows
+  once it is open:
+  - `sprint`, the active one or `null`: `name`, `starts_on`, `ends_on`, `days_left` (1 on
+    the last day), `days_overdue` (`null` in time) and `progress`, which is `{ "unit":
+    "points", "done": 12, "total": 40 }`. Without any points in the sprint, `unit` is
+    `items`.
+  - `in_progress` and `blocked`: how many items have this status, in the sprint or not.
+  - `your_turn`: how many items wait for the human, which is not for an agent to act on.
 
 ## Item commands
 
@@ -555,7 +562,7 @@ in one SQLite transaction.
 | `watch status [--json]` | Whether the background timer works and when it last ran (read-only) |
 | `watch run` | What the background timer runs; agents must not run it |
 | `badges` | Publish Herdr pane/workspace tokens |
-| `boards [--archived] [--json]` | List active (or archived) boards (read-only) |
+| `boards [--archived] [--json]` | List active (or archived) boards with sprint, progress and what waits for the human (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |

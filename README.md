@@ -189,7 +189,8 @@ repository you are in, which is created on first use. Commands that only read, s
 - Repositories are told apart by their path. Of two with the folder name `api`, the
   first gets the slug `api` and the next one `api-2`. A name without any ASCII letter
   or digit, such as a Chinese one, gives `default`, `default-2` and so on, while the
-  board itself shows the name of the folder. `herdr-scrum boards` lists them all.
+  board itself shows the name of the folder. `herdr-scrum boards` lists them all, and
+  how each of them stands; so does [`o` on the board](#all-boards).
 - When you move a repository, its board follows, and the first command there says so
   in one line, also if you select the board with `--board` or `default_board`. It goes
   by the exact folder name, so a renamed folder gets a new board. An archived board
@@ -198,8 +199,8 @@ repository you are in, which is created on first use. Commands that only read, s
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
-#        y your turn · n new · s start · f focus · v review · D diff ·
-#        m move · d done · / filter · r reload)
+#        y your turn · o all boards · n new · s start · f focus · v review ·
+#        D diff · m move · d done · / filter · r reload)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -385,7 +386,7 @@ herdr-scrum backup --out board-backup.json
 herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root "$PWD"
 
 # Diagnostics and board metadata
-herdr-scrum boards
+herdr-scrum boards                              # with sprint, progress and what waits for you
 herdr-scrum boards --archived
 herdr-scrum boards rename "我的新项目"          # or --board demo
 herdr-scrum boards archive demo                 # hide from repo auto-resolution
@@ -514,6 +515,38 @@ These are the rules for [notifications](#notifications), but the number needs no
 setting, and an item counts until you have dealt with it, however long that takes. What
 somebody is at work on does not count, and neither does an item that you blocked or moved
 to Review yourself. If you cancel a review or a merge, the item waits for you as before.
+
+<a id="all-boards"></a>
+`o` lists all your boards, apart from archived ones:
+
+```text
+╭ Boards · 1/3 ────────────────────────────────────────────────────────╮
+│▸ billing-service  ⚠ your turn: 2                                     │
+│    invoices · 8/29pt · 4d left · In Progress 1 · Blocked 1           │
+│  herdr-scrum  •                                                      │
+│    sprint-12 · 12/40pt · 3d left · In Progress 3 · Blocked 0         │
+│  website                                                             │
+│    no active sprint · In Progress 0 · Blocked 0                      │
+╰──────────────────────────────────────────────────────────────────────╯
+```
+
+These are the numbers that each board shows once it is open. Boards with something for you
+come first, and `•` marks the one you are on. Enter changes to the selected board, Esc
+stays. When something waits for you on another board, the header says how many items do,
+such as `other boards: 2 (o)`.
+
+- The change happens in the same pane, and settings under `[boards.<slug>]` apply to the
+  board you are on. The shortcut in the repository of the new board now brings this pane,
+  and in that of the old one it opens another. If two panes show the same board, it takes
+  the one in your tab, if there is one.
+- Each board keeps its filter, marks, selection and drafts until you quit.
+- A start, merge or message that is under way goes on. The status line says so, such as
+  `api: starting S-1`, and then `api: a result waits`. You read the result on the board
+  that it belongs to, once you are back there. If you quit before it is done, that is the
+  same as quitting on that board.
+- Only the board on the screen looks after its agents. The others are like closed boards:
+  what their agents do arrives through the plugin's event hook, and Automatic Review goes
+  on there with the [background timer](#background-timer).
 
 The board can run the whole sprint loop without the CLI:
 
@@ -1465,8 +1498,9 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `toggle_details`, `burndown`, `cfd`,
-`swimlane`, `your_turn`, `depend`, `follow_ups`. A character already used by another action is ignored; arrows, Enter,
-Esc, Ctrl-* and the detail scroll keys stay fixed.
+`swimlane`, `your_turn`, `depend`, `follow_ups`, `boards`. A character already used by
+another action is ignored; arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay
+fixed.
 
 The board opens without the Details panel, so that the columns have the whole
 height. `i` shows the panel for the selected item under the columns and hides it
@@ -1726,6 +1760,7 @@ diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
 your_turn = "y"
+boards = "o"
 follow_ups = "O"
 new_item = "n"
 move = "m"

@@ -124,7 +124,8 @@ impl GoalProgress {
 }
 
 /// How much of a sprint's work is done.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "unit", rename_all = "snake_case")]
 pub enum SprintProgress {
     Points {
         done: u32,

@@ -78,6 +78,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   What happened before the upgrade, or is in an older backup, does not always tell who did
   it. A block then counts as yours, and a Completion Report as the agent's if the item had
   one.
+- `o` in the TUI lists all boards that are not archived, with the active sprint, its
+  points and days left, what is in progress and blocked, and how many items wait for you
+  there. Boards with something for you come first. Enter changes to the selected board
+  within the same pane, and the plugin's shortcut finds that board from then on. Each
+  board keeps its filter, marks and drafts. What a start, a merge or an agent comes to
+  while you are on another board is shown once you are back on the board that it belongs
+  to; until then the status line says what goes on there.
+- The TUI header says how many items wait for you on other boards, such as
+  `other boards: 2 (o)`. If you have several boards, a narrow header gives up the names of
+  the view and the sprint before that of the board.
+- `herdr-scrum boards` prints the same numbers in a second line for each board. With
+  `--json` they are `sprint` (`null` without an active one), `in_progress`, `blocked` and
+  `your_turn`.
 - The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
   points as the burndown and `sprint close`. A sprint without any points counts its items:
   `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
@@ -370,6 +383,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `y` on the board is now taken by the new `your_turn` action. If you had bound
   another action to `y` under `[keys]`, that binding is ignored until you also bind
   `your_turn` to a free key.
+- `o` on the board is now taken by the new `boards` action. If you had bound another
+  action to `o` under `[keys]`, that binding is ignored until you also bind `boards` to a
+  free key.
 - The TUI header has a line of its own for what an action came to. The board, the
   Product Goal and the sprint moved into its border. The number of marked items
   stays there for as long as there are any.

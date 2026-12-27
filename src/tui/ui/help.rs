@@ -68,6 +68,9 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     }
     hints.push(hint(view, KeyAction::Filter, "Filter"));
     hints.push(("hjkl".to_string(), "Navigate"));
+    if view.boards.len() > 1 {
+        hints.push(hint(view, KeyAction::Boards, "Boards"));
+    }
     hints.push(hint(view, KeyAction::Reload, "Reload"));
     hints
 }
@@ -225,6 +228,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("h / l  ← / →", "previous / next column"),
             ("j / k  ↓ / ↑", "next / previous item"),
             ("y", "next item that is your turn"),
+            ("o", "all boards: what waits there, and switch"),
             ("Enter", "full details (read-only)"),
             ("i", "show / hide details"),
             ("J / K  PgDn / PgUp", "scroll details (when shown)"),
@@ -537,9 +541,9 @@ mod tests {
             assert!(line.contains(&format!("  • y {hint}  • ")), "{line}");
             view.selected_col = 0;
             assert!(footer(&view, 80).starts_with(&format!("y {hint}  • ")));
-            let keys = [("your_turn".to_string(), "o".to_string())];
+            let keys = [("your_turn".to_string(), "x".to_string())];
             view.keymap = Keymap::from_config(&keys.into());
-            assert!(footer(&view, 80).starts_with(&format!("o {hint}  • ")));
+            assert!(footer(&view, 80).starts_with(&format!("x {hint}  • ")));
 
             view.help_open = true;
             let cells = screen_cells(120, 70, |frame| draw(frame, &view));
@@ -651,7 +655,7 @@ mod tests {
             ("done", "z"),
             ("mark", "+"),
             ("filter", " "),
-            ("toggle_details", "o"),
+            ("toggle_details", "Z"),
         ]
         .map(|(name, key)| (name.to_string(), key.to_string()));
         view.keymap = Keymap::from_config(&keys.into());
@@ -661,7 +665,7 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("Space Filter"), "{line}");
-        assert!(line.contains("⏎ Full details  • o Details  • "), "{line}");
+        assert!(line.contains("⏎ Full details  • Z Details  • "), "{line}");
         view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
         assert!(footer(&view, 1).ends_with("Q Quit"));
     }
