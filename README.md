@@ -381,7 +381,7 @@ file instead of a chat:
       "points": 3,
       "labels": ["api"],
       "description": "What to do",
-      "acceptance": "How to verify it",
+      "acceptance": "- How to verify it\n- One list item per criterion",
       "existing_key": null
     }
   ]

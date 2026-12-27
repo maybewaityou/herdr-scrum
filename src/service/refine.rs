@@ -92,7 +92,8 @@ pub fn refine_system_prompt(
     prompt.push_str(
         "\n## Task\n\
          Make the item ready for a sprint. You are read-only: do not write code or files.\n\
-         - Write concrete, testable acceptance criteria (a short bullet list).\n\
+         - Write concrete, testable acceptance criteria: a short Markdown list with one `- ` item per\n\
+         \x20 criterion, because a reviewer judges every list item on its own.\n\
          - Estimate story points on the Fibonacci scale (1, 2, 3, 5, 8, 13).\n\
          - If the item is too large for one coding-agent session, propose a split into\n\
            smaller items that are each independently valuable; otherwise leave `split` empty.\n\
@@ -112,7 +113,7 @@ Reply with ONLY this JSON object. No markdown fences, no prose:
   "points": 3,
   "split": [
     { "title": "short imperative title", "kind": "story|task|bug|spike", "points": 2,
-      "acceptance": "...", "description": "..." }
+      "acceptance": "- criterion one\n- criterion two", "description": "..." }
   ],
   "notes": "one or two sentences on risks or open questions"
 }"#,

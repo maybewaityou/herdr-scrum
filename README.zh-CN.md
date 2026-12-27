@@ -340,7 +340,7 @@ herdr-scrum doctor
       "points": 3,
       "labels": ["api"],
       "description": "要做什么",
-      "acceptance": "如何验证",
+      "acceptance": "- 如何验证\n- 每条标准一个列表项",
       "existing_key": null
     }
   ]

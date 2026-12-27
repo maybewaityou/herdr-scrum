@@ -381,7 +381,7 @@ in one SQLite transaction.
       "points": 3,
       "labels": ["api"],
       "description": "...",
-      "acceptance": "...",
+      "acceptance": "- one list item\n- per criterion",
       "existing_key": null,
       "goal_item": true
     }

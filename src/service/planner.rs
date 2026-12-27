@@ -234,7 +234,7 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
       "points": 3,
       "labels": ["area"],
       "description": "what to do",
-      "acceptance": "how to verify",
+      "acceptance": "- how to verify it\n- one list item per criterion",
       "existing_key": null,
       "goal_item": true
     }}
@@ -243,6 +243,8 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
 
 To pull an existing backlog item into the sprint, set `existing_key` to its key
 (for example `"S-3"`); leave it `null` for new items. Never invent a key.
+Write `acceptance` as a Markdown list with one `- ` item per criterion, even if there
+is only one: a reviewer judges every list item on its own.
 Set `goal_item` to true for items that directly deliver the sprint goal and
 false for supporting or unrelated work, so goal progress can be tracked."#
     ));
@@ -1241,6 +1243,9 @@ mod tests {
         assert!(prompt.contains("Demo"));
         assert!(prompt.contains("/tmp/demo"));
         assert!(prompt.contains("\"items\""));
+        // A reviewer judges every list item, so a plan must come with lists.
+        assert!(prompt.contains(r#""acceptance": "- how to verify it\n- one list item"#));
+        assert!(prompt.contains("one `- ` item per criterion"));
     }
 
     #[test]
