@@ -2,11 +2,14 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+
+#[path = "../../src/test_script.rs"]
+mod test_script;
+pub use test_script::write_script;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
@@ -32,6 +35,7 @@ flag_value() {
 # the tokens of each, and $state/tabs a directory for each tab: "focused" names
 # its pane with the focus, "zoomed" exists while that pane fills it. $state/focus
 # is the pane with Herdr's own focus, $state/screen the tab that the user sees.
+# $state/homes names the tab in which the plugin opened a pane.
 tab_of() { cat "$state/pane_tabs/$1" 2>/dev/null || echo w1:t1; }
 panes_in() {
   for file in "$state"/panes/*; do
@@ -215,11 +219,22 @@ case "$1" in
           id=$(new_pane_id "${tab%%:*}")
           mkdir -p "$state/moved"
           echo "$id" > "$state/moved/$3"
+          mv "$state/homes/$3" "$state/homes/$id" 2>/dev/null
         fi
         put_pane "$id" "$tab"
         printf '%s' "$tokens" > "$state/panes/$id"
         case " $* " in *" --focus "*) echo "$id" > "$state/focus"; echo "$tab" > "$state/screen" ;; esac
         printf '{"id":"cli:pane:move","result":{"type":"pane_move","move_result":{"changed":true,"pane":%s,"source_layout":%s}}}\n' "$(pane_json "$id")" "$(layout_json "$from")"
+        ;;
+      close)
+        # The tab loses its zoom, whichever of its panes had it. Only where the
+        # plugin opened the pane does Herdr bring the zoom back.
+        need_pane "$3"
+        tab=$(tab_of "$3")
+        drop_pane "$3"
+        [ "$(cat "$state/homes/$3" 2>/dev/null)" = "$tab" ] || rm -f "$state/tabs/$tab/zoomed"
+        [ -n "$(panes_in "$tab")" ] || rm -rf "$state/tabs/$tab"
+        echo '{"id":"cli:pane:close","result":{"type":"ok"}}'
         ;;
       run)
         echo '{"id":"cli:pane:run","result":{"type":"ok"}}'
@@ -245,6 +260,8 @@ case "$1" in
         tab=$(cat "$state/screen" 2>/dev/null || echo w1:t1)
         pane=$(new_pane_id "${tab%%:*}")
         put_pane "$pane" "$tab"
+        mkdir -p "$state/homes"
+        echo "$tab" > "$state/homes/$pane"
         : > "$state/tabs/$tab/zoomed"
         echo "$pane" > "$state/focus"
         printf '{"id":"cli:plugin","result":{"type":"plugin_pane_opened","plugin_pane":{"entrypoint":"board","pane":%s}}}\n' "$(pane_json "$pane")"
@@ -361,17 +378,10 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-pub fn make_executable(script: &Path) {
-    let mut permissions = fs::metadata(script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(script, permissions).expect("chmod");
-}
-
 pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     let script = dir.join("herdr");
     let log = dir.join("herdr.log");
-    fs::write(&script, FAKE_HERDR).expect("write fake herdr");
-    make_executable(&script);
+    write_script(&script, FAKE_HERDR);
     (script, log)
 }
 
@@ -664,11 +674,9 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
     let script = dir.join("fake-planner");
     let reply_file = dir.join("fake-planner-reply.json");
     fs::write(&reply_file, reply).expect("reply");
-    fs::write(
+    write_script(
         &script,
         format!("#!/bin/sh\ncat '{}'\n", reply_file.display()),
-    )
-    .expect("script");
-    make_executable(&script);
+    );
     script
 }

@@ -2,14 +2,14 @@
 //! shows when an agent stops without one.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, list_agent, scrum, scrum_json, scrum_json_with_fake, scrum_with_stdin, write_config,
+    fake_herdr, list_agent, scrum, scrum_json, scrum_json_with_fake, scrum_with_stdin,
+    write_config, write_script,
 };
 
 /// A board with one started item, S-1, whose agent waits in a pane.
@@ -128,15 +128,13 @@ impl Started {
     fn notifications(&self, enabled: bool, then: &str) {
         let notifier = self.state.join("notify.sh");
         let log = self.state.join("notifications");
-        fs::write(
+        write_script(
             &notifier,
             format!(
                 "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n{then}\n",
                 log.display()
             ),
-        )
-        .expect("write notifier");
-        fs::set_permissions(&notifier, fs::Permissions::from_mode(0o755)).expect("chmod");
+        );
         write_config(
             &self.config,
             &format!(

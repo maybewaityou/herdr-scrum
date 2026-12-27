@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use crate::common::{fake_herdr, make_executable, write_config};
+use crate::common::{fake_herdr, write_config, write_script};
 
 /// Stands in for `launchctl` and `systemctl`: remembers whether the timer is
 /// loaded, and refuses what the real ones refuse.
@@ -45,16 +45,13 @@ impl Home {
             fs::create_dir_all(dir).expect("dir");
         }
         for name in ["launchctl", "systemctl"] {
-            fs::write(bin.join(name), FAKE_SCHEDULER).expect("scheduler");
-            make_executable(&bin.join(name));
+            write_script(bin.join(name), FAKE_SCHEDULER);
         }
         fake_herdr(&bin);
-        fs::write(
+        write_script(
             bin.join("notifier"),
             "#!/bin/sh\necho \"$1|$2\" >> \"$(dirname \"$0\")/../notifications\"\n",
-        )
-        .expect("notifier");
-        make_executable(&bin.join("notifier"));
+        );
         home.configure("[facilitator]\nenabled = true\nstandup_at = \"00:00\"");
         home.ok(&[
             "sprint", "start", "--name", "s1", "--days", "7", "--goal", "ship",
@@ -222,8 +219,7 @@ fn an_update_changes_what_the_installed_timer_runs() {
 
     // What `scripts/refresh-cli-link.sh` does; the old build is deleted later.
     let update = home.path("update");
-    fs::write(&update, "#!/bin/sh\necho \"updated $*\"\n").expect("update");
-    make_executable(&update);
+    write_script(&update, "#!/bin/sh\necho \"updated $*\"\n");
     fs::remove_file(&program).expect("the timer runs a link");
     std::os::unix::fs::symlink(&update, &program).expect("link");
     assert_eq!(home.tick().stdout, b"updated watch run\n");
@@ -267,7 +263,7 @@ fn a_run_that_fails_is_reported_once_and_shown_by_the_status() {
         let script = format!(
             "#!/bin/sh\necho '{{\"error\":{{\"code\":\"{code}\",\"message\":\"why\"}}}}' >&2\nexit 1\n"
         );
-        fs::write(&herdr, script).expect("herdr");
+        write_script(&herdr, script);
     };
     refuse("server_not_running");
     let output = home.tick();

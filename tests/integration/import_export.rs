@@ -1,11 +1,10 @@
 //! Importing items and exporting the board.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use serde_json::Value;
 
-use crate::common::{scrum, scrum_json, scrum_with_path};
+use crate::common::{scrum, scrum_json, scrum_with_path, write_script};
 
 #[test]
 fn m4_export_markdown_and_json() {
@@ -130,7 +129,7 @@ fn m7_import_github_issues_with_a_fake_gh() {
     fs::create_dir_all(&bin_dir).expect("bin dir");
 
     let gh = bin_dir.join("gh");
-    fs::write(
+    write_script(
         &gh,
         r#"#!/bin/sh
 case "$1 $2" in
@@ -145,11 +144,7 @@ JSON
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 "#,
-    )
-    .expect("write gh");
-    let mut permissions = fs::metadata(&gh).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&gh, permissions).expect("chmod");
+    );
 
     let output = scrum_with_path(
         &state,

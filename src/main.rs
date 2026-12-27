@@ -5,6 +5,8 @@ mod domain;
 mod herdr;
 mod service;
 mod store;
+#[cfg(test)]
+mod test_script;
 mod tui;
 
 use clap::Parser;
