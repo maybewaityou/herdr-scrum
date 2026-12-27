@@ -442,6 +442,13 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 `5·P1` or only the priority. In its title it shortens the status and keeps the number of
 items: `In Pr… (12)`.
 
+A column that is too long for the screen has the number of items out of sight in its
+lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
+and only when the selected card would leave the screen. A refresh keeps the same cards in
+view and the same item selected; a column that is at its top stays there and shows what is
+new. When you leave a column with `h` or `l` and return, the item you had selected there is
+selected again, or one near it if it has left the column.
+
 <a id="your-turn"></a>
 While items wait for you, the header starts with their number, such as
 `⚠ your turn: 3 (y)`. It counts the whole board, also what is off the screen, hidden by

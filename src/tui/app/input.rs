@@ -85,10 +85,7 @@ impl App {
                     form.show_end();
                 }
             }
-            None => {
-                self.view.clamp_selection();
-                self.view.clamp_details_scroll();
-            }
+            None => self.view.filter_changed(),
             _ => {}
         }
     }
