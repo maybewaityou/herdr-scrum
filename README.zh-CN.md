@@ -411,7 +411,8 @@ In Progress、Blocked 和 Review 的卡片还显示时长,例如 `12分钟`、`3
 - `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
 - `E` 编辑活跃冲刺,或正在查看的计划冲刺(名称、天数、目标)
 - `X` 请求确认后关闭冲刺(显示已完成点数、有多少未完成工作项返回 Backlog,以及多少项保持归档)
-- `P` 在活跃冲刺与 Backlog 之间切换所选工作项
+- `P` 在活跃冲刺与 Backlog 之间切换所选工作项;有标记的工作项时,[一起处理所有标记项](#marked-items)
+- `a` 选择所选工作项的[依赖](#dependencies)
 - `V` 选择看板显示什么:**当前工作**、**全部工作项**或某个冲刺(最新的在前);↑/↓ 选择,Enter 切换,Esc 关闭。看板会一直保持你选的视图,直到你重新选择,或在这个看板上启动冲刺。已关闭的冲刺是只读的
 - `G` 打开冲刺规划器(见下文)
 
@@ -524,13 +525,16 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。
 
+<a id="dependencies"></a>
 `item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护。这样的工作项你仍然可以接受,[自动接受](#自动接受automatic-acceptance)则会留给你决定。`item list --ready` 列出阻塞项都已完成、可以开始的 Ready 项。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
+
+在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
 
 `item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、标签、外部引用、截止日、估时与实际耗时。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`follow_ups`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`follow_ups`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 看板打开时不显示详情面板,整个高度都留给各列。按 `i` 在各列下方显示选中工作项的详情,再按一次隐藏。设置 `[ui] details = true` 后,打开看板就显示。按键只影响当前打开的看板,不会改动配置文件。
 
@@ -551,7 +555,8 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板还会向 SQLite 查询其他进程(例如 CLI)是否写入过,写入后约 250ms 内自动刷新;刷新期间写入的变化会在这次刷新之后立即显示。`[ui] refresh_secs` 仍控制 Agent 状态的周期轮询(1–300 秒)。
 
-在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 先清除标记,再清除过滤,每次只清除一样;两者都没有时才退出。
+<a id="marked-items"></a>
+在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`P` 把所有标记项一起加入活跃冲刺;全部已在冲刺里时,一起移回 Backlog。已完成、已取消、已归档或已在冲刺里的项会跳过,提示会说明处理了几项、跳过了几项以及原因。和 `A` 一样,已进入流程的项要确认后才会移出冲刺。`Esc` 先清除标记,再清除过滤,每次只清除一样;两者都没有时才退出。
 
 `item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事,但 Done 列除外:看板按完成时间排列它。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
@@ -1099,6 +1104,8 @@ TUI 的工作项操作与 CLI 对应:
 | `item move --to`(批量) | Space 标记后,`m` 一起移动 |
 | `item archive`(批量) | `A` 归档所有已标记项 |
 | `item unarchive` | `H` 显示 Archived 列,`A` 恢复已标记的归档项 |
+| `item depend` / `item undepend` | `a`(工作项清单;输入文字过滤,`Space` 添加或移除) |
+| — | `P`(加入活跃冲刺或移回 Backlog,也可处理所有标记项) |
 | `item rank` | `[` / `]`(同一优先级组内;Done 列除外) |
 | 撤销上一次移动 | `Ctrl-Z`(仅单项移动) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |

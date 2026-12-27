@@ -43,6 +43,7 @@ pub enum KeyAction {
     SprintReview,
     Retro,
     YourTurn,
+    Depend,
     FollowUps,
 }
 
@@ -88,6 +89,7 @@ pub struct Keymap {
     sprint_review: char,
     retro: char,
     your_turn: char,
+    depend: char,
     follow_ups: char,
 }
 
@@ -134,6 +136,7 @@ impl Default for Keymap {
             sprint_review: 'I',
             retro: 'T',
             your_turn: 'y',
+            depend: 'a',
             follow_ups: 'O',
         }
     }
@@ -142,9 +145,10 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `O`, `y`, `i`, `w` or
+    // they are bound elsewhere, an action that a user had on `O`, `a`, `y`, `i`, `w` or
     // `T` before keeps that key.
     ("follow_ups", KeyAction::FollowUps),
+    ("depend", KeyAction::Depend),
     ("your_turn", KeyAction::YourTurn),
     ("toggle_details", KeyAction::ToggleDetails),
     ("rework", KeyAction::Rework),
@@ -259,6 +263,7 @@ impl Keymap {
             KeyAction::SprintReview => self.sprint_review,
             KeyAction::Retro => self.retro,
             KeyAction::YourTurn => self.your_turn,
+            KeyAction::Depend => self.depend,
             KeyAction::FollowUps => self.follow_ups,
         }
     }
@@ -313,6 +318,7 @@ impl Keymap {
             KeyAction::SprintReview => self.sprint_review = character,
             KeyAction::Retro => self.retro = character,
             KeyAction::YourTurn => self.your_turn = character,
+            KeyAction::Depend => self.depend = character,
             KeyAction::FollowUps => self.follow_ups = character,
         }
     }
@@ -357,6 +363,7 @@ mod tests {
             ("T", "retro", KeyAction::Retro),
             ("i", "toggle_details", KeyAction::ToggleDetails),
             ("y", "your_turn", KeyAction::YourTurn),
+            ("a", "depend", KeyAction::Depend),
             ("O", "follow_ups", KeyAction::FollowUps),
         ] {
             let character = key.chars().next().unwrap();

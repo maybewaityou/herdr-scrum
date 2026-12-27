@@ -86,6 +86,11 @@ impl App {
                     form.show_end();
                 }
             }
+            Some(Modal::Dependencies) => {
+                if let Some(picker) = &mut self.view.dependency_picker {
+                    picker.filter_changed();
+                }
+            }
             None => self.view.filter_changed(),
             _ => {}
         }
@@ -108,6 +113,9 @@ impl App {
             Some(Modal::NewItem) => view.new_item.as_mut()?.input(),
             Some(Modal::SprintForm) => view.sprint_form.as_mut()?.input(),
             Some(Modal::SprintEditForm) => view.sprint_edit_form.as_mut()?.input(),
+            Some(Modal::Dependencies) => {
+                Some(Input::line(&mut view.dependency_picker.as_mut()?.filter))
+            }
             None if view.filter_mode => Some(Input::line(&mut view.filter)),
             None => None,
             // Named one by one, so that a new overlay has to decide.
@@ -124,6 +132,7 @@ impl App {
                 | Modal::PendingDone
                 | Modal::Round
                 | Modal::PendingArchive
+                | Modal::PendingUnplan
                 | Modal::PromptPreview
                 | Modal::PendingUnlink
                 | Modal::BatchMove
@@ -146,8 +155,8 @@ mod tests {
     use crate::domain::{ScrumEvent, Status};
     use crate::service::parse_plan;
     use crate::tui::app::forms::{
-        LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm,
-        PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm,
+        DependencyPicker, LinkField, LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction,
+        NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm,
         SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::app::test_support::*;
@@ -334,6 +343,14 @@ mod tests {
         check(
             |view| view.sprint_edit_form = Some(sprint_edit(SprintEditField::Goal)),
             |view| &mut view.sprint_edit_form.as_mut().unwrap().goal,
+            LINE,
+        );
+        check(
+            |view| {
+                let item = view.items[0].clone();
+                view.dependency_picker = Some(DependencyPicker::new(&item, vec![item.clone()]));
+            },
+            |view| &mut view.dependency_picker.as_mut().unwrap().filter,
             LINE,
         );
         check(

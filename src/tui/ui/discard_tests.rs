@@ -72,6 +72,15 @@ fn every_input_asks_before_what_was_entered_is_lost() {
                 assert!(!app.view.has_unsaved_input(), "{modal:?}");
                 continue;
             }
+            if modal == Modal::Dependencies {
+                // Only a filter: what was chosen is saved.
+                assert!(!app.view.has_unsaved_input());
+                let (_, footer) = screen(&app);
+                assert!(footer.ends_with(closes[1]), "{footer}");
+                press(&mut app, KeyCode::Esc);
+                assert!(!is_open(&app, modal));
+                continue;
+            }
             with_input.push(modal);
             let (above, footer) = screen(&app);
             assert!(footer.ends_with(twice), "{modal:?}: {footer}");
