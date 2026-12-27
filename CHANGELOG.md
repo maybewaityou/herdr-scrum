@@ -192,6 +192,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
+  Herdr needs about 2 ms, and one operation often makes several. The board now goes on as
+  soon as `herdr` has answered. The same goes for checks, the setup of a worktree and the
+  planner, which could take 50 ms longer than necessary.
 - Starting an agent takes five seconds longer: the board makes sure that it has no
   question of its own before it sends the brief.
 - When an agent does not start or does not get its brief, the message gives the reason
