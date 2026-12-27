@@ -348,8 +348,23 @@ impl Store {
     }
 
     pub fn move_item(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
+        self.move_as(board_id, key, to, EventKind::Moved)
+    }
+
+    /// Take back the last move of an item, which goes back `to` where it was.
+    pub fn undo_move(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
+        self.move_as(board_id, key, to, EventKind::MoveUndone)
+    }
+
+    fn move_as(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        to: Status,
+        kind: EventKind,
+    ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        move_in_tx(&tx, board_id, key, to)?;
+        move_in_tx(&tx, board_id, key, to, kind)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -370,7 +385,7 @@ impl Store {
         let mut seen = HashSet::new();
         for key in keys {
             if seen.insert(key.as_str()) {
-                move_in_tx(&tx, board_id, key, to)?;
+                move_in_tx(&tx, board_id, key, to, EventKind::Moved)?;
             }
         }
         tx.commit()?;
