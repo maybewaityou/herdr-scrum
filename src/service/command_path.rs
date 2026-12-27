@@ -129,6 +129,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
+    use crate::process::with_enough_time;
     use crate::test_script::write_script;
 
     const LONG: Duration = Duration::from_secs(30);
@@ -233,7 +234,7 @@ mod tests {
     #[test]
     fn a_shell_that_does_not_come_to_an_end_is_stopped() {
         let startup = "echo $$ >~/pid; sleep 60 & echo $! >~/child; sleep 60";
-        let home = shell::with_enough_time(|limit| {
+        let home = with_enough_time(|limit| {
             let home = tempfile::tempdir().expect("tempdir");
             let started = Instant::now();
 

@@ -273,6 +273,7 @@ mod tests {
     use super::*;
 
     use crate::domain::DodItem;
+    use crate::process::with_enough_time;
     use crate::service::moves::tests::new_item;
 
     fn dod(entries: &[(&str, Option<&str>)], timeout_secs: u64) -> DodConfig {
@@ -395,7 +396,7 @@ mod tests {
     #[test]
     fn a_slow_check_times_out() {
         let dir = tempfile::tempdir().expect("tempdir");
-        shell::with_enough_time(|limit| {
+        with_enough_time(|limit| {
             let secs = limit.as_secs();
             let started = Instant::now();
             // The shell waits for `sleep` here instead of becoming it.

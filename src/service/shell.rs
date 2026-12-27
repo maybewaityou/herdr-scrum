@@ -185,21 +185,11 @@ fn tail(text: &str, max_chars: usize) -> String {
     format!("…{end}")
 }
 
-/// What `attempt` returns once its time limit is long enough. It gives `None` if the
-/// command was stopped before it got as far as the test needs. On a busy machine, only
-/// starting a shell can take seconds.
-#[cfg(test)]
-pub(super) fn with_enough_time<T>(attempt: impl Fn(Duration) -> Option<T>) -> T {
-    [1, 2, 4, 8, 16]
-        .into_iter()
-        .find_map(|secs| attempt(Duration::from_secs(secs)))
-        .expect("it got far enough within 16 s")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use crate::process::with_enough_time;
     use crate::test_script::write_script;
 
     const LONG: Duration = Duration::from_secs(30);
