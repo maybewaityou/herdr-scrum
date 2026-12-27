@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
 use super::centered_rect_fixed;
 use super::i18n::{fill, tr};
-use super::theme::accent;
+use super::theme::{accent, hint_text, muted_text};
 use crate::service::StandupItem;
 use crate::service::retro::{action_line, render_data};
 use crate::tui::app::{RetroView, SprintReviewView, StandupView};
@@ -22,7 +22,7 @@ fn heading(text: &str) -> Line<'static> {
 }
 
 fn hint(text: &'static str) -> Line<'static> {
-    Line::from(Span::styled(tr(text), Style::default().fg(Color::DarkGray)))
+    Line::from(Span::styled(tr(text), Style::default().fg(hint_text())))
 }
 
 /// What to do about a document that exists already.
@@ -104,7 +104,7 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
             Span::raw(format!("{input}▏")),
             Span::styled(
                 format!("  {}", tr("Enter add · Esc cancel")),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(hint_text()),
             ),
         ]),
         (None, Some(message)) => Line::from(Span::styled(
@@ -290,7 +290,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         )),
         None => Line::from(Span::styled(
             "↑/↓ scroll · r refresh · w write markdown · Esc close",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     };
     frame.render_widget(
@@ -307,7 +307,7 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
     if items.is_empty() {
         lines.push(Line::from(Span::styled(
             "  none",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(muted_text()),
         )));
     } else {
         for item in items {

@@ -11,7 +11,7 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines};
 use super::i18n::{fill, tr};
 use super::refusal::joined;
-use super::theme::accent;
+use super::theme::{accent, hint_text, muted_text};
 use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
@@ -58,7 +58,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if item.archived_at.is_some() {
             lines.push(Line::from(Span::styled(
                 "archived:    yes · Space + A restores",
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(muted_text()),
             )));
         }
 
@@ -276,7 +276,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if events.is_empty() {
             lines.push(Line::from(Span::styled(
                 "events:      (none)",
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(muted_text()),
             )));
         } else {
             for event in events.iter().rev().take(10).rev() {
@@ -286,13 +286,13 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     } else {
         lines.push(Line::from(Span::styled(
             "No item selected. Use h/l and j/k to navigate.",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(muted_text()),
         )));
     }
 
     lines.push(Line::from(Span::styled(
         view.herdr_version.clone(),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(muted_text()),
     )));
 
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
@@ -480,7 +480,7 @@ pub(super) fn draw_item_detail(
     if detail.events.is_empty() {
         lines.push(Line::from(Span::styled(
             "  (none)",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(muted_text()),
         )));
     } else {
         for event in &detail.events {
@@ -531,7 +531,7 @@ pub(super) fn draw_item_detail(
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             footer,
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )))
         .alignment(Alignment::Center),
         chunks[1],
