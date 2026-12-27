@@ -316,6 +316,15 @@ impl BoardColumn {
     }
 }
 
+/// Why there is no card on the board, if the human can do something about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCards {
+    /// The board is new.
+    NoItems,
+    /// The filter hides all that the columns have.
+    Filtered,
+}
+
 /// How far a column is scrolled, always by whole cards. Only drawing knows how
 /// tall they are, so it decides, and keeps this for the next frame and the mouse.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -356,6 +365,9 @@ pub struct BoardView {
     /// whatever the filter hides.
     pub progress: Option<SprintProgress>,
     pub items: Vec<Item>,
+    /// The board has never had an item. `items` is also empty if the view lacks those
+    /// that there are.
+    pub no_items: bool,
     /// Per-item event cache; holds the selected item (and items selected
     /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
@@ -965,6 +977,17 @@ impl BoardView {
         let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
         column.sort(&mut items);
         items
+    }
+
+    /// `None` if there are cards, or if the columns of this view have nothing to show.
+    pub fn no_cards(&self) -> Option<NoCards> {
+        if self.no_items {
+            return Some(NoCards::NoItems);
+        }
+        let columns = self.columns().into_iter();
+        let items: Vec<&Item> = columns.flat_map(|column| self.items_of(column)).collect();
+        let is_filtered = !items.is_empty() && !items.iter().any(|item| self.matches_filter(item));
+        is_filtered.then_some(NoCards::Filtered)
     }
 
     pub fn matches_filter(&self, item: &Item) -> bool {

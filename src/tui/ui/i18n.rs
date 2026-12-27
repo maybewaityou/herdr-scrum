@@ -1238,6 +1238,14 @@ translations! {
         "yes" => "是",
         "no" => "否",
         "empty" => "空",
+        // The guide in place of the cards
+        " No items yet " => " 还没有工作项 ",
+        "Press {} to create an item" => "按 {} 新建工作项",
+        "Press {} to plan a sprint with the planner" => "按 {} 和规划器一起规划冲刺",
+        "Press {} to see all keys" => "按 {} 查看所有按键",
+        " Filter " => " 过滤 ",
+        "No item in this view matches the filter" => "当前视图里没有匹配过滤条件的工作项",
+        "Press {} to clear the filter" => "按 {} 清除过滤",
         "◀ start now ▶" => "◀ 立即开始 ▶",
         "◀ plan only ▶" => "◀ 仅计划 ▶",
     }

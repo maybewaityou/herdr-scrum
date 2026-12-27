@@ -23,6 +23,7 @@ mod details;
 mod dialogs;
 mod follow_ups;
 mod forms;
+mod guide;
 mod help;
 mod i18n;
 mod modal_hints;
@@ -64,6 +65,7 @@ use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
+use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
@@ -82,7 +84,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
         }
+        // The keys that these name do nothing while an overlay is open.
         if top.is_none() {
+            draw_guide(frame, view, &layout.columns);
             draw_footer(frame, view, layout.footer);
         }
     }

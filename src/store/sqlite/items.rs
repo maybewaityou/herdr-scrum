@@ -278,6 +278,16 @@ impl Store {
         Ok(query_item(&self.conn, board_id, key)?)
     }
 
+    /// Whether a board has ever had an item: archived ones count as well.
+    pub fn has_items(&self, board_id: i64) -> Result<bool, StoreError> {
+        let has_items = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item WHERE board_id = ?1)",
+            [board_id],
+            |row| row.get(0),
+        )?;
+        Ok(has_items)
+    }
+
     pub fn list_items(&self, board_id: i64, filter: ItemFilter) -> Result<Vec<Item>, StoreError> {
         let current_sprint_id = self.current_sprint(board_id)?.map(|sprint| sprint.id);
         let sprint_mode = match filter.sprint {
@@ -771,6 +781,22 @@ mod tests {
         assert_eq!(second.key, "S-2");
         assert_eq!(first.status, Status::Backlog);
         assert_eq!(first.labels, vec!["test".to_string()]);
+    }
+
+    #[test]
+    fn only_a_board_that_never_had_an_item_has_none() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store.get_or_create_board("other", "Other", None).unwrap();
+        assert!(!store.has_items(board.id).unwrap());
+
+        let item = store
+            .create_item(board.id, &new_item("first", None), None)
+            .expect("item");
+        assert!(store.has_items(board.id).unwrap());
+        store.archive_item(board.id, &item.key).expect("archive");
+        assert!(store.has_items(board.id).unwrap());
+        assert!(!store.has_items(other.id).unwrap());
     }
 
     #[test]

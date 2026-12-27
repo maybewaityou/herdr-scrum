@@ -436,6 +436,10 @@ file instead of a chat:
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
   `days`.
 
+A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+sprint with the [planner](#sprint-planner) and `?` shows all keys. It names the keys that
+you have set under `[keys]`, and is gone once the board has its first item.
+
 The board opens with the **Current work**: every unfinished item, and the done
 and cancelled items of the active sprint. It follows when a sprint closes or
 starts, also from the CLI or another board. Between sprints it leaves out only
@@ -1901,7 +1905,8 @@ The `startup` hook reapplies badges to every board after a server restart.
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
 Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
-clears it, and the selected item stays selected.
+clears it, and the selected item stays selected. If no item in the view matches, the board
+says so, with the key that clears the filter.
 
 What you write in the editor is not lost if it cannot be saved: a field is wrong, the
 title is empty, the database refuses it or the editor exits with an error. The message

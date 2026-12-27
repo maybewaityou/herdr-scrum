@@ -226,6 +226,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   while the dialog is open, nothing is cancelled. The TUI used to send you to the command
   line for this.
 
+- A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+  sprint with the planner and `?` shows all keys. If you have changed these keys under
+  `[keys]`, it names yours. It is gone once the board has its first item. If the filter hides
+  every item in the view, the board says that instead, with the key that clears the filter.
+  Until now the columns only said `empty`.
 - `boards` marks a board whose directory no longer exists with `(missing)`
   (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
 
