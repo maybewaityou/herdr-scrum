@@ -1,13 +1,16 @@
 //! The colour palette, chosen once before the first draw.
 
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 
 use crate::domain::Status;
+use crate::tui::input::Rgb;
 
-// Colour palette. The default is Tokyo Night (Night variant); `mono` keeps
-// the layout but uses only terminal-default colours.
+// The default is Tokyo Night, in the variant that suits the background of the
+// terminal; `mono` keeps the layout but uses only terminal-default colours.
 #[derive(Debug, Clone, Copy)]
 struct Theme {
+    /// All that has no colour of its own.
+    text: Color,
     accent: Color,
     on_accent: Color,
     selection_bg: Color,
@@ -17,10 +20,19 @@ struct Theme {
     muted_text: Color,
     /// Borders that step back behind the one in `accent`.
     muted_border: Color,
+    /// Cards in a column that is finished with.
+    dimmed: Style,
+    red: Color,
+    yellow: Color,
+    green: Color,
+    cyan: Color,
+    blue: Color,
+    gray: Color,
 }
 
 impl Theme {
-    fn tokyo() -> Self {
+    /// For dark terminals: the Night variant.
+    fn dark() -> Self {
         Self {
             accent: Color::Rgb(0x7a, 0xa2, 0xf7),
             on_accent: Color::Rgb(0x1a, 0x1b, 0x26),
@@ -29,11 +41,37 @@ impl Theme {
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
             muted_border: Color::Rgb(0x73, 0x7a, 0xa2),
+            ..Self::mono()
+        }
+    }
+
+    /// For light terminals: the hues of the Day variant, but darker, because those
+    /// are hard to read as text. Nothing is left to the terminal: what it shows as
+    /// yellow, gray or dimmed is often too pale on a light background.
+    fn light() -> Self {
+        let muted_text = Color::Rgb(0x45, 0x4c, 0x73);
+        Self {
+            text: Color::Rgb(0x2a, 0x35, 0x60),
+            accent: Color::Rgb(0x1d, 0x4a, 0x9e),
+            on_accent: Color::Rgb(0xff, 0xff, 0xff),
+            selection_bg: Color::Rgb(0xc0, 0xca, 0xec),
+            hint_key: Color::Rgb(0x00, 0x54, 0x6e),
+            hint_text: Color::Rgb(0x34, 0x3b, 0x58),
+            muted_text,
+            muted_border: Color::Rgb(0x74, 0x7c, 0xa6),
+            dimmed: Style::new().fg(muted_text),
+            red: Color::Rgb(0x9c, 0x10, 0x38),
+            yellow: Color::Rgb(0x6b, 0x4a, 0x00),
+            green: Color::Rgb(0x2f, 0x55, 0x16),
+            cyan: Color::Rgb(0x00, 0x54, 0x6e),
+            blue: Color::Rgb(0x1d, 0x4a, 0x9e),
+            gray: Color::Rgb(0x40, 0x47, 0x66),
         }
     }
 
     fn mono() -> Self {
         Self {
+            text: Color::Reset,
             accent: Color::White,
             on_accent: Color::Black,
             selection_bg: Color::DarkGray,
@@ -41,24 +79,76 @@ impl Theme {
             hint_text: Color::Gray,
             muted_text: Color::Gray,
             muted_border: Color::DarkGray,
+            dimmed: Style::new().add_modifier(Modifier::DIM),
+            red: Color::Red,
+            yellow: Color::Yellow,
+            green: Color::Green,
+            cyan: Color::Cyan,
+            blue: Color::Blue,
+            gray: Color::Gray,
+        }
+    }
+
+    /// The theme that the user calls `name`. Only the default, which is also what
+    /// unknown names mean, asks for the background of the terminal. Without an
+    /// answer it is dark.
+    fn choose(name: &str, background: impl FnOnce() -> Option<Rgb>) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "mono" | "monochrome" => Self::mono(),
+            "dark" => Self::dark(),
+            "light" => Self::light(),
+            _ if background().is_some_and(is_light) => Self::light(),
+            _ => Self::dark(),
         }
     }
 }
 
+/// The relative luminance of WCAG 2, from 0 to 1.
+fn luminance((red, green, blue): Rgb) -> f64 {
+    let linear = |channel: u8| {
+        let channel = f64::from(channel) / 255.0;
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+}
+
+/// Whether black has more contrast to `background` than white.
+fn is_light(background: Rgb) -> bool {
+    luminance(background) > 0.179
+}
+
 static THEME: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
 
-/// Select the TUI palette once, before the first draw. Unknown names fall
-/// back to the default Tokyo Night palette.
-pub fn set_theme(name: &str) {
-    let theme = match name.trim().to_ascii_lowercase().as_str() {
-        "mono" | "monochrome" => Theme::mono(),
-        _ => Theme::tokyo(),
-    };
-    let _ = THEME.set(theme);
+/// Select the TUI palette once, before the first draw. `background` asks the
+/// terminal for its colour, which takes time, and is only called if it matters.
+pub fn set_theme(name: &str, background: impl FnOnce() -> Option<Rgb>) {
+    let _ = THEME.set(Theme::choose(name, background));
 }
 
 fn theme() -> Theme {
-    *THEME.get_or_init(Theme::tokyo)
+    #[cfg(test)]
+    if let Some(theme) = TEST_THEME.get() {
+        return theme;
+    }
+    *THEME.get_or_init(Theme::dark)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The theme of one test: `THEME` is shared by all of them.
+    static TEST_THEME: std::cell::Cell<Option<Theme>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn text() -> Style {
+    Style::new().fg(theme().text)
+}
+
+pub(super) fn dimmed() -> Style {
+    theme().dimmed
 }
 
 pub(super) fn accent() -> Color {
@@ -89,14 +179,34 @@ pub(super) fn muted_border() -> Color {
     theme().muted_border
 }
 
+pub(super) fn red() -> Color {
+    theme().red
+}
+
+pub(super) fn yellow() -> Color {
+    theme().yellow
+}
+
+pub(super) fn green() -> Color {
+    theme().green
+}
+
+pub(super) fn cyan() -> Color {
+    theme().cyan
+}
+
+pub(super) fn gray() -> Color {
+    theme().gray
+}
+
 pub(super) fn status_color(status: Status) -> Color {
     match status {
-        Status::Backlog => Color::Gray,
-        Status::Ready => Color::Cyan,
-        Status::InProgress => Color::Green,
-        Status::Blocked => Color::Red,
-        Status::Review => Color::Yellow,
-        Status::Done => Color::Blue,
+        Status::Backlog => gray(),
+        Status::Ready => cyan(),
+        Status::InProgress => green(),
+        Status::Blocked => red(),
+        Status::Review => yellow(),
+        Status::Done => theme().blue,
         Status::Cancelled => muted_text(),
     }
 }
@@ -105,30 +215,27 @@ pub(super) fn status_color(status: Status) -> Color {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::style::Color;
+    use ratatui::style::{Color, Modifier};
 
-    use super::{Theme, accent, hint_text, muted_border, muted_text};
+    use super::{TEST_THEME, Theme, accent, hint_text, is_light, muted_border, muted_text};
+    use crate::domain::Status;
     use crate::tui::app::{BoardView, ItemDetailView, NewItemForm, SprintForm};
-    use crate::tui::ui::draw;
+    use crate::tui::ui::board::tests::busy_card;
+    use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{StatusText, draw};
 
-    /// The background of Tokyo Night, for which the default theme is made.
+    /// The background of Tokyo Night, for which the dark theme is made.
     const NIGHT: Color = Color::Rgb(0x1a, 0x1b, 0x26);
+    /// That of its Day variant, for the light theme. Few light terminals are darker,
+    /// and on lighter ones dark text has more contrast.
+    const DAY: Color = Color::Rgb(0xe1, 0xe2, 0xe7);
 
-    /// The relative luminance of WCAG 2.
     fn luminance(color: Color) -> f64 {
         let Color::Rgb(red, green, blue) = color else {
             panic!("the terminal decides what {color} looks like");
         };
-        let linear = |channel: u8| {
-            let channel = f64::from(channel) / 255.0;
-            if channel <= 0.04045 {
-                channel / 12.92
-            } else {
-                ((channel + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        super::luminance((red, green, blue))
     }
 
     /// The contrast ratio of WCAG 2, from 1 to 21.
@@ -150,11 +257,11 @@ mod tests {
     }
 
     #[test]
-    fn the_default_theme_is_readable_on_its_background() {
+    fn the_dark_theme_is_readable_on_its_background() {
         let black_on_white = contrast(Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
         assert!((black_on_white - 21.0).abs() < 0.001, "{black_on_white}");
 
-        let theme = Theme::tokyo();
+        let theme = Theme::dark();
         for (name, color) in [
             ("accent", theme.accent),
             ("hint_key", theme.hint_key),
@@ -170,9 +277,164 @@ mod tests {
     }
 
     #[test]
+    fn the_light_theme_is_readable_on_its_background() {
+        // Without `..`, so that a new colour has to be added here.
+        let Theme {
+            text,
+            accent,
+            on_accent,
+            selection_bg,
+            hint_key,
+            hint_text,
+            muted_text,
+            muted_border,
+            dimmed,
+            red,
+            yellow,
+            green,
+            cyan,
+            blue,
+            gray,
+        } = Theme::light();
+        let dimmed = dimmed.fg.expect("a colour for finished items");
+        for (name, color) in [
+            ("text", text),
+            ("accent", accent),
+            ("hint_key", hint_key),
+            ("hint_text", hint_text),
+            ("muted_text", muted_text),
+            ("dimmed", dimmed),
+            ("red", red),
+            ("yellow", yellow),
+            ("green", green),
+            ("cyan", cyan),
+            ("blue", blue),
+            ("gray", gray),
+        ] {
+            for background in [DAY, selection_bg] {
+                let contrast = contrast(color, background);
+                assert!(contrast >= 4.5, "{name} on {background}: {contrast:.2}");
+            }
+        }
+        assert!(contrast(on_accent, accent) >= 4.5);
+        let border = contrast(muted_border, DAY);
+        assert!(border >= 3.0, "{border:.2}");
+        assert!(border < contrast(accent, DAY), "{border:.2}");
+    }
+
+    /// A board with an item in every column, and as much on it as possible.
+    fn busy_board() -> BoardView {
+        let mut board = busy_card();
+        let item = board.items[0].clone();
+        board.marked.insert(item.key.clone());
+        board.show_details = true;
+        board.show_cancelled = true;
+        board.show_archived = true;
+        board.product_goal = Some("plan a sprint".to_string());
+        board.your_turns.insert(item.key.clone());
+        board.error(StatusText::verbatim("it failed"));
+        for status in Status::ALL {
+            let mut item = item.clone();
+            item.id = board.items.len() as i64 + 1;
+            item.key = format!("S-{}", item.id);
+            item.status = status;
+            board.items.push(item);
+        }
+        board
+    }
+
+    /// Check all that `view` shows on a light terminal. Going through the cells also
+    /// finds text without a colour from the theme, and colours that do not go together.
+    fn assert_readable(name: &str, view: &BoardView) {
+        let mut terminal = Terminal::new(TestBackend::new(160, 50)).expect("terminal");
+        terminal.draw(|frame| draw(frame, view)).expect("draw");
+        for cell in terminal.backend().buffer().content() {
+            let symbol = cell.symbol();
+            if symbol.trim().is_empty() {
+                continue;
+            }
+            let background = if cell.bg == Color::Reset {
+                DAY
+            } else {
+                cell.bg
+            };
+            // Frames, and the lines of the charts.
+            let is_line = symbol
+                .starts_with(|it| matches!(it, '\u{2500}'..='\u{257f}' | '\u{2800}'..='\u{28ff}'));
+            let needed = if is_line { 3.0 } else { 4.5 };
+            let contrast = contrast(cell.fg, background);
+            assert!(contrast >= needed, "{symbol} in {name}: {contrast:.2}");
+            assert!(!cell.modifier.contains(Modifier::DIM), "{symbol} in {name}");
+        }
+    }
+
+    #[test]
+    fn everything_on_a_light_screen_is_readable() {
+        TEST_THEME.set(Some(Theme::light()));
+        let mut board = busy_board();
+        for column in 0..board.columns().len() {
+            board.selected_col = column;
+            assert_readable(&format!("column {column}"), &board);
+        }
+        for modal in MODALS {
+            assert_readable(&format!("{modal:?}"), &opened(modal));
+        }
+        TEST_THEME.set(None);
+    }
+
+    #[test]
+    fn the_default_theme_follows_the_background() {
+        let light = Theme::light().accent;
+        let dark = Theme::dark().accent;
+        let never = || panic!("nobody has to ask the terminal");
+        for (name, accent) in [
+            ("dark", dark),
+            ("light", light),
+            (" Light ", light),
+            ("mono", Theme::mono().accent),
+            ("monochrome", Theme::mono().accent),
+        ] {
+            assert_eq!(Theme::choose(name, never).accent, accent, "{name}");
+        }
+        for name in ["default", "tokyo-night"] {
+            for (background, accent) in [
+                (None, dark),
+                (Some((0x1a, 0x1b, 0x26)), dark),
+                (Some((0xe1, 0xe2, 0xe7)), light),
+            ] {
+                let theme = Theme::choose(name, || background);
+                assert_eq!(theme.accent, accent, "{name}, {background:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_background_is_light_if_black_is_easier_to_read_on_it() {
+        // White, Solarized Light, Gruvbox Light and Catppuccin Latte.
+        for background in [
+            (0xff, 0xff, 0xff),
+            (0xfd, 0xf6, 0xe3),
+            (0xfb, 0xf1, 0xc7),
+            (0xef, 0xf1, 0xf5),
+        ] {
+            assert!(is_light(background), "{background:?}");
+        }
+        // Black, Solarized Dark, Nord and One Dark.
+        for background in [
+            (0x00, 0x00, 0x00),
+            (0x00, 0x2b, 0x36),
+            (0x2e, 0x34, 0x40),
+            (0x28, 0x2c, 0x34),
+        ] {
+            assert!(!is_light(background), "{background:?}");
+        }
+    }
+
+    #[test]
     fn mono_leaves_every_colour_to_the_terminal() {
         // Without `..`, so that a new colour has to be added here.
         let Theme {
+            text,
             accent,
             on_accent,
             selection_bg,
@@ -180,8 +442,17 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            dimmed,
+            red,
+            yellow,
+            green,
+            cyan,
+            blue,
+            gray,
         } = Theme::mono();
+        assert_eq!(dimmed.fg, None);
         for color in [
+            text,
             accent,
             on_accent,
             selection_bg,
@@ -189,6 +460,12 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            red,
+            yellow,
+            green,
+            cyan,
+            blue,
+            gray,
         ] {
             assert!(
                 !matches!(color, Color::Rgb(..) | Color::Indexed(_)),
@@ -241,9 +518,9 @@ mod tests {
         assert_eq!(color_of(&detail, "Refresh"), footer);
     }
 
-    /// Terminal themes make this colour so dark that text in it disappears.
+    /// A colour from elsewhere may be unreadable on a light or a dark background.
     #[test]
-    fn only_the_theme_uses_dark_gray() {
+    fn only_the_theme_names_colours() {
         let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/ui");
         for entry in std::fs::read_dir(directory).expect("directory") {
             let path = entry.expect("entry").path();
@@ -251,7 +528,9 @@ mod tests {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("source");
-            assert!(!source.contains("DarkGray"), "{}", path.display());
+            for name in ["Color::", "Modifier::DIM"] {
+                assert!(!source.contains(name), "{name} in {}", path.display());
+            }
         }
     }
 }

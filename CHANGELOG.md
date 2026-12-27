@@ -63,6 +63,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   What happened before the upgrade, or is in an older backup, does not always tell who did
   it. A block then counts as yours, and a Completion Report as the agent's if the item had
   one.
+- The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
+  points as the burndown and `sprint close`. A sprint without any points counts its items:
+  `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -213,6 +216,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   stays until you choose again or start a sprint on that board.
 - The TUI header names the view before the Product Goal: *Current work*, *All items*
   or the sprint with its state. *All items* used to look like the active sprint.
+- The TUI header always has room for the progress and the days left of the sprint at 80
+  columns, where a long goal or name used to push the days off the screen. If not everything
+  fits, it leaves out the dates first, then the Product Goal and the names of the board and
+  the sprint. The days left are translated into Chinese now.
 - A card in the Backlog column says `this sprint` if the item is already in the
   active sprint.
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
@@ -269,6 +276,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   never cover the footer. It names what Enter does in the field you are in, and the keys
   to scroll only when there is more to see. In a narrow window the key that closes the
   overlay always stays.
+- The cumulative flow (`F`) stacks the statuses, from Done at the bottom to Backlog at
+  the top, so that it shows the total of each day and where work piles up. Before, it had
+  a separate line for each status. The legend now stands beside the chart with the counts
+  of the latest day. It used to cover the latest days, or was missing in a small window.
+  Each status has a pattern as well as a colour, and a sprint with a single day fills the
+  chart instead of showing a few dots.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -495,6 +508,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   reload is in Chinese: in the header and in the standup, Sprint Review and
   Retrospective. Most of it was in English. The errors and warnings of the store, the
   services and Git that follow it stay in English, as in the CLI.
+- The board can be read in a light terminal without any settings. Its default colours were
+  made for a dark background, and on a light one the footer almost disappeared. The board
+  now asks the terminal for its background when it opens, also in a Herdr pane, and takes
+  a light variant of Tokyo Night if that suits it. Without a quick answer it is dark, as
+  before, and nothing changes in dark terminals. `[ui] theme = "light"` or `"dark"`
+  decides it for good; `"default"` and `"mono"` still work.
 
 ## [0.3.0] - 2026-12-26
 

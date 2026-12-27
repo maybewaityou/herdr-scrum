@@ -9,12 +9,14 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::help::key_label;
 use super::i18n::{fill, tr};
-use super::theme::{accent, muted_border, muted_text, on_accent, selection_bg};
+use super::theme::{
+    accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
+};
 use super::wrap::{clamped, hanging};
 use super::{fit_count, fit_line, pending_label, step_label};
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, Sprint, SprintState,
-    Status,
+    AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, SprintProgress,
+    SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -66,17 +68,6 @@ pub(super) fn board_layout(view: &BoardView, area: Rect) -> BoardLayout {
     }
 }
 
-/// Sprint cycle: its date range, plus days left while it is active.
-fn sprint_schedule(sprint: &Sprint) -> String {
-    let dates = format!("{} → {}", sprint.starts_on, sprint.ends_on);
-    if sprint.state == SprintState::Active {
-        let days = sprint.days_left(ZonedDateTime::now().date()).unwrap_or(0);
-        format!("{dates} · {days}d left")
-    } else {
-        dates
-    }
-}
-
 /// Names the view on screen, for the header and status messages.
 pub fn sprint_view_label(view: &BoardView) -> String {
     match view.sprint_view {
@@ -94,84 +85,142 @@ pub fn sprint_view_label(view: &BoardView) -> String {
 
 /// The board and its sprint in the border, and the status line inside.
 pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
-    let viewed_sprint = view.viewed_sprint();
-    let sprint_label = match (viewed_sprint, view.sprint_view) {
-        // The view already names it.
-        (Some(sprint), SprintView::Sprint(_)) => sprint_schedule(sprint),
-        (Some(sprint), _) => format!("{} · {}", sprint.name, sprint_schedule(sprint)),
-        (None, _) => tr("no active sprint").to_string(),
-    };
-
-    let filter = if view.filter_mode {
-        format!("filter: {}_  ·  ", view.filter)
-    } else if !view.filter.is_empty() {
-        format!("filter: {}  ·  ", view.filter)
-    } else {
-        String::new()
-    };
-
-    // An active sprint in its last day gets a warning-coloured header.
-    let sprint_ending = viewed_sprint
-        .filter(|sprint| sprint.state == SprintState::Active)
-        .and_then(|sprint| sprint.days_left(ZonedDateTime::now().date()))
-        .is_some_and(|days| days <= 1);
-    let overdue = viewed_sprint.and_then(|sprint| sprint.days_overdue(ZonedDateTime::now().date()));
-    let sprint_ending = sprint_ending || overdue.is_some();
-    let sprint_label = match overdue {
-        Some(days) => format!(
-            "⚠ {sprint_label} · {}",
-            fill("overdue {}d · X to close", &[days.to_string()])
-        ),
-        None if sprint_ending => format!("⚠ {sprint_label}"),
-        None => sprint_label,
-    };
-    let sprint_style = if sprint_ending {
-        Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default()
-    };
-
-    let mut title = Line::from(vec![
-        Span::styled(
-            " Scrum ",
-            Style::default()
-                .fg(on_accent())
-                .bg(accent())
-                .add_modifier(Modifier::BOLD),
-        ),
-        // First, because everything after it can be long.
-        your_turn(view),
-        Span::raw(format!("  {}  ·  {filter}", view.board_name)),
-        // Before the Product Goal, whose length could push it off the screen.
-        Span::styled(
-            sprint_view_label(view),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("  ·  "),
-        Span::styled(sprint_label, sprint_style),
-        Span::raw(" "),
-    ]);
     let width = usize::from(area.width.saturating_sub(2));
-    if let Some(goal) = &view.product_goal {
-        // The goal gives way to the sprint, down to a few words.
-        let space = width.saturating_sub(title.width() + 5).clamp(16, 48);
-        let goal = Span::styled(format!("◆ {goal}"), Style::default().fg(accent()));
-        let goal = fit_line(Line::from(goal), space);
-        title.spans.splice(5..5, goal.spans);
-        title.spans.insert(6, Span::raw("  ·  "));
-    }
-
     let mut block = Block::default()
         .borders(Borders::ALL)
-        .title(fit_line(title, width));
+        .title(title_line(view, width));
     if view.new_version {
         // In the border, where it takes no room from results and errors.
         block = block.title_bottom(new_version_line(view, width));
     }
     let status = Paragraph::new(fit_line(status_line(view), width)).block(block);
     frame.render_widget(status, area);
+}
+
+/// Columns of a line that nothing has taken yet.
+struct Room(usize);
+
+impl Room {
+    /// `text` and `separator` columns next to it, if there is room for `least` columns
+    /// of it. It is cut to what there is. If there is not, nothing after it gets any
+    /// room either: it matters less.
+    fn take(&mut self, text: &str, separator: usize, least: usize) -> Option<String> {
+        let room = self.0.saturating_sub(separator);
+        if room < least.min(Span::raw(text).width()) {
+            self.0 = 0;
+            return None;
+        }
+        let text = fit_line(Line::from(text.to_string()), room);
+        self.0 = room - text.width();
+        Some(text.to_string())
+    }
+
+    fn take_whole(&mut self, text: &str, separator: usize) -> Option<String> {
+        self.take(text, separator, usize::MAX)
+    }
+}
+
+/// The board, the view and its sprint, in at most `width` columns.
+///
+/// What waits for the human, the progress of the sprint and the days left have their
+/// room first. The others get what is left in this order: the filter and the view, the
+/// key that closes an overdue sprint, the names of the sprint and the board, the Product
+/// Goal, and the dates.
+fn title_line(view: &BoardView, width: usize) -> Line<'static> {
+    const SEPARATOR: &str = "  ·  ";
+    const DOT: &str = " · ";
+    /// Less than this says nothing about a goal or a name.
+    const LEAST: usize = 12;
+    const LONGEST_GOAL: usize = 48;
+
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let badge = bold.fg(on_accent()).bg(accent());
+    // What waits comes first, because everything after it can be long.
+    let mut title = Line::from(vec![Span::styled(" Scrum ", badge), your_turn(view)]);
+    title.push_span("  ");
+
+    let sprint = view.viewed_sprint();
+    let today = ZonedDateTime::now().date();
+    let active = sprint.filter(|sprint| sprint.state == SprintState::Active);
+    let days_left = active.and_then(|sprint| sprint.days_left(today));
+    let overdue = active.and_then(|sprint| sprint.days_overdue(today));
+    // An active sprint in its last day gets a warning-coloured header.
+    let is_ending = days_left.is_some_and(|days| days <= 1);
+    let (mark, sprint_style) = if is_ending {
+        ("⚠ ", bold.fg(yellow()))
+    } else {
+        ("", Style::default())
+    };
+    let days = match overdue {
+        Some(days) => Some(fill("overdue {}d", &[days.to_string()])),
+        None => days_left.map(|days| fill("{}d left", &[days.to_string()])),
+    };
+    let progress = match sprint {
+        Some(_) => view.progress.map(progress_label),
+        None => Some(tr("no active sprint").to_string()),
+    };
+    let facts: Vec<String> = [progress, days].into_iter().flatten().collect();
+
+    let taken = [SEPARATOR, mark, &facts.join(DOT), " "];
+    let taken: usize = taken.iter().map(|text| Span::raw(*text).width()).sum();
+    let mut room = Room(width.saturating_sub(title.width() + taken));
+
+    let filter = if view.filter_mode {
+        format!("filter: {}_{SEPARATOR}", view.filter)
+    } else if !view.filter.is_empty() {
+        format!("filter: {}{SEPARATOR}", view.filter)
+    } else {
+        String::new()
+    };
+    let shown = Line::from(vec![
+        Span::raw(filter),
+        Span::styled(sprint_view_label(view), bold),
+    ]);
+    let mut shown = fit_line(shown, room.0);
+    room.0 = room.0.saturating_sub(shown.width());
+
+    let between = Span::raw(SEPARATOR).width();
+    let dot = Span::raw(DOT).width();
+    let close = overdue.and_then(|_| room.take_whole(tr("X to close"), dot));
+    // The view of a sprint names it already.
+    let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
+    let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
+    if let Some(board) = room.take(&view.board_name, between, LEAST) {
+        shown.spans.insert(0, Span::raw(board + SEPARATOR));
+    }
+    let goal = view.product_goal.as_ref().and_then(|goal| {
+        let goal = fit_line(Line::from(format!("◆ {goal}")), LONGEST_GOAL);
+        room.take(&goal.to_string(), between, LEAST)
+    });
+    let dates = sprint.and_then(|sprint| {
+        let dates = format!("{} → {}", sprint.starts_on, sprint.ends_on);
+        room.take_whole(&dates, dot)
+    });
+
+    title.spans.append(&mut shown.spans);
+    if let Some(goal) = goal {
+        title.push_span(SEPARATOR);
+        title.push_span(Span::styled(goal, Style::default().fg(accent())));
+    }
+    let parts = [name, dates].into_iter().flatten();
+    let parts: Vec<String> = parts.chain(facts).chain(close).collect();
+    title.push_span(SEPARATOR);
+    title.push_span(Span::styled(
+        mark.to_string() + &parts.join(DOT),
+        sprint_style,
+    ));
+    title.push_span(" ");
+    fit_line(title, width)
+}
+
+/// Such as `12/40pt`.
+fn progress_label(progress: SprintProgress) -> String {
+    match progress {
+        SprintProgress::Points { done, total } => format!("{done}/{total}pt"),
+        SprintProgress::Items { done, total } => {
+            fill("{}/{} items", &[done.to_string(), total.to_string()])
+        }
+    }
 }
 
 /// How many items wait for the human, on the whole board, and the key that goes to
@@ -183,9 +232,7 @@ fn your_turn(view: &BoardView) -> Span<'static> {
     }
     let key = key_label(view, KeyAction::YourTurn);
     let text = fill("your turn: {} ({})", &[count.to_string(), key]);
-    let style = Style::default()
-        .fg(Color::Yellow)
-        .add_modifier(Modifier::BOLD);
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     Span::styled(format!("  ⚠ {text}"), style)
 }
 
@@ -193,9 +240,7 @@ fn your_turn(view: &BoardView) -> Span<'static> {
 /// pane gets fewer words, but always the key and what to do after it.
 fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
     let key = key_label(view, KeyAction::Quit);
-    let style = Style::default()
-        .fg(Color::Yellow)
-        .add_modifier(Modifier::BOLD);
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     let line = |template| {
         let text = fill(template, &[&key]);
         Line::from(Span::styled(format!(" {text} "), style))
@@ -220,7 +265,7 @@ fn status_line(view: &BoardView) -> Line<'static> {
     // normal item count.
     let style = |is_error| {
         if is_error {
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+            Style::default().fg(red()).add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         }
@@ -228,12 +273,9 @@ fn status_line(view: &BoardView) -> Line<'static> {
     let mut parts = vec![(view.status.to_string(), style(view.status_is_error))];
     if !view.marked.is_empty() {
         let count = view.marked.len().to_string();
-        parts.push((
-            fill("{} marked", &[count]),
-            Style::default().fg(Color::Green),
-        ));
+        parts.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
-    parts.push((operations(view), Style::default().fg(Color::Yellow)));
+    parts.push((operations(view), Style::default().fg(yellow())));
     parts.push((view.notice.to_string(), style(view.notice_is_error)));
     parts.push((item_count(view), style(false)));
 
@@ -303,7 +345,7 @@ fn card_lines(
             .bg(selection_bg())
             .add_modifier(Modifier::BOLD)
     } else if view.columns()[column].is_dim() {
-        Style::default().add_modifier(Modifier::DIM)
+        dimmed()
     } else {
         Style::default()
     };
@@ -342,8 +384,8 @@ fn card_heading(
         Span::styled(item.key.clone(), style.fg(accent())),
     ]);
     for (shown, mark, color) in [
-        (view.marked.contains(&item.key), " ✓", Color::Green),
-        (has_open_blockers(view, item), " ⛓", Color::Yellow),
+        (view.marked.contains(&item.key), " ✓", green()),
+        (has_open_blockers(view, item), " ⛓", yellow()),
         (item.goal_item, " ◎", accent()),
     ] {
         if shown {
@@ -363,7 +405,7 @@ fn card_heading(
     ];
     let mut meta = meta.into_iter().map(Span::raw);
     if let Some(meta) = meta.find(|meta| meta.width() <= room) {
-        heading.push_span(meta.style(style.fg(Color::Gray)));
+        heading.push_span(meta.style(style.fg(gray())));
     }
     fit_line(heading, width)
 }
@@ -400,24 +442,24 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             ),
             None => tr(review.step.label()).to_string(),
         };
-        states.push((WARNING, text, Color::Yellow));
+        states.push((WARNING, text, yellow()));
     } else if let Some(finalize) = view.stopped_finalize(item) {
-        states.push((WARNING, tr(finalize.label()).to_string(), Color::Yellow));
+        states.push((WARNING, tr(finalize.label()).to_string(), yellow()));
     }
     if view.completions.get(&item.id) == Some(&Completion::Missing) {
-        states.push((WARNING, tr("no report").to_string(), Color::Yellow));
+        states.push((WARNING, tr("no report").to_string(), yellow()));
     }
     if view.not_ready.contains_key(&item.id) {
-        states.push((WARNING, tr("not ready").to_string(), Color::Yellow));
+        states.push((WARNING, tr("not ready").to_string(), yellow()));
     }
 
     // Its name is in the details: it repeats the board and the key.
     let pane_id = item.pane_id.as_ref();
     if let Some(status) = pane_id.and_then(|pane_id| view.agent_status.get(pane_id)) {
         let color = match AgentStatus::parse(status) {
-            AgentStatus::Working => Color::Green,
-            AgentStatus::Blocked => Color::Yellow,
-            AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => Color::Gray,
+            AgentStatus::Working => green(),
+            AgentStatus::Blocked => yellow(),
+            AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => gray(),
         };
         states.push(("● ", status.clone(), color));
     }
@@ -431,9 +473,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         && review.state != ReviewState::Cancelled
     {
         let color = match review.state {
-            ReviewState::Pending => Color::Yellow,
-            ReviewState::Approved => Color::Green,
-            ReviewState::Rejected => Color::Red,
+            ReviewState::Pending => yellow(),
+            ReviewState::Approved => green(),
+            ReviewState::Rejected => red(),
             ReviewState::Cancelled => muted_text(),
         };
         states.push(("", tr(review.state.label()).to_string(), color));
@@ -443,9 +485,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         && finalize.state != FinalizeState::Cancelled
     {
         let color = match finalize.state {
-            FinalizeState::Pending => Color::Yellow,
-            FinalizeState::Completed => Color::Green,
-            FinalizeState::Failed => Color::Red,
+            FinalizeState::Pending => yellow(),
+            FinalizeState::Completed => green(),
+            FinalizeState::Failed => red(),
             FinalizeState::Cancelled => muted_text(),
         };
         states.push(("", tr(finalize.state.label()).to_string(), color));
@@ -464,7 +506,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             SpawnKind::Start | SpawnKind::Rework => false,
         };
         if !already_shown {
-            states.push(("", pending_label(pending), Color::Yellow));
+            states.push(("", pending_label(pending), yellow()));
         }
     }
     if let Some(due) = &item.due_on {
@@ -473,9 +515,9 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             && item.archived_at.is_none()
             && !matches!(item.status, Status::Done | Status::Cancelled);
         states.push(if overdue {
-            ("", format!("due {due} · overdue"), Color::Yellow)
+            ("", format!("due {due} · overdue"), yellow())
         } else {
-            ("", format!("due {due}"), Color::Gray)
+            ("", format!("due {due}"), gray())
         });
     }
     if view.marks_sprint(item) {
@@ -486,7 +528,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         states.push(("", text, check_color(round.state)));
     }
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
-        states.push(("", tr(review.step.label()).to_string(), Color::Yellow));
+        states.push(("", tr(review.step.label()).to_string(), yellow()));
     }
     states
 }
@@ -644,7 +686,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         let title_style = if selected_column {
             Style::default().fg(accent()).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::Gray)
+            Style::default().fg(gray())
         };
         let width = usize::from(inner.width);
         let title = column_title(tr(column.label()), cards.cards.len(), width);
@@ -676,9 +718,9 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
 
 pub(super) fn check_color(state: CheckState) -> Color {
     match state {
-        CheckState::Pending | CheckState::Running | CheckState::Cancelled => Color::Yellow,
-        CheckState::Passed => Color::Green,
-        CheckState::Failed => Color::Red,
+        CheckState::Pending | CheckState::Running | CheckState::Cancelled => yellow(),
+        CheckState::Passed => green(),
+        CheckState::Failed => red(),
     }
 }
 
@@ -706,7 +748,7 @@ pub(super) fn contains(rect: Rect, x: u16, y: u16) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     use ratatui::Terminal;
@@ -719,8 +761,8 @@ mod tests {
     use std::time::Instant;
 
     use crate::domain::{
-        Assignment, AutoReviewStep, ItemFinalize, Message, ReviewState, SprintState, Status,
-        StopCause, Waiting,
+        Assignment, AutoReviewStep, ItemFinalize, Message, ReviewState, Sprint, SprintState,
+        Status, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -745,6 +787,11 @@ mod tests {
         [cells[0].concat(), cells[1].concat()]
     }
 
+    const PROGRESS: SprintProgress = SprintProgress::Points {
+        done: 12,
+        total: 40,
+    };
+
     /// A board with a long goal and sprint name, in both languages.
     fn crowded_views() -> [(Locale, BoardView); 2] {
         [
@@ -768,6 +815,7 @@ mod tests {
                 product_goal: Some(goal.repeat(4)),
                 sprints: vec![sprint.clone()],
                 sprint: Some(sprint),
+                progress: Some(PROGRESS),
                 ..sample_view()
             };
             (locale, view)
@@ -782,10 +830,7 @@ mod tests {
             let failure = "S-7 is Backlog; only an item in Review can be returned for Rework";
             view.error(StatusText::verbatim(failure));
             let sprint = view.sprint.clone().expect("sprint");
-            for (sprint_view, goal) in [
-                (SprintView::CurrentWork, "  ·  ◆ "),
-                (SprintView::Sprint(sprint.id), ""),
-            ] {
+            for sprint_view in [SprintView::CurrentWork, SprintView::Sprint(sprint.id)] {
                 view.sprint_view = sprint_view;
                 let [title, status] = header(&view, 80);
                 let count = fill("{} items", &["1"]);
@@ -793,13 +838,190 @@ mod tests {
                     status.starts_with(&format!("│{failure}  ·  {count} ")),
                     "{status}"
                 );
-                let label: String = sprint_view_label(&view).chars().take(20).collect();
-                let start = format!("filter: retry  ·  {label}{goal}");
+                let label: String = sprint_view_label(&view).chars().take(10).collect();
+                let start = format!("filter: retry  ·  {label}");
                 assert!(title.contains(&start), "{title}");
-                assert_eq!(title.contains("…  ·  ⚠ "), !goal.is_empty(), "{title}");
-                let end = title.trim_end_matches(['─', '┐']);
-                assert!(end.ends_with('…'), "{title}");
+                assert!(title.contains("  ·  ⚠ 12/40pt · "), "{title}");
             }
+        }
+    }
+
+    /// The active sprint, which ends in `days` days: today with 1, yesterday with 0.
+    fn sprint_with(days: i64) -> Sprint {
+        let today = ZonedDateTime::now().date();
+        let day = |offset: i64| {
+            let day = today.checked_add(jiff::Span::new().days(offset));
+            day.expect("a date").to_string()
+        };
+        Sprint {
+            name: "sprint-12".to_string(),
+            starts_on: day(days - 14),
+            ends_on: day(days - 1),
+            ..burndown_sprint()
+        }
+    }
+
+    const GOALS: [(Locale, &str); 2] = [
+        (
+            Locale::En,
+            "Plan, start and accept work without ever leaving the terminal",
+        ),
+        (
+            Locale::Zh,
+            "不离开终端就能规划、启动、审核并接受所有的工作，随时知道进展",
+        ),
+    ];
+
+    /// A board with a Product Goal, whose active sprint ends in `days` days.
+    fn sprint_board(goal: &str, days: i64) -> BoardView {
+        let sprint = sprint_with(days);
+        BoardView {
+            board_name: "herdr-scrum".to_string(),
+            product_goal: Some(goal.to_string()),
+            sprints: vec![sprint.clone()],
+            sprint: Some(sprint),
+            progress: Some(PROGRESS),
+            ..sample_view()
+        }
+    }
+
+    /// The title of the board without its frame.
+    fn title(view: &BoardView, width: u16) -> String {
+        let [title, _] = header(view, width);
+        title.trim_matches(['┌', '─', '┐']).trim().to_string()
+    }
+
+    #[test]
+    fn the_header_shows_the_progress_and_the_days_left_in_a_narrow_window() {
+        for ((locale, goal), lines) in GOALS.into_iter().zip([
+            [
+                "herdr-scrum  ·  Current work  ·  sprint-12 · 12/40pt · 3d left",
+                "herdr-scrum  ·  Current work  ·  ◆ Plan, start and accept work without ev…  ·  \
+                 sprint-12 · 12/40pt · 3d left",
+                "⚠ your turn: 2 (y)  Current work  ·  sprint-12 · 12/40pt · 3d left",
+                "⚠ your turn: 2 (y)  herdr-scrum  ·  Current work  ·  ◆ Plan, start and ac…  ·  \
+                 sprint-12 · 12/40pt · 3d left",
+                "⚠ your turn: 2 (y)  filter: retry  ·  Cu…  ·  ⚠ 12/40pt · overdue 2d",
+                "⚠ your turn: 2 (y)  filter: retry  ·  Current work  ·  \
+                 ⚠ sprint-12 · 12/40pt · overdue 2d · X to close",
+            ],
+            [
+                "herdr-scrum  ·  当前工作  ·  sprint-12 · 12/40pt · 剩 3 天",
+                "herdr-scrum  ·  当前工作  ·  ◆ 不离开终端就能规划、启动、审核并接受所有的…  ·  \
+                 sprint-12 · 12/40pt · 剩 3 天",
+                "⚠ 轮到你：2（y）  当前工作  ·  sprint-12 · 12/40pt · 剩 3 天",
+                "⚠ 轮到你：2（y）  herdr-scrum  ·  当前工作  ·  ◆ 不离开终端就能规划、启动…  ·  \
+                 sprint-12 · 12/40pt · 剩 3 天",
+                "⚠ 轮到你：2（y）  filter: retry  ·  当…  ·  ⚠ 12/40pt · 已超期 2 天",
+                "⚠ 轮到你：2（y）  filter: retry  ·  当前工作  ·  \
+                 ⚠ sprint-12 · 12/40pt · 已超期 2 天 · 按 X 关闭",
+            ],
+        ]) {
+            TEST_LOCALE.set(Some(locale));
+            let quiet = sprint_board(goal, 3);
+            let mut waiting = sprint_board(goal, 3);
+            waiting.your_turns = ["S-1", "S-2"].map(str::to_string).into();
+            let mut overdue = sprint_board(goal, -1);
+            overdue.your_turns = waiting.your_turns.clone();
+            overdue.filter = "retry".to_string();
+            let titles = [quiet, waiting, overdue].map(|view| [80, 120].map(|w| title(&view, w)));
+            assert_eq!(
+                titles.as_flattened(),
+                lines.map(|it| format!("Scrum   {it}"))
+            );
+        }
+    }
+
+    #[test]
+    fn the_header_gives_up_the_dates_first_and_then_the_product_goal() {
+        for ((locale, goal), left) in GOALS.into_iter().zip(["3d left", "剩 3 天"]) {
+            TEST_LOCALE.set(Some(locale));
+            for goal in [goal, "Ship"] {
+                let mut view = sprint_board(goal, 3);
+                let dates = view.sprint.clone().expect("sprint").starts_on;
+                for (turns, filter) in [(0, ""), (3, ""), (0, "retry"), (3, "retry")] {
+                    view.your_turns = (0..turns).map(|id| format!("S-{id}")).collect();
+                    view.filter = filter.to_string();
+                    let title = |width| title(&view, width);
+                    let shown = |part: &str| (80..=220).find(|width| title(*width).contains(part));
+                    assert_eq!(shown(&format!("12/40pt · {left}")), Some(80));
+                    let board = shown("herdr-scrum").expect("the board");
+                    let goal = shown("◆ ").expect("the goal");
+                    let dates = shown(&dates).expect("the dates");
+                    assert!(board <= goal && goal < dates, "{board}, {goal}, {dates}");
+                    // They stay from that width on, next to the longest form of the goal.
+                    let longest = title(220);
+                    for width in dates..=220 {
+                        assert_eq!(title(width), longest, "{width}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_header_has_room_for_the_progress_next_to_long_names() {
+        for ((locale, mut view), days) in crowded_views().into_iter().zip(["overdue", "已超期"])
+        {
+            TEST_LOCALE.set(Some(locale));
+            view.board_name = "a-board-with-quite-a-long-name-".repeat(3);
+            view.your_turns = (1..=12).map(|id| format!("S-{id}")).collect();
+            view.filter = "retry uploads and downloads ".repeat(3);
+            for sprint_view in [SprintView::CurrentWork, SprintView::Sprint(1)] {
+                view.sprint_view = sprint_view;
+                for filter_mode in [false, true] {
+                    view.filter_mode = filter_mode;
+                    for width in 80..=200 {
+                        let title = title(&view, width);
+                        let facts = format!("12/40pt · {days}");
+                        assert!(title.contains(&facts), "{width}: {title}");
+                        assert!(title.contains("filter: retry"), "{width}: {title}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_header_shows_the_result_of_a_past_sprint_and_nothing_without_one() {
+        for (locale, [past, items, none]) in [
+            (
+                Locale::En,
+                [
+                    "Sprint older (closed)  ·  2026-12-01 → 2026-12-14 · 12/40pt",
+                    "Sprint older (closed)  ·  2026-12-01 → 2026-12-14 · 3/5 items",
+                    "Current work  ·  no active sprint",
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    "冲刺 older（已关闭）  ·  2026-12-01 → 2026-12-14 · 12/40pt",
+                    "冲刺 older（已关闭）  ·  2026-12-01 → 2026-12-14 · 3/5 项",
+                    "当前工作  ·  无活跃冲刺",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let sprint = Sprint {
+                name: "older".to_string(),
+                state: SprintState::Closed,
+                ..burndown_sprint()
+            };
+            let mut view = BoardView {
+                sprints: vec![sprint],
+                sprint_view: SprintView::Sprint(1),
+                ..sample_view()
+            };
+            for width in [80, 120] {
+                view.progress = Some(PROGRESS);
+                assert_eq!(title(&view, width), format!("Scrum   demo  ·  {past}"));
+            }
+            view.progress = Some(SprintProgress::Items { done: 3, total: 5 });
+            assert_eq!(title(&view, 120), format!("Scrum   demo  ·  {items}"));
+            view.sprint_view = SprintView::CurrentWork;
+            view.progress = None;
+            assert_eq!(title(&view, 80), format!("Scrum   demo  ·  {none}"));
         }
     }
 
@@ -813,7 +1035,10 @@ mod tests {
             view.board_name = "a-board-with-quite-a-long-name-".repeat(3);
             view.filter = "retry uploads and downloads ".repeat(3);
             let [title, _] = header(&view, 80);
-            assert!(!title.contains('⚠'), "{title}");
+            assert!(
+                !title.contains("(y)") && !title.contains("（y）"),
+                "{title}"
+            );
 
             // Most of them are not on screen.
             view.your_turns = (1..=12).map(|id| format!("S-{id}")).collect();
@@ -976,7 +1201,6 @@ mod tests {
             (SprintView::Sprint(2), "Sprint older (closed)", "2026-12-01"),
         ] {
             view.sprint_view = sprint_view;
-            // The goal leaves no room for the rest at 80 columns.
             let [narrow, _] = header(&view, 80);
             assert!(
                 narrow.contains(&format!("demo  ·  {label}  ·  ")),
@@ -1322,7 +1546,7 @@ mod tests {
     }
 
     /// The first card of [`two_cards`] in Review, with as much to say as possible.
-    fn busy_card() -> BoardView {
+    pub(in crate::tui::ui) fn busy_card() -> BoardView {
         let mut view = two_cards();
         view.items.truncate(1);
         view.items[0].status = Status::Review;

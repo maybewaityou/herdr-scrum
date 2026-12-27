@@ -423,6 +423,14 @@ starts, also from the CLI or another board. Between sprints it leaves out only
 what finished sprints completed or cancelled, so a board that never uses sprints
 shows every item. The header names the view.
 
+The header also says how much of the sprint is done, and how long it still runs:
+`12/40pt · 3d left`. That is the active sprint, or the one you are viewing; for a past
+one it is what it came to when it ended. The points are those of the burndown and of
+`sprint close`: a cancelled item does not count, nor does an archived one unless it is
+done. A sprint without any points counts its items instead, such as `3/5 items`. If the
+window is too narrow for everything, the dates of the sprint go first, then the Product
+Goal, and then the names of the board and the sprint.
+
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
@@ -1263,7 +1271,7 @@ herdr-scrum boards goal achieve --note "v1 shipped"   # or: abandon
 
 A new goal can only be set after the active one is achieved or abandoned;
 closed goals stay as history (and in backups). The TUI header shows the
-active goal (`◆`), the sprint planner is asked to serve it, and `sprint
+active goal (`◆`) if there is room, the sprint planner is asked to serve it, and `sprint
 review` prints it.
 
 ### Definition of Ready and refinement
@@ -1384,8 +1392,21 @@ shows what an action came to, or why a key did nothing, until you press the next
 key. What a background start or merge reports while a form or another overlay is
 open appears once that is closed.
 
-`[ui] theme = "mono"` switches the TUI to terminal-default colours; the
-default palette is Tokyo Night. Unknown names fall back to the default.
+`[ui] theme` sets the colours of the TUI:
+
+| Value | Colours |
+|---|---|
+| `"default"` | Tokyo Night, in a dark or a light variant to suit the background of your terminal |
+| `"dark"` | always the dark variant |
+| `"light"` | always the light variant |
+| `"mono"` | only the colours that your terminal itself defines |
+
+For `default`, the board asks the terminal for its background once, when it opens; in
+a Herdr pane, Herdr passes on what your terminal said. If there is no answer within
+about a tenth of a second, the board is dark. Set `"light"` if that happens in a light terminal, for
+example over a slow connection. Reopen the board after you change the background or
+this setting. Unknown names mean `default`.
+
 `[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
 form/detail labels, modal titles and hints, and all status messages of the board.
 The detailed errors and warnings that these quote from the store, the services and
@@ -1576,7 +1597,7 @@ review = 5
 [ui]
 refresh_secs = 10   # 1..=300
 mouse = true
-theme = "default"   # or "mono"
+theme = "default"   # follows the terminal; or "dark", "light", "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true: the board opens with the Details panel
@@ -1640,9 +1661,15 @@ sprint's real dates, so a day without a snapshot leaves a visible gap.
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
 `I` in progress, `X` blocked, `V` review, `D` done), or JSON with `--format
-json`. It counts items currently in that sprint and not archived; `F` opens the
-same cumulative flow diagram in the TUI. For a closed sprint whose items have
-since moved away, the rebuild undercounts.
+json`. It counts items currently in that sprint and not archived. For a closed
+sprint whose items have since moved away, the rebuild undercounts.
+
+`F` opens the same cumulative flow diagram in the TUI. Each day is a column in
+which the statuses are stacked, from Done at the bottom to Backlog at the top, so
+its height is the total of that day. The legend to the right of the chart shows
+the colour and the pattern of each status, with the counts of the latest day.
+Every status with items gets at least one row if there is room, so with more
+items than rows the heights are approximate.
 
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not

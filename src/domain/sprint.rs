@@ -123,6 +123,20 @@ impl GoalProgress {
     }
 }
 
+/// How much of a sprint's work is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintProgress {
+    Points {
+        done: u32,
+        total: u32,
+    },
+    /// Number of items, for a sprint without any points.
+    Items {
+        done: u32,
+        total: u32,
+    },
+}
+
 impl std::fmt::Display for GoalOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())

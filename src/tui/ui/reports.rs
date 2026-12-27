@@ -3,12 +3,12 @@
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
 use super::i18n::{fill, tr};
-use super::theme::{accent, hint_text, muted_text};
+use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
 use super::{centered_rect_fixed, clear_popup};
 use crate::service::StandupItem;
 use crate::service::retro::{action_line, render_data};
@@ -29,7 +29,7 @@ fn hint(text: &'static str) -> Line<'static> {
 fn existing_question(path: &str) -> Line<'static> {
     Line::from(Span::styled(
         fill("{} exists already. Overwrite it, or keep it?", &[path]),
-        Style::default().fg(Color::Yellow),
+        Style::default().fg(yellow()),
     ))
 }
 
@@ -43,10 +43,7 @@ fn document_lines(markdown: &str) -> Vec<Line<'static>> {
             } else if line.starts_with("# ") {
                 Line::from("")
             } else if line.contains("[!]") {
-                Line::from(Span::styled(
-                    line.to_string(),
-                    Style::default().fg(Color::Red),
-                ))
+                Line::from(Span::styled(line.to_string(), Style::default().fg(red())))
             } else {
                 Line::from(line.replace("**", ""))
             }
@@ -102,7 +99,7 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
         ]),
         (None, message) => Line::from(Span::styled(
             message.as_deref().unwrap_or_default().to_string(),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(yellow()),
         )),
     };
     frame.render_widget(Paragraph::new(footer), chunks[1]);
@@ -198,7 +195,7 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> boo
         };
         Line::from(Span::styled(
             status.to_string(),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(yellow()),
         ))
     };
     frame.render_widget(Paragraph::new(status), chunks[1]);
@@ -280,7 +277,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
     let message = standup.message.as_deref().unwrap_or_default();
     frame.render_widget(
         Paragraph::new(message)
-            .style(Style::default().fg(Color::Yellow))
+            .style(Style::default().fg(yellow()))
             .alignment(Alignment::Center),
         chunks[1],
     );
@@ -307,30 +304,30 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &str, items: &[Standup
                 Span::raw(item.title.clone()),
                 Span::styled(
                     format!("  — {}", tr(item.status.label())),
-                    Style::default().fg(Color::Gray),
+                    Style::default().fg(gray()),
                 ),
             ];
             if let Some(points) = item.points {
                 spans.push(Span::styled(
                     format!(" · {points}pt"),
-                    Style::default().fg(Color::Gray),
+                    Style::default().fg(gray()),
                 ));
             }
             match (&item.agent, &item.agent_status) {
                 (Some(agent), Some(status)) => spans.push(Span::styled(
                     format!(" · {agent}:{status}"),
-                    Style::default().fg(Color::Green),
+                    Style::default().fg(green()),
                 )),
                 (Some(agent), None) => spans.push(Span::styled(
                     format!(" · {agent}"),
-                    Style::default().fg(Color::Green),
+                    Style::default().fg(green()),
                 )),
                 _ => {}
             }
             if let Some(note) = &item.note {
                 spans.push(Span::styled(
                     format!(" — {note}"),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(yellow()),
                 ));
             }
             lines.push(Line::from(spans));

@@ -263,7 +263,7 @@ impl App {
             .is_ok_and(|version| self.data_version != Some(version))
     }
 
-    /// Load the items of the current `SprintView`.
+    /// Load the items of the current `SprintView`, and the progress of its sprint.
     fn load_items(&mut self) -> Result<(), StoreError> {
         let list = |sprint| {
             let filter = ItemFilter {
@@ -282,6 +282,9 @@ impl App {
             }
         };
         self.view.refresh_items(items);
+        let sprint = self.view.viewed_sprint();
+        let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
+        self.view.progress = progress.transpose()?;
         Ok(())
     }
 

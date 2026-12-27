@@ -181,7 +181,7 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::domain::{CfdPoint, GoalProgress, Status};
     use crate::service::StandupReport;
@@ -199,7 +199,7 @@ mod tests {
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    const MODALS: [Modal; 29] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 29] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -482,7 +482,7 @@ mod tests {
         }
     }
 
-    fn opened(modal: Modal) -> BoardView {
+    pub(in crate::tui::ui) fn opened(modal: Modal) -> BoardView {
         let mut view = board();
         open(&mut view, modal);
         view

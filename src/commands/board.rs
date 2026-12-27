@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use anyhow::Context;
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyEventKind,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    KeyEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -21,6 +21,7 @@ use crate::service::{
 };
 use crate::store::Store;
 use crate::tui::app::App;
+use crate::tui::input::Input;
 use crate::tui::ui::{self, status_text};
 
 pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -39,7 +40,6 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let _ = std::env::set_current_dir(repo);
     }
     let config = ctx.config;
-    crate::tui::ui::set_theme(config.ui.theme());
     crate::tui::ui::set_locale(config.ui.locale());
     let ui = &config.ui;
     let refresh = ui.refresh_interval();
@@ -55,17 +55,19 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut stdout = std::io::stdout();
     enter_screen(&mut stdout, mouse).context("failed to enter alternate screen")?;
     restore_terminal_on_panic();
+    let mut input = Input::default();
+    ui::set_theme(config.ui.theme(), || {
+        input.ask_background(&mut stdout).ok().flatten()
+    });
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
-    let result = run_loop(&mut terminal, &mut app, refresh, mouse);
+    let result = run_loop(&mut terminal, &mut app, &mut input, refresh, mouse);
 
     if let Some(pane) = own_pane_id() {
         leave_board_pane(&Herdr::new(), &pane);
     }
-    disable_raw_mode().context("failed to disable raw mode")?;
-    leave_screen(terminal.backend_mut()).context("failed to leave alternate screen")?;
-    terminal.show_cursor().context("failed to show cursor")?;
+    suspend_terminal(&mut terminal, &mut input)?;
 
     result
 }
@@ -122,6 +124,7 @@ fn show_overlay(ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut App,
+    input: &mut Input,
     refresh: Duration,
     mouse: bool,
 ) -> anyhow::Result<()> {
@@ -143,8 +146,7 @@ fn run_loop(
             continue;
         }
 
-        if event::poll(Duration::from_millis(250))? {
-            let event = event::read()?;
+        if let Some(event) = input.next(Duration::from_millis(250))? {
             if let Event::Mouse(mouse) = event {
                 app.handle_mouse(mouse);
                 continue;
@@ -162,7 +164,7 @@ fn run_loop(
                     break;
                 }
                 if let Some(item_key) = app.take_edit_request() {
-                    suspend_terminal(terminal)?;
+                    suspend_terminal(terminal, input)?;
                     let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
                     resume_terminal(terminal, mouse)?;
                     match result {
@@ -173,7 +175,7 @@ fn run_loop(
                 }
 
                 if let Some(request) = app.take_long_text_request() {
-                    suspend_terminal(terminal)?;
+                    suspend_terminal(terminal, input)?;
                     let result = edit_text_interactive(&request.initial);
                     resume_terminal(terminal, mouse)?;
                     match result {
@@ -195,7 +197,11 @@ fn run_loop(
     Ok(())
 }
 
-fn suspend_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> anyhow::Result<()> {
+fn suspend_terminal(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    input: &mut Input,
+) -> anyhow::Result<()> {
+    input.hand_over();
     disable_raw_mode().context("failed to disable raw mode")?;
     leave_screen(terminal.backend_mut()).context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
