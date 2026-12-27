@@ -23,7 +23,7 @@ use crate::service::{
     refresh_workspace_summary, release_managed_tab, sync_agents, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 mod agents;
 mod form_keys;
@@ -40,6 +40,8 @@ mod reports;
 mod retro;
 mod rework;
 mod sprints;
+#[cfg(test)]
+mod status_tests;
 mod view;
 
 #[cfg(test)]
@@ -84,16 +86,6 @@ impl SpawnKind {
             SpawnKind::Review => "reviewing",
             SpawnKind::Finalize => "finalizing",
             SpawnKind::Rework => "returning",
-        }
-    }
-
-    /// Names the operation in its result message.
-    fn verb(self) -> &'static str {
-        match self {
-            SpawnKind::Start => "start",
-            SpawnKind::Review => "review",
-            SpawnKind::Finalize => "finalize",
-            SpawnKind::Rework => "rework",
         }
     }
 }
@@ -180,7 +172,7 @@ pub struct App {
     planner_rx: Receiver<PlannerResult>,
     /// Results that came in while an overlay was open, and whether each is a
     /// failure; see `report`.
-    waiting_reports: Vec<(String, bool)>,
+    waiting_reports: Vec<(StatusText, bool)>,
     /// Starts that finished while others are still under way.
     start_report: StartReport,
     /// Item key -> the reason of a Rework that is under way or failed.
@@ -303,7 +295,7 @@ impl App {
     /// for the status line. Theme, locale, mouse and refresh interval are
     /// terminal setup and stay as the TUI started; so do the columns, and
     /// whether the Details panel is shown is up to its key from then on.
-    fn reload_config(&mut self) -> Option<String> {
+    fn reload_config(&mut self) -> Option<StatusText> {
         let path = self.config_path.as_deref()?;
         match Config::load_from(path) {
             Ok(config) => {
@@ -311,7 +303,10 @@ impl App {
                 self.config = config;
                 None
             }
-            Err(error) => Some(format!("config: {error}; keeping the previous config")),
+            Err(error) => Some(status_text!(
+                "config: {}; keeping the previous config",
+                error
+            )),
         }
     }
 
@@ -335,7 +330,7 @@ impl App {
     }
 
     /// The columns with more items than their WIP limit, if any.
-    fn wip_notice(&self) -> String {
+    fn wip_notice(&self) -> StatusText {
         let mut over = Vec::new();
         for status in [Status::InProgress, Status::Review] {
             if let Some(limit) = self.config.wip_limits.limit_for(status)
@@ -346,9 +341,9 @@ impl App {
             }
         }
         if over.is_empty() {
-            return String::new();
+            return StatusText::default();
         }
-        format!("WIP over: {}", over.join(", "))
+        status_text!("WIP over: {}", over.join(", "))
     }
 
     pub fn reload(&mut self) {
@@ -387,7 +382,7 @@ impl App {
                 for changes in sync.boards {
                     match changes {
                         Ok(changes) => {
-                            problems.extend(changes.stopped_finalizers());
+                            problems.extend(changes.stopped_finalizers().map(StatusText::verbatim));
                             refresh_changed_badges(
                                 &herdr,
                                 &self.store,
@@ -396,7 +391,9 @@ impl App {
                                 self.workspace_mode(),
                             );
                         }
-                        Err(error) => problems.push(format!("agent sync: {error:#}")),
+                        Err(error) => {
+                            problems.push(status_text!("agent sync: {}", format_args!("{error:#}")))
+                        }
                     }
                 }
                 match auto_review::advance(
@@ -409,23 +406,22 @@ impl App {
                     Ok(progress) => {
                         // The cards show what goes well.
                         let notices = progress.notices.iter().filter(|it| it.is_problem());
-                        problems.extend(notices.map(ToString::to_string));
-                        problems.extend(progress.warnings);
+                        problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
+                        problems.extend(progress.warnings.into_iter().map(StatusText::verbatim));
                     }
-                    Err(error) => problems.push(format!("Automatic Review: {error:#}")),
+                    Err(error) => problems.push(status_text!(
+                        "Automatic Review: {}",
+                        format_args!("{error:#}")
+                    )),
                 }
             }
             Err(error) => {
                 self.view.agent_status.clear();
-                problems.push(format!("agents: {error:#}"));
+                problems.push(status_text!("agents: {}", format_args!("{error:#}")));
             }
         }
-        problems.extend(announce(
-            &self.store,
-            &self.board,
-            &self.config,
-            Undelivered::Drop,
-        ));
+        let undelivered = announce(&self.store, &self.board, &self.config, Undelivered::Drop);
+        problems.extend(undelivered.into_iter().map(StatusText::verbatim));
 
         match crate::service::flow::enforce_timebox(
             &mut self.store,
@@ -441,11 +437,11 @@ impl App {
                     }
                     self.ask_about_events(&summary.sprint);
                 }
-                self.report(outcome.message(), false);
+                self.report(StatusText::verbatim(outcome.message()), false);
             }
             // The header shows the overdue state on every frame.
             Ok(_) => {}
-            Err(error) => problems.push(format!("timebox: {error:#}")),
+            Err(error) => problems.push(status_text!("timebox: {}", format_args!("{error:#}"))),
         }
 
         match self.store.current_sprint(self.board.id) {
@@ -456,41 +452,44 @@ impl App {
                     self.ask_if_closed(before.id);
                 }
             }
-            Err(error) => problems.push(format!("sprint: {error}")),
+            Err(error) => problems.push(status_text!("sprint: {}", error)),
         }
 
         match self.store.active_product_goal(self.board.id) {
             Ok(goal) => self.view.product_goal = goal.map(|goal| goal.text),
-            Err(error) => problems.push(format!("product goal: {error}")),
+            Err(error) => problems.push(status_text!("product goal: {}", error)),
         }
 
         match self.store.list_sprints(self.board.id) {
             Ok(sprints) => self.view.sprints = sprints,
-            Err(error) => problems.push(format!("sprints: {error}")),
+            Err(error) => problems.push(status_text!("sprints: {}", error)),
         }
 
         if let Err(error) = self.load_items() {
-            problems.push(format!("items: {error}"));
+            problems.push(status_text!("items: {}", error));
         }
         match self.store.current_reviews(self.board.id) {
             Ok(reviews) => self.view.reviews = reviews,
-            Err(error) => problems.push(format!("reviews: {error}")),
+            Err(error) => problems.push(status_text!("reviews: {}", error)),
         }
         match self.store.current_finalizes(self.board.id) {
             Ok(finalizes) => self.view.finalizes = finalizes,
-            Err(error) => problems.push(format!("finalizes: {error}")),
+            Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
-            Err(error) => problems.push(format!("check rounds: {error}")),
+            Err(error) => problems.push(status_text!("check rounds: {}", error)),
         }
         match auto_review::current(&self.store, &self.config, &self.board) {
             Ok(reviews) => self.view.auto_reviews = reviews,
-            Err(error) => problems.push(format!("Automatic Review: {error:#}")),
+            Err(error) => problems.push(status_text!(
+                "Automatic Review: {}",
+                format_args!("{error:#}")
+            )),
         }
         match your_turns(&self.store, &self.board, &self.config) {
             Ok(keys) => self.view.your_turns = keys,
-            Err(error) => problems.push(format!("your turn: {error}")),
+            Err(error) => problems.push(status_text!("your turn: {}", error)),
         }
         self.view.completions.clear();
         for item in &self.view.items {
@@ -500,7 +499,7 @@ impl App {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    problems.push(format!("completion reports: {error}"));
+                    problems.push(status_text!("completion reports: {}", error));
                     break;
                 }
             }
@@ -540,14 +539,14 @@ impl App {
         // them; do it here (outside those tabs) instead of inside the round's
         // own command, which would terminate itself.
         if let Err(error) = cleanup_finished_rounds(&mut self.store, &herdr, &self.board) {
-            problems.push(format!("round cleanup: {error:#}"));
+            problems.push(status_text!("round cleanup: {}", format_args!("{error:#}")));
         }
         self.view
             .marked
             .retain(|key| self.view.items.iter().any(|item| &item.key == key));
         match self.store.dependencies_for_board(self.board.id) {
             Ok(dependencies) => self.view.dependencies = dependencies,
-            Err(error) => problems.push(format!("dependencies: {error}")),
+            Err(error) => problems.push(status_text!("dependencies: {}", error)),
         }
         // Best effort: the board stays usable if a snapshot cannot be written.
         let _ = self.store.snapshot_sprint(self.board.id);
@@ -558,14 +557,14 @@ impl App {
         // large captured agent output, is never read on a reload.
         self.view.events.clear();
         if let Err(error) = self.ensure_selected_events() {
-            problems.push(format!("events: {error}"));
+            problems.push(status_text!("events: {}", error));
         }
 
         self.view.notice_is_error = !problems.is_empty();
         self.view.notice = if problems.is_empty() {
             self.wip_notice()
         } else {
-            problems.join(" | ")
+            StatusText::joined(&problems, " | ")
         };
         self.view.clamp_selection();
         if let Some(key) = self.pending_select.take() {
@@ -949,7 +948,7 @@ mod tests {
             "S-1 is In Progress; only an item in Review can be returned for Rework"
         );
         assert!(app.view.status_is_error);
-        app.report("started S-3 as claude".to_string(), false);
+        app.report(StatusText::verbatim("started S-3 as claude"), false);
         assert_eq!(app.view.status, "started S-3 as claude");
         assert!(!app.view.status_is_error);
     }
@@ -960,8 +959,8 @@ mod tests {
     fn what_workers_report_waits_until_the_overlay_is_closed() {
         let mut app = app_with_a_warning();
         press(&mut app, 'n');
-        app.report("start S-3: herdr timed out".to_string(), true);
-        app.report("started S-4 as claude".to_string(), false);
+        app.report(StatusText::verbatim("start S-3: herdr timed out"), true);
+        app.report(StatusText::verbatim("started S-4 as claude"), false);
         for key in ['a', 'b'] {
             app.reload_if_changed();
             press(&mut app, key);
@@ -1122,7 +1121,7 @@ mod tests {
         assert!(!app.view.new_version);
 
         install(dir.path(), "8-0", "two");
-        app.report("started S-3 as claude".to_string(), false);
+        app.report(StatusText::verbatim("started S-3 as claude"), false);
         app.reload();
         assert!(app.view.new_version);
         assert_eq!(app.view.status, "started S-3 as claude");

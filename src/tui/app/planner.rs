@@ -11,6 +11,7 @@ use crate::service::{
     PLAN_REQUEST, detect_workflow, parse_plan, planner_cwd, run_turn, save_requirements_doc,
 };
 use crate::store::{ItemFilter, SprintFilter};
+use crate::tui::ui::status_text;
 
 impl App {
     /// Drain planner turns and fold each reply into the conversation.
@@ -64,10 +65,9 @@ impl App {
                                             scroll: 0,
                                         });
                                         if !self.view.planner_open {
-                                            self.report(
-                                                "sprint plan ready · G to review".to_string(),
-                                                false,
-                                            );
+                                            let ready =
+                                                status_text!("sprint plan ready · G to review");
+                                            self.report(ready, false);
                                         }
                                     }
                                     Err(error) => self.view.planner.note(
@@ -95,14 +95,14 @@ impl App {
         self.view.planner_open = true;
         self.view.planner.scroll_back = 0;
         self.view
-            .info("sprint planner: describe requirements".to_string());
+            .info(status_text!("sprint planner: describe requirements"));
     }
 
     pub(super) fn close_planner(&mut self) {
         self.view.planner_open = false;
         self.view.planner_preview = None;
         self.view
-            .info("sprint planner closed · G to reopen".to_string());
+            .info(status_text!("sprint planner closed · G to reopen"));
     }
 
     /// Start over with a brand-new session id, so the headless agent also
@@ -294,7 +294,7 @@ impl App {
                         && let Err(error) = self.store.set_goal_item(self.board.id, key, true)
                     {
                         self.view
-                            .error(format!("mark {key} as a goal item: {error}"));
+                            .error(status_text!("mark {} as a goal item: {}", key, error));
                     }
                 }
                 if let Some(path) = document_path.as_deref()
@@ -302,9 +302,10 @@ impl App {
                         self.store
                             .set_sprint_requirements(self.board.id, sprint.id, Some(path))
                 {
-                    self.view.error(format!(
-                        "{} created, but linking the requirements document failed: {error}",
-                        sprint.name
+                    self.view.error(status_text!(
+                        "{} created, but linking the requirements document failed: {}",
+                        sprint.name,
+                        error
                     ));
                 }
                 self.view.planner_preview = None;
@@ -314,13 +315,20 @@ impl App {
                     .first()
                     .or_else(|| reused.first())
                     .map(|item| item.key.clone());
-                let mut message =
-                    format!("started {} with {} new item(s)", sprint.name, created.len());
-                if !reused.is_empty() {
-                    message.push_str(&format!(" and {} reused", reused.len()));
-                }
+                let (name, new) = (&sprint.name, created.len());
+                let mut message = if reused.is_empty() {
+                    status_text!("started {} with {} new item(s)", name, new)
+                } else {
+                    let reused = reused.len();
+                    status_text!(
+                        "started {} with {} new item(s) and {} reused",
+                        name,
+                        new,
+                        reused
+                    )
+                };
                 if let Some(document) = document_path {
-                    message.push_str(&format!(" · requirements: {document}"));
+                    message.push(status_text!("requirements: {}", document));
                 }
                 self.view.info(message);
                 self.reload_requested = true;

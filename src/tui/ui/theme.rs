@@ -221,9 +221,9 @@ mod tests {
     use crate::domain::Status;
     use crate::tui::app::{BoardView, ItemDetailView, NewItemForm, SprintForm};
     use crate::tui::ui::board::tests::busy_card;
-    use crate::tui::ui::draw;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{StatusText, draw};
 
     /// The background of Tokyo Night, for which the dark theme is made.
     const NIGHT: Color = Color::Rgb(0x1a, 0x1b, 0x26);
@@ -332,7 +332,7 @@ mod tests {
         board.show_archived = true;
         board.product_goal = Some("plan a sprint".to_string());
         board.your_turns.insert(item.key.clone());
-        board.error("it failed");
+        board.error(StatusText::verbatim("it failed"));
         for status in Status::ALL {
             let mut item = item.clone();
             item.id = board.items.len() as i64 + 1;

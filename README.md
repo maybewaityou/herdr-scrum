@@ -1408,9 +1408,10 @@ example over a slow connection. Reopen the board after you change the background
 this setting. Unknown names mean `default`.
 
 `[ui] locale = "zh"` localizes the TUI chrome: status labels, footer, help,
-form/detail labels, modal titles and hints, and common status-line messages.
-Detailed error strings from the store/CLI remain English, and CLI output stays
-English so agents can parse it. Unknown locales fall back to English.
+form/detail labels, modal titles and hints, and all status messages of the board.
+The detailed errors and warnings that these quote from the store, the services and
+Git remain English, as in the CLI, whose output stays English so agents can parse
+it. Unknown locales fall back to English.
 
 Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set

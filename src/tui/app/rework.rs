@@ -8,7 +8,7 @@ use crate::service::{
     Recipient, ReworkOutcome, StartOptions, rework_item, rework_recipient, suggested_reason,
 };
 use crate::store::{NewRework, Store};
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 /// A reason that was sent off. It comes back into the form if the Rework
 /// fails, so that nobody has to write it twice.
@@ -26,7 +26,7 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item().cloned() else {
-            self.view.error(ui::tr("no item selected"));
+            self.view.error(status_text!("no item selected"));
             return;
         };
         if self.guard_busy(&item.key) {
@@ -37,7 +37,8 @@ impl App {
         let recipient = match rework_recipient(&self.store, &self.board, &item, false) {
             Ok(recipient) => recipient,
             Err(error) => {
-                self.view.error(shortened(&self.explain(&error)));
+                let why = shortened(&self.explain(&error));
+                self.view.error(StatusText::verbatim(why));
                 return;
             }
         };
@@ -45,7 +46,8 @@ impl App {
         let suggestion = match suggested_reason(&self.store, &item, &language) {
             Ok(suggestion) => suggestion.unwrap_or_default(),
             Err(error) => {
-                self.view.error(format!("rework: {error:#}"));
+                self.view
+                    .error(status_text!("rework: {}", format_args!("{error:#}")));
                 return;
             }
         };
@@ -67,7 +69,7 @@ impl App {
         });
         self.long_text_request = None;
         self.view
-            .info(ui::tr("rework: check the reason, then send it"));
+            .info(status_text!("rework: check the reason, then send it"));
     }
 
     pub(super) fn request_rework_text(&mut self) {
@@ -85,7 +87,8 @@ impl App {
         };
         if form.text.trim().is_empty() {
             form.field = ReworkField::Reason;
-            self.view.error(ui::tr("rework: a reason is required"));
+            self.view
+                .error(status_text!("rework: a reason is required"));
             return;
         }
         let key = form.item_key.clone();
@@ -109,7 +112,7 @@ impl App {
             .pending
             .insert(key.clone(), SpawnKind::Rework.into());
         self.view
-            .info(ui::fill("returning {} for rework…", &[key.as_str()]));
+            .info(status_text!("returning {} for rework…", key));
 
         let tx = self.start_tx.clone();
         let board = self.board.clone();
@@ -162,20 +165,24 @@ impl App {
                 if self.last_move.as_ref().is_some_and(|undo| undo.key == key) {
                     self.last_move = None;
                 }
-                let template = if outcome.started.is_some() {
-                    "{} is back In Progress; started {} with the reason"
+                let agent = &outcome.agent;
+                let mut status = if outcome.started.is_some() {
+                    status_text!(
+                        "{} is back In Progress; started {} with the reason",
+                        key,
+                        agent
+                    )
                 } else {
-                    "{} is back In Progress; sent the reason to {}"
+                    status_text!("{} is back In Progress; sent the reason to {}", key, agent)
                 };
-                let mut status = ui::fill(template, &[key.as_str(), outcome.agent.as_str()]);
                 for warning in &outcome.warnings {
-                    status.push_str(&format!(" · {}", shortened(warning)));
+                    status.push(StatusText::verbatim(shortened(warning)));
                 }
                 self.report(status, false);
                 self.pending_select = Some(key);
             }
             Err(error) => {
-                self.report(format!("rework {key}: {}", shortened(&error)), true);
+                self.report(status_text!("rework {}: {}", key, shortened(&error)), true);
             }
         }
     }
@@ -186,7 +193,7 @@ impl App {
             return false;
         };
         let label = ui::tr(kind.label());
-        self.view.error(format!("{key}: {label}…"));
+        self.view.error(status_text!("{}: {}…", key, label));
         true
     }
 }
@@ -437,7 +444,7 @@ mod tests {
             );
 
             assert_eq!(
-                app.view.status,
+                app.view.status.to_string(),
                 format!("{message} · 2 items are In Progress")
             );
             assert!(!app.view.status_is_error);

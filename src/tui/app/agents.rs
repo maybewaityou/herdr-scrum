@@ -14,7 +14,7 @@ use crate::service::{
     start_items, startable_items,
 };
 use crate::store::Store;
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 /// What a group of simultaneous starts came to.
 ///
@@ -24,8 +24,8 @@ use crate::tui::ui;
 pub(super) struct StartReport {
     /// Item key and agent name.
     started: Vec<(String, String)>,
-    notes: Vec<String>,
-    errors: Vec<String>,
+    notes: Vec<StatusText>,
+    errors: Vec<StatusText>,
 }
 
 impl StartReport {
@@ -33,9 +33,10 @@ impl StartReport {
         match outcome {
             Ok(Some(outcome)) => {
                 if let Some(error) = outcome.prompt_error {
-                    self.notes.push(format!("{key} prompt warning: {error}"));
+                    let note = status_text!("{} prompt warning: {}", key, error);
+                    self.notes.push(note);
                 }
-                if let Some(warning) = outcome.warning
+                if let Some(warning) = outcome.warning.map(StatusText::verbatim)
                     && !self.notes.contains(&warning)
                 {
                     self.notes.push(warning);
@@ -45,24 +46,24 @@ impl StartReport {
             Ok(None) => {}
             Err(error) => self
                 .errors
-                .push(format!("start {key}: {}", shortened(&error))),
+                .push(status_text!("start {}: {}", key, shortened(&error))),
         }
     }
 
     /// Failures come first: the status line may cut off the end.
-    fn message(&self) -> String {
+    fn message(&self) -> StatusText {
         let mut parts = self.errors.clone();
         match self.started.as_slice() {
             [] => {}
-            [(key, agent)] => parts.push(format!("started {key} as {agent}")),
+            [(key, agent)] => parts.push(status_text!("started {} as {}", key, agent)),
             several => {
                 let mut keys: Vec<&str> = several.iter().map(|(key, _)| key.as_str()).collect();
                 keys.sort_unstable();
-                parts.push(format!("started {}", keys.join(", ")));
+                parts.push(status_text!("started {}", keys.join(", ")));
             }
         }
         parts.extend(self.notes.iter().cloned());
-        parts.join(" · ")
+        StatusText::joined(&parts, " · ")
     }
 }
 
@@ -108,11 +109,11 @@ impl App {
 
     /// Show what a worker or a reload came to. The next key clears the status
     /// line, so while the human types into an overlay it has to wait.
-    pub(super) fn report(&mut self, message: String, failed: bool) {
+    pub(super) fn report(&mut self, text: StatusText, failed: bool) {
         if self.has_modal() {
-            self.waiting_reports.push((message, failed));
+            self.waiting_reports.push((text, failed));
         } else {
-            self.view.set_status(message, failed);
+            self.view.set_status(text, failed);
         }
     }
 
@@ -122,13 +123,9 @@ impl App {
         if self.has_modal() {
             return;
         }
-        for (message, failed) in std::mem::take(&mut self.waiting_reports) {
-            let view = &mut self.view;
-            if !view.status.is_empty() {
-                view.status.push_str(" · ");
-            }
-            view.status.push_str(&message);
-            view.status_is_error |= failed;
+        for (text, failed) in std::mem::take(&mut self.waiting_reports) {
+            self.view.status.push(text);
+            self.view.status_is_error |= failed;
         }
     }
 
@@ -148,26 +145,26 @@ impl App {
                         self.finish_start(result.key, result.outcome);
                         continue;
                     }
-                    let warning_suffix = if result.warnings.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · {}", result.warnings.join("; ").replace('\n', " "))
-                    };
+                    let finalizing = result.kind == SpawnKind::Finalize;
+                    let warnings = result.warnings.join("; ").replace('\n', " ");
+                    let warnings = (!warnings.is_empty()).then(|| StatusText::verbatim(warnings));
                     match result.outcome {
                         Ok(Some(outcome)) => {
-                            let mut status = format!(
-                                "{} started for {} as {}",
-                                result.kind.verb(),
-                                outcome.key,
-                                outcome.agent_name
-                            );
+                            let (key, agent) = (&outcome.key, &outcome.agent_name);
+                            let mut status = if finalizing {
+                                status_text!("finalize started for {} as {}", key, agent)
+                            } else {
+                                status_text!("review started for {} as {}", key, agent)
+                            };
                             if let Some(error) = outcome.prompt_error {
-                                status.push_str(&format!(" (prompt warning: {error})"));
+                                status = status_text!("{} (prompt warning: {})", status, error);
                             }
                             if let Some(warning) = outcome.warning {
-                                status.push_str(&format!(" · {warning}"));
+                                status.push(StatusText::verbatim(warning));
                             }
-                            status.push_str(&warning_suffix);
+                            if let Some(warnings) = warnings {
+                                status.push(warnings);
+                            }
                             self.report(status, false);
                             self.pending_select = Some(outcome.key);
                             self.reload_requested = true;
@@ -182,15 +179,21 @@ impl App {
                                     self.workspace_mode(),
                                 );
                             }
-                            self.report(
-                                format!("{} accepted as Done{warning_suffix}", result.key),
-                                false,
-                            );
+                            let mut status = status_text!("{} accepted as Done", result.key);
+                            if let Some(warnings) = warnings {
+                                status.push(warnings);
+                            }
+                            self.report(status, false);
                             self.pending_select = Some(result.key);
                             self.reload_requested = true;
                         }
                         Err(error) => {
-                            self.report(format!("{}: {error}", result.kind.verb()), true);
+                            let status = if finalizing {
+                                status_text!("finalize: {}", error)
+                            } else {
+                                status_text!("review: {}", error)
+                            };
+                            self.report(status, true);
                         }
                     }
                 }
@@ -234,13 +237,14 @@ impl App {
         keys.sort();
         if keys.is_empty() {
             let Some(item) = self.view.selected_item() else {
-                self.view.error(ui::tr("no item selected").to_string());
+                self.view.error(status_text!("no item selected"));
                 return;
             };
             keys.push(item.key.clone());
         }
         if let Err(error) = startable_items(&self.store, &self.board, &keys, false) {
-            self.view.error(one_line(&self.explain(&error)));
+            let why = one_line(&self.explain(&error));
+            self.view.error(StatusText::verbatim(why));
             return;
         }
 
@@ -264,42 +268,47 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         let key = item.key.clone();
         if item.status != Status::Review {
-            self.view.error(format!(
-                "{key} is {}; only Review items can be reviewed",
+            self.view.error(status_text!(
+                "{} is {}; only Review items can be reviewed",
+                key,
                 ui::status_label(item.status)
             ));
             return;
         }
         match self.store.blocking_review(item.id) {
             Ok(Some(review)) => {
-                self.view.error(format!(
-                    "{key} already has a pending review by {}; run `herdr-scrum item review cancel {key}` first",
-                    review.reviewer_agent
+                self.view.error(status_text!(
+                    "{} already has a pending review by {}; \
+                     run `herdr-scrum item review cancel {}` first",
+                    key,
+                    review.reviewer_agent,
+                    key
                 ));
                 return;
             }
             Ok(None) => {}
             Err(error) => {
-                self.view.error(format!("review: {error}"));
+                self.view.error(status_text!("review: {}", error));
                 return;
             }
         }
         match self.store.blocking_finalize(item.id) {
             Ok(Some(finalize)) => {
-                self.view.error(format!(
-                    "{key} has a pending finalize by {}; wait for it or cancel it first",
+                self.view.error(status_text!(
+                    "{} has a pending finalize by {}; wait for it or cancel it first",
+                    key,
                     finalize.agent
                 ));
                 return;
             }
             Ok(None) => {}
             Err(error) => {
-                self.view.error(format!("review: {error}"));
+                self.view.error(status_text!("review: {}", error));
                 return;
             }
         }
@@ -334,10 +343,20 @@ impl App {
             return;
         };
         let reviewing = form.mode == StartMode::Review;
-        let verb = if reviewing { "review" } else { "start" };
+        let failed = |why: &str| {
+            if reviewing {
+                status_text!("review: {}", why)
+            } else {
+                status_text!("start: {}", why)
+            }
+        };
         let agent_kind = form.agent_kind.trim().to_string();
         if agent_kind.is_empty() {
-            self.view.error(format!("{verb}: agent kind is required"));
+            self.view.error(if reviewing {
+                status_text!("review: agent kind is required")
+            } else {
+                status_text!("start: agent kind is required")
+            });
             return;
         }
         // Something may have changed the items while the form was open.
@@ -350,7 +369,7 @@ impl App {
             Ok(items) => items,
             Err(error) => {
                 let why = one_line(&self.explain(&error));
-                self.view.error(format!("{verb}: {why}"));
+                self.view.error(failed(&why));
                 return;
             }
         };
@@ -366,7 +385,7 @@ impl App {
                 },
                 Err(error) => {
                     self.view
-                        .error(format!("start: {}", one_line(&format!("{error:#}"))));
+                        .error(status_text!("start: {}", one_line(&format!("{error:#}"))));
                     return;
                 }
             }
@@ -395,7 +414,7 @@ impl App {
                     }
                     Err(error) => {
                         let why = one_line(&self.explain(&error));
-                        self.view.error(format!("{verb}: {why}"));
+                        self.view.error(failed(&why));
                         return;
                     }
                 }
@@ -404,10 +423,11 @@ impl App {
                 text: prompts.join("\n\n---\n\n"),
                 scroll: 0,
             });
-            self.view.info(match warning {
-                Some(warning) => format!("dry run: prompt preview · {warning}"),
-                None => "dry run: prompt preview".to_string(),
-            });
+            let mut status = status_text!("dry run: prompt preview");
+            if let Some(warning) = warning {
+                status.push(StatusText::verbatim(warning));
+            }
+            self.view.info(status);
             return;
         }
 
@@ -415,7 +435,8 @@ impl App {
             .iter()
             .find(|item| self.starting.contains_key(&item.key))
         {
-            self.view.error(format!("{} is already starting", item.key));
+            self.view
+                .error(status_text!("{} is already starting", item.key));
             return;
         }
 
@@ -438,13 +459,15 @@ impl App {
         let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
         let keys = keys.join(", ");
         self.view.info(if reviewing {
-            format!(
-                "starting review for {keys} as {} (waiting for agent)…",
+            status_text!(
+                "starting review for {} as {} (waiting for agent)…",
+                keys,
                 review_options.agent_kind
             )
         } else {
-            format!(
-                "starting {keys} as {} (waiting for agent)…",
+            status_text!(
+                "starting {} as {} (waiting for agent)…",
+                keys,
                 start_options.agent_kind
             )
         });
@@ -505,11 +528,11 @@ impl App {
             return;
         }
         let Some(item) = self.store.get_item(self.board.id, &key).ok().flatten() else {
-            self.view.error("done: item not found".to_string());
+            self.view.error(status_text!("done: item not found"));
             return;
         };
         if item.status != Status::Review {
-            self.view.error(format!(
+            self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
                 key,
                 ui::status_label(item.status)
@@ -517,7 +540,7 @@ impl App {
             return;
         }
         if self.starting.contains_key(&key) {
-            self.view.error(format!("{key} is already starting"));
+            self.view.error(status_text!("{} is already starting", key));
             return;
         }
 
@@ -527,8 +550,10 @@ impl App {
         self.view
             .pending
             .insert(key.clone(), SpawnKind::Finalize.into());
-        self.view
-            .info(format!("accepting {key} (merge/cleanup before Done)…"));
+        self.view.info(status_text!(
+            "accepting {} (merge/cleanup before Done)…",
+            key
+        ));
 
         let tx = self.start_tx.clone();
         let board = self.board.clone();
@@ -557,13 +582,14 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.agent_name.clone()))
         else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
 
         if agent.is_none() {
-            self.view.error(format!(
-                "{key} has no linked agent; press s to start it or L to link one"
+            self.view.error(status_text!(
+                "{} has no linked agent; press s to start it or L to link one",
+                key
             ));
             return;
         }
@@ -572,7 +598,7 @@ impl App {
             item_key: key,
             text: String::new(),
         });
-        self.view.info("prompt: type a message".to_string());
+        self.view.info(status_text!("prompt: type a message"));
     }
 
     pub(super) fn submit_prompt(&mut self) {
@@ -583,14 +609,16 @@ impl App {
 
         match prompt_item(&mut self.store, &board, &form.item_key, &form.text, None) {
             Ok(outcome) => {
-                self.view.info(format!(
+                self.view.info(status_text!(
                     "sent {} chars to {} ({})",
-                    outcome.chars, outcome.agent_name, outcome.key
+                    outcome.chars,
+                    outcome.agent_name,
+                    outcome.key
                 ));
                 self.view.prompt_form = None;
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("prompt: {error}")),
+            Err(error) => self.view.error(status_text!("prompt: {}", error)),
         }
     }
 }

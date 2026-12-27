@@ -194,9 +194,9 @@ pub(super) mod tests {
         SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
         StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
-    use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
     pub(in crate::tui::ui) const MODALS: [Modal; 29] = [
@@ -678,7 +678,7 @@ pub(super) mod tests {
     /// What came of the last key took the place of the hints before.
     #[test]
     fn a_message_in_an_overlay_leaves_the_keys_alone() {
-        let message = || Some("wrote docs/s1.md".to_string());
+        let message = || Some(StatusText::verbatim("wrote docs/s1.md"));
         for modal in [Modal::SprintReview, Modal::Retro, Modal::Standup] {
             let mut view = opened(modal);
             let before = footer(&view);

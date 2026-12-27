@@ -16,7 +16,7 @@ use crate::service::retro::{
     retro_doc_path, write_retro,
 };
 use crate::service::sprint_events::{DocumentOutcome, event_sprint};
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 /// What to do about a document that exists already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,8 +119,8 @@ impl App {
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('q') | KeyCode::Esc => {
                 self.view.event_prompt = None;
-                self.view.info(ui::tr(
-                    "later: I opens the Sprint Review, T the Retrospective",
+                self.view.info(status_text!(
+                    "later: I opens the Sprint Review, T the Retrospective"
                 ));
             }
             _ => {}
@@ -133,7 +133,8 @@ impl App {
         let retro = match build_retro(&self.store, &self.board, sprint) {
             Ok(retro) => retro,
             Err(error) => {
-                self.view.error(format!("retro: {error:#}"));
+                self.view
+                    .error(status_text!("retro: {}", format_args!("{error:#}")));
                 return;
             }
         };
@@ -164,11 +165,11 @@ impl App {
         if unfinished {
             self.retro_work.insert(view.retro.sprint.id, view.work);
         }
-        self.view.info(ui::tr(if unfinished {
-            "retrospective closed · T brings the notes back until you quit"
+        self.view.info(if unfinished {
+            status_text!("retrospective closed · T brings the notes back until you quit")
         } else {
-            "retrospective closed"
-        }));
+            status_text!("retrospective closed")
+        });
     }
 
     pub(super) fn key_retro(&mut self, code: KeyCode) {
@@ -200,12 +201,12 @@ impl App {
             KeyCode::Char('d') => self.draft_retro(),
             KeyCode::Char('e') => self.edit_retro(),
             KeyCode::Char('w') => self.write_retro(false),
-            KeyCode::Char('r') => self.refresh_retro(ui::tr("retrospective refreshed").to_string()),
+            KeyCode::Char('r') => self.refresh_retro(status_text!("retrospective refreshed")),
             _ => {}
         }
     }
 
-    fn refresh_retro(&mut self, message: String) {
+    fn refresh_retro(&mut self, mut message: StatusText) {
         let Some(view) = &mut self.view.retro else {
             return;
         };
@@ -214,7 +215,10 @@ impl App {
                 view.retro = retro;
                 view.message = Some(message);
             }
-            Err(error) => view.message = Some(format!("{message} · refresh: {error:#}")),
+            Err(error) => {
+                message.push(status_text!("refresh: {}", format_args!("{error:#}")));
+                view.message = Some(message);
+            }
         }
     }
 
@@ -236,7 +240,7 @@ impl App {
             view.work.changed = true;
             view.work.unedited_draft = false;
             view.selected_action = 0;
-            view.message = Some(ui::tr("notes updated, not written yet").to_string());
+            view.message = Some(status_text!("notes updated, not written yet"));
         }
     }
 
@@ -286,14 +290,13 @@ impl App {
                 work.notes.add_draft(&draft);
                 work.changed = true;
                 work.unedited_draft = true;
-                ui::tr(if is_open {
-                    "draft added · edit it before you write the document"
+                if is_open {
+                    status_text!("draft added · edit it before you write the document")
                 } else {
-                    "the draft of the retrospective is ready · T to open it"
-                })
-                .to_string()
+                    status_text!("the draft of the retrospective is ready · T to open it")
+                }
             }
-            Err(error) => format!("{}: {}", ui::tr("draft failed"), shortened(&error)),
+            Err(error) => status_text!("draft failed: {}", shortened(&error)),
         };
         if !is_open
             && self
@@ -319,14 +322,15 @@ impl App {
             return;
         };
         if view.work.unedited_draft {
-            view.message = Some(ui::tr("edit the draft first, then write it").to_string());
+            view.message = Some(status_text!("edit the draft first, then write it"));
             self.edit_retro();
             return;
         }
         let sprint = view.retro.sprint.clone();
         let Some(path) = retro_doc_path(&self.board, &sprint) else {
-            view.message =
-                Some(ui::tr("not written: the board has no repository root").to_string());
+            view.message = Some(status_text!(
+                "not written: the board has no repository root"
+            ));
             return;
         };
         let result = write_retro(
@@ -347,23 +351,22 @@ impl App {
                 view.work.notes.drop_selected();
                 view.work.changed = false;
                 view.selected_action = 0;
-                let mut message = ui::fill("wrote {}", &[shown]);
+                let mut message = status_text!("wrote {}", shown);
                 if !written.created.is_empty() {
                     let keys: Vec<&str> = written
                         .created
                         .iter()
                         .map(|item| item.key.as_str())
                         .collect();
-                    message.push_str(" · ");
-                    message.push_str(&ui::fill(
-                        "added to the Product Backlog: {}",
-                        &[keys.join(", ")],
-                    ));
+                    let keys = keys.join(", ");
+                    message.push(status_text!("added to the Product Backlog: {}", keys));
                     self.reload_requested = true;
                 }
                 self.refresh_retro(message);
             }
-            Err(error) => view.message = Some(format!("write: {error:#}")),
+            Err(error) => {
+                view.message = Some(status_text!("write: {}", format_args!("{error:#}")));
+            }
         }
     }
 
@@ -375,8 +378,8 @@ impl App {
             .store
             .record_scrum_event_held(view.retro.sprint.id, ScrumEvent::Retrospective);
         self.refresh_retro(match held {
-            Ok(()) => ui::tr("the document stays as it is and counts as held").to_string(),
-            Err(error) => format!("write: {error}"),
+            Ok(()) => status_text!("the document stays as it is and counts as held"),
+            Err(error) => status_text!("write: {}", error),
         });
     }
 }

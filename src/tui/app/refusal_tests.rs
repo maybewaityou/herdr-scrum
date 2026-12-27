@@ -40,9 +40,9 @@ fn press(app: &mut App, code: KeyCode) {
 /// What the status line says after `act`, in English and in Chinese.
 fn refused(app: &mut App, act: impl Fn(&mut App)) -> [String; 2] {
     let show = |app: &mut App| {
-        app.view.status.clear();
+        app.view.clear_status();
         act(app);
-        let status = app.view.status.clone();
+        let status = app.view.status.to_string();
         assert!(app.view.status_is_error, "{status}");
         assert!(!status.contains("--force"), "{status}");
         status
@@ -106,7 +106,7 @@ fn open_dependencies() {
     ];
 
     let single = refused(&mut app, move_to(Status::InProgress));
-    assert_eq!(single, [format!("move: {en}"), format!("move: {zh}")]);
+    assert_eq!(single, [format!("move: {en}"), format!("移动：{zh}")]);
 
     let start = |app: &mut App| {
         app.select_item("S-1");
@@ -116,7 +116,7 @@ fn open_dependencies() {
 
     mark(&mut app, &["S-1", "S-2"]);
     let batch = refused(&mut app, move_to(Status::InProgress));
-    let prefixed = [format!("batch move: {en}"), format!("batch move: {zh}")];
+    let prefixed = [format!("batch move: {en}"), format!("批量移动：{zh}")];
     assert_eq!(batch, prefixed);
     assert_eq!(refused(&mut app, start), [en, zh]);
 }
@@ -151,11 +151,11 @@ fn the_definition_of_ready() {
     ];
 
     let single = refused(&mut app, move_to(Status::Ready));
-    assert_eq!(single, [format!("move: {en}"), format!("move: {zh}")]);
+    assert_eq!(single, [format!("move: {en}"), format!("移动：{zh}")]);
 
     mark(&mut app, &["S-1", "S-2"]);
     let batch = refused(&mut app, move_to(Status::Ready));
-    let prefixed = [format!("batch move: {en}"), format!("batch move: {zh}")];
+    let prefixed = [format!("batch move: {en}"), format!("批量移动：{zh}")];
     assert_eq!(batch, prefixed);
 
     app.view.keymap = Keymap::from_config(&[("edit".into(), "x".into())].into());
@@ -179,7 +179,7 @@ fn a_failed_check_of_the_definition_of_done() {
         [
             "finalize: S-1 does not meet the Definition of Done (w returns it for Rework): \
              no leftovers (`find . -name '{}'; echo nope; exit 1` exit 1): nope",
-            "finalize: S-1 不满足完成定义（按 w 退回返工）：\
+            "收尾：S-1 不满足完成定义（按 w 退回返工）：\
              no leftovers（`find . -name '{}'; echo nope; exit 1` 退出码 1）: nope",
         ]
     );
@@ -233,7 +233,7 @@ fn an_entry_of_the_definition_of_done_that_the_reviewer_found_unmet() {
         [
             "batch move: S-1 does not meet the Definition of Done (w returns it for Rework): \
              docs updated (reviewer marked it unmet)",
-            "batch move: S-1 不满足完成定义（按 w 退回返工）：docs updated（审核者认为未满足）",
+            "批量移动：S-1 不满足完成定义（按 w 退回返工）：docs updated（审核者认为未满足）",
         ]
     );
 }
@@ -252,7 +252,7 @@ fn checks_that_are_running() {
         refused(&mut app, accept),
         [
             "finalize: the DoD checks of S-1 are running; accept it once they are done",
-            "finalize: S-1 的完成定义校验正在运行；请等它们结束后再接受",
+            "收尾：S-1 的完成定义校验正在运行；请等它们结束后再接受",
         ]
     );
 
@@ -264,7 +264,7 @@ fn checks_that_are_running() {
         [
             "finalize: the DoD checks of S-1 are running in tab w1:t2; \
              wait for them or stop them there, then accept it again",
-            "finalize: S-1 的完成定义校验正在标签页 w1:t2 中运行；\
+            "收尾：S-1 的完成定义校验正在标签页 w1:t2 中运行；\
              请等它们结束，或到那里停止它们，再重新接受",
         ]
     );
@@ -280,7 +280,7 @@ fn a_batch_to_done_with_a_finalizer_or_with_checks() {
         [
             "batch move: bulk Done is disabled while [finalize] is enabled; \
              accept the items one at a time (d)",
-            "batch move: 启用 [finalize] 时不能批量移到完成；请逐个接受（按 d）",
+            "批量移动：启用 [finalize] 时不能批量移到完成；请逐个接受（按 d）",
         ]
     );
 

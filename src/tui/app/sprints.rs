@@ -9,7 +9,7 @@ use crate::domain::{GoalProgress, Status};
 use crate::herdr::Herdr;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::store::SprintEdit;
-use crate::tui::ui;
+use crate::tui::ui::{self, status_text};
 
 impl App {
     pub(super) fn open_sprint_form(&mut self) {
@@ -18,13 +18,13 @@ impl App {
         // Scheduling is always allowed; starting is guarded by the store.
         if let Ok(Some(active)) = self.store.current_sprint(self.board.id) {
             form.mode = SprintMode::PlanOnly;
-            self.view.info(format!(
+            self.view.info(status_text!(
                 "{} is active; this form will plan the next sprint",
                 active.name
             ));
         } else {
             self.view
-                .info("start sprint: set days, goal and mode".to_string());
+                .info(status_text!("start sprint: set days, goal and mode"));
         }
         self.view.sprint_form = Some(form);
     }
@@ -36,7 +36,7 @@ impl App {
         let days = match form.days.trim().parse::<u32>() {
             Ok(days) if crate::domain::is_valid_sprint_length(days) => days,
             _ => {
-                self.view.error(format!(
+                self.view.error(status_text!(
                     "start sprint: days must be 1..={}",
                     crate::domain::MAX_SPRINT_DAYS
                 ));
@@ -65,14 +65,14 @@ impl App {
                     // behind.
                     self.view.show_sprint_view(SprintView::CurrentWork);
                     self.view
-                        .info(format!("started {} ({} days)", sprint.name, days));
+                        .info(status_text!("started {} ({} days)", sprint.name, days));
                 } else {
                     self.view
-                        .info(format!("planned {} ({} days)", sprint.name, days));
+                        .info(status_text!("planned {} ({} days)", sprint.name, days));
                 }
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("sprint: {error}")),
+            Err(error) => self.view.error(status_text!("sprint: {}", error)),
         }
     }
 
@@ -82,12 +82,15 @@ impl App {
         }
         let Some(sprint) = self.view.viewed_sprint() else {
             self.view
-                .error(ui::tr("no active sprint · V selects a planned one"));
+                .error(status_text!("no active sprint · V selects a planned one"));
             return;
         };
         if sprint.state.is_finished() {
-            self.view
-                .error(format!("{} is {} and read-only", sprint.name, sprint.state));
+            self.view.error(status_text!(
+                "{} is {} and read-only",
+                sprint.name,
+                ui::tr(sprint.state.as_str())
+            ));
             return;
         }
 
@@ -108,7 +111,7 @@ impl App {
         let days = match form.days.trim().parse::<u32>() {
             Ok(days) if crate::domain::is_valid_sprint_length(days) => days,
             _ => {
-                self.view.error(format!(
+                self.view.error(status_text!(
                     "edit sprint: days must be 1..={}",
                     crate::domain::MAX_SPRINT_DAYS
                 ));
@@ -118,7 +121,7 @@ impl App {
         let name = form.name.trim();
         if name.is_empty() {
             self.view
-                .error("edit sprint: name must not be empty".to_string());
+                .error(status_text!("edit sprint: name must not be empty"));
             return;
         }
 
@@ -135,16 +138,16 @@ impl App {
             Ok(sprint) => {
                 self.view.sprint_edit_form = None;
                 self.view
-                    .info(format!("updated {} ({} days)", sprint.name, days));
+                    .info(status_text!("updated {} ({} days)", sprint.name, days));
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("edit sprint: {error}")),
+            Err(error) => self.view.error(status_text!("edit sprint: {}", error)),
         }
     }
 
     pub(super) fn request_close_sprint(&mut self) {
         let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
-            self.view.error("no active sprint".to_string());
+            self.view.error(status_text!("no active sprint"));
             return;
         };
 
@@ -156,7 +159,7 @@ impl App {
         {
             Ok(items) => items,
             Err(error) => {
-                self.view.error(format!("close sprint: {error}"));
+                self.view.error(status_text!("close sprint: {}", error));
                 return;
             }
         };
@@ -221,7 +224,7 @@ impl App {
                 refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
                 self.view.pending_close_sprint = None;
-                let mut message = format!(
+                let mut message = status_text!(
                     "closed {}: {} done ({} pts), {} to backlog, {} archived",
                     summary.sprint.name,
                     summary.done_count,
@@ -234,9 +237,9 @@ impl App {
                     &self.board,
                     &summary.sprint,
                 ) {
-                    Ok(Some(tag)) => message.push_str(&format!(" · tagged {tag}")),
+                    Ok(Some(tag)) => message.push(status_text!("tagged {}", tag)),
                     Ok(None) => {}
-                    Err(error) => message.push_str(&format!(" · tag: {error:#}")),
+                    Err(error) => message.push(status_text!("tag: {}", format_args!("{error:#}"))),
                 }
                 self.view.info(message);
                 self.reload_requested = true;
@@ -244,7 +247,7 @@ impl App {
             }
             Err(error) => {
                 self.view.pending_close_sprint = None;
-                self.view.error(format!("close sprint: {error}"));
+                self.view.error(status_text!("close sprint: {}", error));
             }
         }
     }
@@ -258,19 +261,20 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.sprint_id, item.status))
         else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
 
         if matches!(status, Status::Done | Status::Cancelled) {
-            self.view.error(format!(
-                "{key} is {}; cannot plan it",
+            self.view.error(status_text!(
+                "{} is {}; cannot plan it",
+                key,
                 ui::status_label(status)
             ));
             return;
         }
         let Some(sprint) = self.store.current_sprint(self.board.id).ok().flatten() else {
-            self.view.error("no active sprint".to_string());
+            self.view.error(status_text!("no active sprint"));
             return;
         };
 
@@ -282,14 +286,14 @@ impl App {
         match self.store.set_item_sprint(self.board.id, &key, target) {
             Ok(item) => {
                 self.view.info(if target.is_some() {
-                    format!("{} planned into {}", item.key, sprint.name)
+                    status_text!("{} planned into {}", item.key, sprint.name)
                 } else {
-                    format!("{} returned to backlog", item.key)
+                    status_text!("{} returned to backlog", item.key)
                 });
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("plan: {error}")),
+            Err(error) => self.view.error(status_text!("plan: {}", error)),
         }
     }
 
@@ -301,7 +305,7 @@ impl App {
                     selected: self.view.sprint_view,
                 });
             }
-            Err(error) => self.view.error(format!("sprint history: {error}")),
+            Err(error) => self.view.error(status_text!("sprint history: {}", error)),
         }
     }
 
@@ -324,9 +328,9 @@ impl App {
         match self.load_items() {
             Ok(()) => {
                 let label = ui::sprint_view_label(&self.view);
-                self.view.info(ui::fill("viewing: {}", &[label]));
+                self.view.info(status_text!("viewing: {}", label));
             }
-            Err(error) => self.view.error(format!("view: {error}")),
+            Err(error) => self.view.error(status_text!("view: {}", error)),
         }
     }
 }

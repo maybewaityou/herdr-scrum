@@ -72,6 +72,62 @@ pub fn tr(text: &'static str) -> &'static str {
         return text;
     }
     match text {
+        // The service has the text, so the table cannot spell it out.
+        ItemFinalize::STOPPED => {
+            "{} 没有给出结果就停下了；请到它的标签页里答复，或者重新接受、退回工作项"
+        }
+        _ => chinese(text).unwrap_or(text),
+    }
+}
+
+/// Whether `text` has a translation. [`status_text!`] asks while compiling, where a
+/// `match` on strings is not possible.
+///
+/// [`status_text!`]: super::status_text!
+pub const fn is_translated(text: &str) -> bool {
+    let mut entry = 0;
+    while entry < TRANSLATIONS.len() {
+        if is_same(TRANSLATIONS[entry].0, text) {
+            return true;
+        }
+        entry += 1;
+    }
+    false
+}
+
+const fn is_same(one: &str, other: &str) -> bool {
+    let (one, other) = (one.as_bytes(), other.as_bytes());
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < one.len() {
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Makes the lookup at run time and the constant for [`is_translated`] from one table.
+macro_rules! translations {
+    (match text { $($($english:literal)|+ => $chinese:tt $(,)?)+ }) => {
+        fn chinese(text: &str) -> Option<&'static str> {
+            let chinese = match text {
+                $($($english)|+ => $chinese,)+
+                _ => return None,
+            };
+            Some(chinese)
+        }
+
+        /// Each English text with its Chinese.
+        const TRANSLATIONS: &[(&str, &str)] = &[$($(($english, $chinese)),+),+];
+    };
+}
+
+translations! {
+    match text {
         // Statuses
         "Backlog" => "待办",
         "Ready" => "就绪",
@@ -256,7 +312,6 @@ pub fn tr(text: &'static str) -> &'static str {
             "已加入草稿 · 请先修改，再写入文档"
         }
         "the draft of the retrospective is ready · T to open it" => "回顾草稿已就绪 · 按 T 打开",
-        "draft failed" => "起草失败",
         "edit the draft first, then write it" => "请先修改草稿，再写入文档",
         "not written: the board has no repository root" => "未写入：看板没有仓库根目录",
         "wrote {}" => "已写入 {}",
@@ -353,9 +408,6 @@ pub fn tr(text: &'static str) -> &'static str {
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
         "Finalizer" => "收尾 Agent",
-        ItemFinalize::STOPPED => {
-            "{} 没有给出结果就停下了；请到它的标签页里答复，或者重新接受、退回工作项"
-        }
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",
@@ -533,7 +585,6 @@ pub fn tr(text: &'static str) -> &'static str {
         "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
-        "diff opened in a pane" => "已在窗格中打开改动",
         "no items marked" => "没有已标记的工作项",
         "mark items with Space before archiving" => "归档前请先用 Space 标记工作项",
         "move cancelled" => "已取消移动",
@@ -562,6 +613,178 @@ pub fn tr(text: &'static str) -> &'static str {
         }
         "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
         "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
+        "{} is archived; restore it first (Space · A)" => "{} 已归档；请先恢复它（Space · A）",
+        "{} is no longer available" => "{} 已不可用",
+        "{} is already starting" => "{} 已在启动中",
+        "{}: {}…" => "{}：{}…",
+        // Status messages: closed and cancelled overlays
+        "standup closed" => "已关闭站会",
+        "details closed" => "已关闭详情",
+        "dry run preview closed" => "已关闭试运行预览",
+        "sprint review closed" => "已关闭冲刺评审",
+        "sprint planner closed · G to reopen" => "已关闭冲刺规划器 · 按 G 重新打开",
+        "done cancelled" => "已取消接受",
+        "unlink cancelled" => "已取消解除关联",
+        "start cancelled" => "已取消启动",
+        "link cancelled" => "已取消关联",
+        "prompt cancelled" => "已取消发送消息",
+        "note cancelled" => "已取消填写",
+        "rename cancelled" => "已取消重命名",
+        "new item cancelled" => "已取消新建工作项",
+        "start sprint cancelled" => "已取消开始冲刺",
+        "sprint edit cancelled" => "已取消编辑冲刺",
+        "close sprint cancelled" => "已取消关闭冲刺",
+        // Status messages: items
+        "new item: type a title" => "新建工作项：请输入标题",
+        "new item: title is required" => "新建工作项：必须填写标题",
+        "new item: points must be 0..=100" => "新建工作项：点数必须在 0 到 100 之间",
+        "new item: no active sprint" => "新建工作项：无活跃冲刺",
+        "created {} {}" => "已新建 {} {}",
+        "create: {}" => "新建工作项：{}",
+        "rename board: type a name" => "重命名看板：请输入名称",
+        "rename: name is required" => "重命名：必须填写名称",
+        "board renamed to {}" => "看板已重命名为 {}",
+        "rename: {}" => "重命名：{}",
+        "{} has no link to clear" => "{} 没有可解除的关联",
+        "link: provide at least one field" => "关联：请至少填写一个字段",
+        "{} link updated" => "已更新 {} 的关联",
+        "link: {}" => "关联：{}",
+        "{} unlinked" => "已解除 {} 的关联",
+        "unlink: {}" => "解除关联：{}",
+        "block: type a reason" => "阻塞：请输入原因",
+        "unblock: type a note" => "解除阻塞：请输入备注",
+        "{} is {}; only In Progress or Review can be blocked" => {
+            "{} 处于“{}”状态；只有“进行中”或“评审”状态的工作项可以阻塞"
+        }
+        "{} is {}; only Blocked items can be unblocked" => "{} 处于“{}”状态；只有“阻塞”状态的工作项可以解除阻塞",
+        "{} blocked" => "已阻塞 {}",
+        "{} unblocked" => "已解除 {} 的阻塞",
+        "block: {}" => "阻塞：{}",
+        "unblock: {}" => "解除阻塞：{}",
+        "{} updated" => "已更新 {}",
+        "edit: {}" => "编辑：{}",
+        "long text updated" => "已更新长文本",
+        "text edit: {}" => "编辑长文本：{}",
+        "focus: {}" => "跳转：{}",
+        "{}: diff opened in a pane" => "已在窗格中打开 {} 的改动",
+        "diff: {}" => "改动：{}",
+        "view: {}" => "切换视图：{}",
+        "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
+        "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "{} moved (rank {})" => "已移动 {}（排序值 {}）",
+        "rank: {}" => "排序：{}",
+        "{} has no available transitions" => "{} 没有合法的流转",
+        "{} -> {}" => "{} 已移到“{}”",
+        "move: {}" => "移动：{}",
+        "moved {} item(s) to {}" => "已把 {} 个工作项移到“{}”",
+        "batch move: {}" => "批量移动：{}",
+        "archived {} item(s)" => "已归档 {} 个工作项",
+        "restored {} item(s)" => "已恢复 {} 个工作项",
+        "{} from closed sprint(s) returned to the backlog" => "其中 {} 个来自已关闭的冲刺，已返回 Backlog",
+        "archive {}: {}" => "归档 {}：{}",
+        "restore {}: {}" => "恢复 {}：{}",
+        "undid {} -> {}" => "已撤销移动：{} 回到“{}”",
+        "undo: {}" => "撤销：{}",
+        "cannot undo: {} is now {}" => "无法撤销：{} 现在处于“{}”状态",
+        "cannot undo: {} no longer exists" => "无法撤销：{} 已不存在",
+        "details refreshed" => "已刷新详情",
+        "refresh: {}" => "刷新：{}",
+        "events: {}" => "历史：{}",
+        // Status messages: agents, reviews and acceptance
+        "started {} as {}" => "已为 {} 启动 Agent {}",
+        "started {}" => "已启动 {}",
+        "start {}: {}" => "启动 {}：{}",
+        "start: {}" => "启动：{}",
+        "start: agent kind is required" => "启动：必须选择 Agent 类型",
+        "starting {} as {} (waiting for agent)…" => "正在为 {} 启动 Agent {}（等待它就绪）…",
+        "{} prompt warning: {}" => "{} 的简报可能没有送达：{}",
+        "{} (prompt warning: {})" => "{}（简报可能没有送达：{}）",
+        "dry run: prompt preview" => "试运行：简报预览",
+        "{} is {}; only Review items can be reviewed" => "{} 处于“{}”状态；只有“评审”状态的工作项可以审核",
+        "{} already has a pending review by {}; run `herdr-scrum item review cancel {}` first" => {
+            "{} 已有审核者 {} 在审核；请先运行 `herdr-scrum item review cancel {}`"
+        }
+        "{} has a pending finalize by {}; wait for it or cancel it first" => {
+            "{} 正由收尾 Agent {} 收尾；请等它结束，或先取消收尾"
+        }
+        "review: {}" => "审核：{}",
+        "review: agent kind is required" => "审核：必须选择 Agent 类型",
+        "starting review for {} as {} (waiting for agent)…" => "正在为 {} 启动审核者 {}（等待它就绪）…",
+        "review started for {} as {}" => "已为 {} 启动审核者 {}",
+        "done: item not found" => "接受：找不到工作项",
+        "{} is {}; Done can only be accepted from Review" => "{} 处于“{}”状态；只有“评审”状态的工作项可以接受为“完成”",
+        "accepting {} (merge/cleanup before Done)…" => "正在接受 {}（完成前先合并并清理）…",
+        "finalize started for {} as {}" => "已为 {} 启动收尾 Agent {}",
+        "finalize: {}" => "收尾：{}",
+        "{} accepted as Done" => "已接受 {}，并移到“完成”",
+        "{} has no linked agent; press s to start it or L to link one" => {
+            "{} 没有关联 Agent；请按 s 启动，或按 L 关联一个"
+        }
+        "prompt: type a message" => "消息：请输入内容",
+        "sent {} chars to {} ({})" => "已发送 {} 个字符给 {}（{}）",
+        "prompt: {}" => "消息：{}",
+        "rework: {}" => "返工：{}",
+        "rework {}: {}" => "退回 {} 返工：{}",
+        // Status messages: sprints, reports and the planner
+        "{} is active; this form will plan the next sprint" => "{} 是活跃冲刺；这个表单用来计划下一个冲刺",
+        "start sprint: set days, goal and mode" => "开始冲刺：请设置天数、目标和模式",
+        "start sprint: days must be 1..={}" => "开始冲刺：天数必须在 1 到 {} 之间",
+        "started {} ({} days)" => "已开始 {}（{} 天）",
+        "planned {} ({} days)" => "已计划 {}（{} 天）",
+        "sprint: {}" => "冲刺：{}",
+        "{} is {} and read-only" => "{} {}，只能查看",
+        "edit sprint: days must be 1..={}" => "编辑冲刺：天数必须在 1 到 {} 之间",
+        "edit sprint: name must not be empty" => "编辑冲刺：名称不能为空",
+        "updated {} ({} days)" => "已更新 {}（{} 天）",
+        "edit sprint: {}" => "编辑冲刺：{}",
+        "close sprint: {}" => "关闭冲刺：{}",
+        "closed {}: {} done ({} pts), {} to backlog, {} archived" => {
+            "已关闭 {}：{} 个已完成（{} 点），{} 个返回 Backlog，{} 个已归档"
+        }
+        "tagged {}" => "已打 tag {}",
+        "tag: {}" => "打 tag：{}",
+        "{} is {}; cannot plan it" => "{} 处于“{}”状态，不能加入冲刺",
+        "{} planned into {}" => "已把 {} 加入 {}",
+        "{} returned to backlog" => "{} 已返回 Backlog",
+        "plan: {}" => "加入冲刺：{}",
+        "sprint history: {}" => "冲刺历史：{}",
+        "burndown: {}" => "燃尽图：{}",
+        "cfd: {}" => "累积流图：{}",
+        "standup: {}" => "站会：{}",
+        "standup refreshed" => "已刷新站会",
+        "sprint review: {}" => "冲刺评审：{}",
+        "sprint review refreshed" => "已刷新冲刺评审",
+        "{} added to the Product Backlog" => "已把 {} 加入 Product Backlog",
+        "feedback: {}" => "反馈：{}",
+        "retro: {}" => "回顾：{}",
+        "draft failed: {}" => "起草失败：{}",
+        "write: {}" => "写入：{}",
+        "sprint planner: describe requirements" => "冲刺规划器：请描述需求",
+        "sprint plan ready · G to review" => "冲刺计划已就绪 · 按 G 查看",
+        "started {} with {} new item(s)" => "已开始 {}，新建了 {} 个工作项",
+        "started {} with {} new item(s) and {} reused" => "已开始 {}，新建了 {} 个工作项，并移入 {} 个 Backlog 项",
+        "requirements: {}" => "需求文档：{}",
+        "mark {} as a goal item: {}" => "把 {} 标记为目标项：{}",
+        "{} created, but linking the requirements document failed: {}" => "已创建 {}，但无法关联需求文档：{}",
+        // What a reload has to say
+        "{} items" => "{} 项",
+        "{} items · {} archived" => "{} 项 · {} 项已归档",
+        "WIP over: {}" => "超过 WIP 上限：{}",
+        "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
+        "agent sync: {}" => "同步 Agent：{}",
+        "agents: {}" => "读取 Agent：{}",
+        "Automatic Review: {}" => "自动审核：{}",
+        "timebox: {}" => "时间盒：{}",
+        "product goal: {}" => "产品目标：{}",
+        "sprints: {}" => "冲刺列表：{}",
+        "items: {}" => "工作项：{}",
+        "reviews: {}" => "审核：{}",
+        "finalizes: {}" => "收尾：{}",
+        "check rounds: {}" => "校验：{}",
+        "your turn: {}" => "轮到你：{}",
+        "completion reports: {}" => "完工报告：{}",
+        "round cleanup: {}" => "清理已结束的审核、收尾和校验：{}",
+        "dependencies: {}" => "依赖：{}",
         // Refused operations
         "{} is blocked by {}; finish or cancel those first" => {
             "{} 依赖的 {} 还没有完成；请先完成或取消它们"
@@ -602,6 +825,29 @@ pub fn tr(text: &'static str) -> &'static str {
         "empty" => "空",
         "◀ start now ▶" => "◀ 立即开始 ▶",
         "◀ plan only ▶" => "◀ 仅计划 ▶",
-        _ => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::status_text::placeholders;
+    use super::*;
+
+    #[test]
+    fn a_translation_takes_the_same_values() {
+        for (english, chinese) in TRANSLATIONS {
+            assert_eq!(placeholders(english), placeholders(chinese), "{english}");
+        }
+    }
+
+    #[test]
+    fn a_translation_is_in_chinese() {
+        let is_chinese = |character: char| ('\u{4e00}'..='\u{9fff}').contains(&character);
+        // Some templates only have punctuation around their values.
+        let has_words =
+            |text: &str| text.contains(|character: char| character.is_ascii_alphabetic());
+        for (english, chinese) in TRANSLATIONS.iter().filter(|(text, _)| has_words(text)) {
+            assert!(chinese.contains(is_chinese), "{english} => {chinese}");
+        }
     }
 }

@@ -504,6 +504,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An overlay of the TUI keeps its left border over Chinese titles. Where the border
   covered the right half of a character, it was missing from that row. A character that
   is covered by half is now a space.
+- With `[ui] locale = "zh"`, everything that the board itself says about an action or a
+  reload is in Chinese: in the header and in the standup, Sprint Review and
+  Retrospective. Most of it was in English. The errors and warnings of the store, the
+  services and Git that follow it stay in English, as in the CLI.
 - The board can be read in a light terminal without any settings. Its default colours were
   made for a dark background, and on a light one the footer almost disappeared. The board
   now asks the terminal for its background when it opens, also in a Herdr pane, and takes

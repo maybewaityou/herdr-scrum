@@ -22,7 +22,7 @@ use crate::service::{
 use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::input::Input;
-use crate::tui::ui;
+use crate::tui::ui::{self, status_text};
 
 pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.overlay {
@@ -168,8 +168,8 @@ fn run_loop(
                     let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
                     resume_terminal(terminal, mouse)?;
                     match result {
-                        Ok(item) => app.view.info(format!("{} updated", item.key)),
-                        Err(error) => app.view.error(format!("edit: {error}")),
+                        Ok(item) => app.view.info(status_text!("{} updated", item.key)),
+                        Err(error) => app.view.error(status_text!("edit: {}", error)),
                     }
                     app.reload_requested = true;
                 }
@@ -181,9 +181,9 @@ fn run_loop(
                     match result {
                         Ok(text) => {
                             app.apply_long_text(request.target, text);
-                            app.view.info("long text updated".to_string());
+                            app.view.info(status_text!("long text updated"));
                         }
-                        Err(error) => app.view.error(format!("text edit: {error}")),
+                        Err(error) => app.view.error(status_text!("text edit: {}", error)),
                     }
                 }
                 if app.reload_requested {

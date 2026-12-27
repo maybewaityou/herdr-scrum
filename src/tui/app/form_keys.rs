@@ -14,7 +14,7 @@ use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 impl App {
     pub(super) fn key_pending_done(&mut self, code: KeyCode) {
@@ -28,7 +28,7 @@ impl App {
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.view.pending_done = None;
-                self.view.info("done cancelled".to_string());
+                self.view.info(status_text!("done cancelled"));
             }
             KeyCode::Up | KeyCode::Char('k') => scroll_by(&self.view.done_scroll, -1),
             KeyCode::Down | KeyCode::Char('j') => scroll_by(&self.view.done_scroll, 1),
@@ -50,7 +50,7 @@ impl App {
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.view.pending_archive = None;
                 self.view
-                    .info(ui::tr("archive cancelled · marks kept").to_string());
+                    .info(status_text!("archive cancelled · marks kept"));
             }
             _ => {}
         }
@@ -84,16 +84,16 @@ impl App {
                             &self.board,
                             self.workspace_mode(),
                         );
-                        self.view.info(format!("{} unlinked", item.key));
+                        self.view.info(status_text!("{} unlinked", item.key));
                         self.pending_select = Some(item.key);
                         self.reload_requested = true;
                     }
-                    Err(error) => self.view.error(format!("unlink: {error}")),
+                    Err(error) => self.view.error(status_text!("unlink: {}", error)),
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.view.pending_unlink = None;
-                self.view.info("unlink cancelled".to_string());
+                self.view.info(status_text!("unlink cancelled"));
             }
             _ => {}
         }
@@ -106,7 +106,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.batch_move = None;
-                self.view.info(ui::tr("batch move cancelled").to_string());
+                self.view.info(status_text!("batch move cancelled"));
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 if let Some(picker) = &mut self.view.batch_move {
@@ -138,7 +138,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.move_picker = None;
-                self.view.info(ui::tr("move cancelled").to_string());
+                self.view.info(status_text!("move cancelled"));
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 if let Some(picker) = &mut self.view.move_picker {
@@ -164,7 +164,7 @@ impl App {
                 let key = &picker.item_key;
                 if let Err(error) = guard_blockers(&self.store, &self.board, key, target, false) {
                     let why = self.explain(&error);
-                    self.view.error(format!("move: {why}"));
+                    self.view.error(status_text!("move: {}", why));
                     return;
                 }
 
@@ -175,8 +175,8 @@ impl App {
                         text: String::new(),
                     });
                     self.view.info(match action {
-                        NoteAction::Block => "block: type a reason".to_string(),
-                        NoteAction::Unblock => "unblock: type a note".to_string(),
+                        NoteAction::Block => status_text!("block: type a reason"),
+                        NoteAction::Unblock => status_text!("unblock: type a note"),
                     });
                     return;
                 }
@@ -198,12 +198,12 @@ impl App {
                             to: item.status,
                         });
                         let mut message =
-                            format!("{} -> {}", item.key, ui::status_label(item.status));
-                        for warning in &outcome.warnings {
-                            message.push_str(&format!(" · {warning}"));
+                            status_text!("{} -> {}", item.key, ui::status_label(item.status));
+                        for warning in outcome.warnings {
+                            message.push(StatusText::verbatim(warning));
                         }
                         for notice in &outcome.review_notices {
-                            message.push_str(&format!(" · {notice}"));
+                            message.push(StatusText::verbatim(notice.to_string()));
                         }
                         self.view.info(message);
                         self.pending_select = Some(item.key);
@@ -211,7 +211,7 @@ impl App {
                     }
                     Err(error) => {
                         let why = self.explain(&error);
-                        self.view.error(format!("move: {why}"));
+                        self.view.error(status_text!("move: {}", why));
                     }
                 }
             }
@@ -265,7 +265,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.start_form = None;
-                self.view.info("start cancelled".to_string());
+                self.view.info(status_text!("start cancelled"));
             }
             KeyCode::Tab | KeyCode::Down => {
                 if let Some(form) = &mut self.view.start_form {
@@ -299,7 +299,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.link_form = None;
-                self.view.info("link cancelled".to_string());
+                self.view.info(status_text!("link cancelled"));
             }
             KeyCode::Tab | KeyCode::Down => {
                 if let Some(form) = &mut self.view.link_form {
@@ -345,7 +345,7 @@ impl App {
         match (code, form.field) {
             (KeyCode::Esc, _) => {
                 self.view.rework_form = None;
-                self.view.info(ui::tr("rework cancelled"));
+                self.view.info(status_text!("rework cancelled"));
             }
             (KeyCode::Tab | KeyCode::BackTab, _) => form.switch_field(),
             (KeyCode::Up, _) => form.scroll_by(-1),
@@ -364,7 +364,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.prompt_form = None;
-                self.view.info("prompt cancelled".to_string());
+                self.view.info(status_text!("prompt cancelled"));
             }
             KeyCode::Enter => self.submit_prompt(),
             KeyCode::Backspace => {
@@ -385,7 +385,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.note_form = None;
-                self.view.info("note cancelled".to_string());
+                self.view.info(status_text!("note cancelled"));
             }
             KeyCode::Enter => self.submit_note(),
             KeyCode::Backspace => {
@@ -406,7 +406,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.rename_form = None;
-                self.view.info("rename cancelled".to_string());
+                self.view.info(status_text!("rename cancelled"));
             }
             KeyCode::Enter => self.submit_rename(),
             KeyCode::Backspace => {
@@ -428,7 +428,7 @@ impl App {
             KeyCode::Esc => {
                 self.view.new_item = None;
                 self.view.dropdown = None;
-                self.view.info("new item cancelled".to_string());
+                self.view.info(status_text!("new item cancelled"));
             }
             KeyCode::Enter => {
                 let Some(field) = self.view.new_item.as_ref().map(|form| form.field) else {
@@ -494,7 +494,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.sprint_form = None;
-                self.view.info("start sprint cancelled".to_string());
+                self.view.info(status_text!("start sprint cancelled"));
             }
             KeyCode::Enter => {
                 let Some(field) = self.view.sprint_form.as_ref().map(|form| form.field) else {
@@ -554,7 +554,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.sprint_edit_form = None;
-                self.view.info("sprint edit cancelled".to_string());
+                self.view.info(status_text!("sprint edit cancelled"));
             }
             KeyCode::Enter => {
                 let Some(field) = self.view.sprint_edit_form.as_ref().map(|form| form.field) else {
@@ -600,7 +600,7 @@ impl App {
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.view.pending_close_sprint = None;
-                self.view.info("close sprint cancelled".to_string());
+                self.view.info(status_text!("close sprint cancelled"));
             }
             _ => {}
         }

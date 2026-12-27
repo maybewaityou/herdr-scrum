@@ -270,13 +270,13 @@ fn status_line(view: &BoardView) -> Line<'static> {
             Style::default()
         }
     };
-    let mut parts = vec![(view.status.clone(), style(view.status_is_error))];
+    let mut parts = vec![(view.status.to_string(), style(view.status_is_error))];
     if !view.marked.is_empty() {
         let count = view.marked.len().to_string();
         parts.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
     parts.push((operations(view), Style::default().fg(yellow())));
-    parts.push((view.notice.clone(), style(view.notice_is_error)));
+    parts.push((view.notice.to_string(), style(view.notice_is_error)));
     parts.push((item_count(view), style(false)));
 
     let mut spans = Vec::new();
@@ -300,9 +300,12 @@ fn item_count(view: &BoardView) -> String {
     let archived = archived.count();
     let live = view.items.len() - archived;
     if archived > 0 {
-        format!("{live} items · {archived} archived")
+        fill(
+            "{} items · {} archived",
+            &[live.to_string(), archived.to_string()],
+        )
     } else {
-        format!("{live} items")
+        fill("{} items", &[live.to_string()])
     }
 }
 
@@ -763,9 +766,9 @@ pub(super) mod tests {
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
-    use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{StatusText, draw};
 
     #[test]
     fn renders_empty_board_without_panicking() {
@@ -825,12 +828,16 @@ pub(super) mod tests {
             TEST_LOCALE.set(Some(locale));
             view.filter = "retry".to_string();
             let failure = "S-7 is Backlog; only an item in Review can be returned for Rework";
-            view.error(failure);
+            view.error(StatusText::verbatim(failure));
             let sprint = view.sprint.clone().expect("sprint");
             for sprint_view in [SprintView::CurrentWork, SprintView::Sprint(sprint.id)] {
                 view.sprint_view = sprint_view;
                 let [title, status] = header(&view, 80);
-                assert_eq!(status, format!("│{failure}  ·  1 items │"));
+                let count = fill("{} items", &["1"]);
+                assert!(
+                    status.starts_with(&format!("│{failure}  ·  {count} ")),
+                    "{status}"
+                );
                 let label: String = sprint_view_label(&view).chars().take(10).collect();
                 let start = format!("filter: retry  ·  {label}");
                 assert!(title.contains(&start), "{title}");
@@ -1055,7 +1062,10 @@ pub(super) mod tests {
         for (locale, mut view) in crowded_views() {
             TEST_LOCALE.set(Some(locale));
             for start in ["", "x"] {
-                view.error(format!("{start}{}", "合并失败：".repeat(20)));
+                view.error(StatusText::verbatim(format!(
+                    "{start}{}",
+                    "合并失败：".repeat(20)
+                )));
                 let [_, status] = header(&view, 80);
                 assert!(
                     status.starts_with(&format!("│{start}合并失败：")),
@@ -1091,8 +1101,10 @@ pub(super) mod tests {
                 let cells = screen_cells(width, 24, |frame| draw(frame, view));
                 [cells[1].concat(), cells[2].concat()]
             };
-            view.error("merge failed: conflict in src/main.rs");
-            view.notice = "agents: herdr timed out".to_string();
+            view.error(StatusText::verbatim(
+                "merge failed: conflict in src/main.rs",
+            ));
+            view.notice = StatusText::verbatim("agents: herdr timed out");
             for (width, hint) in hints {
                 view.new_version = false;
                 let [message, border] = rows(&view, width);
@@ -1130,7 +1142,7 @@ pub(super) mod tests {
     #[test]
     fn the_status_line_shows_what_goes_on_after_the_message() {
         let mut view = sample_view();
-        view.notice = "WIP over: Review 3/2".to_string();
+        view.notice = StatusText::verbatim("WIP over: Review 3/2");
         view.marked.insert("S-1".to_string());
         let start = PendingOperation {
             kind: SpawnKind::Start,
@@ -1139,7 +1151,7 @@ pub(super) mod tests {
         view.pending.insert("S-2".to_string(), start);
         view.pending
             .insert("S-1".to_string(), SpawnKind::Review.into());
-        view.error("git failed:\n\n  not a repository\n");
+        view.error(StatusText::verbatim("git failed:\n\n  not a repository\n"));
         assert_eq!(
             status_line(&view).to_string(),
             "git failed: · not a repository  ·  1 marked  ·  reviewing S-1, \
