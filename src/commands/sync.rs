@@ -10,17 +10,17 @@ use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
 use crate::config::{Config, NotificationsConfig, WorkspaceMode};
 use crate::domain::{Board, EventKind, Status};
-use crate::herdr::{Agent, Herdr};
-use crate::service::auto_review::{self, CheckStep};
+use crate::herdr::Herdr;
+use crate::service::auto_review::{self, Notice};
 use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox};
 use crate::service::notify::{no_report_suffix, notification_title, notify};
 use crate::service::{
-    AgentChanges, agent_status_by_pane, auto_backup, cleanup_finished_rounds, clear_item_badges,
-    notify_change, refresh_board_badges, release_managed_tab, sync_agents, truncate_output,
-    uncommitted_review_warning,
+    AgentChanges, AgentSync, agent_status_by_pane, auto_backup, cleanup_finished_rounds,
+    clear_item_badges, notify_change, refresh_board_badges, release_managed_tab, sync_agents,
+    truncate_output, uncommitted_review_warning,
 };
-use crate::store::{AgentSyncChange, Store};
+use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(10);
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
@@ -50,11 +50,11 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut json_changes = Vec::new();
     for (board, changes) in boards.into_iter().zip(sync.boards) {
         let label = target.label(&board);
-        let outcome = finish_sync(&mut store, &board, config, changes?)?;
+        let outcome = finish_sync(&mut store, &board, config, changes?, &sync.updates)?;
         for warning in &outcome.warnings {
             eprintln!("warning: {}{warning}", prefix(label));
         }
-        print_check_steps(&outcome.check_steps, label, args.json);
+        print_notices(&outcome.review_notices, label, args.json);
         if let Some(timebox) = &outcome.timebox {
             eprintln!("warning: {}{}", prefix(label), timebox.message());
         }
@@ -130,8 +130,8 @@ fn prefix(label: Option<&str>) -> String {
 struct SyncOutcome {
     changes: AgentChanges,
     badged: usize,
-    /// What happened to the check rounds of the board.
-    check_steps: Vec<CheckStep>,
+    /// What Automatic Review did on the board.
+    review_notices: Vec<Notice>,
     /// Non-fatal notices, for example uncommitted worktree changes entering Review.
     warnings: Vec<String>,
     /// The active sprint ran past its timebox (or was auto-closed).
@@ -144,6 +144,7 @@ fn finish_sync(
     board: &Board,
     config: &Config,
     changes: AgentChanges,
+    agents: &[AgentStateUpdate],
 ) -> anyhow::Result<SyncOutcome> {
     let herdr = Herdr::new();
     let mode = config.workspace_mode_for(&board.slug);
@@ -153,8 +154,8 @@ fn finish_sync(
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
         warnings.push(format!("round cleanup: {error:#}"));
     }
-    let checks = auto_review::advance(store, &herdr, board, config)?;
-    warnings.extend(checks.warnings);
+    let progress = auto_review::advance(store, &herdr, board, config, agents)?;
+    warnings.extend(progress.warnings);
     // Best effort: a snapshot failure must not break agent syncing. Taken
     // before a timebox auto-close so the last day is recorded.
     let _ = store.snapshot_sprint(board.id);
@@ -175,7 +176,7 @@ fn finish_sync(
     Ok(SyncOutcome {
         changes,
         badged,
-        check_steps: checks.steps,
+        review_notices: progress.notices,
         warnings,
         timebox,
     })
@@ -235,12 +236,12 @@ fn watch(
             }
         }
         match poll(store, &herdr, target, &mut last_event) {
-            Ok((agents, boards)) => {
+            Ok((sync, boards)) => {
                 for poll in boards {
                     let prefix = prefix(target.label(&poll.board));
                     let reminder = last_timebox_reminder.entry(poll.board.id).or_insert(None);
                     if let Err(error) =
-                        watch_board(store, poll, target, args, &config, &agents, reminder)
+                        watch_board(store, poll, target, args, &config, &sync, reminder)
                     {
                         eprintln!("sync: {prefix}{error:#}");
                     }
@@ -271,16 +272,16 @@ fn poll(
     herdr: &Herdr,
     target: &Target,
     last_event: &mut i64,
-) -> anyhow::Result<(Vec<Agent>, Vec<BoardPoll>)> {
+) -> anyhow::Result<(AgentSync, Vec<BoardPoll>)> {
     let boards = target.boards(store)?;
-    let sync = sync_agents(store, herdr, &boards)?;
+    let mut sync = sync_agents(store, herdr, &boards)?;
     let recorded = store.agent_changes_after(*last_event)?;
     if let Some(newest) = recorded.last() {
         *last_event = newest.event_id;
     }
     let boards = boards
         .into_iter()
-        .zip(sync.boards)
+        .zip(std::mem::take(&mut sync.boards))
         .map(|(board, changes)| BoardPoll {
             recorded: recorded
                 .iter()
@@ -291,7 +292,7 @@ fn poll(
             changes,
         })
         .collect();
-    Ok((sync.agents, boards))
+    Ok((sync, boards))
 }
 
 /// One board's share of a watch poll: sync, report, then the Facilitator.
@@ -301,19 +302,19 @@ fn watch_board(
     target: &Target,
     args: &SyncArgs,
     config: &Config,
-    agents: &[Agent],
+    sync: &AgentSync,
     last_timebox_reminder: &mut Option<std::time::Instant>,
 ) -> anyhow::Result<()> {
     let board = &poll.board;
     let label = target.label(board);
     let mut changes = poll.changes?;
     let own_items = std::mem::replace(&mut changes.items, poll.recorded);
-    let outcome = finish_sync(store, board, config, changes)?;
+    let outcome = finish_sync(store, board, config, changes, &sync.updates)?;
     let changes = &outcome.changes;
     for warning in &outcome.warnings {
         eprintln!("warning: {}{warning}", prefix(label));
     }
-    print_check_steps(&outcome.check_steps, label, args.json);
+    print_notices(&outcome.review_notices, label, args.json);
     match &outcome.timebox {
         Some(closed @ TimeboxOutcome::Closed(_)) => {
             eprintln!("warning: {}{}", prefix(label), closed.message());
@@ -360,7 +361,7 @@ fn watch_board(
     // escalates from item states Herdr has already moved past.
     let settings = config.facilitator_for(&board.slug);
     if settings.enabled {
-        let agent_status = agent_status_by_pane(agents);
+        let agent_status = agent_status_by_pane(&sync.agents);
         let notices = facilitate(
             store,
             board,
@@ -475,13 +476,13 @@ pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
 }
 
 /// JSON output only has the status changes, so these go to stderr then.
-pub(super) fn print_check_steps(steps: &[CheckStep], label: Option<&str>, json: bool) {
+pub(super) fn print_notices(notices: &[Notice], label: Option<&str>, json: bool) {
     let prefix = prefix(label);
-    for step in steps {
+    for notice in notices {
         if json {
-            eprintln!("{prefix}{step}");
+            eprintln!("{prefix}{notice}");
         } else {
-            println!("{prefix}{step}");
+            println!("{prefix}{notice}");
         }
     }
 }

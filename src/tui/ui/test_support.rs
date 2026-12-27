@@ -6,7 +6,8 @@ use ratatui::text::Line;
 
 use crate::domain::ItemKind;
 use crate::domain::{
-    FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState, Status,
+    AutoReview, AutoReviewStep, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint,
+    SprintState, Status,
 };
 use crate::tui::app::BoardView;
 
@@ -50,6 +51,23 @@ pub(super) fn sample_view() -> BoardView {
         status: "1 items".to_string(),
         herdr_version: "herdr 0.9.5".to_string(),
         ..BoardView::default()
+    }
+}
+
+pub(super) fn auto_review(item_id: i64, step: AutoReviewStep) -> AutoReview {
+    AutoReview {
+        id: 1,
+        item_id,
+        step,
+        requested_at: "2026-12-26T00:00:00Z".to_string(),
+        commit: None,
+        review_id: None,
+        reason: None,
+        stop_cause: None,
+        note: None,
+        opened_at: None,
+        workspace_id: None,
+        tab_id: Some("w9:t1".to_string()),
     }
 }
 

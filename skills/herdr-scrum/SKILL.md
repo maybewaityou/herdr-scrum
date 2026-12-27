@@ -292,8 +292,11 @@ move to Review: run each listed check command and fix failures first. The
 board runs those checks again, on some boards as soon as you report: the command
 then prints `running the DoD checks in tab ...` or `the next sync starts the DoD
 checks`. Either way your report is saved and you are done; do not wait for them.
+On such a board a Reviewer follows by itself, and you get a message with the reason
+if the item is returned to you.
 Commit before you report: a result only counts for a commit, so a clean checkout
-spares the human a second run. If you are asked to fix a failed check, read
+spares the human a second run. After a Rework, a report without a new commit is not
+reviewed again; if you disagree with the reason, say so with `item block`. If you are asked to fix a failed check, read
 `item show S-12` (`check_failure` in `--json`), fix it, commit and report again.
 
 In `worktree` mode, commit the work on the item's branch before moving it to
@@ -338,10 +341,14 @@ Rules for the reviewer role:
 - Check every acceptance criterion. If evidence is missing, reject and say
   what is missing.
 - Record exactly one verdict. An approval keeps the item in Review for a human
-  unless the board sets `review.auto_done = true`; a rejection also keeps it in
-  Review for a human to act on.
-- If you cannot complete the review, run
-  `herdr-scrum item review cancel S-12`.
+  unless the board sets `review.auto_done = true`. A rejection also keeps it in
+  Review for a human to act on, unless your brief says that Automatic Review returns
+  the item: then the implementing agent gets your `--note` word for word, so name
+  every problem, where it is, and what would resolve it.
+- Do not return the item yourself, whatever the command prints. `the next sync
+  returns it for Rework` means that nothing is left for you to do.
+- If you cannot complete the review, run the `item review cancel` command from your
+  brief. Never just stop: the board waits for your verdict.
 
 Requesting a review is a human (or orchestrator) action:
 
@@ -356,8 +363,8 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 
 ### Rework
 
-When a human returns your item from Review, you get a message with the reason, or
-a new agent gets a brief with every reason so far. Continue from the existing work,
+When a human or Automatic Review returns your item, you get a message with the reason,
+or a new agent gets a brief with every reason so far. Continue from the existing work,
 address each point, and report completion again with
 `item move S-12 review --summary "..."`. All reasons stay in the history:
 

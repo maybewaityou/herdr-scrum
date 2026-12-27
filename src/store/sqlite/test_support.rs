@@ -73,6 +73,16 @@ pub(super) fn item_in_review(store: &mut Store, board_id: i64, title: &str) -> I
 }
 
 pub(super) fn start_test_review(store: &mut Store, board_id: i64, key: &str) -> ItemReview {
+    start_test_review_for(store, board_id, key, None)
+}
+
+/// The Reviewer that an Automatic Review starts.
+pub(super) fn start_test_review_for(
+    store: &mut Store,
+    board_id: i64,
+    key: &str,
+    auto_review: Option<i64>,
+) -> ItemReview {
     store
         .start_review(NewReview {
             board_id,
@@ -84,6 +94,7 @@ pub(super) fn start_test_review(store: &mut Store, board_id: i64, key: &str) -> 
             token: "secret-token",
             base_ref: None,
             head_ref: None,
+            auto_review,
         })
         .expect("start review")
 }

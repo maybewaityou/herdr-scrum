@@ -16,7 +16,7 @@ use crate::domain::{Board, DodCheckResult, Enforce, EventKind, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
-use super::auto_review::{self, CheckStep};
+use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::dod::Checks;
 use super::finalize::{FinalizeOptions, request_finalize};
@@ -47,7 +47,7 @@ pub struct MoveOutcome {
     /// DoD check runs performed by the gate, keyed by item.
     pub dod_checks: Vec<(String, Vec<DodCheckResult>)>,
     /// What Automatic Review did about items that entered Review.
-    pub check_steps: Vec<CheckStep>,
+    pub review_notices: Vec<Notice>,
 }
 
 /// Move one item, running every guard and side effect.
@@ -103,10 +103,10 @@ pub fn move_one(
         outcome.warnings.extend(warnings);
     }
     if target == Status::Review {
-        request_checks(store, board, config, &after, &mut outcome);
+        request_auto_review(store, board, config, &after, &mut outcome);
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
-    start_checks(store, board, config, options, &mut outcome);
+    start_auto_review(store, board, config, options, &mut outcome);
     Ok(outcome)
 }
 
@@ -171,20 +171,20 @@ pub fn report_completion(
     let after = store.report_completion(board.id, key, summary)?;
     let mut outcome = MoveOutcome::default();
     // Also when it already is in Review: the agent went on and reports again.
-    request_checks(store, board, config, &after, &mut outcome);
+    request_auto_review(store, board, config, &after, &mut outcome);
     if let Err(error) =
         notify_agent_move(&config.notifications, board, &before, &after, caller_pane)
     {
         outcome.warnings.push(format!("notification: {error}"));
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
-    start_checks(store, board, config, options, &mut outcome);
+    start_auto_review(store, board, config, options, &mut outcome);
     Ok(outcome)
 }
 
-/// Have Automatic Review check an item, where it is on. The sync does not get
+/// Have Automatic Review judge an item, where it is on. The sync does not get
 /// here: an agent that merely stopped has not said that its work is finished.
-fn request_checks(
+fn request_auto_review(
     store: &mut Store,
     board: &Board,
     config: &Config,
@@ -192,29 +192,32 @@ fn request_checks(
     outcome: &mut MoveOutcome,
 ) {
     if let Err(error) = auto_review::request(store, board, config, item) {
-        outcome
-            .warnings
-            .push(format!("{}: DoD checks did not start: {error:#}", item.key));
+        outcome.warnings.push(format!(
+            "{}: Automatic Review did not start: {error:#}",
+            item.key
+        ));
     }
 }
 
-fn start_checks(
+fn start_auto_review(
     store: &mut Store,
     board: &Board,
     config: &Config,
     options: MoveOptions,
     outcome: &mut MoveOutcome,
 ) {
-    if options.skip_herdr || !auto_review::runs_checks(config, board) {
+    if options.skip_herdr || !auto_review::is_on(config, board) {
         return;
     }
     let keys: Vec<String> = outcome.items.iter().map(|item| item.key.clone()).collect();
     match auto_review::start_requested(store, &Herdr::new(), board, config, &keys) {
         Ok(progress) => {
-            outcome.check_steps = progress.steps;
+            outcome.review_notices = progress.notices;
             outcome.warnings.extend(progress.warnings);
         }
-        Err(error) => outcome.warnings.push(format!("DoD checks: {error:#}")),
+        Err(error) => outcome
+            .warnings
+            .push(format!("Automatic Review: {error:#}")),
     }
 }
 
@@ -294,7 +297,7 @@ pub fn move_many(
     }
     if target == Status::Review {
         for item in &moved {
-            request_checks(store, board, config, item, &mut outcome);
+            request_auto_review(store, board, config, item, &mut outcome);
         }
     }
     if !options.skip_herdr {
@@ -308,7 +311,7 @@ pub fn move_many(
     }
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
-    start_checks(store, board, config, options, &mut outcome);
+    start_auto_review(store, board, config, options, &mut outcome);
     Ok(outcome)
 }
 

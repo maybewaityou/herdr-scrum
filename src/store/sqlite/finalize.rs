@@ -621,6 +621,7 @@ mod tests {
 
         let error = store
             .start_review(NewReview {
+                auto_review: None,
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1",

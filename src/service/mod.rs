@@ -57,6 +57,7 @@ pub use start::{
     start_item, start_items, startable_items, unknown_prompt_placeholders,
 };
 pub use sync::{
-    AgentChanges, agent_status_by_pane, boards_of_agent, refresh_changed_badges, sync_agents,
+    AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,
+    sync_agents,
 };
 pub use worktree::uncommitted_review_warning;

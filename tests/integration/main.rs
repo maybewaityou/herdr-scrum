@@ -5,6 +5,7 @@
 
 mod agent_event;
 mod auto_review;
+mod auto_rework;
 mod backup;
 mod board_pane;
 mod common;

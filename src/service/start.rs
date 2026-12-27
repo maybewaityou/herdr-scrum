@@ -8,7 +8,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
-use crate::domain::{Board, Completion, DodItem, EventKind, Item, Rework, Status};
+use crate::domain::{
+    Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem, EventKind, Item, Rework,
+    Status, short_commit,
+};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
 use crate::store::{NewAgentLink, NewReview, NewRework, Store};
@@ -18,7 +21,7 @@ use super::completion::{report_instructions, review_section};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
-use super::rework::{brief_section as rework_brief_section, guard_rework};
+use super::rework::{brief_section as rework_brief_section, failed_check, guard_rework};
 use super::worktree::{
     base_branch_for_start, item_worktree_path, local_branch_exists, started_base_branch,
 };
@@ -562,6 +565,8 @@ pub struct ReviewOptions {
     pub language: AgentLanguage,
     /// Definition of Done entries the reviewer must judge one by one.
     pub dod: Vec<DodItem>,
+    /// The Automatic Review that asks. It returns a rejected item for Rework.
+    pub auto_review: Option<i64>,
 }
 
 impl Default for ReviewOptions {
@@ -574,6 +579,25 @@ impl Default for ReviewOptions {
             base_branch: None,
             language: AgentLanguage::English,
             dod: Vec::new(),
+            auto_review: None,
+        }
+    }
+}
+
+impl ReviewOptions {
+    /// How `config` wants Reviewers started on `board`. Without an `agent_kind`
+    /// it is the configured one.
+    pub fn from_config(config: &Config, board: &Board, agent_kind: Option<String>) -> Self {
+        let agent_kind = agent_kind.unwrap_or_else(|| config.review_for(&board.slug).agent);
+        Self {
+            agent_args: config.agent_args_for(&agent_kind),
+            agent_kind,
+            dry_run: false,
+            workspace_mode: config.workspace_mode_for(&board.slug),
+            base_branch: config.base_branch_for(&board.slug),
+            language: config.agent_language(),
+            dod: config.dod_for(&board.slug).items.clone(),
+            auto_review: None,
         }
     }
 }
@@ -620,18 +644,19 @@ pub fn request_review(
     let herdr = Herdr::new();
     let token = agent_token();
     let completion = store.completion(item)?;
+    let checks = finished_checks(store, item)?;
 
     if options.dry_run {
         let prompt = build_review_prompt(
             item,
             completion.as_ref(),
+            checks.as_ref(),
             repo_root,
             &board.slug,
             &token,
             branch.as_deref(),
             base_branch.as_deref(),
-            &options.language,
-            &options.dod,
+            options,
         );
         return Ok(StartOutcome {
             key: item.key.clone(),
@@ -708,18 +733,18 @@ pub fn request_review(
     let prompt = build_review_prompt(
         item,
         completion.as_ref(),
+        checks.as_ref(),
         &prompt_repo,
         &board.slug,
         &token,
         branch.as_deref(),
         base_branch.as_deref(),
-        &options.language,
-        &options.dod,
+        options,
     );
 
     // Record the pending round before booting the reviewer so the TUI can show
     // "reviewing…" immediately; roll it back if herdr cannot start the agent.
-    if let Err(error) = store.start_review(NewReview {
+    let round = store.start_review(NewReview {
         board_id: board.id,
         key: &item.key,
         reviewer_agent: &reviewer_agent,
@@ -729,10 +754,15 @@ pub fn request_review(
         token: &token,
         base_ref: base_branch.as_deref(),
         head_ref: branch.as_deref(),
-    }) {
-        close_start_target(&herdr, &target);
-        return Err(error.into());
-    }
+        auto_review: options.auto_review,
+    });
+    let round = match round {
+        Ok(round) => round,
+        Err(error) => {
+            close_start_target(&herdr, &target);
+            return Err(error.into());
+        }
+    };
 
     if let Err(error) = herdr.agent_start(
         &reviewer_agent,
@@ -740,7 +770,7 @@ pub fn request_review(
         &target.pane_id,
         &options.agent_args,
     ) {
-        let _ = store.cancel_review(board.id, &item.key, Some("reviewer agent failed to start"));
+        let _ = store.abandon_review(round.id, "reviewer agent failed to start");
         close_start_target(&herdr, &target);
         return Err(error).with_context(|| {
             format!(
@@ -750,8 +780,20 @@ pub fn request_review(
         });
     }
 
+    // Booting takes a while, in which the item may have left Review.
+    if !store
+        .review_by_id(round.id)?
+        .is_some_and(|it| it.is_pending())
+    {
+        close_start_target(&herdr, &target);
+        return Err(anyhow!(
+            "the review of {} was cancelled while its reviewer started",
+            item.key
+        ));
+    }
+
     if let Err(error) = herdr.agent_prompt(&reviewer_agent, &prompt) {
-        let _ = store.cancel_review(board.id, &item.key, Some("reviewer prompt delivery failed"));
+        let _ = store.abandon_review(round.id, "reviewer prompt delivery failed");
         close_start_target(&herdr, &target);
         return Err(error)
             .with_context(|| format!("send the review brief to agent {reviewer_agent}"));
@@ -799,14 +841,15 @@ pub(crate) fn agent_token() -> String {
 fn build_review_prompt(
     item: &Item,
     completion: Option<&Completion>,
+    checks: Option<&(CheckRound, Vec<DodCheckResult>)>,
     repo_root: &str,
     board_slug: &str,
     token: &str,
     branch: Option<&str>,
     base_branch: Option<&str>,
-    language: &AgentLanguage,
-    dod: &[DodItem],
+    options: &ReviewOptions,
 ) -> String {
+    let ReviewOptions { language, dod, .. } = options;
     let none = if language.is_chinese() {
         "（无）"
     } else {
@@ -815,6 +858,23 @@ fn build_review_prompt(
     let acceptance = item.acceptance.as_deref().unwrap_or(none);
     let description = item.description.as_deref().unwrap_or(none);
     let report = review_section(completion, language);
+    let checks = match checks {
+        Some((round, results)) => check_section(round, results, language),
+        None => String::new(),
+    };
+    let after_rejection = match (language.is_chinese(), options.auto_review.is_some()) {
+        (true, false) => "驳回同样停留在 Review，由人决定下一步。",
+        (true, true) => {
+            "驳回后，自动审核（Automatic Review）会把工作项直接退回返工（Rework）：\
+             你的 `--note` 会原样交给实现 Agent，所以请写清每个问题、它的位置，以及怎样才算解决。"
+        }
+        (false, false) => "A rejection also leaves it in Review; a human decides the next move.",
+        (false, true) => {
+            "After a rejection, Automatic Review returns the item for Rework: the implementing \
+             agent gets your `--note` word for word, so name every problem, where it is, and \
+             what would resolve it."
+        }
+    };
     let scrum = own_command();
     let inspect = match (language.is_chinese(), branch, base_branch) {
         (true, Some(branch), Some(base)) => format!(
@@ -856,6 +916,7 @@ fn build_review_prompt(
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
 {report}\n\n\
+{checks}\
 你是一名独立审核者。工作项当前处于 Review 状态。\n\n\
 规则：\n\
 - 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
@@ -868,7 +929,7 @@ fn build_review_prompt(
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
 审核通过后，工作项仍停留在 Review 等待人工接受，除非启用了 review.auto_done。\
-驳回同样停留在 Review，由人决定下一步。\n\n\
+{after_rejection}\n\n\
 如果无法完成审核，运行：\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
 你的最终消息必须总结结论和证据。",
@@ -893,6 +954,7 @@ Priority: P{priority}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
 {report}\n\n\
+{checks}\
 You are the independent reviewer. The item is in Review.\n\n\
 Rules:\n\
 - Review only. Do not modify code, commit, push, or move the item.\n\
@@ -905,7 +967,7 @@ Record exactly one verdict with this command (the token proves you are the revie
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\" --token {token}\n\
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\" --token {token}\n\n\
 An approval keeps the item in Review for a human to accept unless review.auto_done is enabled. \
-A rejection also leaves it in Review; a human decides the next move.\n\n\
+{after_rejection}\n\n\
 If you cannot complete the review, run:\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
 Your final message must summarize the verdict and the evidence.",
@@ -933,6 +995,54 @@ Your final message must summarize the verdict and the evidence.",
         prompt.push_str(&directive);
     }
     prompt
+}
+
+/// What the checks of this visit to Review have found, if they ran.
+fn finished_checks(
+    store: &Store,
+    item: &Item,
+) -> anyhow::Result<Option<(CheckRound, Vec<DodCheckResult>)>> {
+    let round = store.current_check(item.id)?;
+    let done = |round: &CheckRound| matches!(round.state, CheckState::Passed | CheckState::Failed);
+    let Some(round) = round.filter(done) else {
+        return Ok(None);
+    };
+    let results = store.latest_dod_check(item.id)?;
+    Ok(results.map(|(_, results)| (round, results)))
+}
+
+/// The results of the Definition of Done checks, for the Reviewer to judge.
+fn check_section(
+    round: &CheckRound,
+    results: &[DodCheckResult],
+    language: &AgentLanguage,
+) -> String {
+    let zh = language.is_chinese();
+    let commit = round.commit.as_deref().map(short_commit);
+    let mut section = match (zh, commit) {
+        (true, Some(commit)) => format!("herdr-scrum 在提交 {commit} 上运行校验命令的结果：\n"),
+        (true, None) => "herdr-scrum 在当前工作区运行校验命令的结果：\n".to_string(),
+        (false, Some(commit)) => format!("What the checks found on commit {commit}:\n"),
+        (false, None) => "What the checks found in the working tree:\n".to_string(),
+    };
+    for result in results {
+        let (text, command) = (result.text.trim(), &result.command);
+        section.push_str(&match (result.passed, zh) {
+            (true, true) => format!("- {text}：通过（`{command}`）\n"),
+            (true, false) => format!("- {text}: passed (`{command}`)\n"),
+            (false, _) => failed_check(result, language),
+        });
+    }
+    if results.iter().any(|result| !result.passed) {
+        section.push_str(if zh {
+            "有校验没有通过。请判断原因在于这项工作，还是与它无关，并据此给出结论。\n"
+        } else {
+            "Not every check passed. Find out whether this work is the cause, and judge it \
+             accordingly.\n"
+        });
+    }
+    section.push('\n');
+    section
 }
 
 /// The reviewer's Definition of Done duty: judge every entry and report it.
@@ -1984,19 +2094,87 @@ mod tests {
     }
 
     #[test]
+    fn the_review_brief_carries_the_checks_and_what_a_rejection_does() {
+        let result = |text: &str, passed: bool| DodCheckResult {
+            text: text.to_string(),
+            command: format!("run {text}"),
+            passed,
+            exit_code: Some(i32::from(!passed)),
+            output: "the cause".to_string(),
+            commit: None,
+        };
+        let round = CheckRound {
+            id: 1,
+            item_id: 1,
+            state: CheckState::Failed,
+            requested_at: "2026-12-26T00:00:00Z".to_string(),
+            opened_at: None,
+            workspace_id: None,
+            tab_id: None,
+            commit: Some("0123456789".to_string()),
+            note: None,
+            finished_at: None,
+        };
+        let checks = (round, vec![result("lint", true), result("tests", false)]);
+        for (language, heading, passed, failed, by_hand, automatic) in [
+            (
+                AgentLanguage::English,
+                "What the checks found on commit 0123456:\n",
+                "- lint: passed (`run lint`)\n",
+                "- tests: `run tests` failed with exit code 1\n    the cause\n",
+                "a human decides the next move",
+                "Automatic Review returns the item for Rework",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "herdr-scrum 在提交 0123456 上运行校验命令的结果：\n",
+                "- lint：通过（`run lint`）\n",
+                "- tests：`run tests` 以退出码 1 失败\n    the cause\n",
+                "由人决定下一步",
+                "自动审核（Automatic Review）会把工作项直接退回返工（Rework）",
+            ),
+        ] {
+            let brief = |checks, automatic: bool| {
+                let options = ReviewOptions {
+                    language: language.clone(),
+                    auto_review: automatic.then_some(1),
+                    ..ReviewOptions::default()
+                };
+                let (item, base) = (item(), Some("main"));
+                build_review_prompt(
+                    &item, None, checks, "/repo", "demo", "token", base, base, &options,
+                )
+            };
+            let asked = brief(Some(&checks), true);
+            for part in [heading, passed, failed, automatic] {
+                assert!(asked.contains(part), "{part} in {asked}");
+            }
+            assert!(!asked.contains(by_hand), "{asked}");
+
+            let plain = brief(None, false);
+            assert!(plain.contains(by_hand), "{plain}");
+            assert!(!plain.contains(heading), "{plain}");
+            assert!(!plain.contains(automatic), "{plain}");
+        }
+    }
+
+    #[test]
     fn the_review_brief_names_the_diff_in_both_languages() {
         let brief = |base, language: AgentLanguage| {
             let branch = Some("scrum/demo/s-12");
             build_review_prompt(
                 &item(),
                 None,
+                None,
                 "/repo",
                 "demo",
                 "token",
                 branch,
                 base,
-                &language,
-                &[],
+                &ReviewOptions {
+                    language,
+                    ..ReviewOptions::default()
+                },
             )
         };
         for language in [AgentLanguage::English, AgentLanguage::Chinese] {

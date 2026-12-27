@@ -1,10 +1,11 @@
 //! Release Herdr surfaces owned by finished review, finalize and check rounds.
 //!
-//! Review and finalize agents and the Definition of Done checks run in their own
-//! tabs. Once a round reaches a terminal state (approved, completed, failed,
-//! cancelled, or aborted), the tab has no further use and would otherwise
-//! accumulate in the board workspace. Failed checks are the exception: their
-//! output stays until the item leaves Review or is checked again.
+//! Review and finalize agents, the Definition of Done checks and the steps of
+//! Automatic Review run in their own tabs. Once a round reaches a terminal state
+//! (approved, completed, failed, cancelled, or aborted), the tab has no further
+//! use and would otherwise accumulate in the board workspace. Failed checks are
+//! the exception: their output stays until the item leaves Review or is checked
+//! again. So does an Automatic Review that stopped.
 //!
 //! The cleanup deliberately runs from the orchestrator (the TUI reload loop and
 //! `sync`), never from the round's own command: closing a tab kills the pane's
@@ -16,8 +17,8 @@
 use anyhow::Context;
 use jiff::Timestamp;
 
-use super::auto_review::forget_runner;
-use crate::domain::Board;
+use super::auto_review::{forget_runner, is_at_work, is_running};
+use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -82,11 +83,32 @@ pub fn cleanup_finished_rounds(
         if !old_enough(check.finished_at.as_deref(), now) {
             continue;
         }
+        // The process that ran the checks goes on with Automatic Review.
+        let finished = matches!(check.state, CheckState::Passed | CheckState::Failed);
+        if finished && is_running(store, check.id) {
+            continue;
+        }
         touched_workspaces.extend(check.workspace_id.clone());
         if close_tab(herdr, check.tab_id.as_deref()) {
             store.clear_check_tab(check.id).context("clear check tab")?;
             // The checks may still have been running in it.
             forget_runner(store, check.id);
+            closed += 1;
+        }
+    }
+
+    for review in store
+        .auto_reviews_with_unused_tabs(board.id)
+        .context("list the tabs of Automatic Review")?
+    {
+        if is_at_work(store, &review) {
+            continue;
+        }
+        touched_workspaces.extend(review.workspace_id.clone());
+        if close_tab(herdr, review.tab_id.as_deref()) {
+            store
+                .clear_auto_review_tab(review.id)
+                .context("clear the tab of Automatic Review")?;
             closed += 1;
         }
     }

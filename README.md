@@ -26,8 +26,10 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   board is closed, but **Done requires human confirmation** by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
-- Optionally run the Definition of Done checks in a visible tab as soon as an agent
-  reports (`[review] auto`)
+- Optional Automatic Review (`[review] auto`): as soon as an agent reports, the
+  Definition of Done checks run and an independent agent reviews the item. What is
+  not accepted goes back to its agent, up to `max_rework` times; you start items and
+  accept them
 - See what an item changed, with the diff tool of your choice, before you accept it
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
@@ -659,7 +661,8 @@ verdict to move the item to Done:
 ```toml
 [review]
 agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
-auto = false        # true: run the Definition of Done checks as soon as an item is reported
+auto = false        # true: check, review and return reported items without you (Automatic Review)
+max_rework = 2      # how often in a row Automatic Review may return an item
 auto_done = false   # true: Review -> Done on an approved agent verdict
 
 [worktree]
@@ -803,8 +806,8 @@ reason cannot be delivered or the new agent does not start. An open dependency
 stops a Rework like it stops a start; `--force` skips that check.
 
 In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
-Reviewer said, with the unmet Definition of Done entries, or why the merge failed,
-whichever came last. Type to add to it or press Enter to edit it in `$EDITOR`, then
+Reviewer said, with the unmet Definition of Done entries, which checks failed, or why
+the merge failed, whichever came last. Type to add to it or press Enter to edit it in `$EDITOR`, then
 press Tab and Enter to send it. If sending fails, the next `w` brings your text
 back. Moving the item to In Progress with `m` still only changes the status.
 
@@ -859,28 +862,53 @@ in the background for one item at a time.
 #### Automatic Review
 
 With `auto = true` under `[review]`, or under `[boards.<slug>.review]` for one
-board, the checks do not wait until you accept. Moving an item to Review, by its
-agent's [Completion Report](#completion-report) or by you, runs them at once in a
-Herdr tab next to the item's work, where you can watch them:
+board, an item takes care of itself between its report and your acceptance. Moving
+it to Review, by its agent's [Completion Report](#completion-report) or by you,
+starts this:
 
-- The card says `checking`, then `checks passed` or `checks failed`. A passed tab
-  closes itself; a failed one stays open until the item leaves Review or is checked
-  again.
-- The item stays in Review either way. If a check fails and `notifications.enabled`
-  is on, you get a notification. Return the item with [`item rework`](#rework), or
-  let its agent fix it and report again, which runs the checks on the new commit.
-- An item whose agent only stopped, without a report, is not checked: the agent may
-  just have a question.
-- An agent's sandbox may keep it from reaching Herdr. The next sync, which the event
-  hook, the TUI and `sync` all do, then opens the tab.
+1. The checks of the Definition of Done run in a Herdr tab next to the item's work,
+   where you can watch them. Without any, or with `enforce = "off"`, this step is
+   skipped.
+2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
+   check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
+   results; with `block` the item goes straight back.
+3. If the Reviewer approves, the item waits in Review for you. If it rejects, the item
+   goes back for [Rework](#rework) with the Reviewer's note, and starts over with the
+   next report.
+
+It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
+you`, `item show` and the details say why, and with `notifications.enabled` you are
+told once:
+
+- The item was not accepted, and has already been returned `max_rework` times in a row
+  (default 2; 0 never returns one). When you return it yourself with `item rework`, the
+  count starts again.
+- The agent reported again without a new commit since the Rework. The same work is not
+  judged twice. Outside of `worktree` mode agents are not told to commit, so there
+  uncommitted changes count as new work.
+- The Reviewer exited or stopped without a verdict. No other one is started, and it
+  does not count as a Rework. If it only had a question, answer it: its verdict still
+  counts.
+- The checks were interrupted, no Reviewer could be started, or the item could not be
+  returned, for example because its agent is Waiting for Approval.
+
+Good to know:
+
+- An item whose agent only stopped, without a report, is left alone: the agent may just
+  have a question.
+- The sandbox of an agent or a Reviewer may keep it from reaching Herdr. The next sync,
+  which the event hook, the TUI and `sync` all do, then takes the next step.
+- A tab closes once it is done. One with failed checks, or in which something else went
+  wrong, stays open until the item leaves Review or is reported again.
 - An item whose checks are running cannot be accepted without `--force`. If their tab
   is closed before the end, the card says `checks interrupted`.
+- After an `item review start` of your own, a rejection waits for you.
+- Automatic Review does not run together with `auto_done`, because an item could then
+  reach Done without you; `doctor` reports that.
 
 `item check S-1` runs the checks in your own terminal, also with `auto` off, and
-exits with an error if one fails. Automatic Review needs at least one entry with a
-`check` and an `enforce` other than `off`. It does not run together with
-`auto_done`, because an item could then reach Done without you; `doctor` reports
-that.
+exits with an error if one fails. Nothing follows from the result, unless Automatic
+Review was still waiting for the checks: then it goes on with yours.
 
 ### Sprint timebox, scope and flow
 
@@ -1140,7 +1168,8 @@ the acceptance criteria and a one-time token, and ends by calling `item review
 finish` with `approved` or `rejected`. An approval marks the card `agent
 approved` but leaves it in Review for the human unless `[review] auto_done` is
 enabled. A rejection leaves the note on the item and also keeps it in Review;
-return it with [`item rework`](#rework).
+return it with [`item rework`](#rework). [Automatic Review](#automatic-review) starts
+Reviewers by itself and returns what they reject.
 The token is never printed by `--json` or `item review show`. A pending review
 is cancelled when the item leaves Review or when the reviewer exits without a
 verdict. A round belongs to one Review visit: leaving Review supersedes the
@@ -1412,10 +1441,10 @@ TUI item actions mirror the CLI:
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
-| `item review start` | `v` on a Review item (same agent/dry-run form) |
+| `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
 | — | `D` (the item's changes; see [Looking at the changes](#looking-at-the-changes)) |
 | `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
-| `item rework` | `w` on a Review item (form with the Reviewer's opinion or the merge failure) |
+| `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |

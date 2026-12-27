@@ -612,9 +612,10 @@ pub struct StartConfig {
 /// `default_agent_kind`, then `claude`. `auto_done` is off by default: an
 /// approval leaves the item in Review with an "agent approved" marker, and a
 /// human accepts it. Enabling it lets an approved verdict move Review -> Done
-/// directly. Rejections never change the status; the reviewer's note stays for
-/// a human to act on. `auto` turns on Automatic Review: an item that is moved
-/// to Review explicitly has its Definition of Done checks run right away.
+/// directly. A rejection by a reviewer that a human started never changes the
+/// status; its note stays for the human to act on. `auto` turns on Automatic
+/// Review: an item that is moved to Review explicitly is checked, reviewed and
+/// returned for Rework without a human, `max_rework` times in a row at most.
 ///
 /// Every field is optional so `[boards.<slug>.review]` can override single
 /// settings; [`Config::review_for`] resolves the defaults.
@@ -626,6 +627,8 @@ pub struct ReviewConfig {
     pub agent: Option<String>,
     /// Default `false`.
     pub auto: Option<bool>,
+    /// Default 2; with 0, Automatic Review never returns an item.
+    pub max_rework: Option<u32>,
     /// Default `false`.
     pub auto_done: Option<bool>,
 }
@@ -639,6 +642,8 @@ pub struct ReviewSettings {
     pub agent: String,
     /// What the config says; [`ReviewSettings::automatic`] is what happens.
     pub auto: bool,
+    /// How often in a row Automatic Review may return an item for Rework.
+    pub max_rework: u32,
     pub auto_done: bool,
 }
 
@@ -1123,6 +1128,10 @@ impl Config {
                 .and_then(|board| board.auto)
                 .or(self.review.auto)
                 .unwrap_or(false),
+            max_rework: board
+                .and_then(|board| board.max_rework)
+                .or(self.review.max_rework)
+                .unwrap_or(2),
             auto_done: board
                 .and_then(|board| board.auto_done)
                 .or(self.review.auto_done)
@@ -1915,6 +1924,16 @@ mod tests {
         assert!(!config.review_for("docs").automatic());
         let both = config.review_for("hands-off");
         assert!(both.conflicts() && !both.automatic());
+    }
+
+    #[test]
+    fn the_number_of_automatic_reworks_is_limited_per_board() {
+        assert_eq!(Config::default().review_for("any").max_rework, 2);
+        let config: Config =
+            toml::from_str("[review]\nmax_rework = 3\n[boards.docs.review]\nmax_rework = 0\n")
+                .expect("config");
+        assert_eq!(config.review_for("any").max_rework, 3);
+        assert_eq!(config.review_for("docs").max_rework, 0);
     }
 
     #[test]

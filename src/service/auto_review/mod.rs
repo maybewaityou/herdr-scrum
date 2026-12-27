@@ -1,0 +1,856 @@
+//! Automatic Review: what happens between a Completion Report and the point
+//! where a human is needed (ADR 0002).
+//!
+//! An item that was moved to Review explicitly is checked against the
+//! Definition of Done and then judged by a Reviewer. What is not accepted goes
+//! back for Rework, `review.max_rework` times in a row at most.
+//!
+//! No process sees that through. Whoever moves the item, records a verdict or
+//! syncs finds in the database how far it has come ([`AutoReview`]), and takes
+//! it as far as it gets without waiting ([`Conductor::go_on`]). What takes long
+//! is done in a Herdr tab: the checks by `item check`, starting a Reviewer and
+//! returning the item by `item review continue` ([`run_steps`]). An agent's sandbox
+//! may not let it reach Herdr; the tab is then opened by the next sync.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::anyhow;
+use jiff::{SignedDuration, Timestamp};
+
+use super::dod::{check_dir, clean_commit, head};
+use super::notify::{notification_title, notify};
+use super::rework::{failed_checks, rejection, rework_item};
+use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
+use crate::config::Config;
+use crate::domain::{
+    AgentStatus, AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview,
+    ReviewState, ReworkBy, Status, StopCause, automatic_reworks, short_commit,
+};
+use crate::herdr::Herdr;
+use crate::store::{
+    AgentStateUpdate, FirstStep, NewRework, NextStep, REVIEW_SETTLE_GRACE_SECS, Store,
+};
+
+mod checks;
+mod tab;
+
+use self::tab::Alive;
+
+pub use self::checks::{CheckRun, check_item};
+pub(super) use self::checks::{forget_runner, is_running, running_place};
+
+/// What Automatic Review did for an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// The checks run in a tab.
+    Checking { key: String, tab: String },
+    /// No check had to run.
+    AlreadyPassed { key: String, commit: Option<String> },
+    /// A check round ended without a result, and nothing depends on it.
+    Interrupted { key: String, note: String },
+    /// A Reviewer is being started, by a tab.
+    Asking { key: String, tab: String },
+    /// The item is being returned for Rework, by a tab.
+    Returning { key: String, tab: String },
+    /// No tab could be opened. The next sync tries again.
+    Waiting {
+        key: String,
+        what: &'static str,
+        reason: String,
+    },
+    /// It is the human's turn.
+    Stopped { key: String, why: String },
+}
+
+impl Notice {
+    pub fn is_problem(&self) -> bool {
+        matches!(
+            self,
+            Notice::Waiting { .. } | Notice::Interrupted { .. } | Notice::Stopped { .. }
+        )
+    }
+}
+
+impl fmt::Display for Notice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Notice::Checking { key, tab } => {
+                write!(f, "{key}: running the DoD checks in tab {tab}")
+            }
+            Notice::AlreadyPassed { key, commit } => {
+                write!(f, "{key}: the DoD checks have already passed")?;
+                match commit {
+                    Some(commit) => write!(f, " on commit {}", short_commit(commit)),
+                    None => Ok(()),
+                }
+            }
+            Notice::Interrupted { key, note } => {
+                write!(
+                    f,
+                    "{key}: the DoD checks have no result: {note}; \
+                     `item check {key}` runs them again"
+                )
+            }
+            Notice::Asking { key, tab } => write!(f, "{key}: starting a Reviewer from tab {tab}"),
+            Notice::Returning { key, tab } => {
+                write!(f, "{key}: returning it for Rework from tab {tab}")
+            }
+            Notice::Waiting { key, what, reason } => {
+                write!(f, "{key}: the next sync {what} ({reason})")
+            }
+            Notice::Stopped { key, why } => write!(f, "{key} needs you: {why}"),
+        }
+    }
+}
+
+/// What a sync, a move or a verdict did for the Automatic Reviews of a board.
+/// None of them fails because of one.
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub notices: Vec<Notice>,
+    pub warnings: Vec<String>,
+}
+
+impl Progress {
+    fn add(&mut self, key: &str, notice: anyhow::Result<Option<Notice>>) {
+        match notice {
+            Ok(notice) => self.notices.extend(notice),
+            Err(error) => self
+                .warnings
+                .push(format!("{key}: Automatic Review: {error:#}")),
+        }
+    }
+}
+
+/// Whether an explicit move to Review starts Automatic Review on this board.
+pub fn is_on(config: &Config, board: &Board) -> bool {
+    config.review_for(&board.slug).automatic()
+}
+
+/// The Automatic Review of every item in Review on a board, by item id. Empty
+/// where it is off: nothing goes on with those that had begun.
+pub fn current(
+    store: &Store,
+    config: &Config,
+    board: &Board,
+) -> anyhow::Result<HashMap<i64, AutoReview>> {
+    if !is_on(config, board) {
+        return Ok(HashMap::new());
+    }
+    Ok(store.current_auto_reviews(board.id)?)
+}
+
+/// Ask for the Automatic Review of an item that was just moved to Review
+/// explicitly, or reported once more.
+///
+/// This only writes to the database, so that it cannot get lost: the process may
+/// belong to an agent that stops at any moment.
+pub(super) fn request(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<()> {
+    if !is_on(config, board) {
+        return Ok(());
+    }
+    let checkout = Checkout::of(board, config, item)?;
+    if let Some(current) = store.current_auto_review(item.id)?
+        && !checkout.may_differ_from(current.commit.as_deref())
+    {
+        return Ok(());
+    }
+    let returned_at = store.last_rework_commit(item.id)?;
+    let clean = clean_commit(&checkout.dir);
+    let first = if returned_at.is_some() && !checkout.may_differ_from(returned_at.as_deref()) {
+        FirstStep::Stopped(StopCause::NoNewCommit)
+    } else if config.dod_for(&board.slug).gate_active() {
+        FirstStep::Checking {
+            commit: clean.as_deref(),
+        }
+    } else {
+        FirstStep::Asking
+    };
+    store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
+    Ok(())
+}
+
+/// The state of an item's checkout.
+struct Checkout {
+    dir: PathBuf,
+    commit: Option<String>,
+    /// Whether the checkout may hold work that is not meant to be committed:
+    /// without a worktree, agents are not told to.
+    uncommitted: bool,
+}
+
+impl Checkout {
+    fn of(board: &Board, config: &Config, item: &Item) -> anyhow::Result<Self> {
+        let dir = checkout_dir(board, config, item)?;
+        let own_worktree = board.repo_root.as_deref().map(Path::new) != Some(&dir);
+        Ok(Self {
+            commit: head(&dir),
+            uncommitted: !own_worktree && clean_commit(&dir).is_none(),
+            dir,
+        })
+    }
+
+    /// Whether it may hold something that was not there at `commit`.
+    fn may_differ_from(&self, commit: Option<&str>) -> bool {
+        commit.is_none() || self.commit.as_deref() != commit || self.uncommitted
+    }
+}
+
+fn checkout_dir(board: &Board, config: &Config, item: &Item) -> anyhow::Result<PathBuf> {
+    check_dir(board, item, config.workspace_mode_for(&board.slug))
+        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+}
+
+fn waits_for_checks(store: &Store, item_id: i64) -> anyhow::Result<bool> {
+    let current = store.current_auto_review(item_id)?;
+    Ok(current.is_some_and(|review| review.step == AutoReviewStep::Checking))
+}
+
+/// Name of the lock that shows that some process does a step.
+fn lock_name(review: i64) -> String {
+    format!("auto-{review}")
+}
+
+/// Go on with the items in `keys`, which were just moved to Review.
+pub(super) fn start_requested(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+) -> anyhow::Result<Progress> {
+    let mut progress = Progress::default();
+    checks::start_requested(store, herdr, board, config, keys, &mut progress)?;
+    let mut conductor = Conductor::new(store, board, config);
+    for key in keys {
+        // It is usually an agent that moves its item.
+        conductor.go_on(herdr, key, &[], Announce::OrLeave, &mut progress);
+    }
+    Ok(progress)
+}
+
+/// Every sync calls this: go on with everything that waits for a process, and
+/// notice those that are gone. `agents` is what the sync has read from Herdr.
+pub fn advance(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    agents: &[AgentStateUpdate],
+) -> anyhow::Result<Progress> {
+    let mut progress = Progress::default();
+    checks::advance(store, herdr, board, config, &mut progress)?;
+    let keys = store.open_auto_reviews(board.id)?;
+    let mut conductor = Conductor::new(store, board, config);
+    for key in &keys {
+        conductor.go_on(herdr, key, agents, Announce::Once, &mut progress);
+    }
+    Ok(progress)
+}
+
+/// Go on with an item whose Reviewer has just recorded a verdict.
+/// The process usually is that Reviewer's, and may run in a sandbox.
+pub fn after_review(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    review: &ItemReview,
+) -> anyhow::Result<Progress> {
+    let mut progress = Progress::default();
+    if matches!(review.state, ReviewState::Approved | ReviewState::Rejected) {
+        store.resume_auto_review(review.id)?;
+    }
+    Conductor::new(store, board, config).go_on(herdr, key, &[], Announce::OrLeave, &mut progress);
+    Ok(progress)
+}
+
+/// Whether Automatic Review waits for the verdict on `item`, and will do what
+/// follows from it.
+pub fn awaits_verdict(
+    store: &Store,
+    config: &Config,
+    board: &Board,
+    item: &Item,
+) -> anyhow::Result<bool> {
+    if !is_on(config, board) {
+        return Ok(false);
+    }
+    let pending = store.current_review(item.id)?.map(|review| review.id);
+    let current = store.current_auto_review(item.id)?;
+    Ok(pending.is_some() && current.and_then(|review| review.review_id) == pending)
+}
+
+/// Go on with an item whose review was cancelled. `caller_pane` is the Herdr pane
+/// the request comes from: the Reviewer may have given up, and otherwise it was
+/// the human, who takes over.
+pub fn after_cancelled_review(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    review: &ItemReview,
+    caller_pane: Option<&str>,
+) -> anyhow::Result<Progress> {
+    if caller_pane.is_some() && caller_pane == review.reviewer_pane.as_deref() {
+        return after_review(store, herdr, board, config, key, review);
+    }
+    let current = store.current_auto_review(review.item_id)?;
+    if let Some(current) = current.filter(|it| it.review_id == Some(review.id)) {
+        store.end_auto_review(current.id)?;
+    }
+    Ok(Progress::default())
+}
+
+/// Go on with an item whose checks the human has just run themselves.
+pub fn after_checks_by_hand(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    key: &str,
+) -> Progress {
+    let mut progress = Progress::default();
+    Conductor::new(store, board, config).go_on(herdr, key, &[], Announce::Once, &mut progress);
+    progress
+}
+
+/// Do what follows from the checks that this process ran in a tab.
+pub fn after_checks(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let item = store.get_item(board.id, key)?;
+    let current = match &item {
+        Some(item) => store.current_auto_review(item.id)?,
+        None => None,
+    };
+    match current.filter(|review| review.step == AutoReviewStep::Checking) {
+        Some(review) => run_steps(store, board, config, key, review.id, out),
+        // Another process was faster.
+        None => Ok(()),
+    }
+}
+
+/// Do the steps that are due for an item in this process: `item review
+/// continue`, which a tab was opened for.
+pub fn run_steps(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    id: i64,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    if !is_on(config, board) {
+        return Ok(());
+    }
+    let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
+        return Err(anyhow!("another process is already at work on {key}"));
+    };
+    Conductor::new(store, board, config).run_steps(key, id, out)
+}
+
+/// Whether the process that does the step in the tab of `review` exists.
+pub(super) fn is_at_work(store: &Store, review: &AutoReview) -> bool {
+    Alive::is_held(store, &lock_name(review.id))
+}
+
+/// Who tells the human that Automatic Review stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Announce {
+    /// This process, whether or not it works.
+    Once,
+    /// This process, or the next sync if it cannot: a sandbox may not let an
+    /// agent start the notifier.
+    OrLeave,
+}
+
+/// Who asks what comes next.
+#[derive(Debug, Clone, Copy)]
+enum Caller<'a> {
+    /// Any process that looks at the item, and what it knows about the agents.
+    Passing(&'a [AgentStateUpdate]),
+    /// The one that does the steps.
+    Worker,
+}
+
+struct Conductor<'a> {
+    store: &'a mut Store,
+    board: &'a Board,
+    config: &'a Config,
+}
+
+impl<'a> Conductor<'a> {
+    fn new(store: &'a mut Store, board: &'a Board, config: &'a Config) -> Self {
+        Self {
+            store,
+            board,
+            config,
+        }
+    }
+
+    /// The item with its Automatic Review, while it is in Review.
+    fn current(&self, key: &str) -> anyhow::Result<Option<(Item, AutoReview)>> {
+        let item = self.store.get_item(self.board.id, key)?;
+        let Some(item) = item.filter(|item| item.status == Status::Review) else {
+            return Ok(None);
+        };
+        let review = self.store.current_auto_review(item.id)?;
+        Ok(review.map(|review| (item, review)))
+    }
+
+    /// Take an item as far as it gets without waiting for anything.
+    fn go_on(
+        &mut self,
+        herdr: &Herdr,
+        key: &str,
+        agents: &[AgentStateUpdate],
+        announce: Announce,
+        progress: &mut Progress,
+    ) {
+        let notice = self.try_go_on(herdr, key, agents, announce, &mut progress.warnings);
+        progress.add(key, notice);
+    }
+
+    fn try_go_on(
+        &mut self,
+        herdr: &Herdr,
+        key: &str,
+        agents: &[AgentStateUpdate],
+        announce: Announce,
+        warnings: &mut Vec<String>,
+    ) -> anyhow::Result<Option<Notice>> {
+        if !is_on(self.config, self.board) {
+            return Ok(None);
+        }
+        loop {
+            let Some((item, review)) = self.current(key)? else {
+                return Ok(None);
+            };
+            if self.leave_step(&item, &review, Caller::Passing(agents))? {
+                continue;
+            }
+            return match review.step {
+                AutoReviewStep::Asking | AutoReviewStep::Returning if review.is_waiting() => {
+                    self.launch(herdr, &item, &review)
+                }
+                AutoReviewStep::Stopped => {
+                    let (notice, warning) = self.announce(key, &review, announce)?;
+                    warnings.extend(warning);
+                    Ok(notice)
+                }
+                _ => Ok(None),
+            };
+        }
+    }
+
+    /// Go to the next step if what the current one waits for has happened.
+    /// `false` when it has not, or when another process was faster.
+    fn leave_step(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        caller: Caller<'_>,
+    ) -> anyhow::Result<bool> {
+        let claimed = matches!(caller, Caller::Worker);
+        match review.step {
+            AutoReviewStep::Checking | AutoReviewStep::Asking | AutoReviewStep::Returning
+                if self.store.leave_to_human(review)? =>
+            {
+                Ok(true)
+            }
+            AutoReviewStep::Checking => self.leave_checking(item, review, claimed),
+            AutoReviewStep::Asking | AutoReviewStep::Returning
+                if claimed || review.is_waiting() =>
+            {
+                match checkout_dir(self.board, self.config, item) {
+                    Ok(_) => Ok(false),
+                    // Waiting does not bring it back.
+                    Err(error) => self.stop(review, StopCause::Failed, Some(&format!("{error:#}"))),
+                }
+            }
+            AutoReviewStep::Asking | AutoReviewStep::Returning => {
+                let lock = lock_name(review.id);
+                let gone = Alive::was_killed(self.store, &lock)
+                    || (tab::is_overdue(review.opened_at.as_deref())
+                        && !Alive::is_held(self.store, &lock));
+                if !gone {
+                    return Ok(false);
+                }
+                Alive::forget(self.store, &lock);
+                let what = match review.step {
+                    AutoReviewStep::Asking => AutoReview::ASKING_INTERRUPTED,
+                    _ => AutoReview::RETURNING_INTERRUPTED,
+                };
+                self.stop(review, StopCause::Failed, Some(what))
+            }
+            AutoReviewStep::Reviewing => self.leave_reviewing(item, review, caller),
+            AutoReviewStep::Approved | AutoReviewStep::Stopped => Ok(false),
+        }
+    }
+
+    fn leave_checking(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        claimed: bool,
+    ) -> anyhow::Result<bool> {
+        let dod = self.config.dod_for(&self.board.slug);
+        let Some(round) = self.store.current_check(item.id)? else {
+            return Ok(self
+                .store
+                .step_auto_review(review, NextStep::Asking, claimed)?);
+        };
+        match round.state {
+            CheckState::Pending | CheckState::Running => Ok(false),
+            CheckState::Cancelled => {
+                self.stop(review, StopCause::NoCheckResult, round.note.as_deref())
+            }
+            CheckState::Failed if dod.enforce == Enforce::Block => {
+                let results = match self.store.latest_dod_check(item.id)? {
+                    Some((_, results)) => results,
+                    None => Vec::new(),
+                };
+                let failed: Vec<&str> = results
+                    .iter()
+                    .filter(|result| !result.passed)
+                    .map(|result| result.text.as_str())
+                    .collect();
+                let summary = AutoReview::CHECKS_FAILED.replace("{}", &failed.join(", "));
+                let reason = failed_checks(&results, &self.config.agent_language());
+                let commit = round.commit.as_deref();
+                self.decline(item, review, &reason, &summary, commit, claimed)
+            }
+            // Under `warn`, the Reviewer decides what a failed check means.
+            CheckState::Passed | CheckState::Failed => {
+                Ok(self
+                    .store
+                    .step_auto_review(review, NextStep::Asking, claimed)?)
+            }
+        }
+    }
+
+    fn leave_reviewing(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        caller: Caller<'_>,
+    ) -> anyhow::Result<bool> {
+        let round = match review.review_id {
+            Some(id) => self.store.review_by_id(id)?,
+            None => None,
+        };
+        let Some(round) = round else {
+            return Ok(false);
+        };
+        let agent = &round.reviewer_agent;
+        match round.state {
+            ReviewState::Pending => match caller {
+                Caller::Passing(agents) if has_stopped(&round, review, agents) => {
+                    self.stop(review, StopCause::NoVerdict, Some(agent))
+                }
+                _ => Ok(false),
+            },
+            ReviewState::Cancelled => self.stop(review, StopCause::NoVerdict, Some(agent)),
+            ReviewState::Approved => {
+                Ok(self
+                    .store
+                    .step_auto_review(review, NextStep::Approved, false)?)
+            }
+            ReviewState::Rejected => {
+                let note = round.note.as_deref().and_then(|note| note.lines().next());
+                let summary = match note {
+                    Some(note) => AutoReview::REJECTED
+                        .replacen("{}", agent, 1)
+                        .replacen("{}", note, 1),
+                    None => AutoReview::REJECTED_SILENTLY.replace("{}", agent),
+                };
+                let language = self.config.agent_language();
+                let mut reason = rejection(&round, &language);
+                if reason.is_empty() {
+                    reason = if language.is_chinese() {
+                        "Reviewer 没有说明原因。请对照验收标准逐条核对。"
+                    } else {
+                        "The Reviewer gave no reason. Check the work against every \
+                         acceptance criterion."
+                    }
+                    .to_string();
+                }
+                let claimed = matches!(caller, Caller::Worker);
+                self.decline(item, review, &reason, &summary, None, claimed)
+            }
+        }
+    }
+
+    /// The item is not good enough: return it, unless that was done often enough.
+    fn decline(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        reason: &str,
+        summary: &str,
+        commit: Option<&str>,
+        claimed: bool,
+    ) -> anyhow::Result<bool> {
+        let done = automatic_reworks(&self.store.events_for_item(item.id)?);
+        if done >= self.config.review_for(&self.board.slug).max_rework as usize {
+            return self.stop(review, StopCause::ReworkLimit, Some(summary));
+        }
+        let next = NextStep::Returning { reason, commit };
+        Ok(self.store.step_auto_review(review, next, claimed)?)
+    }
+
+    fn stop(
+        &mut self,
+        review: &AutoReview,
+        cause: StopCause,
+        note: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let next = NextStep::Stopped { cause, note };
+        Ok(self.store.step_auto_review(review, next, false)?)
+    }
+
+    /// Open a tab that does the step. `None` when another process does that.
+    fn launch(
+        &mut self,
+        herdr: &Herdr,
+        item: &Item,
+        review: &AutoReview,
+    ) -> anyhow::Result<Option<Notice>> {
+        if !self.store.claim_auto_review(review)? {
+            return Ok(None);
+        }
+        let key = item.key.clone();
+        let asking = review.step == AutoReviewStep::Asking;
+        Ok(Some(match self.open_tab(herdr, item, review, asking) {
+            Ok(tab) if asking => Notice::Asking { key, tab },
+            Ok(tab) => Notice::Returning { key, tab },
+            Err(error) => {
+                self.store.release_auto_review(review)?;
+                Notice::Waiting {
+                    key,
+                    what: if asking {
+                        "starts a Reviewer"
+                    } else {
+                        "returns it for Rework"
+                    },
+                    reason: format!("{error:#}"),
+                }
+            }
+        }))
+    }
+
+    fn open_tab(
+        &mut self,
+        herdr: &Herdr,
+        item: &Item,
+        review: &AutoReview,
+        asking: bool,
+    ) -> anyhow::Result<String> {
+        let dir = checkout_dir(self.board, self.config, item)?;
+        let what = if asking { "start review" } else { "rework" };
+        let label = format!("{} · {what}", item_label(item));
+        let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
+        if let Some(old) = &review.tab_id {
+            // Its step is long done; only one tab is kept on record.
+            let _ = herdr.tab_close(old);
+        }
+        let tab = target.tab_id.as_deref();
+        self.store
+            .set_auto_review_tab(review.id, &target.workspace_id, tab)?;
+        let command = format!("item review continue {} --id {}", item.key, review.id);
+        tab::run(herdr, self.board, &target, &command)?;
+        Ok(target.tab_id.unwrap_or(target.pane_id))
+    }
+
+    /// Tell the human once why it stopped. The second value says why that did
+    /// not work.
+    fn announce(
+        &mut self,
+        key: &str,
+        review: &AutoReview,
+        how: Announce,
+    ) -> anyhow::Result<(Option<Notice>, Option<String>)> {
+        if !self.store.claim_announcement(review.id)? {
+            return Ok((None, None));
+        }
+        let notice = Notice::Stopped {
+            key: key.to_string(),
+            why: review.stopped_because(),
+        };
+        let notifications = &self.config.notifications;
+        let mut warning = None;
+        if notifications.enabled {
+            let title = notification_title(Some(&self.board.slug));
+            if let Err(error) = notify(notifications, &title, &notice.to_string()) {
+                if how == Announce::OrLeave {
+                    self.store.release_announcement(review.id)?;
+                }
+                warning = Some(format!("notification: {error}"));
+            }
+        }
+        Ok((Some(notice), warning))
+    }
+
+    /// Do one step after the other until there is something to wait for.
+    fn run_steps(&mut self, key: &str, id: i64, out: &mut dyn Write) -> anyhow::Result<()> {
+        loop {
+            let current = self.current(key)?.filter(|(_, review)| review.id == id);
+            let Some((item, review)) = current else {
+                return Ok(());
+            };
+            if self.leave_step(&item, &review, Caller::Worker)? {
+                continue;
+            }
+            let goes_on = match review.step {
+                AutoReviewStep::Asking => self.ask(&item, &review, out)?,
+                AutoReviewStep::Returning => self.give_back(&item, &review, out)?,
+                AutoReviewStep::Stopped => {
+                    let (notice, warning) = self.announce(key, &review, Announce::Once)?;
+                    // The transcript is a service to whoever watches.
+                    let notice = notice.map(|notice| notice.to_string());
+                    let warning = warning.map(|warning| format!("warning: {warning}"));
+                    for line in [notice, warning].into_iter().flatten() {
+                        let _ = writeln!(out, "{line}");
+                    }
+                    false
+                }
+                _ => false,
+            };
+            if !goes_on {
+                return Ok(());
+            }
+        }
+    }
+
+    fn ask(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        out: &mut dyn Write,
+    ) -> anyhow::Result<bool> {
+        let _ = writeln!(out, "\nstarting a Reviewer for {}…", item.key);
+        let options = ReviewOptions {
+            auto_review: Some(review.id),
+            ..ReviewOptions::from_config(self.config, self.board, None)
+        };
+        let checkout = Checkout::of(self.board, self.config, item);
+        let commit = checkout.ok().and_then(|checkout| checkout.commit);
+        let asked = request_review(self.store, self.board, item, &options);
+        let outcome = match asked {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let note = AutoReview::NOT_STARTED.replace("{}", &format!("{error:#}"));
+                return self.stop(review, StopCause::Failed, Some(&note));
+            }
+        };
+        let _ = writeln!(out, "{} reviews {}", outcome.agent_name, item.key);
+        if let Some(warning) = &outcome.warning {
+            let _ = writeln!(out, "warning: {warning}");
+        }
+        let next = NextStep::Reviewing {
+            commit: commit.as_deref(),
+        };
+        Ok(self.store.step_auto_review(review, next, true)?)
+    }
+
+    fn give_back(
+        &mut self,
+        item: &Item,
+        review: &AutoReview,
+        out: &mut dyn Write,
+    ) -> anyhow::Result<bool> {
+        let key = &item.key;
+        let _ = writeln!(out, "\nreturning {key} for Rework…");
+        let options = StartOptions::from_config(self.config, self.board, None);
+        let returned = options.and_then(|options| {
+            let rework = NewRework {
+                by: ReworkBy::AutomaticReview,
+                reason: review.reason.as_deref().unwrap_or_default(),
+                commit: review.commit.as_deref(),
+            };
+            let (store, board, config) = (&mut *self.store, self.board, self.config);
+            rework_item(store, board, config, key, rework, &options, &mut |step| {
+                let _ = writeln!(out, "{key}: {step}");
+            })
+        });
+        match returned {
+            Ok(outcome) => {
+                let status = outcome.item.status.label();
+                let _ = writeln!(out, "{key} is {status} again, with {}", outcome.agent);
+                for warning in &outcome.warnings {
+                    let _ = writeln!(out, "warning: {warning}");
+                }
+                Ok(false)
+            }
+            Err(error) => {
+                let note = format!("{error:#}");
+                let known = format!("{key} stays in Review: ");
+                let note = note.strip_prefix(&known).unwrap_or(&note);
+                self.stop(review, StopCause::Failed, Some(note))
+            }
+        }
+    }
+}
+
+/// Whether the Reviewer of a pending round has ended its turn. It may have a
+/// question, or wait to be told to go on.
+fn has_stopped(round: &ItemReview, review: &AutoReview, agents: &[AgentStateUpdate]) -> bool {
+    let agent = agents.iter().find(|agent| agent.is_reviewer_of(round));
+    let idle = agent.is_some_and(|it| matches!(it.status, AgentStatus::Done | AgentStatus::Idle));
+    idle && settles_in(review).is_none()
+}
+
+/// How long the state of a Reviewer says nothing yet: a new one is idle until it
+/// has read its brief, and what a sync knows about the agents may be a moment old.
+fn settles_in(review: &AutoReview) -> Option<SignedDuration> {
+    let began: Timestamp = review.opened_at.as_deref()?.parse().ok()?;
+    let settled = began + SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
+    Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
+}
+
+/// How long until [`advance`] takes notice that the Reviewer in `pane_id` ended
+/// without a verdict, if it seems to have: no event will follow then.
+pub fn reviewer_settles_in(
+    store: &Store,
+    config: &Config,
+    board: &Board,
+    pane_id: &str,
+    agents: &[AgentStateUpdate],
+) -> anyhow::Result<Option<SignedDuration>> {
+    let mut longest = None;
+    for review in current(store, config, board)?.into_values() {
+        if review.step != AutoReviewStep::Reviewing {
+            continue;
+        }
+        let round = match review.review_id {
+            Some(id) => store.review_by_id(id)?,
+            None => None,
+        };
+        let Some(round) = round.filter(ItemReview::is_pending) else {
+            continue;
+        };
+        let agent = agents.iter().find(|agent| agent.is_reviewer_of(&round));
+        let pane = agent.map_or(&round.reviewer_pane, |agent| &agent.pane_id);
+        let over =
+            agent.is_none_or(|it| matches!(it.status, AgentStatus::Done | AgentStatus::Idle));
+        if over && pane.as_deref() == Some(pane_id) {
+            longest = longest.max(settles_in(&review));
+        }
+    }
+    Ok(longest)
+}

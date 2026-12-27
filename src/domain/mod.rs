@@ -1,4 +1,5 @@
 pub mod agent_sync;
+pub mod auto_review;
 pub mod board;
 pub mod check;
 pub mod completion;
@@ -17,6 +18,7 @@ pub mod status;
 pub use agent_sync::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, agent_settles_in, agent_sync_transition,
 };
+pub use auto_review::{AutoReview, AutoReviewStep, StopCause};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::Completion;
@@ -29,7 +31,7 @@ pub use finalize::{FinalizeState, ItemFinalize};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
-pub use rework::{Rework, ReworkBy};
+pub use rework::{Rework, ReworkBy, automatic_reworks};
 pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintSnapshot,
     SprintState, is_valid_sprint_length,

@@ -11,14 +11,15 @@ use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, WorkspaceMode};
 use crate::domain::{
-    AgentStatus, Board, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Rework,
-    ReworkBy, Status,
+    AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
+    ReviewState, Rework, ReworkBy, Status,
 };
 use crate::herdr::Herdr;
 use crate::store::{NewRework, Store};
 
 use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
+use super::dod::{check_dir, head};
 use super::finalize::own_command;
 use super::moves::{MoveOptions, MoveOutcome, guard_blockers, push_flow_warnings, settle_move};
 use super::prepare::PreparationStep;
@@ -119,16 +120,19 @@ pub fn rework_item(
     options: &StartOptions,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<ReworkOutcome> {
-    let rework = NewRework {
-        reason: rework.reason.trim(),
-        ..rework
-    };
-    if rework.reason.is_empty() {
+    let reason = rework.reason.trim();
+    if reason.is_empty() {
         return Err(anyhow!("a Rework needs a reason"));
     }
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let here = check_dir(board, &before, options.workspace_mode).and_then(|dir| head(&dir));
+    let rework = NewRework {
+        reason,
+        commit: rework.commit.or(here.as_deref()),
+        ..rework
+    };
 
     match rework_recipient(store, board, &before, options.force)? {
         Recipient::Linked(agent) => {
@@ -234,9 +238,9 @@ fn mode_of_the_work(
     item_workspace_mode(store, item, configured)
 }
 
-/// What the last failed attempt to accept `item` says, as a draft for the
-/// reason: the opinion of the Reviewer that rejected it, or why the merge
-/// failed.
+/// What speaks against accepting `item`, as a draft for the reason: the opinion
+/// of the Reviewer that rejected it, why the merge failed, or which checks did.
+/// The last one to say something counts.
 pub fn suggested_reason(
     store: &Store,
     item: &Item,
@@ -244,22 +248,33 @@ pub fn suggested_reason(
 ) -> anyhow::Result<Option<String>> {
     let rejected = store
         .current_review(item.id)?
-        .filter(|review| review.state == ReviewState::Rejected);
-    let failed = store
+        .filter(|review| review.state == ReviewState::Rejected)
+        .map(|review| (rejection(&review, language), review.finished_at));
+    let not_merged = store
         .current_finalize(item.id)?
-        .filter(|finalize| finalize.state == FinalizeState::Failed);
-    let reason = match (rejected, failed) {
-        (Some(review), Some(finalize)) if review.finished_at > finalize.finished_at => {
-            rejection(&review, language)
-        }
-        (_, Some(finalize)) => finalize_failure(&finalize, language),
-        (Some(review), None) => rejection(&review, language),
-        (None, None) => return Ok(None),
+        .filter(|finalize| finalize.state == FinalizeState::Failed)
+        .map(|finalize| (finalize_failure(&finalize, language), finalize.finished_at));
+    let round = store
+        .current_check(item.id)?
+        .filter(|round| round.state == CheckState::Failed);
+    let unchecked = match round {
+        Some(round) => store
+            .latest_dod_check(item.id)?
+            .filter(|(_, results)| results.iter().any(|result| !result.passed))
+            .map(|(_, results)| (failed_checks(&results, language), round.finished_at)),
+        None => None,
     };
-    Ok(Some(reason).filter(|reason| !reason.is_empty()))
+    // On a tie the last one wins: a merge comes after the review.
+    let last = [unchecked, rejected, not_merged]
+        .into_iter()
+        .flatten()
+        .filter(|(reason, _)| !reason.is_empty())
+        .max_by(|(_, one), (_, other)| one.cmp(other));
+    Ok(last.map(|(reason, _)| reason))
 }
 
-fn rejection(review: &ItemReview, language: &AgentLanguage) -> String {
+/// Why the Reviewer rejected an item; empty when it did not say.
+pub(super) fn rejection(review: &ItemReview, language: &AgentLanguage) -> String {
     let mut parts = Vec::new();
     if let Some(note) = review.note.as_deref().map(str::trim)
         && !note.is_empty()
@@ -289,6 +304,36 @@ fn rejection(review: &ItemReview, language: &AgentLanguage) -> String {
         parts.push(format!("{heading}\n{}", unmet.join("\n")));
     }
     parts.join("\n\n")
+}
+
+/// Why an item is returned when checks of the Definition of Done failed.
+pub(super) fn failed_checks(results: &[DodCheckResult], language: &AgentLanguage) -> String {
+    let mut reason = if language.is_chinese() {
+        "完成定义（Definition of Done）的校验没有通过：\n"
+    } else {
+        "Checks of the Definition of Done failed:\n"
+    }
+    .to_string();
+    for result in results.iter().filter(|result| !result.passed) {
+        reason.push_str(&failed_check(result, language));
+    }
+    reason.trim_end().to_string()
+}
+
+/// One failed check as a list entry, with the end of what it printed.
+pub(super) fn failed_check(result: &DodCheckResult, language: &AgentLanguage) -> String {
+    let (text, command) = (result.text.trim(), &result.command);
+    let mut entry = match (language.is_chinese(), result.exit_code) {
+        (true, Some(code)) => format!("- {text}：`{command}` 以退出码 {code} 失败\n"),
+        (true, None) => format!("- {text}：`{command}` 没有运行完\n"),
+        (false, Some(code)) => format!("- {text}: `{command}` failed with exit code {code}\n"),
+        (false, None) => format!("- {text}: `{command}` did not finish\n"),
+    };
+    for line in result.output.trim_end().lines() {
+        entry.push_str(format!("    {line}").trim_end());
+        entry.push('\n');
+    }
+    entry
 }
 
 fn finalize_failure(finalize: &ItemFinalize, language: &AgentLanguage) -> String {
@@ -444,6 +489,7 @@ mod tests {
             let (board, key) = (self.board.id, self.item.key.as_str());
             self.store
                 .start_review(NewReview {
+                    auto_review: None,
                     board_id: board,
                     key,
                     reviewer_agent: "review-demo-s-1",
@@ -549,12 +595,61 @@ mod tests {
     }
 
     #[test]
+    fn failed_checks_are_the_suggestion_until_somebody_judges_the_item() {
+        let mut demo = Demo::in_review();
+        let result = |text: &str, exit_code: Option<i32>, output: &str| DodCheckResult {
+            text: text.to_string(),
+            command: format!("run {text}"),
+            passed: exit_code == Some(0),
+            exit_code,
+            output: output.to_string(),
+            commit: None,
+        };
+        let results = [
+            result("lint", Some(0), "fine"),
+            result("tests", Some(101), "a failed\n\nsee above\n"),
+            result("docs", None, "timed out after 1s\n"),
+        ];
+        let board = demo.board.id;
+        let round = demo
+            .store
+            .request_check(board, &demo.item.key, None)
+            .expect("round");
+        assert!(demo.store.begin_check(round.id).expect("begin"));
+        assert!(demo.store.finish_check(&round, &results).expect("finish"));
+
+        assert_eq!(
+            demo.suggestion(AgentLanguage::English).as_deref(),
+            Some(
+                "Checks of the Definition of Done failed:\n\
+                 - tests: `run tests` failed with exit code 101\n    a failed\n\n    see above\n\
+                 - docs: `run docs` did not finish\n    timed out after 1s"
+            )
+        );
+        assert_eq!(
+            demo.suggestion(AgentLanguage::Chinese).as_deref(),
+            Some(
+                "完成定义（Definition of Done）的校验没有通过：\n\
+                 - tests：`run tests` 以退出码 101 失败\n    a failed\n\n    see above\n\
+                 - docs：`run docs` 没有运行完\n    timed out after 1s"
+            )
+        );
+
+        demo.review(ReviewVerdict::Rejected, "The tests are wrong.", &[]);
+        assert_eq!(
+            demo.suggestion(AgentLanguage::English).as_deref(),
+            Some("The tests are wrong.")
+        );
+    }
+
+    #[test]
     fn reasons_from_an_earlier_visit_to_review_are_not_suggested() {
         let mut demo = Demo::in_review();
         demo.review(ReviewVerdict::Rejected, "no tests", &[]);
         demo.failed_merge(Some("conflict"));
         let (board, key) = (demo.board.id, demo.item.key.clone());
         let rework = NewRework {
+            commit: None,
             by: ReworkBy::Human,
             reason: "no tests",
         };

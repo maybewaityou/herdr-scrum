@@ -320,13 +320,8 @@ impl App {
             }
         };
         let review_options = ReviewOptions {
-            agent_args: config.agent_args_for(&agent_kind),
-            agent_kind,
             dry_run: form.dry_run,
-            workspace_mode: self.workspace_mode(),
-            base_branch: config.base_branch_for(&self.board.slug),
-            language: config.agent_language(),
-            dod: config.dod_for(&self.board.slug).items.clone(),
+            ..ReviewOptions::from_config(&config, &self.board, Some(agent_kind))
         };
 
         if form.dry_run {

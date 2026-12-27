@@ -910,6 +910,7 @@ mod tests {
         advance("S-1", &[Status::Ready, Status::InProgress, Status::Review]);
         advance("S-2", &[Status::Ready, Status::InProgress]);
         let rework = NewRework {
+            commit: None,
             by: ReworkBy::Human,
             reason: "No test for\n\n## What went well\n- the timeout",
         };

@@ -393,6 +393,13 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             Style::default().fg(check_color(round.state)),
         )));
     }
+    if let Some(review) = view.auto_review(item.id) {
+        let mark = if review.needs_process() { "" } else { "⚠ " };
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{mark}{}", tr(review.step.label())),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
     if view.completions.get(&item.id) == Some(&Completion::Missing) {
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}⚠ {}", tr("no report")),
@@ -492,7 +499,7 @@ mod tests {
 
     use ratatui::text::Line;
 
-    use crate::domain::{ReviewState, Status};
+    use crate::domain::{AutoReviewStep, ReviewState, Status};
     use crate::tui::app::{BoardView, SpawnKind};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -606,6 +613,29 @@ mod tests {
         assert!(!card(&view).contains("no report"));
         view.completions.insert(1, Completion::Missing);
         assert!(card(&view).contains("no report"));
+    }
+
+    #[test]
+    fn a_card_says_when_automatic_review_needs_the_human() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        for (step, text) in [
+            (AutoReviewStep::Checking, None),
+            (AutoReviewStep::Asking, Some("  starting a Reviewer")),
+            (AutoReviewStep::Reviewing, None),
+            (AutoReviewStep::Returning, Some("  returning for Rework")),
+            (AutoReviewStep::Approved, None),
+            (AutoReviewStep::Stopped, Some("  ⚠ needs you")),
+        ] {
+            view.auto_reviews.clear();
+            let lines = card_lines_for(&view, 4, 0, &view.items[0]).len();
+            view.auto_reviews.insert(1, auto_review(1, step));
+            let card = card_lines_for(&view, 4, 0, &view.items[0]);
+            assert_eq!(card.len(), lines + usize::from(text.is_some()), "{step:?}");
+            if let Some(text) = text {
+                assert!(card_text(&card[lines..]).starts_with(text), "{step:?}");
+            }
+        }
     }
 
     #[test]

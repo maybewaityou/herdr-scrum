@@ -9,8 +9,8 @@ use super::forms::{
     PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
 };
 use crate::domain::{
-    CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview,
-    ScrumEvent, Sprint, SprintSnapshot, Status,
+    AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent,
+    ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -291,6 +291,9 @@ pub struct BoardView {
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,
+    /// Automatic Review per item id. Only items in Review have one; see
+    /// [`Self::auto_review`].
+    pub auto_reviews: HashMap<i64, AutoReview>,
     /// How the current work ended per item id, once it did: with a Completion
     /// Report, or only with the agent stopping.
     pub completions: HashMap<i64, Completion>,
@@ -496,6 +499,14 @@ impl BoardView {
         }
     }
 
+    /// The Automatic Review of an item, while it says more than the checks and
+    /// the review that belong to it.
+    pub fn auto_review(&self, item_id: i64) -> Option<&AutoReview> {
+        self.auto_reviews
+            .get(&item_id)
+            .filter(|review| review.needs_process() || review.step == AutoReviewStep::Stopped)
+    }
+
     pub fn details_line_count(&self) -> usize {
         let Some(item) = self.selected_item() else {
             return 2; // "No item selected" + version
@@ -521,6 +532,9 @@ impl BoardView {
             None => 0,
         };
         if self.checks.contains_key(&item.id) {
+            lines += 1;
+        }
+        if self.auto_review(item.id).is_some() {
             lines += 1;
         }
         if let Some(dod) = self.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
@@ -756,6 +770,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "auto_rework_requested"
             | "dod_checked"
             | "dod_check_interrupted"
+            | "auto_review_stopped"
     ) {
         return None;
     }

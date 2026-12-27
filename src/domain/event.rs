@@ -79,6 +79,8 @@ pub enum EventKind {
     /// Checks that Automatic Review had asked for ended without a result; the
     /// note says why.
     DodCheckInterrupted,
+    /// Automatic Review needs the human; the note says why.
+    AutoReviewStopped,
     DodBypassed,
     DorBypassed,
     Refined,
@@ -88,7 +90,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 43] = [
+    pub const ALL: [EventKind; 44] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -128,6 +130,7 @@ impl EventKind {
         EventKind::Finalized,
         EventKind::DodChecked,
         EventKind::DodCheckInterrupted,
+        EventKind::AutoReviewStopped,
         EventKind::DodBypassed,
         EventKind::DorBypassed,
         EventKind::Refined,
@@ -175,6 +178,7 @@ impl EventKind {
             EventKind::Finalized => "finalized",
             EventKind::DodChecked => "dod_checked",
             EventKind::DodCheckInterrupted => "dod_check_interrupted",
+            EventKind::AutoReviewStopped => "auto_review_stopped",
             EventKind::DodBypassed => "dod_bypassed",
             EventKind::DorBypassed => "dor_bypassed",
             EventKind::Refined => "refined",

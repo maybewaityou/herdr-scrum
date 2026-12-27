@@ -225,13 +225,22 @@ impl App {
             .get(&item_id)
             .map(|round| format!("{}:{}", round.id, round.state.as_str()))
             .unwrap_or_default();
+        let auto_review = self
+            .view
+            .auto_reviews
+            .get(&item_id)
+            .map(|review| {
+                let opened = review.opened_at.as_deref().unwrap_or_default();
+                format!("{}:{}:{opened}", review.id, review.step.as_str())
+            })
+            .unwrap_or_default();
         let checked_at = self
             .view
             .dod
             .get(&item_id)
             .and_then(|dod| dod.checked_at.as_deref())
             .unwrap_or_default();
-        format!("{review}|{finalize}|{completion}|{check}|{checked_at}")
+        format!("{review}|{finalize}|{completion}|{check}|{auto_review}|{checked_at}")
     }
 
     /// Reload an open detail overlay from the store, keeping its scroll offset.

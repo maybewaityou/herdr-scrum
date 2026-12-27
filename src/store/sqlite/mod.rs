@@ -13,6 +13,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use crate::store::migrations;
 
 mod agents;
+mod auto_review;
 mod boards;
 mod checks;
 mod completion;
@@ -37,13 +38,14 @@ mod upgrade_backup;
 mod test_support;
 
 pub use self::agents::{AgentStateUpdate, AgentSyncChange};
+pub use self::auto_review::{FirstStep, NextStep};
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::metrics::ItemTiming;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
-pub use self::reviews::NewReview;
+pub use self::reviews::{NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
@@ -194,6 +196,7 @@ mod tests {
         const SOURCES: &[&str] = &[
             include_str!("mod.rs"),
             include_str!("agents.rs"),
+            include_str!("auto_review.rs"),
             include_str!("boards.rs"),
             include_str!("checks.rs"),
             include_str!("completion.rs"),

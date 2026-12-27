@@ -1,5 +1,5 @@
 //! Automatic Review: an explicit move to Review starts the Definition of Done
-//! checks in a tab.
+//! checks in a tab. What follows from them is in `auto_rework.rs`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -11,12 +11,12 @@ use serde_json::Value;
 
 use crate::common::{fake_herdr, git, git_init, list_agent, make_executable, write_config};
 
-const AUTO: &str = "[review]\nauto = true\n";
-const PANE: &str = "w1:p1";
+pub const AUTO: &str = "[review]\nauto = true\n";
+pub const PANE: &str = "w1:p1";
 
 /// The first check always passes, the second one once `ok` exists. Both leave a
 /// line in `ran`, outside of the repository.
-const CHECKS: &str = r#"
+pub const CHECKS: &str = r#"
 [dod]
 items = [
   { text = "lint clean", check = "echo lint >> ../ran" },
@@ -26,15 +26,15 @@ items = [
 "#;
 
 /// A Git repository whose board has S-1 in progress, done by the agent `dev`.
-struct Board {
-    temp: tempfile::TempDir,
-    project: PathBuf,
-    herdr: PathBuf,
-    log: PathBuf,
+pub struct Board {
+    pub temp: tempfile::TempDir,
+    pub project: PathBuf,
+    pub herdr: PathBuf,
+    pub log: PathBuf,
 }
 
 impl Board {
-    fn new(config: &str) -> Self {
+    pub fn new(config: &str) -> Self {
         let temp = tempfile::tempdir().expect("tempdir");
         let project = temp.path().join("demo");
         fs::create_dir_all(&project).expect("project dir");
@@ -59,7 +59,7 @@ impl Board {
     }
 
     /// Notifications are appended to a file; see [`Board::notifications`].
-    fn configure(&self, config: &str) {
+    pub fn configure(&self, config: &str) {
         let script = self.temp.path().join("notify.sh");
         fs::write(
             &script,
@@ -77,7 +77,7 @@ impl Board {
         write_config(&self.temp.path().join("config"), &(notifications + config));
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
         command
             .args(args)
@@ -91,36 +91,92 @@ impl Board {
         command
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    pub fn run(&self, args: &[&str]) -> Output {
         self.command(args).output().expect("run herdr-scrum")
     }
 
     /// What a command that succeeds prints.
-    fn ok(&self, args: &[&str]) -> String {
+    pub fn ok(&self, args: &[&str]) -> String {
         succeeded(self.run(args))
     }
 
-    fn fails(&self, args: &[&str]) -> String {
+    pub fn fails(&self, args: &[&str]) -> String {
         let output = self.run(args);
         assert!(!output.status.success(), "{output:?}");
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
-    fn report(&self) -> String {
+    pub fn report(&self) -> String {
         self.ok(&["item", "move", "S-1", "review", "--summary", "it works"])
     }
 
-    fn show(&self) -> Value {
+    pub fn show(&self) -> Value {
         let shown = self.ok(&["item", "show", "S-1", "--json"]);
         serde_json::from_str(&shown).expect("valid json")
     }
 
-    fn round(&self) -> Value {
+    pub fn round(&self) -> Value {
         self.show()["check_round"].clone()
     }
 
+    /// How far Automatic Review has come; empty when there is none.
+    pub fn step(&self) -> String {
+        let step = &self.show()["auto_review"]["step"];
+        step.as_str().unwrap_or_default().to_string()
+    }
+
+    /// The current review round, as `item review show` prints it.
+    pub fn review(&self) -> Value {
+        let shown = self.ok(&["item", "review", "show", "S-1", "--json"]);
+        serde_json::from_str::<Value>(&shown).expect("valid json")["current"].clone()
+    }
+
+    /// What the agent `name` was told so far.
+    pub fn prompts(&self, name: &str) -> Vec<String> {
+        let log = fs::read_to_string(&self.log).unwrap_or_default();
+        let start = format!("agent prompt {name} ");
+        let mut prompts = Vec::new();
+        for (at, _) in log.match_indices(&start) {
+            let prompt = &log[at + start.len()..];
+            // The next command begins with one of these.
+            let end = ["\nagent ", "\ntab ", "\npane ", "\nworkspace "]
+                .iter()
+                .filter_map(|next| prompt.find(next))
+                .min();
+            prompts.push(prompt[..end.unwrap_or(prompt.len())].to_string());
+        }
+        prompts
+    }
+
+    /// The verdict of the Reviewer that was started last.
+    pub fn verdict(&self, verdict: &str, note: &str) -> Command {
+        let reviewer = self.review()["reviewer_agent"].clone();
+        let brief = self.prompts(reviewer.as_str().expect("a Reviewer")).pop();
+        let brief = brief.expect("a brief");
+        let (_, token) = brief.rsplit_once("--note \"...\" --token ").expect("token");
+        let token = token.split_whitespace().next().expect("token");
+        self.command(&[
+            "item",
+            "review",
+            "finish",
+            "S-1",
+            "--verdict",
+            verdict,
+            "--note",
+            note,
+            "--token",
+            token,
+        ])
+    }
+
+    pub fn events(&self, kind: &str) -> usize {
+        let shown = self.show();
+        let events = shown["events"].as_array().expect("events");
+        events.iter().filter(|event| event["kind"] == kind).count()
+    }
+
     /// The commands that tabs were told to run, oldest first.
-    fn tab_commands(&self) -> Vec<String> {
+    pub fn tab_commands(&self) -> Vec<String> {
         let log = fs::read_to_string(&self.log).unwrap_or_default();
         log.lines()
             .filter_map(|line| line.strip_prefix("pane run "))
@@ -130,7 +186,7 @@ impl Board {
 
     /// The shell of the newest tab. It does not have the environment of the
     /// process that opened it.
-    fn tab(&self) -> Command {
+    pub fn tab(&self) -> Command {
         let commands = self.tab_commands();
         // `exec` lets a test kill the command without a shell around it.
         let command = format!("exec {}", commands.last().expect("a tab"));
@@ -147,11 +203,11 @@ impl Board {
         shell
     }
 
-    fn run_tab(&self) -> Output {
+    pub fn run_tab(&self) -> Output {
         self.tab().output().expect("run the tab's command")
     }
 
-    fn commit(&self, file: &str) -> String {
+    pub fn commit(&self, file: &str) -> String {
         fs::write(self.project.join(file), "").expect("write");
         git(&self.project, &["add", "."]);
         git(&self.project, &["commit", "--quiet", "-m", file]);
@@ -159,17 +215,17 @@ impl Board {
     }
 
     /// Which checks ran so far.
-    fn ran(&self) -> String {
+    pub fn ran(&self) -> String {
         let ran = fs::read_to_string(self.temp.path().join("ran")).unwrap_or_default();
         ran.lines().collect::<Vec<_>>().join(" ")
     }
 
-    fn notifications(&self) -> String {
+    pub fn notifications(&self) -> String {
         fs::read_to_string(self.temp.path().join("notifications")).unwrap_or_default()
     }
 
     /// Pretend that a point in time stored in `column` is `secs` seconds older.
-    fn age(&self, table: &str, column: &str, secs: u32) {
+    pub fn age(&self, table: &str, column: &str, secs: u32) {
         Connection::open(self.temp.path().join("state/scrum.db"))
             .expect("open database")
             .execute(
@@ -181,7 +237,7 @@ impl Board {
             .expect("age");
     }
 
-    fn wait_for_round(&self, state: &str) {
+    pub fn wait_for_round(&self, state: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.round()["state"] != state {
             assert!(Instant::now() < deadline, "{}", self.round());
@@ -189,19 +245,19 @@ impl Board {
         }
     }
 
-    fn closed(&self) -> String {
+    pub fn closed(&self) -> String {
         let closed = PathBuf::from(format!("{}.state", self.log.display())).join("closed");
         fs::read_to_string(closed).unwrap_or_default()
     }
 }
 
-fn succeeded(output: Output) -> String {
+pub fn succeeded(output: Output) -> String {
     assert!(output.status.success(), "command failed: {output:?}");
     String::from_utf8(output.stdout).expect("UTF-8")
 }
 
 #[test]
-fn a_reported_item_is_checked_in_a_tab_and_stays_in_review() {
+fn a_reported_item_is_checked_in_a_tab() {
     let board = Board::new(&format!("{AUTO}{CHECKS}"));
     let first = git(&board.project, &["rev-parse", "HEAD"]);
 
@@ -213,9 +269,7 @@ fn a_reported_item_is_checked_in_a_tab_and_stays_in_review() {
     assert_eq!(board.round()["state"], "pending");
     assert_eq!(board.ran(), "", "the move does not wait for them");
 
-    let output = board.run_tab();
-    assert!(!output.status.success());
-    let transcript = String::from_utf8_lossy(&output.stdout);
+    let transcript = succeeded(board.run_tab());
     assert!(transcript.contains("[1/2] lint clean"), "{transcript}");
     assert!(transcript.contains("the cause\n✗ failed"), "{transcript}");
     assert!(transcript.contains("1/2 DoD checks passed"), "{transcript}");
@@ -238,10 +292,7 @@ fn a_reported_item_is_checked_in_a_tab_and_stays_in_review() {
         text.contains("test -f ok` exit 1\n        | the cause"),
         "{text}"
     );
-    assert_eq!(
-        board.notifications(),
-        "herdr-scrum · demo|S-1: DoD checks failed: tests pass\n"
-    );
+    assert_eq!(board.notifications(), "", "the Reviewer deals with it");
 
     // The agent goes on and reports again: that is another commit.
     let second = board.commit("ok");
@@ -252,12 +303,15 @@ fn a_reported_item_is_checked_in_a_tab_and_stays_in_review() {
     assert_eq!(board.round()["commit"], second);
     assert_eq!(board.show()["item"]["status"], "review");
     assert_eq!(board.ran(), "lint test lint test");
-    assert_eq!(board.notifications().lines().count(), 1, "only failures");
 
-    // Nobody needs the tabs any more: one was replaced, one has passed.
+    // Nobody needs the tabs any more: one round was replaced, one has passed,
+    // and the first Reviewer was to judge something else.
     board.age("item_check", "finished_at", 10);
+    board.age("item_review", "finished_at", 10);
     board.ok(&["sync"]);
-    assert_eq!(board.closed(), "w9:t1\nw9:t2\n");
+    let mut closed: Vec<_> = board.closed().lines().map(str::to_string).collect();
+    closed.sort();
+    assert_eq!(closed, ["w9:t1", "w9:t2", "w9:t3"]);
 }
 
 #[test]
@@ -278,9 +332,6 @@ fn it_is_off_by_default_and_every_board_can_decide() {
         assert_eq!(!board.tab_commands().is_empty(), checks, "{config}");
         assert_eq!(!board.round().is_null(), checks, "{config}");
     }
-    let board = Board::new(AUTO);
-    board.report();
-    assert!(board.tab_commands().is_empty(), "nothing to run");
 }
 
 #[test]
@@ -344,7 +395,7 @@ fn what_a_sandbox_cannot_start_the_next_sync_does() {
         assert!(output.contains("running the DoD checks in tab"), "{output}");
         board.ok(&["sync"]);
         assert_eq!(board.tab_commands().len(), 1, "one tab is enough");
-        assert!(!board.run_tab().status.success());
+        succeeded(board.run_tab());
         assert_eq!(board.round()["state"], "failed");
     }
 }
@@ -358,10 +409,11 @@ fn what_has_passed_on_a_commit_does_not_run_on_it_again() {
     succeeded(board.run_tab());
     assert_eq!(board.ran(), "lint test");
 
+    board.ok(&["item", "move", "S-1", "in-progress"]);
     let output = board.report();
     let expected = format!("already passed on commit {}", &commit[..7]);
     assert!(output.contains(&expected), "{output}");
-    assert_eq!(board.tab_commands().len(), 1, "nothing to watch");
+    assert!(output.contains("starting a Reviewer"), "{output}");
     assert_eq!(board.round()["state"], "passed");
 
     // With something uncommitted, the checkout is not that commit.
@@ -473,12 +525,15 @@ fn a_run_that_cannot_begin_is_announced() {
     let board = Board::new(&format!("{AUTO}{CHECKS}"));
     board.report();
     board.configure(AUTO);
-    let output = board.run_tab();
-    assert!(!output.status.success(), "{output:?}");
+    succeeded(board.run_tab());
     assert_eq!(board.round()["state"], "cancelled");
     let notifications = board.notifications();
+    assert_eq!(notifications.lines().count(), 1);
     assert!(
-        notifications.contains("has no checks any more"),
+        notifications.contains(
+            "|S-1 needs you: the DoD checks have no result: \
+             the Definition of Done has no checks any more"
+        ),
         "{notifications}"
     );
 }
@@ -519,9 +574,12 @@ fn doctor_tells_where_automatic_review_does_not_run() {
     assert_eq!(doctor(CHECKS), "");
     assert_eq!(
         doctor(&format!("{AUTO}{CHECKS}")),
-        "[review]: OK (auto = true)"
+        "[review]: OK (auto = true, max_rework = 2)"
     );
-    assert!(doctor(AUTO).contains("[review]: WARNING auto has nothing to run"));
+    assert_eq!(
+        doctor(&format!("{AUTO}max_rework = 1\n")),
+        "[review]: OK (auto = true, max_rework = 1, no DoD checks to run before the Reviewer)"
+    );
     let both = doctor(&format!(
         "{AUTO}[boards.demo.review]\nauto_done = true\n{CHECKS}"
     ));
