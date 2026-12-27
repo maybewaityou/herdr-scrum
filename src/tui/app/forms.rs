@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use super::input::Input;
+use super::view::scroll_by;
 use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Status};
 use crate::tui::ui::tr;
 
@@ -284,8 +285,7 @@ impl ReworkForm {
     }
 
     pub fn scroll_by(&self, lines: i16) {
-        self.scroll
-            .set(self.scroll.get().saturating_add_signed(lines));
+        scroll_by(&self.scroll, lines);
     }
 
     pub fn switch_field(&mut self) {

@@ -247,7 +247,7 @@ pub(super) mod tests {
                 let plan = format!(r#"{{"days":7,"items":[{items}]}}"#);
                 view.planner_preview = Some(PlannerPreview {
                     plan: crate::service::parse_plan(&plan, 14).expect("plan"),
-                    scroll: 0,
+                    scroll: Default::default(),
                 });
                 "y/⏎ Create sprint  • n/Esc Back"
             }
@@ -293,7 +293,7 @@ pub(super) mod tests {
                         feedback: Vec::new(),
                         tag: None,
                     },
-                    scroll: 0,
+                    scroll: Default::default(),
                     feedback_input: None,
                     existing: None,
                     retro_next: false,
@@ -315,7 +315,7 @@ pub(super) mod tests {
                         blockers: Vec::new(),
                         sprint_goal: None,
                     },
-                    scroll: 0,
+                    scroll: Default::default(),
                     message: None,
                 });
                 "w Write Markdown  • r Refresh  • Esc Close"
@@ -324,7 +324,7 @@ pub(super) mod tests {
                 view.item_detail = Some(ItemDetailView {
                     item: view.items[0].clone(),
                     events: Vec::new(),
-                    scroll: 0,
+                    scroll: Default::default(),
                 });
                 "r Refresh  • Esc Close"
             }
@@ -342,7 +342,10 @@ pub(super) mod tests {
             }
             Modal::PromptPreview => {
                 let text = "简报\n".repeat(60);
-                view.prompt_preview = Some(PromptPreview { text, scroll: 0 });
+                view.prompt_preview = Some(PromptPreview {
+                    text,
+                    scroll: Default::default(),
+                });
                 "↑/↓ Scroll  • Esc Close"
             }
             Modal::PendingUnlink => {

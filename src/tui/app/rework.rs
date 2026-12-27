@@ -186,16 +186,6 @@ impl App {
             }
         }
     }
-
-    /// Refuse a second operation on an item while a worker is busy with it.
-    fn guard_busy(&mut self, key: &str) -> bool {
-        let Some(kind) = self.starting.get(key) else {
-            return false;
-        };
-        let label = ui::tr(kind.label());
-        self.view.error(status_text!("{}: {}…", key, label));
-        true
-    }
 }
 
 #[cfg(test)]

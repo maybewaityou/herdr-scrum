@@ -18,7 +18,7 @@ pub(super) fn status_columns(statuses: &[Status]) -> Vec<BoardColumn> {
     statuses.iter().copied().map(BoardColumn::Status).collect()
 }
 
-pub(super) fn test_app() -> App {
+pub(in crate::tui) fn test_app() -> App {
     let mut store = Store::open_in_memory().expect("in-memory store");
     let board = store
         .get_or_create_board("demo", "Demo", None)
@@ -48,6 +48,7 @@ pub(super) fn test_app() -> App {
         waiting_reports: Vec::new(),
         start_report: Default::default(),
         rework_drafts: HashMap::new(),
+        prompt_drafts: HashMap::new(),
         retro_work: HashMap::new(),
         detail_stamp: None,
         last_refresh: Instant::now(),

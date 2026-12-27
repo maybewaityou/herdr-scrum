@@ -141,15 +141,23 @@ fn output_file() -> io::Result<(File, File)> {
 }
 
 /// A new file, opened for writing. Whoever asks for it has to remove it.
+///
+/// A process that is killed cannot do that, and a later one may get its process id.
+/// So a name that is taken is passed over, and the file there stays as it is.
 pub(super) fn temp_file() -> io::Result<(PathBuf, File)> {
     static COUNT: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "herdr-scrum-output-{}-{}",
-        std::process::id(),
-        COUNT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let file = File::options().append(true).create_new(true).open(&path)?;
-    Ok((path, file))
+    loop {
+        let path = std::env::temp_dir().join(format!(
+            "herdr-scrum-output-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match File::options().append(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn read_tail(file: &mut File) -> io::Result<String> {

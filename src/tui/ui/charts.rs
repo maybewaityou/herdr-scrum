@@ -7,11 +7,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Axis, Block, BorderType, Borders, Chart, Dataset, Fill, GraphType, Paragraph, Wrap,
+    Axis, Block, BorderType, Borders, Chart, Dataset, Fill, GraphType, Paragraph,
 };
 
 use super::i18n::{fill, tr};
 use super::theme::{accent, muted_border, muted_text, status_color, yellow};
+use super::wrap::wrapped;
 use super::{centered_rect, clear_popup, fit_count, fit_line, padded};
 use crate::domain::{CfdPoint, Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
@@ -55,14 +56,9 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
     frame.render_widget(Paragraph::new(header), chunks[0]);
 
     if burndown.snapshots.is_empty() {
-        frame.render_widget(
-            Paragraph::new(Line::from(tr(
-                "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active.",
-            )))
-            .block(Block::default().borders(Borders::ALL))
-            .wrap(Wrap { trim: true }),
-            chunks[1],
-        );
+        let text =
+            "No snapshots recorded. Run `herdr-scrum report snapshot` while the sprint is active.";
+        draw_no_chart(frame, tr(text), chunks[1]);
         return;
     }
 
@@ -193,6 +189,14 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
     frame.render_widget(chart, chunks[1]);
 }
 
+/// Why there is no chart, in the place of it.
+fn draw_no_chart(frame: &mut Frame, text: &'static str, area: Rect) {
+    let block = Block::bordered();
+    let width = usize::from(block.inner(area).width);
+    let text = Paragraph::new(wrapped([Line::from(text)], width));
+    frame.render_widget(text.block(block), area);
+}
+
 /// The statuses of the cumulative flow from the bottom up, and what fills the
 /// band of each. Colour alone does not tell them apart: many terminals show
 /// Backlog and Ready in almost the same one, and any two bands can meet when
@@ -234,14 +238,8 @@ pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
     );
 
     let Some(last) = cfd.points.last() else {
-        frame.render_widget(
-            Paragraph::new(Line::from(tr(
-                "No status history yet. Items appear once they are in the sprint.",
-            )))
-            .block(Block::default().borders(Borders::ALL))
-            .wrap(Wrap { trim: true }),
-            body,
-        );
+        let text = "No status history yet. Items appear once they are in the sprint.";
+        draw_no_chart(frame, tr(text), body);
         return;
     };
 

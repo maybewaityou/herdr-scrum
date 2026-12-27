@@ -1,9 +1,9 @@
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use serde::Serialize;
 
 use crate::domain::{Board, EventKind};
 use crate::herdr::Herdr;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 /// How much of a prompt is kept in the item's event history.
 const PREVIEW_CHARS: usize = 200;
@@ -20,11 +20,20 @@ pub struct PromptOutcome {
     pub capture_error: Option<String>,
 }
 
+/// The agent has the message, but the history of the item does not. Whoever sent
+/// it must not send it again.
+#[derive(Debug, thiserror::Error)]
+#[error("prompt was delivered to {agent}, but recording the event failed: {error}")]
+pub struct PromptNotRecorded {
+    agent: String,
+    error: StoreError,
+}
+
 /// Send a follow-up message to the agent already linked to an item.
 ///
 /// The prompt is delivered through Herdr first; the `prompted` event is
 /// recorded afterwards. If delivery succeeds but the event cannot be written,
-/// the error says so explicitly so callers do not retry a delivered prompt.
+/// the error is a [`PromptNotRecorded`].
 ///
 /// `capture_lines` reads the agent's recent terminal output after delivery and
 /// records it as an `agent_output` event. A read failure is reported in
@@ -53,14 +62,12 @@ pub fn prompt_item(
     let herdr = Herdr::new();
     herdr
         .agent_prompt(&agent, message)
-        .with_context(|| format!("send prompt to agent {agent}"))?;
+        .map_err(|error| anyhow!("cannot send the prompt to {agent}: {}", error.reason()))?;
 
     let preview = preview(message);
     if let Err(error) = store.record_item_event(board.id, key, EventKind::Prompted, Some(&preview))
     {
-        return Err(anyhow!(
-            "prompt was delivered to {agent}, but recording the event failed: {error}"
-        ));
+        return Err(PromptNotRecorded { agent, error }.into());
     }
 
     let mut captured = None;

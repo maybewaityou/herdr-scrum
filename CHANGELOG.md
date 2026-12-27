@@ -358,6 +358,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the first one had saved.
 - `$VISUAL` or `$EDITOR` counts as not set if it is empty. The text itself used to be run
   as a command.
+- Sending a message with `p` in the TUI no longer stops the board until Herdr answers,
+  which can take up to 90 seconds. The form closes at once and the card says
+  `messaging…`; until the message has arrived, other actions such as a second message, a
+  review or accepting the item are refused. If it does not arrive, the board says why, and
+  `p` brings the text back to change it and send it again.
+- When `item prompt` or `p` cannot deliver a message, the error gives Herdr's reason. The
+  CLI put the whole message in front of it, and the TUI left it out.
 - Text pasted into the TUI no longer acts as key presses. The first line break used to
   submit the form, for example sending half a message to the agent, and the rest ran as
   shortcuts. Now the whole text goes into the current input, and without one nothing
@@ -448,6 +455,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the
   background no longer waits for it either.
+- A Definition of Done check or `[worktree] setup` no longer fails with `File exists`
+  because of a temporary file that an earlier herdr-scrum left behind when it was
+  killed. That happened when the system gave its process id to a new one, and kept the
+  item in Review or Ready. Such files are now passed over and stay as they are.
 - The TUI shows the result or error of every action. It came last in the header, so
   a long sprint name or Product Goal left no room for it, and a key that did not
   apply seemed to do nothing. Now it has the whole line, and ends in `…` if it is
@@ -519,6 +530,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An overlay of the TUI keeps its left border over Chinese titles. Where the border
   covered the right half of a character, it was missing from that row. A character that
   is covered by half is now a space.
+- The overlays and the panels of the TUI keep their right border around long Chinese
+  text. A character at the end of a line could reach one column too far and cover it, for
+  example in the standup, the Sprint Review and the Retrospective. Long lines are now also
+  aligned with the text above them there, in the planner and in all fields of the details.
+  The dialog that closes a sprint grows with a long Sprint Goal, which used to push the
+  goal's outcome out of it.
+- The overlays of the TUI scroll back with the first key, however often you went on at the
+  end of the text. In the full details and the help, `End` used to disable `k` and `PageUp`.
+  In the standup, the Sprint Review, the previews and the planner, every key past the end
+  had to be taken back first.
 - With `[ui] locale = "zh"`, everything that the board itself says about an action or a
   reload is in Chinese: in the header and in the standup, Sprint Review and
   Retrospective. Most of it was in English. The errors and warnings of the store, the

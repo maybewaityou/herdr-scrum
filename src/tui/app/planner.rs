@@ -25,7 +25,7 @@ impl App {
                         continue;
                     }
                     self.view.planner.busy = false;
-                    self.view.planner.scroll_back = 0;
+                    self.view.planner.scroll_back.set(0);
                     match result.turn {
                         PlannerTurn::Chat => match result.result {
                             Ok(text) => self.view.planner.say(ChatRole::Assistant, text),
@@ -68,7 +68,7 @@ impl App {
                                         }
                                         self.view.planner_preview = Some(PlannerPreview {
                                             plan,
-                                            scroll: 0,
+                                            scroll: Default::default(),
                                         });
                                         if !self.view.planner_open {
                                             let ready =
@@ -100,7 +100,7 @@ impl App {
 
     pub(super) fn open_planner(&mut self) {
         self.view.planner_open = true;
-        self.view.planner.scroll_back = 0;
+        self.view.planner.scroll_back.set(0);
         self.view
             .info(status_text!("sprint planner: describe requirements"));
     }
@@ -528,7 +528,10 @@ mod tests {
         )
         .expect("plan");
         app.view.planner_open = true;
-        app.view.planner_preview = Some(PlannerPreview { plan, scroll: 0 });
+        app.view.planner_preview = Some(PlannerPreview {
+            plan,
+            scroll: Default::default(),
+        });
 
         app.accept_planner_plan();
 
@@ -559,7 +562,10 @@ mod tests {
         )
         .expect("plan");
         app.view.planner_open = true;
-        app.view.planner_preview = Some(PlannerPreview { plan, scroll: 0 });
+        app.view.planner_preview = Some(PlannerPreview {
+            plan,
+            scroll: Default::default(),
+        });
 
         app.accept_planner_plan();
 
@@ -581,7 +587,10 @@ mod tests {
         )
         .expect("plan");
         app.view.planner_open = true;
-        app.view.planner_preview = Some(PlannerPreview { plan, scroll: 0 });
+        app.view.planner_preview = Some(PlannerPreview {
+            plan,
+            scroll: Default::default(),
+        });
 
         app.accept_planner_plan();
 

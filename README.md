@@ -1633,7 +1633,9 @@ command = "my-notifier"
 and records a `prompted` event. `--from-file -` reads stdin. It fails when the
 item has no linked agent, and it does **not** retry `agent_blocked` or
 `agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
-opens the same prompt form.
+opens a form for the message and sends it in the background. If it does not arrive,
+the board says why, and `p` brings the text back until a message for that item has
+arrived or you quit the board.
 
 `item focus`, or `f` in the TUI, jumps to where an item is being worked on: to
 the Finalizer while a merge is under way, to the Reviewer during a review, and
@@ -1847,10 +1849,12 @@ Both have the same rules for a move, a start, a Rework and an acceptance. If one
 is in the way, the TUI says what you can do about it on the board. There is no `--force`
 in the TUI; use the CLI for that.
 
-Start, review and finalize runs happen on background workers. After you
-confirm, the card immediately shows `starting…`, `reviewing…` or
-`finalizing…`, before herdr has created the tab or booted the agent; a second
-action for the same item is rejected while it runs. A finalizer prefers a tab
+Start, review, Rework and finalize runs and messages to an agent happen on background
+workers. After you confirm, the card immediately shows `starting…`, `reviewing…`,
+`returning…`, `finalizing…` or `messaging…`, before herdr has created the tab, booted the
+agent or delivered the message; a second such action for the same item is rejected while
+it runs. Quitting the board does not wait for them: a message that was being sent may
+have arrived without being in the item's history. A finalizer prefers a tab
 in the item's own dedicated workspace (per-item/worktree mode) and falls back
 to the board's shared workspace when that workspace is shared or already closed.
 A `worktree` item's workspace closes as soon as the item is Done, and a
@@ -1897,7 +1901,8 @@ does not shift while it is being read, except that an async review or finalize
 round changing state refreshes it once in place (scroll position kept).
 The panel and the popup keep the line breaks and the indentation of the
 description, the Completion Report and the notes of the Reviewer and the
-Finalizer, and align long lines when they wrap.
+Finalizer, and align long lines when they wrap. So do the standup, the Sprint
+Review, the Retrospective and the planner.
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a

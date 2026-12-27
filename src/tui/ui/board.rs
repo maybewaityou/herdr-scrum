@@ -5,14 +5,14 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph};
 
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, tr};
 use super::theme::{
     accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
 };
-use super::wrap::{clamped, hanging};
+use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, step_label};
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, SprintProgress,
@@ -330,7 +330,7 @@ pub(super) fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
 }
 
 /// A card for a column that has `width` cells inside its frame, broken into lines
-/// that fit: ratatui would start further ones at the left edge.
+/// that fit.
 fn card_lines(
     view: &BoardView,
     column: usize,
@@ -503,7 +503,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
                 finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
             }
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start | SpawnKind::Rework => false,
+            SpawnKind::Start | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
         if !already_shown {
             states.push(("", pending_label(pending), yellow()));
@@ -533,13 +533,6 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
     states
 }
 
-fn card_height(lines: &[Line<'_>], width: u16) -> u16 {
-    let count = Paragraph::new(lines.to_vec())
-        .wrap(Wrap { trim: false })
-        .line_count(width.max(1));
-    u16::try_from(count).unwrap_or(u16::MAX)
-}
-
 /// The cards of a column and which of them are on the screen, for drawing and for
 /// the mouse alike.
 struct ColumnCards {
@@ -556,10 +549,8 @@ impl ColumnCards {
         let cards: Vec<_> = items
             .map(|(row, item)| card_lines(view, index, row, item, inner.width))
             .collect();
-        let heights: Vec<u16> = cards
-            .iter()
-            .map(|card| card_height(card, inner.width))
-            .collect();
+        let height = |card: &Vec<_>| u16::try_from(card.len()).unwrap_or(u16::MAX);
+        let heights: Vec<u16> = cards.iter().map(height).collect();
         let before = view.column_scroll.borrow().get(&column).copied();
         let selected = (index == view.selected_col).then_some(view.selected_row);
         let scroll = scrolled(
@@ -698,21 +689,17 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
 
         let mut lines: Vec<Line<'static>> = Vec::new();
         if cards.cards.is_empty() {
-            lines.push(Line::from(Span::styled(
+            let empty = Line::from(Span::styled(
                 format!("  {}", tr("empty")),
                 Style::default().fg(muted_text()),
-            )));
+            ));
+            lines.extend(wrapped([empty], width));
         }
         for card in cards.cards.into_iter().skip(cards.scroll.top) {
             lines.extend(card);
         }
 
-        // `trim: false` keeps the reserved gutter: trimming would delete the
-        // two leading spaces on unselected rows and reintroduce the jitter.
-        let paragraph = Paragraph::new(lines)
-            .block(block)
-            .wrap(Wrap { trim: false });
-        frame.render_widget(paragraph, *column_area);
+        frame.render_widget(Paragraph::new(lines).block(block), *column_area);
     }
 }
 
@@ -1545,7 +1532,7 @@ pub(super) mod tests {
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
-            scroll: 0,
+            scroll: Default::default(),
         });
         assert!(screen(&view).contains(&text), "the full details");
     }
@@ -1798,8 +1785,7 @@ pub(super) mod tests {
             let end = usize::from(inner.bottom());
             let height = |view: &BoardView, row: usize| {
                 let item = view.items_in_column(READY)[row];
-                let lines = card_lines(view, READY, row, item, inner.width);
-                usize::from(card_height(&lines, inner.width))
+                card_lines(view, READY, row, item, inner.width).len()
             };
             let (mut before, _) = cards_on_screen(&view, READY);
             let (mut stayed, mut scrolled) = ([0, 0], [0, 0]);

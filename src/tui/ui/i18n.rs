@@ -343,6 +343,7 @@ translations! {
         "running setup" => "正在运行 setup",
         "reviewing" => "审核中",
         "returning" => "退回中",
+        "messaging" => "发送消息中",
         "return Review item for rework, with the reason" => "附上原因，把评审中的工作项退回返工",
         "agent approved" => "Agent 已通过",
         "Definition of Done" => "完成定义",
@@ -858,7 +859,6 @@ translations! {
         "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
         "{} is archived; restore it first (Space · A)" => "{} 已归档；请先恢复它（Space · A）",
         "{} is no longer available" => "{} 已不可用",
-        "{} is already starting" => "{} 已在启动中",
         "{}: {}…" => "{}：{}…",
         // The planner and its plan
         "Describe what this sprint should achieve. I will ask clarifying questions. \
@@ -1012,8 +1012,10 @@ translations! {
             "{} 没有关联 Agent；请按 s 启动，或按 L 关联一个"
         }
         "prompt: type a message" => "消息：请输入内容",
+        "prompt: a message is required" => "消息：必须填写内容",
+        "sending the message for {}…" => "正在发送给 {} 的消息…",
         "sent {} chars to {} ({})" => "已发送 {} 个字符给 {}（{}）",
-        "prompt: {}" => "消息：{}",
+        "prompt {}: {}" => "{} 的消息：{}",
         "rework: {}" => "返工：{}",
         "rework {}: {}" => "退回 {} 返工：{}",
         // Status messages: sprints, reports and the planner

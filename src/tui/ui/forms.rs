@@ -6,12 +6,14 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Cell, List, ListItem, ListState, Padding, Paragraph, Row, Table,
-    Wrap,
 };
 
 use super::i18n::{fill, tr};
 use super::theme::{cyan, gray, muted_text};
-use super::{active_style, active_text, centered_rect_fixed, clear_popup};
+use super::wrap::wrapped;
+use super::{
+    active_style, active_text, centered_rect_fixed, clear_popup, keep_in_range, max_scroll,
+};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
     RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
@@ -316,9 +318,8 @@ fn draw_text_form(frame: &mut Frame, width: u16, title: &str, label: &str, text:
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
 
-    let text = long_text(true, text);
-    let total = line_count(&text, width.min(area.width).saturating_sub(2));
-    let height = total
+    let text = long_text(true, text, width.min(area.width).saturating_sub(2));
+    let height = line_count(&text)
         .max(2)
         .saturating_add(AROUND_THE_TEXT)
         .min(area.height.saturating_sub(4).max(5));
@@ -336,8 +337,8 @@ fn draw_text_form(frame: &mut Frame, width: u16, title: &str, label: &str, text:
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .split(inner);
     frame.render_widget(Paragraph::new(label), chunks[0]);
-    let above = total.saturating_sub(chunks[1].height);
-    frame.render_widget(text.scroll((above, 0)), chunks[1]);
+    let above = max_scroll(&text, chunks[1].height);
+    frame.render_widget(Paragraph::new(text).scroll((above, 0)), chunks[1]);
 }
 
 /// What submits a form, below its fields.
@@ -346,15 +347,14 @@ fn draw_button(frame: &mut Frame, label: &'static str, style: Style, area: Rect)
     frame.render_widget(Paragraph::new(button).alignment(Alignment::Center), area);
 }
 
-/// The text of an input that takes several lines.
-fn long_text(writing: bool, text: &str) -> Paragraph<'static> {
-    // A terminal cell cannot hold a tab.
-    let text = active_text(writing, text).replace('\t', "    ");
-    Paragraph::new(text).wrap(Wrap { trim: false })
+/// The text of an input that takes several lines, in lines of at most `width` columns.
+fn long_text(writing: bool, text: &str, width: u16) -> Vec<Line<'static>> {
+    let text = active_text(writing, text);
+    wrapped(text.lines().map(Line::raw), usize::from(width))
 }
 
-fn line_count(text: &Paragraph<'_>, width: u16) -> u16 {
-    u16::try_from(text.line_count(width.max(1))).unwrap_or(u16::MAX)
+fn line_count(lines: &[Line<'_>]) -> u16 {
+    u16::try_from(lines.len()).unwrap_or(u16::MAX)
 }
 
 /// The reason can be a whole review, so this form takes as much room as it
@@ -363,18 +363,18 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     /// Borders, the recipient with a blank line, a blank line and the button.
     const AROUND_THE_REASON: u16 = 6;
 
+    let width = area.width.saturating_sub(8).min(100);
+    let text_width = width.saturating_sub(4);
     let writing = form.field == ReworkField::Reason;
     let reason = if form.text.is_empty() {
         let hint = tr("(empty: type the reason, or write it in $EDITOR)");
-        Paragraph::new(Span::styled(hint, Style::default().fg(muted_text())))
-            .wrap(Wrap { trim: false })
+        let hint = Span::styled(hint, Style::default().fg(muted_text()));
+        wrapped([Line::from(hint)], usize::from(text_width))
     } else {
-        long_text(writing, &form.text)
+        long_text(writing, &form.text, text_width)
     };
 
-    let width = area.width.saturating_sub(8).min(100);
-    let total = line_count(&reason, width.saturating_sub(4));
-    let height = total
+    let height = line_count(&reason)
         .max(5)
         .saturating_add(AROUND_THE_REASON)
         .min(area.height.saturating_sub(4));
@@ -403,9 +403,9 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     };
     frame.render_widget(Paragraph::new(recipient), chunks[0]);
 
-    let last = total.saturating_sub(chunks[1].height);
-    form.scroll.set(form.scroll.get().min(last));
-    frame.render_widget(reason.scroll((form.scroll.get(), 0)), chunks[1]);
+    let last = max_scroll(&reason, chunks[1].height);
+    let offset = keep_in_range(&form.scroll, last);
+    frame.render_widget(Paragraph::new(reason).scroll((offset, 0)), chunks[1]);
 
     let button_style = if writing {
         Style::default().fg(gray())

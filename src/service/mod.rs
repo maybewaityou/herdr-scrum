@@ -53,7 +53,7 @@ pub use planner::{
     run_turn, save_requirements_doc, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
-pub use prompt::{prompt_item, truncate_output};
+pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
