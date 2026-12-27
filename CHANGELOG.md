@@ -269,6 +269,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   never cover the footer. It names what Enter does in the field you are in, and the keys
   to scroll only when there is more to see. In a narrow window the key that closes the
   overlay always stays.
+- The cumulative flow (`F`) stacks the statuses, from Done at the bottom to Backlog at
+  the top, so that it shows the total of each day and where work piles up. Before, it had
+  a separate line for each status. The legend now stands beside the chart with the counts
+  of the latest day. It used to cover the latest days, or was missing in a small window.
+  Each status has a pattern as well as a colour, and a sprint with a single day fills the
+  chart instead of showing a few dots.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
