@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow, bail};
 
 use crate::cli::{RetroActionsArgs, RetroAddActionArgs, RetroArgs, RetroCommand, RetroWriteArgs};
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, resolve_board};
 use crate::commands::item::read_text_file;
 use crate::config::{Config, unsaved_dir};
 use crate::domain::{Board, Sprint};
@@ -51,8 +51,7 @@ fn add(args: RetroAddActionArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn actions(args: RetroActionsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let mut items = improvement_items(&store, board.id)?;
     if !args.all {
         items.retain(is_open);
@@ -78,8 +77,7 @@ fn actions(args: RetroActionsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (mut store, board) = look_up_board(ctx)?;
     let sprint = event_sprint(&store, board.id, args.sprint.as_deref())?;
     let interactive =
         !args.json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();

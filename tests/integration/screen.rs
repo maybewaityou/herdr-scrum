@@ -140,7 +140,7 @@ impl Screen {
         let start = Instant::now();
         while !is_shown(&self.shown()) {
             let shown = self.shown();
-            assert!(start.elapsed().as_secs() < 10, "not {what}:\n{shown}");
+            assert!(start.elapsed() < PATIENCE, "not {what}:\n{shown}");
             sleep(Duration::from_millis(5));
         }
     }
@@ -155,7 +155,7 @@ impl Screen {
         let start = Instant::now();
         while !self.output().contains(text) {
             let output = self.output();
-            assert!(start.elapsed().as_secs() < 10, "no {text:?}: {output:?}");
+            assert!(start.elapsed() < PATIENCE, "no {text:?}: {output:?}");
             sleep(Duration::from_millis(5));
         }
     }

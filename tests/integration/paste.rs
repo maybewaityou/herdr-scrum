@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::common::*;
+use crate::prompt_on_the_board;
 
 const PASTE_ON: &str = "\x1b[?2004h";
 const PASTE_OFF: &str = "\x1b[?2004l";
@@ -64,13 +65,6 @@ impl Desk {
     fn active_sprint(&self) -> serde_json::Value {
         self.scrum(&["sprint", "current", "--json"])["sprint"]["name"].clone()
     }
-
-    /// The first message to an agent, and all that Herdr was asked after it.
-    fn sent(&self) -> String {
-        let log = fs::read_to_string(&self.log).expect("read fake herdr log");
-        let sent = log.split_once("agent prompt ");
-        sent.map(|(_, sent)| sent.to_string()).unwrap_or_default()
-    }
 }
 
 /// What a terminal sends for a paste while the program asks for the marks.
@@ -80,18 +74,30 @@ fn paste(text: &str) -> String {
 
 #[test]
 fn a_pasted_message_is_sent_whole_and_only_after_enter() {
-    let desk = Desk::new();
+    let mut board = prompt_on_the_board::board();
+    board.scrum(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
+    board.wait_to_see("s1");
+    // The first message to an agent, and all that Herdr was asked after it.
+    let log = board.herdr_log();
+    let sent = || {
+        let log = fs::read_to_string(&log).expect("read fake herdr log");
+        let sent = log.split_once("agent prompt ");
+        sent.map(|(_, sent)| sent.to_string()).unwrap_or_default()
+    };
     // `X` and `y` would close the sprint.
     let text = "first line\nXy second line";
 
-    desk.run_board(&format!("p{}\x03", paste(text)));
-    assert_eq!(desk.sent(), "", "nobody pressed Enter");
+    board.send(&format!("p{}", paste(text)));
+    board.wait_to_see("Xy second line");
+    assert_eq!(sent(), "", "nobody pressed Enter");
 
-    desk.run_board(&format!("p{}\r\x03", paste(text)));
-    let sent = desk.sent();
+    board.send("\r");
+    board.wait_to_see("sent 25 chars to dev (S-1)");
+    let sent = sent();
     assert!(sent.starts_with(&format!("dev {text}\n")), "{sent}");
     assert_eq!(sent.matches("agent prompt").count(), 0, "sent once: {sent}");
-    assert_eq!(desk.active_sprint(), "s1");
+    let sprint = board.scrum(&["sprint", "current", "--json"]);
+    assert_eq!(sprint["sprint"]["name"], "s1");
 }
 
 #[test]

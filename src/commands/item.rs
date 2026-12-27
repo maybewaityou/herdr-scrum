@@ -10,7 +10,7 @@ use crate::cli::{
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::refusal::with_advice;
 use crate::commands::sync::print_notices;
 use crate::domain::{
@@ -177,8 +177,7 @@ fn indent(text: &str) -> String {
 }
 
 fn estimate_item(args: ItemEstimateArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -310,8 +309,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let mut items = if args.ready {
         store.list_ready_items(board.id)?
     } else {
@@ -409,8 +407,7 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -826,8 +823,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = open_board(ctx, args.dry_run)?;
     let items = startable_items(&store, &board, &args.keys, args.force)?;
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
     options.dry_run = args.dry_run;
@@ -1057,8 +1053,7 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (store, board) = look_up_board(ctx)?;
     let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
 
     if args.json {

@@ -118,7 +118,6 @@ impl Store {
         Ok(store)
     }
 
-    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
         Self::from_conn(conn, None)
@@ -130,6 +129,18 @@ impl Store {
     /// new one. A debug build therefore never opens the live board by default.
     pub fn open_default() -> Result<Self, StoreError> {
         Self::open(&Self::default_path()?)
+    }
+
+    /// Open the database in the plugin's state directory for a command that only
+    /// reads. If there is none yet, nothing is created: an empty one in memory takes
+    /// its place. An older one is upgraded, because it cannot be read otherwise.
+    pub fn open_default_for_reading() -> Result<Self, StoreError> {
+        let path = Self::default_path()?;
+        if path.exists() {
+            Self::open(&path)
+        } else {
+            Self::open_in_memory()
+        }
     }
 
     /// Open the database in the plugin's state directory only to look

@@ -618,6 +618,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::{Completion, Status};
+    use crate::herdr::client::TEST_READ_TIMEOUT;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
     use crate::test_script::write_script;
@@ -1159,6 +1160,10 @@ mod tests {
         assert!(!app.db_changed(), "one more reload is enough");
     }
 
+    /// How long the board waits for a call that hangs. A call next to it that does not
+    /// has to be answered in that time as well, which takes seconds on a busy machine.
+    const WHILE_HERDR_HANGS: Duration = Duration::from_secs(10);
+
     /// An app that runs an installed plugin, and a Herdr without agents that lists
     /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
     fn app_with_a_plugin(dir: &Path) -> App {
@@ -1248,6 +1253,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().expect("tempdir");
             let mut app = app_with_a_plugin(dir.path());
+            TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
             mark(dir.path(), how);
             install(dir.path(), "8-0", "two");
             app.reload();
@@ -1273,11 +1279,12 @@ mod tests {
         for file in ["agents-hang", "plugin-hangs"] {
             mark(dir.path(), file);
         }
+        TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
         let started = Instant::now();
         app.reload();
         let waited = started.elapsed();
         assert!(app.view.new_version);
         assert!(app.view.notice.contains("timed out"), "{}", app.view.notice);
-        assert!(waited < Duration::from_secs(6), "twice 3 s: {waited:?}");
+        assert!(waited < 2 * WHILE_HERDR_HANGS, "one by one: {waited:?}");
     }
 }

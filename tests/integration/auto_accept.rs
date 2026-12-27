@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use crate::auto_review::{Board, PANE, succeeded};
-use crate::common::{git, list_agent, list_agents};
+use crate::common::{PATIENCE, git, list_agent, list_agents};
 use crate::notifications::{everybody_syncs, finalize, finalizer, sent};
 
 pub const BOTH: &str = "[review]\nauto = true\nauto_done = true\n";
@@ -556,7 +556,7 @@ fn an_item_that_a_finalizer_has_taken_over_is_not_kept_by_cancelling_its_review(
         fs::write(&slow, "").expect("slow agents down");
         let mut tab = board.tab();
         let mut tab = tab.stdout(Stdio::null()).spawn().expect("accept");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         while finalizer(&board)["state"] != "pending" {
             assert!(Instant::now() < deadline, "no Finalizer");
             std::thread::sleep(Duration::from_millis(20));

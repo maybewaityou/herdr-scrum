@@ -30,6 +30,7 @@ mod product_goal;
 mod prompt;
 mod prompt_on_the_board;
 mod refusals;
+mod repo_boards;
 mod reports;
 mod review;
 mod rework;
