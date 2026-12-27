@@ -139,10 +139,12 @@ fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
         let text = fill(template, &[&key]);
         Line::from(Span::styled(format!(" {text} "), style))
     };
-    let shortest = line("New: {}, then reopen");
+    // For a key with a long name: Space.
+    let shortest = line("New: {}, reopen");
     [
         "New version · press {} and reopen the board",
         "New version: {}, then reopen",
+        "New: {}, then reopen",
     ]
     .into_iter()
     .map(line)
@@ -735,14 +737,24 @@ mod tests {
             }
 
             // Both steps are there at every width, with the key from the config.
-            view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
-            for width in 24..=120 {
-                let [_, border] = rows(&view, width);
-                assert!(border.contains(" Q"), "{width}: {border}");
-                let reopen = ["reopen", "重新打开", "重开"];
-                assert!(reopen.iter().any(|it| border.contains(it)), "{border}");
-                assert!(!border.contains('…'), "{width}: {border}");
+            for (key, name) in [("Q", "Q"), (" ", "Space")] {
+                let keys = [("mark", "M"), ("quit", key)];
+                let keys = keys.map(|(name, key)| (name.to_string(), key.to_string()));
+                view.keymap = Keymap::from_config(&keys.into());
+                for width in 24..=120 {
+                    let [_, border] = rows(&view, width);
+                    assert!(border.contains(name), "{width}: {border}");
+                    let reopen = ["reopen", "重新打开", "重开"];
+                    assert!(reopen.iter().any(|it| border.contains(it)), "{border}");
+                    assert!(!border.contains('…'), "{width}: {border}");
+                }
             }
+            let shortest = match locale {
+                Locale::En => "New: Space, reopen",
+                Locale::Zh => "新版：Space 后重开",
+            };
+            let [_, border] = rows(&view, 24);
+            assert!(border.starts_with(&format!("└ {shortest} ")), "{border}");
         }
     }
 

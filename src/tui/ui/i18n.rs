@@ -158,6 +158,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "New version · press {} and reopen the board" => "有新版本 · 按 {} 退出后重新打开看板",
         "New version: {}, then reopen" => "有新版本：按 {} 后重新打开",
         "New: {}, then reopen" => "新版：按 {} 后重开",
+        "New: {}, reopen" => "新版：{} 后重开",
         "scope" => "范围",
         "not ready" => "未就绪",
         "Sprint Review" => "冲刺评审",

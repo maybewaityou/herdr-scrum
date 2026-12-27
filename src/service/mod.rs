@@ -52,6 +52,8 @@ pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
+#[cfg(test)]
+pub use running_build::test_support::install as install_plugin;
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
