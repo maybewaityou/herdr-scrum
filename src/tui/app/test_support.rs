@@ -18,7 +18,7 @@ pub(super) fn status_columns(statuses: &[Status]) -> Vec<BoardColumn> {
     statuses.iter().copied().map(BoardColumn::Status).collect()
 }
 
-pub(super) fn test_app() -> App {
+pub(in crate::tui) fn test_app() -> App {
     let mut store = Store::open_in_memory().expect("in-memory store");
     let board = store
         .get_or_create_board("demo", "Demo", None)

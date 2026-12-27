@@ -1,5 +1,7 @@
 //! The key hint footer and the key binding help overlay.
 
+use std::cell::Cell;
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -9,7 +11,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::i18n::tr;
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
-use super::{centered_rect_fixed, clear_popup, padded};
+use super::{centered_rect_fixed, clear_popup, keep_in_range, padded};
 use crate::domain::{Item, Status};
 use crate::tui::app::{BoardView, KeyAction, Modal};
 
@@ -347,7 +349,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
     },
 ];
 
-pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) -> bool {
+pub(super) fn draw_help(frame: &mut Frame, scroll: &Cell<u16>, area: Rect) -> bool {
     const KEY_WIDTH: usize = 18;
 
     let mut lines = Vec::new();
@@ -390,7 +392,7 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) -> bool {
     frame.render_widget(block, popup);
 
     let max_scroll = total.saturating_sub(inner.height);
-    let offset = scroll.min(max_scroll);
+    let offset = keep_in_range(scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
