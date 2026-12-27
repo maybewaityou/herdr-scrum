@@ -1,5 +1,7 @@
 //! Errors returned by the store.
 
+use std::path::PathBuf;
+
 use crate::domain::{DomainError, MAX_SPRINT_DAYS, SprintState, Status, TransitionError};
 
 #[derive(Debug, thiserror::Error)]
@@ -18,6 +20,14 @@ pub enum StoreError {
 
     #[error("transition error: {0}")]
     Transition(#[from] TransitionError),
+
+    #[error(
+        "a debug build does not open the live board ({}); use a throwaway one:\n\
+         T=$(mktemp -d) && mkdir \"$T/state\" \"$T/config\"\n\
+         HERDR_PLUGIN_STATE_DIR=\"$T/state\" HERDR_PLUGIN_CONFIG_DIR=\"$T/config\" cargo run -- ...",
+        .0.display()
+    )]
+    LiveBoardInDebugBuild(PathBuf),
 
     #[error("board not found: {0}")]
     BoardNotFound(String),

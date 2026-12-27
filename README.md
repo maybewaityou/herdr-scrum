@@ -94,6 +94,14 @@ Open the board from Herdr, or run:
 ./target/release/herdr-scrum board
 ```
 
+A debug build (`cargo run`) refuses to open your real board, because opening it
+migrates the database schema. Give it a temporary one:
+
+```bash
+T=$(mktemp -d) && mkdir "$T/state" "$T/config"
+HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run -- board
+```
+
 ## Key binding
 
 Herdr 0.9.5 keeps keybindings in the user config, not in the plugin manifest.

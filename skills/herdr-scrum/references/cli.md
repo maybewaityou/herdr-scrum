@@ -8,7 +8,8 @@ unless a command is marked otherwise. All commands accept the global flag
 
 - Binary name: `herdr-scrum`.
 - State: `$HERDR_PLUGIN_STATE_DIR/scrum.db`; when unset,
-  `~/.local/state/herdr/plugins/maybewaityou.scrum/scrum.db`.
+  `~/.local/state/herdr/plugins/maybewaityou.scrum/scrum.db`. A debug build
+  refuses to open that default database.
 - Config: `$HERDR_PLUGIN_CONFIG_DIR/config.toml`; when unset,
   `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`.
 - The database is owned by the plugin. Never open, copy or edit it; use the

@@ -93,8 +93,16 @@ impl Store {
         Self::from_conn(conn, None)
     }
 
+    /// Open the database in the plugin's state directory.
+    ///
+    /// Opening migrates the schema, and the installed release may not know the
+    /// new one. A debug build therefore never opens the live board by default.
     pub fn open_default() -> Result<Self, StoreError> {
-        Self::open(&crate::config::db_path())
+        let path = crate::config::db_path();
+        if cfg!(debug_assertions) && !crate::config::state_dir_is_set() {
+            return Err(StoreError::LiveBoardInDebugBuild(path));
+        }
+        Self::open(&path)
     }
 
     fn from_conn(conn: Connection, path: Option<PathBuf>) -> Result<Self, StoreError> {
