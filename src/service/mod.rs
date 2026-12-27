@@ -8,6 +8,7 @@ pub mod edit;
 pub mod facilitator;
 pub mod finalize;
 pub mod flow;
+pub mod focus;
 pub mod increment;
 pub mod moves;
 pub mod notify;
@@ -31,6 +32,7 @@ pub use board_pane::{BoardPane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
 pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
+pub use focus::{FocusError, focus_item};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion};
 pub use notify::{notify_agent_move, notify_change};
 pub use planner::{

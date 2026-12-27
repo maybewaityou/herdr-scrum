@@ -27,7 +27,7 @@ mod theme;
 mod test_support;
 
 pub use self::board::hit_test;
-pub use self::i18n::{fill, set_locale, status_label, tr};
+pub use self::i18n::{fill, set_locale, status_label, tr, translate};
 pub use self::theme::set_theme;
 
 use self::board::{draw_columns, draw_header};

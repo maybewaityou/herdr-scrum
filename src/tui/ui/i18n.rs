@@ -1,6 +1,7 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::Status;
+use crate::service::focus::Message;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -14,6 +15,11 @@ pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
         output = output.replacen("{}", value.as_ref(), 1);
     }
     output
+}
+
+/// A message from the service, in the language of the TUI.
+pub fn translate(message: &Message) -> String {
+    fill(message.template, &message.values)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +65,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "New" => "新建",
         "Move" => "移动",
         "Start" => "启动",
+        "Focus" => "跳转",
         "Prompt" => "消息",
         "Filter" => "过滤",
         "Reload" => "刷新",
@@ -101,7 +108,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
         "rename item" => "重命名工作项",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
-        "focus item's agent pane" => "聚焦工作项的 Agent 窗格",
+        "jump to the item's agent, tab or worktree" => "跳到工作项的 Agent、标签页或 worktree",
         "plan selected item" => "把选中项加入冲刺",
         "start or plan a sprint" => "开始或计划冲刺",
         "edit the viewed active/planned sprint" => "编辑当前查看的活跃/计划冲刺",
@@ -343,6 +350,20 @@ pub fn tr(text: &'static str) -> &'static str {
         "Esc / Enter close" => "Esc / Enter 关闭",
         // Status messages
         "no item selected" => "未选择工作项",
+        "focused agent {} of {}" => "已跳到 Agent {}（{}）",
+        "{}: its agent is not running; focused its tab" => "{} 的 Agent 不在运行；已跳到它的标签页",
+        "{}: its agent is not running; focused its workspace" => {
+            "{} 的 Agent 不在运行；已跳到它的工作区"
+        }
+        "{}: its agent is not running; reopened its worktree" => {
+            "{} 的 Agent 不在运行；已重新打开它的 worktree"
+        }
+        "{} has not been started yet" => "{} 还没有启动",
+        "{} is merged into {}; its worktree is gone" => "{} 已合并到 {}，worktree 已删除",
+        "{} has no agent, workspace or worktree" => "{} 没有 Agent、工作区或 worktree",
+        "{}: its agent, tab and workspace are closed" => {
+            "{} 的 Agent 已退出，标签页和工作区也已关闭"
+        }
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
         "no items marked" => "没有已标记的工作项",

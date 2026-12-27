@@ -1338,7 +1338,7 @@ fn is_git_worktree(repo: &Path) -> bool {
 /// Turn Herdr's `not_git_worktree` failure into an actionable message. A board
 /// may legitimately point at a plain directory, which cannot host worktrees.
 fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
-    if error.to_string().contains("not_git_worktree") {
+    if error.is_not_git() {
         return anyhow!(
             "worktree mode needs a Git repository, but {} is not a Git working tree; \
              use a Git-backed board, or set workspace_mode = \"shared\" or \"per-item\"",
@@ -1388,7 +1388,7 @@ fn worktree_target(
         }
 
         let opened = herdr
-            .worktree_open(repo, &path, label)
+            .worktree_open(repo, &path, label, false)
             .with_context(|| format!("open worktree {path} for {}", item.key))?;
         return target_from_worktree(herdr, opened, Some(path));
     }
@@ -1523,7 +1523,7 @@ fn shared_workspace_label(board: &Board) -> String {
     format!("{} · scrum", board.name)
 }
 
-fn item_label(item: &Item) -> String {
+pub(super) fn item_label(item: &Item) -> String {
     let mut label = format!("[{}] {}", item.key, item.title);
     if label.chars().count() > 80 {
         label = label.chars().take(77).collect::<String>() + "...";

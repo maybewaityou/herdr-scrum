@@ -7,7 +7,7 @@ use super::forms::{
 use super::{App, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
-use crate::service::refresh_item_badges;
+use crate::service::{FocusError, focus_item, refresh_item_badges};
 use crate::tui::ui;
 
 /// Moves with blocking semantics reuse the block/unblock note prompts, so a
@@ -352,19 +352,17 @@ impl App {
         }
     }
 
-    pub(super) fn focus_selected_agent(&mut self) {
-        let Some(name) = self
-            .view
-            .selected_item()
-            .and_then(|item| item.agent_name.clone())
-        else {
-            self.view
-                .error("selected item has no linked agent".to_string());
+    pub(super) fn focus_selected_item(&mut self) {
+        let Some(item) = self.view.selected_item() else {
+            self.view.error(ui::tr("no item selected").to_string());
             return;
         };
 
-        match Herdr::new().agent_focus(&name) {
-            Ok(()) => self.view.info(format!("focused agent {name}")),
+        match focus_item(&self.store, &Herdr::new(), &self.board, &item.key) {
+            Ok(focused) => self.view.info(ui::translate(&focused.message())),
+            Err(FocusError::Nowhere(reason)) => {
+                self.view.error(ui::translate(&reason.message()));
+            }
             Err(error) => self.view.error(format!("focus: {error}")),
         }
     }
@@ -484,6 +482,23 @@ mod tests {
         app.open_note_form(NoteAction::Block);
         assert!(app.view.note_form.is_some());
         assert!(!app.view.status_is_error);
+    }
+
+    #[test]
+    fn focus_says_why_there_is_nothing_to_jump_to() {
+        let mut app = test_app();
+
+        app.handle_key(KeyCode::Char('f'), KeyModifiers::NONE);
+        assert!(app.view.status_is_error);
+        assert_eq!(app.view.status, "no item selected");
+
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .unwrap();
+        app.load_items().unwrap();
+        app.handle_key(KeyCode::Char('f'), KeyModifiers::NONE);
+        assert!(app.view.status_is_error);
+        assert_eq!(app.view.status, "S-1 has not been started yet");
     }
 
     #[test]

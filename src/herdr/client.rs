@@ -99,6 +99,10 @@ impl Herdr {
         self.run_ok(&["workspace", "rename", workspace_id, label])
     }
 
+    pub fn workspace_focus(&self, workspace_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["workspace", "focus", workspace_id])
+    }
+
     pub fn workspace_close(&self, workspace_id: &str) -> Result<(), HerdrError> {
         self.run_ok(&["workspace", "close", workspace_id])
     }
@@ -156,6 +160,7 @@ impl Herdr {
         cwd: &Path,
         path: &str,
         label: &str,
+        focus: bool,
     ) -> Result<WorktreeCreated, HerdrError> {
         let cwd = cwd.to_string_lossy().to_string();
         self.run_json(&[
@@ -167,8 +172,13 @@ impl Herdr {
             path,
             "--label",
             label,
-            "--no-focus",
+            if focus { "--focus" } else { "--no-focus" },
         ])
+    }
+
+    /// Focus a tab, switching to its workspace.
+    pub fn tab_focus(&self, tab_id: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["tab", "focus", tab_id])
     }
 
     pub fn tab_close(&self, tab_id: &str) -> Result<(), HerdrError> {
@@ -244,6 +254,7 @@ impl Herdr {
         )
     }
 
+    /// Focus a running agent, given its name or its pane.
     pub fn agent_focus(&self, target: &str) -> Result<(), HerdrError> {
         self.run_ok(&["agent", "focus", target])
     }
@@ -521,7 +532,25 @@ pub enum HerdrError {
 
 impl HerdrError {
     fn is_pane_busy(&self) -> bool {
-        matches!(self, Self::Command { message, .. } if message.starts_with("agent_pane_busy"))
+        self.code() == Some("agent_pane_busy")
+    }
+
+    /// What the command names does not exist (any more). Other errors say
+    /// nothing about that.
+    pub fn is_not_found(&self) -> bool {
+        self.code().is_some_and(|code| code.ends_with("_not_found"))
+    }
+
+    pub fn is_not_git(&self) -> bool {
+        self.code() == Some("not_git_worktree")
+    }
+
+    /// The code that [`error_message`] puts in front of Herdr's own errors.
+    fn code(&self) -> Option<&str> {
+        match self {
+            Self::Command { message, .. } => message.split_once(": ").map(|(code, _)| code),
+            _ => None,
+        }
     }
 
     /// Whether Herdr refused a prompt because the agent waits for an answer.

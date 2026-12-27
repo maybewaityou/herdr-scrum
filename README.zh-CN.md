@@ -130,7 +130,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
-#       n 新建 · s 启动 · m 移动 · d 完成 · / 过滤 · r 重载)
+#       n 新建 · s 启动 · f 跳转 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -217,6 +217,9 @@ herdr-scrum item prompt S-1 "请为这个超时补一个回归测试。"
 herdr-scrum item prompt S-1 --from-file review-notes.md
 # 同时把 Agent 的最近终端输出记录为事件
 herdr-scrum item prompt S-1 "跑完整测试。" --capture
+
+# 在 Herdr 中跳到正在处理工作项的 Agent,或它的标签页、worktree
+herdr-scrum item focus S-1
 
 # 手动关联 / 取消关联
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
@@ -711,6 +714,8 @@ auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
 
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
+
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 `report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。在 TUI 中,`B` 会在看板上打开同一份燃尽图;Esc 或 `q` 关闭。它读取由 `sync`、TUI 刷新和 `sprint close` 写入的快照。
@@ -771,6 +776,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item rework` | 在 Review 卡片上按 `w`(表单预填审核意见或合并失败原因) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
+| `item focus` | `f`(跳到正在处理工作项的 Agent,或它的标签页、工作区、worktree) |
 | `item link` | `L` |
 | `item unlink` | `U`(需确认) |
 | `item block` / `item unblock` | `b` / `u`(原因/备注提示) |
