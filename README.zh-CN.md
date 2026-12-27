@@ -131,7 +131,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
-#       n 新建 · s 启动 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
+#       n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -209,11 +209,18 @@ herdr-scrum item start S-1 S-2 S-3
 # 原生的 Agent 参数放在 `--` 之后;多个参数请重复 --agent-arg
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
+# 把 Review 工作项退回返工(Rework):改状态、通知 Agent、写入历史一步完成
+herdr-scrum item rework S-1 "重试逻辑没有测试。"
+herdr-scrum item rework S-1 --from-file -   # 从标准输入读取原因
+
 # 向工作项已关联的 Agent 发送后续消息
 herdr-scrum item prompt S-1 "请为这个超时补一个回归测试。"
 herdr-scrum item prompt S-1 --from-file review-notes.md
 # 同时把 Agent 的最近终端输出记录为事件
 herdr-scrum item prompt S-1 "跑完整测试。" --capture
+
+# 在 Herdr 中跳到正在处理工作项的 Agent,或它的标签页、worktree
+herdr-scrum item focus S-1
 
 # 手动关联 / 取消关联
 herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
@@ -443,7 +450,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 # prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
-可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{definition_of_done}`、`{commit_instructions}`(`worktree` 模式下展开为提交步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加提交步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](#返工rework)」)、`{definition_of_done}`、`{commit_instructions}`(`worktree` 模式下展开为提交步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加提交步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{rework_reasons}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
 任意工作项都可以作为另一个工作项的父项(不新增 `kind`)。`item new --parent KEY` 与 `item edit --parent KEY` / `--clear-parent` 设置或清除关联;自引用与循环会被拒绝。`item show --json` 返回 `"hierarchy": {"parent": "...", "children": [...]}`,TUI 详情面板会列出所选工作项的 `parent` / `children`。归档父项不会连带归档子项。
 
@@ -455,7 +462,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -469,7 +476,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](#完工报告completion-report)。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
-`item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
+`item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步,可用 [`item rework`](#返工rework) 退回。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
 配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。
 
@@ -556,6 +563,18 @@ fi
 ```
 
 写好评论后按 `E` 发送。按 `q` 退出后,`item rework` 会把工作项连同全部评论退回给它的 Agent;没有评论就什么也不做。`plannotator-tui` 会在末尾附加一段说明,要求 Agent 先不要改代码,所以这里用 `sed` 去掉它。窗格要能在 Herdr 服务端的 `PATH` 中找到这两个程序;`herdr-scrum` 的链接方法见[安装](#安装)。
+
+### 返工(Rework)
+
+`item rework KEY "原因"` 一步把工作项从 Review 退回:移动到 In Progress、把原因告诉实现 Agent,并把完整原因作为 `rework_requested` 事件写入历史。`--from-file FILE` 从文件读取原因,`-` 表示标准输入。
+
+- 工作项的 Agent 还在运行时,直接把原因发给它。
+- Agent 已退出时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。
+- Agent 停在审批或提问上(Waiting for Approval)时什么都不做:请先处理它,再重新退回。另起一个 Agent 会同时改动相同的文件。
+
+还有待处理的审核或 finalize、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,`--force` 可跳过该检查。
+
+在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目,或者合并失败的原因,以较晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
 
 ### 完成定义(Definition of Done)
 
@@ -735,6 +754,8 @@ auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。
 
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
+
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 `report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。在 TUI 中,`B` 会在看板上打开同一份燃尽图;Esc 或 `q` 关闭。它读取由 `sync`、TUI 刷新和 `sprint close` 写入的快照。
@@ -793,8 +814,10 @@ TUI 的工作项操作与 CLI 对应:
 | `item start`(多个 key) | Space 标记后,`s` 一起启动 |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单) |
 | — | `D`(工作项的改动;见[查看改动](#查看改动)) |
+| `item rework` | 在 Review 卡片上按 `w`(表单预填审核意见或合并失败原因) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
+| `item focus` | `f`(跳到正在处理工作项的 Agent,或它的标签页、工作区、worktree) |
 | `item link` | `L` |
 | `item unlink` | `U`(需确认) |
 | `item block` / `item unblock` | `b` / `u`(原因/备注提示) |

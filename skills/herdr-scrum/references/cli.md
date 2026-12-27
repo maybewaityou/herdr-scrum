@@ -47,6 +47,7 @@ Consequences for agents:
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
 | `item block <key> [--reason TEXT] [--json]` | Mark blocked and record a reason |
 | `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
+| `item focus <key> [--json]` | **Human-only**: jump in Herdr to the agent working on the item |
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
@@ -59,6 +60,7 @@ Consequences for agents:
 | `item finalize fail <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: record a failure and stay in Review |
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
 | `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
+| `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
@@ -109,6 +111,39 @@ command exits with the end of the output, and the item stays in Ready with a
 start again; every start repeats the preparation. `--dry-run` runs nothing and
 reports the command as `.setup`.
 
+### `item rework`
+
+`item rework` returns an item from `Review` to `In Progress`, gives the reason to
+the Developer Agent and records it. `--from-file -` reads stdin; passing both a
+reason and `--from-file`, or neither, is an error.
+
+- Linked agent still running: it gets the reason as a message.
+- Linked agent gone, or none linked: a new agent starts where the work is, in
+  `worktree` mode in the item's worktree, whose preparation runs again. Its brief
+  lists every reason so far. `--agent` and `--agent-arg` apply only here.
+- Linked agent Waiting for Approval: the command fails and names the agent. A
+  human has to answer it (`herdr agent focus <agent>`) before the item can be
+  returned.
+- It also fails, and the item stays in Review, if the item is not in Review, has a
+  pending review or finalize, has open dependencies (`--force` skips this), or if
+  the reason cannot be delivered or the new agent does not start.
+
+The event is `rework_requested`, with the whole reason as its note.
+`auto_rework_requested` is reserved for Automatic Review. The JSON result:
+
+```json
+{
+  "item": { "key": "S-12", "status": "in_progress" },
+  "agent": "scrum-demo-s-12",
+  "started": null,
+  "warnings": []
+}
+```
+
+`item` is complete, as in `item show`. `started` is the result of `item start`
+when a new agent was needed. Warnings, such as an exceeded WIP limit, also go to
+stderr.
+
 ### `item prompt`
 
 `item prompt` sends a message to the agent already linked to an item and
@@ -125,6 +160,19 @@ reads stdin; passing both a message and `--from-file` is an error.
   warning, not a prompt failure.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
+
+### `item focus`
+
+`item focus` moves the user's Herdr focus to the Finalizer while a finalize is
+pending, to the Reviewer while a review is pending, and otherwise to the
+Developer Agent. If that agent is not running, it tries the agent's tab, then
+its workspace, then the item's worktree, whose workspace it reopens if needed.
+
+- `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
+  and `target` (the agent name, the Herdr id or the worktree path).
+- With nowhere to go it exits with status 1 and says why: the item has not been
+  started, its worktree is gone after the merge, or everything is closed.
+- It changes nothing on the board.
 
 ### Cross-board transfer
 
@@ -565,7 +613,7 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - `approved` leaves the item in `Review` and marks it `agent approved` unless
   `[review] auto_done = true`, in which case it moves to `Done`.
 - `rejected` leaves the item in `Review` with the reviewer's note; a human
-  decides whether to move it back to In Progress.
+  decides whether to return it with `item rework`.
 - The token is never printed by `--json` and never appears in `item review
   show`; only the reviewer's prompt carries it.
 - A pending review whose reviewer exits without a verdict is cancelled by

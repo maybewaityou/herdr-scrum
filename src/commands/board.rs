@@ -140,7 +140,7 @@ fn run_loop(
                     resume_terminal(terminal, mouse)?;
                     match result {
                         Ok(text) => {
-                            app.apply_long_text(request.field, text);
+                            app.apply_long_text(request.target, text);
                             app.view.info("long text updated".to_string());
                         }
                         Err(error) => app.view.error(format!("text edit: {error}")),

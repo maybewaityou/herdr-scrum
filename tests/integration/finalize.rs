@@ -9,8 +9,9 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, finalize_token_from_log, git, git_init, git_run, item_in_review_with_fake,
-    review_token_from_log, scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
+    close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
+    item_in_review_with_fake, review_token_from_log, scrum_json, scrum_json_with_fake,
+    scrum_with_fake, write_config,
 };
 
 #[test]
@@ -708,12 +709,7 @@ fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
 fn a_finalizer_outside_the_worktree_workspace_survives_finish() {
     let item = WorktreeItem::in_review();
     // The human closed the item's workspace before accepting it.
-    let closed = Command::new(&item.herdr)
-        .args(["workspace", "close", "w8"])
-        .env("FAKE_HERDR_LOG", &item.log)
-        .output()
-        .expect("close the workspace");
-    assert!(closed.status.success(), "{closed:?}");
+    close_surface(&item.herdr, &item.log, "workspace", "w8");
     let workspace = item.accept_and_merge();
     assert_eq!(workspace, "w9", "falls back to the shared workspace");
 

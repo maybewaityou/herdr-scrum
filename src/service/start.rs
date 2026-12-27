@@ -4,19 +4,21 @@ use std::process::Command;
 use std::sync::mpsc;
 
 use anyhow::{Context, anyhow};
+use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, SetupSettings, WorkspaceMode};
-use crate::domain::{Board, Completion, DodItem, EventKind, Item, Status};
+use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
+use crate::domain::{Board, Completion, DodItem, EventKind, Item, Rework, Status};
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
-use crate::store::{NewReview, Store};
+use crate::store::{NewAgentLink, NewReview, NewRework, Store};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::completion::{report_instructions, review_section};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
+use super::rework::{brief_section as rework_brief_section, guard_rework};
 use super::worktree::{
     base_branch_for_start, item_worktree_path, local_branch_exists, started_base_branch,
 };
@@ -58,6 +60,34 @@ impl Default for StartOptions {
             dod: Vec::new(),
             force: false,
         }
+    }
+}
+
+impl StartOptions {
+    /// How `config` wants agents started on `board`. Without an `agent_kind`
+    /// it is the default one.
+    pub fn from_config(
+        config: &Config,
+        board: &Board,
+        agent_kind: Option<String>,
+    ) -> anyhow::Result<Self> {
+        let agent_kind = agent_kind
+            .or_else(|| config.default_agent_kind.clone())
+            .unwrap_or_else(|| "claude".to_string());
+        Ok(Self {
+            agent_args: config.agent_args_for(&agent_kind),
+            agent_kind,
+            dry_run: false,
+            workspace_mode: config.workspace_mode_for(&board.slug),
+            base_branch: config.base_branch_for(&board.slug),
+            setup: config.setup_for(&board.slug),
+            prompt_template: config
+                .start_prompt_template()
+                .context("load start prompt template")?,
+            language: config.agent_language(),
+            dod: config.dod_for(&board.slug).items.clone(),
+            force: false,
+        })
     }
 }
 
@@ -191,7 +221,46 @@ pub fn start_item(
     options: &StartOptions,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
-    guard_start(store, board, item, options.force)?;
+    launch(store, board, item, None, options, report)
+}
+
+/// Return an item in Review for Rework by a new agent. In `worktree` mode the
+/// agent gets the checkout of the one before it.
+pub(super) fn start_rework(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    rework: NewRework<'_>,
+    options: &StartOptions,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<StartOutcome> {
+    launch(store, board, item, Some(rework), options, report)
+}
+
+/// Whether an agent may be launched on `item` as it is now.
+fn guard_launch(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    rework: Option<NewRework<'_>>,
+    force: bool,
+) -> anyhow::Result<()> {
+    match rework {
+        Some(_) => guard_rework(store, board, item, force),
+        None => guard_start(store, board, item, force),
+    }
+}
+
+/// Start an agent on a Ready item or, with a `rework`, on one in Review.
+fn launch(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    rework: Option<NewRework<'_>>,
+    options: &StartOptions,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<StartOutcome> {
+    guard_launch(store, board, item, rework, options.force)?;
 
     let Launch {
         repo_root,
@@ -234,6 +303,7 @@ pub fn start_item(
                 effective_mode,
                 &options.language,
                 &options.dod,
+                &reworks(store, item, rework)?,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -302,7 +372,7 @@ pub fn start_item(
         };
         // That may have taken minutes, in which the item could be edited or
         // moved. The agent gets the brief, and the chance to start, as of now.
-        item = match reload_startable(store, board, &item, options.force) {
+        item = match reload_startable(store, board, &item, rework, options.force) {
             Ok(item) => item,
             Err(error) => {
                 close_start_target(&herdr, &target);
@@ -310,6 +380,14 @@ pub fn start_item(
             }
         };
     }
+
+    let reworks = match reworks(store, &item, rework) {
+        Ok(reworks) => reworks,
+        Err(error) => {
+            close_start_target(&herdr, &target);
+            return Err(error);
+        }
+    };
 
     // The brief must point at the checkout the agent will work in.
     let prompt_repo = target
@@ -327,6 +405,7 @@ pub fn start_item(
         effective_mode,
         &options.language,
         &options.dod,
+        &reworks,
     );
 
     if let Err(error) = herdr.agent_start(
@@ -347,16 +426,39 @@ pub fn start_item(
     let prompt_error = herdr
         .agent_prompt(&agent_name, &prompt)
         .err()
-        .map(|error| error.to_string());
+        .map(|error| error.reason());
+    // An agent on a Ready item can be briefed by hand. A Rework is nothing but
+    // its reasons, so without them the item stays where it was.
+    if rework.is_some()
+        && let Some(error) = prompt_error
+    {
+        close_start_target(&herdr, &target);
+        return Err(anyhow!(
+            "{} stays in Review: cannot send the brief to {agent_name}: {error}",
+            item.key
+        ));
+    }
 
-    let linked = match store.start_item_link(
-        board.id,
-        &item.key,
-        &target.workspace_id,
-        &target.pane_id,
-        target.tab_id.as_deref(),
-        &agent_name,
-    ) {
+    let linked = match rework {
+        Some(rework) => {
+            let agent = NewAgentLink {
+                workspace_id: &target.workspace_id,
+                tab_id: target.tab_id.as_deref(),
+                pane_id: &target.pane_id,
+                agent_name: &agent_name,
+            };
+            store.rework_item(board.id, &item.key, rework, Some(agent))
+        }
+        None => store.start_item_link(
+            board.id,
+            &item.key,
+            &target.workspace_id,
+            &target.pane_id,
+            target.tab_id.as_deref(),
+            &agent_name,
+        ),
+    };
+    let linked = match linked {
         Ok(item) => item,
         Err(error) => {
             close_start_target(&herdr, &target);
@@ -407,18 +509,35 @@ fn prepare_target(
     prepare(repo, Path::new(worktree), setup, report).context("prepare the worktree")
 }
 
-/// The current state of `item`, provided that it may still start.
+/// The current state of `item`, provided that an agent may still be launched.
 fn reload_startable(
     store: &Store,
     board: &Board,
     item: &Item,
+    rework: Option<NewRework<'_>>,
     force: bool,
 ) -> anyhow::Result<Item> {
     let item = store
         .get_item(board.id, &item.key)?
         .ok_or_else(|| anyhow!("item not found: {}", item.key))?;
-    guard_start(store, board, &item, force)?;
+    guard_launch(store, board, &item, rework, force)?;
     Ok(item)
+}
+
+/// Every Rework the brief has to mention: the recorded ones and the one that
+/// this launch is for.
+fn reworks(
+    store: &Store,
+    item: &Item,
+    current: Option<NewRework<'_>>,
+) -> anyhow::Result<Vec<Rework>> {
+    let mut reworks = store.reworks(item.id)?;
+    reworks.extend(current.map(|rework| Rework {
+        at: Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        by: rework.by,
+        reason: rework.reason.to_string(),
+    }));
+    Ok(reworks)
 }
 
 pub(crate) struct StartTarget {
@@ -1219,7 +1338,7 @@ fn is_git_worktree(repo: &Path) -> bool {
 /// Turn Herdr's `not_git_worktree` failure into an actionable message. A board
 /// may legitimately point at a plain directory, which cannot host worktrees.
 fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
-    if error.to_string().contains("not_git_worktree") {
+    if error.is_not_git() {
         return anyhow!(
             "worktree mode needs a Git repository, but {} is not a Git working tree; \
              use a Git-backed board, or set workspace_mode = \"shared\" or \"per-item\"",
@@ -1269,7 +1388,7 @@ fn worktree_target(
         }
 
         let opened = herdr
-            .worktree_open(repo, &path, label)
+            .worktree_open(repo, &path, label, false)
             .with_context(|| format!("open worktree {path} for {}", item.key))?;
         return target_from_worktree(herdr, opened, Some(path));
     }
@@ -1404,7 +1523,7 @@ fn shared_workspace_label(board: &Board) -> String {
     format!("{} · scrum", board.name)
 }
 
-fn item_label(item: &Item) -> String {
+pub(super) fn item_label(item: &Item) -> String {
     let mut label = format!("[{}] {}", item.key, item.title);
     if label.chars().count() > 80 {
         label = label.chars().take(77).collect::<String>() + "...";
@@ -1428,7 +1547,7 @@ Points: {points}\n\
 Repository: {repo_root}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
-{definition_of_done}\
+{rework_reasons}{definition_of_done}\
 Instructions:\n\
 - Implement the item in this repository.\n\
 - Run the relevant tests.\n\
@@ -1444,7 +1563,7 @@ pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
 仓库：{repo_root}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
-{definition_of_done}\
+{rework_reasons}{definition_of_done}\
 要求：\n\
 - 在本仓库中实现该工作项。\n\
 - 运行相关测试。\n\
@@ -1470,6 +1589,7 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "description",
     "acceptance",
     "commit_instructions",
+    "rework_reasons",
     "definition_of_done",
     "report_instructions",
 ];
@@ -1486,7 +1606,7 @@ const WORKTREE_COMMIT_INSTRUCTION: &str = "\
 const WORKTREE_COMMIT_INSTRUCTION_ZH: &str = "\
 - 用清晰的提交信息把已完成的工作提交到该工作项的分支上；审核与终结合并基于提交而非工作区。只暂存属于该工作项的文件。\n";
 
-fn worktree_commit_instruction(language: &AgentLanguage) -> &'static str {
+pub(super) fn worktree_commit_instruction(language: &AgentLanguage) -> &'static str {
     if language.is_chinese() {
         WORKTREE_COMMIT_INSTRUCTION_ZH
     } else {
@@ -1502,7 +1622,7 @@ fn build_prompt(
     mode: WorkspaceMode,
     language: &AgentLanguage,
 ) -> String {
-    build_prompt_with_dod(item, "demo", repo_root, template, mode, language, &[])
+    build_prompt_with_dod(item, "demo", repo_root, template, mode, language, &[], &[])
 }
 
 /// The `{definition_of_done}` section: a heading plus checklist, or empty
@@ -1521,6 +1641,7 @@ fn dod_brief_section(dod: &[DodItem], language: &AgentLanguage) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_prompt_with_dod(
     item: &Item,
     board_slug: &str,
@@ -1529,6 +1650,7 @@ fn build_prompt_with_dod(
     mode: WorkspaceMode,
     language: &AgentLanguage,
     dod: &[DodItem],
+    reworks: &[Rework],
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -1544,6 +1666,7 @@ fn build_prompt_with_dod(
         WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
     };
     let report = report_instructions(&own_command(), board_slug, &item.key, language);
+    let rework_section = rework_brief_section(reworks, language);
     let values = [
         ("key", item.key.clone()),
         ("title", item.title.clone()),
@@ -1560,10 +1683,17 @@ fn build_prompt_with_dod(
             item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
         ("commit_instructions", commit_instructions.to_string()),
+        ("rework_reasons", rework_section.clone()),
         ("definition_of_done", dod_brief_section(dod, language)),
         ("report_instructions", report.clone()),
     ];
     let mut prompt = expand_prompt_template(template, &values);
+    // The reasons are what the new agent is started for, so a custom brief that
+    // omits the placeholder still carries them.
+    if !prompt.contains(rework_section.trim_end()) {
+        prompt.push_str("\n\n");
+        prompt.push_str(&rework_section);
+    }
     // Like the commit step, the DoD is part of the contract: a custom brief
     // that omits the placeholder still carries it.
     let dod_section = dod_brief_section(dod, language);
@@ -1656,7 +1786,7 @@ pub fn unknown_prompt_placeholders(template: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Item, ItemKind};
+    use crate::domain::{Item, ItemKind, ReworkBy};
 
     fn item() -> Item {
         Item {
@@ -1883,6 +2013,57 @@ mod tests {
             let unknown = brief(None, language);
             assert!(unknown.contains("`git log --oneline -20`"), "{unknown}");
         }
+    }
+
+    #[test]
+    fn every_brief_carries_the_rework_reasons_once() {
+        let rework = |by, reason: &str| Rework {
+            at: "2026-12-20T10:00:00Z".to_string(),
+            by,
+            reason: reason.to_string(),
+        };
+        let reworks = [
+            rework(ReworkBy::Human, "no tests"),
+            rework(ReworkBy::AutomaticReview, "still {key}"),
+        ];
+        let brief = |template: &str, language: &AgentLanguage, reworks: &[Rework]| {
+            build_prompt_with_dod(
+                &item(),
+                "demo",
+                "/repo",
+                template,
+                WorkspaceMode::Shared,
+                language,
+                &[],
+                reworks,
+            )
+        };
+        for (language, count, human, automatic) in [
+            (
+                AgentLanguage::English,
+                "returned from Review 2 times",
+                "\n1. 2026-12-20T10:00:00Z, by a human:\nno tests\n",
+                "\n2. 2026-12-20T10:00:00Z, by Automatic Review:\nstill {key}\n",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "已从 Review 退回 2 次",
+                "\n1. 2026-12-20T10:00:00Z，由人工退回：\nno tests\n",
+                "\n2. 2026-12-20T10:00:00Z，由自动审核（Automatic Review）退回：\nstill {key}\n",
+            ),
+        ] {
+            let built_in = default_prompt_template(&language);
+            for template in [built_in, "Do {key}", "{rework_reasons}\nDo {key}"] {
+                let prompt = brief(template, &language, &reworks);
+                for part in [count, human, automatic] {
+                    assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
+                }
+            }
+            let first_time = brief(built_in, &language, &[]);
+            assert!(!first_time.contains("Rework"), "{first_time}");
+            assert!(!first_time.contains("24h.\n\n\n"), "{first_time}");
+        }
+        assert!(unknown_prompt_placeholders("{rework_reasons}").is_empty());
     }
 
     #[test]

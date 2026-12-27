@@ -1,5 +1,7 @@
 //! State of the modal forms, pickers and confirmation dialogs.
 
+use std::cell::Cell;
+
 use crate::domain::{GoalOutcome, GoalProgress, ItemKind, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,9 +121,16 @@ pub struct Dropdown {
     pub current: usize,
 }
 
+/// Where a text edited in `$EDITOR` goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextTarget {
+    NewItem(NewItemField),
+    Rework,
+}
+
 #[derive(Debug, Clone)]
 pub struct TextEditRequest {
-    pub field: NewItemField,
+    pub target: TextTarget,
     pub initial: String,
 }
 
@@ -224,6 +233,52 @@ pub struct NoteForm {
 pub struct PromptForm {
     pub item_key: String,
     pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReworkField {
+    Reason,
+    Send,
+}
+
+/// Why an item goes back to its Developer Agent.
+#[derive(Debug, Clone)]
+pub struct ReworkForm {
+    pub item_key: String,
+    /// The text that the form was opened with, from a Review or a merge.
+    pub suggestion: String,
+    pub text: String,
+    /// The agent that gets the reason; `None` starts a new one.
+    pub running_agent: Option<String>,
+    pub field: ReworkField,
+    /// First visible line of the reason. Only drawing knows how many lines the
+    /// text takes, so it also keeps this in range.
+    pub scroll: Cell<u16>,
+}
+
+impl ReworkForm {
+    /// Typing changes the end of the text, so that part has to be visible.
+    pub fn input_char(&mut self, character: char) {
+        self.text.push(character);
+        self.scroll.set(u16::MAX);
+    }
+
+    pub fn backspace(&mut self) {
+        self.text.pop();
+        self.scroll.set(u16::MAX);
+    }
+
+    pub fn scroll_by(&self, lines: i16) {
+        self.scroll
+            .set(self.scroll.get().saturating_add_signed(lines));
+    }
+
+    pub fn switch_field(&mut self) {
+        self.field = match self.field {
+            ReworkField::Reason => ReworkField::Send,
+            ReworkField::Send => ReworkField::Reason,
+        };
+    }
 }
 
 #[derive(Debug, Clone)]

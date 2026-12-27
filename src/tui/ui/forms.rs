@@ -5,15 +5,16 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table,
+    Block, BorderType, Borders, Cell, Clear, List, ListItem, ListState, Padding, Paragraph, Row,
+    Table, Wrap,
 };
 
 use super::i18n::{fill, tr};
 use super::{active_style, active_text, centered_rect_fixed};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
-    RenameForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
-    StartForm, StartMode,
+    RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
+    SprintMode, StartField, StartForm, StartMode,
 };
 
 pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: Rect) {
@@ -339,6 +340,73 @@ pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, area: Rect) {
     frame.render_widget(text, popup);
 }
 
+/// The reason can be a whole review, so this form takes as much room as it
+/// needs and scrolls beyond that.
+pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect) {
+    /// Borders, the recipient with a blank line, a blank line and the footer.
+    const AROUND_THE_REASON: u16 = 7;
+
+    let writing = form.field == ReworkField::Reason;
+    let reason = if form.text.is_empty() {
+        let hint = tr("(empty: type the reason, or press Enter to open $EDITOR)");
+        Paragraph::new(Span::styled(hint, Style::default().fg(Color::DarkGray)))
+    } else {
+        Paragraph::new(active_text(writing, &form.text))
+    }
+    .wrap(Wrap { trim: false });
+
+    let width = area.width.saturating_sub(8).min(100);
+    let text_width = width.saturating_sub(4).max(1);
+    let total = u16::try_from(reason.line_count(text_width)).unwrap_or(u16::MAX);
+    let height = total
+        .max(5)
+        .saturating_add(AROUND_THE_REASON)
+        .min(area.height.saturating_sub(4));
+    let popup = centered_rect_fixed(width, height, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .padding(Padding::horizontal(1))
+        .title(format!(" {} {} ", tr("Rework"), form.item_key));
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(2),
+            Constraint::Min(1),
+            Constraint::Length(3),
+        ])
+        .split(inner);
+    let recipient = match &form.running_agent {
+        Some(agent) => fill("To: {} (still running)", &[agent]),
+        None => tr("To: a new agent, with all earlier reasons").to_string(),
+    };
+    frame.render_widget(Paragraph::new(recipient), chunks[0]);
+
+    let last = total.saturating_sub(chunks[1].height);
+    form.scroll.set(form.scroll.get().min(last));
+    frame.render_widget(reason.scroll((form.scroll.get(), 0)), chunks[1]);
+
+    let button_style = if writing {
+        Style::default().fg(Color::Gray)
+    } else {
+        active_style()
+    };
+    let footer = Paragraph::new(vec![
+        Line::from(""),
+        Line::from(Span::styled(tr("[ Return for rework ]"), button_style)),
+        Line::from(Span::styled(
+            tr("Tab field · Enter edit in $EDITOR/send · ↑/↓ scroll · Esc cancel"),
+            Style::default().fg(Color::DarkGray),
+        )),
+    ])
+    .alignment(Alignment::Center);
+    frame.render_widget(footer, chunks[2]);
+}
+
 pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, area: Rect) {
     let popup = centered_rect_fixed(70, 8, area);
     frame.render_widget(Clear, popup);
@@ -495,9 +563,9 @@ mod tests {
     use crate::tui::app::DropdownTarget;
 
     use crate::tui::app::{
-        Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
-        RenameForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode,
-        StartField, StartForm, StartMode,
+        BoardView, Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm,
+        PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm,
+        SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -578,6 +646,54 @@ mod tests {
             contents.contains("please add tests"),
             "contents: {contents}"
         );
+    }
+
+    #[test]
+    fn the_rework_form_shows_the_recipient_and_follows_the_typing() {
+        let lines: Vec<String> = (1..=60).map(|number| format!("point {number}.")).collect();
+        let mut view = sample_view();
+        view.rework_form = Some(ReworkForm {
+            item_key: "S-1".to_string(),
+            suggestion: String::new(),
+            text: lines.join("\n"),
+            running_agent: Some("scrum-demo-s-1".to_string()),
+            field: ReworkField::Reason,
+            scroll: Default::default(),
+        });
+        let screen = |view: &BoardView| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("terminal");
+            terminal.draw(|frame| draw(frame, view)).expect("draw");
+            let cells = terminal.backend().buffer().content();
+            cells.iter().map(|cell| cell.symbol()).collect()
+        };
+
+        let start = screen(&view);
+        for text in [
+            "Rework S-1",
+            "To: scrum-demo-s-1 (still running)",
+            "point 1.",
+            "[ Return for rework ]",
+        ] {
+            assert!(start.contains(text), "{text}: {start}");
+        }
+        assert!(!start.contains("point 60."), "{start}");
+
+        let form = view.rework_form.as_mut().unwrap();
+        form.input_char('!');
+        let end = screen(&view);
+        assert!(end.contains("point 60.!_"), "{end}");
+        assert!(!end.contains("point 1."), "{end}");
+
+        // Drawing brought the offset back into range, so one step is visible.
+        view.rework_form.as_ref().unwrap().scroll_by(-1);
+        assert!(!screen(&view).contains("point 60.!_"));
+
+        let form = view.rework_form.as_mut().unwrap();
+        form.text.clear();
+        form.running_agent = None;
+        let empty = screen(&view);
+        assert!(empty.contains("To: a new agent"), "{empty}");
+        assert!(empty.contains("type the reason"), "{empty}");
     }
 
     #[test]

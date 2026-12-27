@@ -32,14 +32,25 @@ pub(super) fn move_in_tx(
         return Ok(());
     }
 
-    // Sending linked work back to In Progress is a rework request: the agent
-    // has not picked it up yet, so its stale idle/done must not bounce the
-    // item straight back to Review.
+    if to == Status::InProgress {
+        await_linked_agent(tx, &item)?;
+    }
+    Ok(())
+}
+
+/// Wait for the agent linked to `item`, which has just gone back to In Progress.
+///
+/// The agent has not picked the item up yet, so until it does, its stale
+/// idle/done must not send the item straight back to Review.
+pub(super) fn await_linked_agent(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+) -> Result<(), StoreError> {
     let link_present = item.workspace_id.is_some()
         || item.pane_id.is_some()
         || item.tab_id.is_some()
         || item.agent_name.is_some();
-    if to == Status::InProgress && link_present {
+    if link_present {
         tx.execute(
             "UPDATE item SET awaiting_agent_work = 1 WHERE id = ?1",
             params![item.id],

@@ -67,7 +67,7 @@ impl StartReport {
 
 /// The output of a failed setup can be long, and what went wrong tends to be at
 /// its end. The history of the item has all of it.
-fn shortened(error: &str) -> String {
+pub(super) fn shortened(error: &str) -> String {
     match error.lines().collect::<Vec<_>>()[..] {
         [first, _, _, .., last] => format!("{first} … {last}"),
         _ => one_line(&error.replace(":\n", ": ")),
@@ -86,6 +86,7 @@ impl App {
         loop {
             match self.start_rx.try_recv() {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
+                Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
                 Ok(WorkerUpdate::Finished(result)) => {
                     self.starting.remove(&result.key);
                     self.view.pending.remove(&result.key);
@@ -300,36 +301,26 @@ impl App {
         };
 
         let config = self.config.clone();
-        let prompt_template = if reviewing {
-            None
+        let start_options = if reviewing {
+            StartOptions::default()
         } else {
-            match config.start_prompt_template() {
-                Ok(template) => template,
+            match StartOptions::from_config(&config, &self.board, Some(agent_kind.clone())) {
+                Ok(options) => StartOptions {
+                    dry_run: form.dry_run,
+                    ..options
+                },
                 Err(error) => {
-                    self.view.error(format!("start: {error}"));
+                    self.view
+                        .error(format!("start: {}", one_line(&format!("{error:#}"))));
                     return;
                 }
             }
         };
-        let agent_args = config.agent_args_for(&agent_kind);
-        let workspace_mode = self.workspace_mode();
-        let start_options = StartOptions {
-            agent_kind: agent_kind.clone(),
-            agent_args: agent_args.clone(),
-            dry_run: form.dry_run,
-            workspace_mode,
-            base_branch: config.base_branch_for(&self.board.slug),
-            setup: config.setup_for(&self.board.slug),
-            prompt_template,
-            language: config.agent_language(),
-            dod: config.dod_for(&self.board.slug).items.clone(),
-            force: false,
-        };
         let review_options = ReviewOptions {
+            agent_args: config.agent_args_for(&agent_kind),
             agent_kind,
-            agent_args,
             dry_run: form.dry_run,
-            workspace_mode,
+            workspace_mode: self.workspace_mode(),
             base_branch: config.base_branch_for(&self.board.slug),
             language: config.agent_language(),
             dod: config.dod_for(&self.board.slug).items.clone(),
