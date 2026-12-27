@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item};
+use super::metrics::SprintWork;
 use super::reviews::end_review_visit;
 use super::sprints::map_sprint;
 use super::{Store, clean_text, now_rfc3339};
@@ -165,17 +166,8 @@ impl Store {
             .optional()?
             .ok_or(StoreError::NoActiveSprint(board_id))?;
 
-        let done_points: i64 = tx.query_row(
-            "SELECT COALESCE(SUM(points), 0) FROM item
-             WHERE sprint_id = ?1 AND status = 'done'",
-            [sprint.id],
-            |row| row.get(0),
-        )?;
-        let done_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM item WHERE sprint_id = ?1 AND status = 'done'",
-            [sprint.id],
-            |row| row.get(0),
-        )?;
+        let work = SprintWork::of(&tx, sprint.id)?;
+        let done_points = work.done_points;
         let committed_points: i64 = tx.query_row(
             "SELECT COALESCE(SUM(points), 0) FROM item
              WHERE sprint_id = ?1 AND status != 'cancelled'",
@@ -212,11 +204,6 @@ impl Store {
         )?;
 
         let now = now_rfc3339();
-        let remaining_points: i64 = carryover
-            .iter()
-            .filter_map(|item| item.points)
-            .map(i64::from)
-            .sum();
         let day = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
         tx.execute(
             "INSERT INTO sprint_snapshot (sprint_id, day, remaining_points, done_points)
@@ -224,7 +211,7 @@ impl Store {
              ON CONFLICT(sprint_id, day) DO UPDATE SET
                remaining_points = excluded.remaining_points,
                done_points = excluded.done_points",
-            params![sprint.id, day, remaining_points, done_points],
+            params![sprint.id, day, work.remaining_points, done_points],
         )?;
 
         let mut carryover_keys = Vec::new();
@@ -299,8 +286,8 @@ impl Store {
 
         Ok(SprintCloseSummary {
             sprint,
-            done_points: done_points.max(0) as u32,
-            done_count: done_count.max(0) as u32,
+            done_points,
+            done_count: work.done_items,
             carryover_count: carryover_keys.len() as u32,
             archived_count: archived_count.max(0) as u32,
             archived_points: archived_points.max(0) as u32,

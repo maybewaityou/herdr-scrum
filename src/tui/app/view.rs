@@ -11,7 +11,8 @@ use super::forms::{
 use super::keymap::Keymap;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item,
-    ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
+    ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintProgress, SprintSnapshot,
+    Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -284,6 +285,9 @@ pub struct BoardView {
     /// Active Product Goal text, shown in the header.
     pub product_goal: Option<String>,
     pub sprint: Option<Sprint>,
+    /// Of the sprint on screen, see [`Self::viewed_sprint`]. All of its items count,
+    /// whatever the filter hides.
+    pub progress: Option<SprintProgress>,
     pub items: Vec<Item>,
     /// Per-item event cache; holds the selected item (and items selected
     /// since the last reload), not the whole board history.

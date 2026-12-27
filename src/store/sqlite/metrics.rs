@@ -4,12 +4,12 @@ use std::str::FromStr;
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::error::StoreError;
 use super::{Store, parse_rfc3339};
-use crate::domain::{CfdPoint, Sprint, SprintSnapshot, Status};
+use crate::domain::{CfdPoint, Sprint, SprintProgress, SprintSnapshot, Status};
 
 /// Lead/cycle time for one completed item.
 #[derive(Debug, Clone, Serialize)]
@@ -17,6 +17,39 @@ pub struct ItemTiming {
     pub key: String,
     pub lead_minutes: Option<i64>,
     pub cycle_minutes: Option<i64>,
+}
+
+/// The work that is in a sprint at the moment. Done items count even if they are
+/// archived; unfinished ones have left the flow then. Cancelled ones never count.
+pub(super) struct SprintWork {
+    pub done_points: u32,
+    pub done_items: u32,
+    pub remaining_points: u32,
+    pub remaining_items: u32,
+}
+
+impl SprintWork {
+    pub(super) fn of(conn: &Connection, sprint_id: i64) -> Result<Self, StoreError> {
+        let work = conn.query_row(
+            "SELECT COALESCE(SUM(points) FILTER (WHERE status = 'done'), 0),
+                    COUNT(*) FILTER (WHERE status = 'done'),
+                    COALESCE(SUM(points) FILTER (WHERE status != 'done'), 0),
+                    COUNT(*) FILTER (WHERE status != 'done')
+             FROM item
+             WHERE sprint_id = ?1
+               AND (status = 'done' OR status != 'cancelled' AND archived_at IS NULL)",
+            [sprint_id],
+            |row| {
+                Ok(Self {
+                    done_points: row.get(0)?,
+                    done_items: row.get(1)?,
+                    remaining_points: row.get(2)?,
+                    remaining_items: row.get(3)?,
+                })
+            },
+        )?;
+        Ok(work)
+    }
 }
 
 /// The status an item had at the end of `day`, replayed from its events.
@@ -57,25 +90,12 @@ impl Store {
             return Ok(None);
         };
 
-        let remaining_points: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(points), 0) FROM item
-             WHERE sprint_id = ?1 AND status NOT IN ('done', 'cancelled')
-               AND archived_at IS NULL",
-            [sprint.id],
-            |row| row.get(0),
-        )?;
-        let done_points: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(points), 0) FROM item
-             WHERE sprint_id = ?1 AND status = 'done'",
-            [sprint.id],
-            |row| row.get(0),
-        )?;
-
+        let work = SprintWork::of(&self.conn, sprint.id)?;
         let snapshot = SprintSnapshot {
             sprint_id: sprint.id,
             day: ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string(),
-            remaining_points: remaining_points.max(0) as u32,
-            done_points: done_points.max(0) as u32,
+            remaining_points: work.remaining_points,
+            done_points: work.done_points,
         };
 
         // Write nothing when today's snapshot already matches: every write makes
@@ -112,6 +132,46 @@ impl Store {
             ],
         )?;
         Ok(Some(snapshot))
+    }
+
+    /// How much of `sprint` is done, as in its burndown. For a finished sprint, that is
+    /// what it came to when it ended.
+    pub fn sprint_progress(&self, sprint: &Sprint) -> Result<SprintProgress, StoreError> {
+        let work = SprintWork::of(&self.conn, sprint.id)?;
+        let (mut done, mut total) = (work.done_points, work.done_points + work.remaining_points);
+        let mut items = work.done_items + work.remaining_items;
+        if sprint.state.is_finished() {
+            // Its unfinished items have left it, and what remains may have changed since.
+            if let Some(last) = self.list_snapshots(sprint.id)?.last() {
+                done = last.done_points;
+                total = last.done_points + last.remaining_points;
+            } else {
+                // Backups do not carry the snapshots.
+                done = sprint.velocity_points.unwrap_or(done);
+                total = sprint.committed_points.unwrap_or(total).max(done);
+            }
+            items += self.items_returned_by(sprint)?;
+        }
+        Ok(if total > 0 {
+            SprintProgress::Points { done, total }
+        } else {
+            SprintProgress::Items {
+                done: work.done_items,
+                total: items,
+            }
+        })
+    }
+
+    /// How many unfinished items went back to the Product Backlog when `sprint` ended.
+    fn items_returned_by(&self, sprint: &Sprint) -> Result<u32, StoreError> {
+        // An archived item that is restored later gets the same event, at that time.
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM item_event e JOIN item i ON i.id = e.item_id
+             WHERE i.board_id = ?1 AND e.kind IN ('sprint_closed', 'sprint_cancelled')
+               AND e.note = ?2 AND e.at = ?3",
+            params![sprint.board_id, sprint.name, sprint.closed_at],
+            |row| row.get(0),
+        )?)
     }
 
     /// Lead and cycle times for Done items on a board.
@@ -426,6 +486,114 @@ mod tests {
             status_on(&events, Status::Done, d("2026-12-08")),
             Status::Done
         );
+    }
+
+    /// A sprint with items of these points: one that is done, one that is done and
+    /// archived, two that are open, one that is open and archived, and one that is
+    /// cancelled.
+    fn mixed_sprint(store: &mut Store, points: [Option<u32>; 6]) -> (i64, Sprint) {
+        let board = board(store).id;
+        let sprint = store.start_sprint(board, "s1", 7, None).unwrap();
+        let keys = points.map(|points| {
+            let new = new_item("work", points);
+            store.create_item(board, &new, Some(sprint.id)).unwrap().key
+        });
+        let [done, archived_done, _, _, archived, cancelled] = &keys;
+        walk_to_done(store, board, done);
+        walk_to_done(store, board, archived_done);
+        store
+            .move_item(board, cancelled, Status::Cancelled)
+            .unwrap();
+        for key in [archived_done, archived] {
+            store.archive_item(board, key).unwrap();
+        }
+        (board, sprint)
+    }
+
+    #[test]
+    fn the_progress_of_a_sprint_agrees_with_its_burndown_and_its_close() {
+        let points = [3, 5, 8, 1, 13, 21].map(Some);
+        for cancel in [false, true] {
+            let mut store = store();
+            let (board, sprint) = mixed_sprint(&mut store, points);
+            let progress = SprintProgress::Points { done: 8, total: 17 };
+            assert_eq!(store.sprint_progress(&sprint).unwrap(), progress);
+            let snapshot = store.snapshot_sprint(board).unwrap().unwrap();
+            assert_eq!((snapshot.done_points, snapshot.remaining_points), (8, 9));
+
+            let summary = if cancel {
+                store.cancel_sprint(board, "pivot").unwrap()
+            } else {
+                store.close_sprint(board).unwrap()
+            };
+            assert_eq!(summary.done_points, 8);
+            assert_eq!(store.sprint_progress(&summary.sprint).unwrap(), progress);
+
+            // What happens to the items later does not change how the sprint ended.
+            let next = store.start_sprint(board, "s2", 7, None).unwrap();
+            store.set_item_sprint(board, "S-3", Some(next.id)).unwrap();
+            store.move_item(board, "S-1", Status::InProgress).unwrap();
+            store.unarchive_item(board, "S-5").unwrap();
+            assert_eq!(store.sprint_progress(&summary.sprint).unwrap(), progress);
+            let progress = SprintProgress::Points { done: 0, total: 11 };
+            assert_eq!(store.sprint_progress(&next).unwrap(), progress);
+        }
+    }
+
+    #[test]
+    fn a_sprint_without_points_counts_its_items() {
+        for cancel in [false, true] {
+            let mut store = store();
+            let (board, sprint) = mixed_sprint(&mut store, [None; 6]);
+            let progress = SprintProgress::Items { done: 2, total: 4 };
+            assert_eq!(store.sprint_progress(&sprint).unwrap(), progress);
+
+            let summary = if cancel {
+                store.cancel_sprint(board, "pivot").unwrap()
+            } else {
+                store.close_sprint(board).unwrap()
+            };
+            assert_eq!(store.sprint_progress(&summary.sprint).unwrap(), progress);
+
+            // Restored a day later, the archived item is returned like the others.
+            store
+                .conn
+                .execute_batch(
+                    "UPDATE sprint SET closed_at = '2026-12-01T10:00:00Z';
+                     UPDATE item_event SET at = '2026-12-01T10:00:00Z'
+                     WHERE kind IN ('sprint_closed', 'sprint_cancelled');",
+                )
+                .unwrap();
+            store.unarchive_item(board, "S-5").unwrap();
+            let sprint = store.sprint_by_id(sprint.id).unwrap().unwrap();
+            assert_eq!(store.sprint_progress(&sprint).unwrap(), progress);
+        }
+
+        // One estimate is enough to count points.
+        let mut store = store();
+        let points = [None, None, Some(2), None, None, None];
+        let (_, sprint) = mixed_sprint(&mut store, points);
+        let progress = SprintProgress::Points { done: 0, total: 2 };
+        assert_eq!(store.sprint_progress(&sprint).unwrap(), progress);
+    }
+
+    #[test]
+    fn the_progress_of_a_restored_sprint_needs_no_snapshots() {
+        for cancel in [false, true] {
+            let mut store = store();
+            let (board, _) = mixed_sprint(&mut store, [3, 5, 8, 1, 0, 21].map(Some));
+            let sprint = if cancel {
+                store.cancel_sprint(board, "pivot").unwrap().sprint
+            } else {
+                store.close_sprint(board).unwrap().sprint
+            };
+            store
+                .conn
+                .execute("DELETE FROM sprint_snapshot", [])
+                .unwrap();
+            let progress = SprintProgress::Points { done: 8, total: 17 };
+            assert_eq!(store.sprint_progress(&sprint).unwrap(), progress);
+        }
     }
 
     #[test]

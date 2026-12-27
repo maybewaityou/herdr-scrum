@@ -341,7 +341,7 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    use crate::domain::{GoalOutcome, Status};
+    use crate::domain::{GoalOutcome, SprintProgress, Status};
     use crate::tui::app::App;
     use crate::tui::app::forms::{
         SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode,
@@ -708,6 +708,53 @@ mod tests {
             (SprintView::CurrentWork, both),
             "around the end"
         );
+    }
+
+    #[test]
+    fn the_progress_is_that_of_the_sprint_on_screen() {
+        let mut app = test_app();
+        let board = app.board.id;
+        app.reload();
+        assert_eq!(app.view.progress, None);
+
+        let old = app.store.start_sprint(board, "s1", 7, None).unwrap();
+        for title in ["one", "two"] {
+            let new = sample_new_item(title);
+            app.store.create_item(board, &new, Some(old.id)).unwrap();
+        }
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store.move_item(board, "S-1", status).unwrap();
+        }
+        app.view.filter = "no such item".to_string();
+        app.reload();
+        let half = SprintProgress::Points { done: 3, total: 6 };
+        assert_eq!(app.view.progress, Some(half));
+
+        app.store.close_sprint(board).unwrap();
+        app.reload();
+        assert_eq!(app.view.progress, None);
+        // It asks about the Sprint Review.
+        app.view.event_prompt = None;
+
+        let new = app.store.start_sprint(board, "s2", 7, None).unwrap();
+        app.store
+            .set_item_sprint(board, "S-2", Some(new.id))
+            .unwrap();
+        app.reload();
+        let nothing = SprintProgress::Points { done: 0, total: 3 };
+        for (steps, progress) in [(3, half), (2, nothing), (1, nothing)] {
+            app.handle_key(KeyCode::Char('V'), KeyModifiers::NONE);
+            for _ in 0..steps {
+                app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+            }
+            app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(app.view.progress, Some(progress), "{}", app.view.status);
+        }
     }
 
     #[test]

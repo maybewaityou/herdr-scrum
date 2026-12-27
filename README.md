@@ -423,6 +423,14 @@ starts, also from the CLI or another board. Between sprints it leaves out only
 what finished sprints completed or cancelled, so a board that never uses sprints
 shows every item. The header names the view.
 
+The header also says how much of the sprint is done, and how long it still runs:
+`12/40pt · 3d left`. That is the active sprint, or the one you are viewing; for a past
+one it is what it came to when it ended. The points are those of the burndown and of
+`sprint close`: a cancelled item does not count, nor does an archived one unless it is
+done. A sprint without any points counts its items instead, such as `3/5 items`. If the
+window is too narrow for everything, the dates of the sprint go first, then the Product
+Goal, and then the names of the board and the sprint.
+
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
@@ -1256,7 +1264,7 @@ herdr-scrum boards goal achieve --note "v1 shipped"   # or: abandon
 
 A new goal can only be set after the active one is achieved or abandoned;
 closed goals stay as history (and in backups). The TUI header shows the
-active goal (`◆`), the sprint planner is asked to serve it, and `sprint
+active goal (`◆`) if there is room, the sprint planner is asked to serve it, and `sprint
 review` prints it.
 
 ### Definition of Ready and refinement
