@@ -25,6 +25,10 @@ const BOARD_TOKEN: &str = "scrum_board";
 /// Pane token that holds the [`Covered`] pane.
 const COVERED_TOKEN: &str = "scrum_board_over";
 
+/// Pane token that holds the tab in which the board was opened. When the board
+/// closes there, Herdr brings back the zoom of the pane under it.
+const HOME_TOKEN: &str = "scrum_board_home";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardPane {
     Opened(String),
@@ -113,6 +117,10 @@ pub fn show_board_pane(
     herdr
         .pane_set_token(&pane_id, BOARD_TOKEN, &board.slug)
         .with_context(|| format!("mark {pane_id} as the board pane"))?;
+    if let Some(home) = &opened.tab_id {
+        // Best effort: only the size of a pane is at stake.
+        let _ = herdr.pane_set_token(&pane_id, HOME_TOKEN, home);
+    }
     // Herdr opens it where the user is by now, which may be another tab.
     if let Some(here) = here.filter(|here| opened.tab_id.as_ref() == Some(&here.tab_id)) {
         let _ = Covered::in_tab(&here).record(herdr, &pane_id);
@@ -233,6 +241,9 @@ fn rezoom(herdr: &Herdr, tab: &PaneLayout) {
 /// Herdr does so by itself, but only for a board that has never moved: it goes
 /// by the pane that the board was opened over.
 pub fn leave_board_pane(herdr: &Herdr, own_pane: &str) {
+    // A shortcut that is still bringing the board here has yet to record what it
+    // covers now.
+    let _lock = lock_board_panes();
     // The id of a pane that has moved is an old one. Herdr answers with the
     // current one.
     let Ok(board) = herdr.pane(own_pane) else {
@@ -241,13 +252,23 @@ pub fn leave_board_pane(herdr: &Herdr, own_pane: &str) {
     let Some(covered) = Covered::recorded_on(&board) else {
         return;
     };
+    let Ok(tab) = herdr.pane_layout(&board.pane_id) else {
+        return;
+    };
     // The user may have gone on to another pane, or closed the covered one.
-    if herdr
-        .pane_layout(&board.pane_id)
-        .is_ok_and(|tab| tab.focused_pane_id == board.pane_id && tab.has(&covered.pane))
-    {
-        let _ = covered.restore(herdr);
+    if tab.focused_pane_id != board.pane_id || !tab.has(&covered.pane) {
+        return;
     }
+    let home = board.tokens.get(HOME_TOKEN);
+    if covered.zoomed && home.is_some_and(|home| *home != tab.tab_id) {
+        // A tab loses its zoom when any of its panes closes, and away from home
+        // Herdr does not bring it back. So the board closes in a tab of its own,
+        // which goes with it. If it cannot move, only the zoom is lost.
+        let _ = unzoom(herdr, &tab).and_then(|()| {
+            herdr.pane_move_to_new_tab(&board.pane_id, Some(&tab.workspace_id), "Scrum", false)
+        });
+    }
+    let _ = covered.restore(herdr);
 }
 
 /// Close a tab, but none of the boards in it: they get a tab of their own in the
@@ -357,19 +378,22 @@ esac
             .collect()
     }
 
-    const TAB: &str = r#"{"tab_id":"w1:t1","focused_pane_id":"w1:p2","zoomed":true,
+    const TAB: &str = r#"{"workspace_id":"w1","tab_id":"w1:t1","focused_pane_id":"w1:p2","zoomed":true,
         "panes":[{"pane_id":"w1:p1"},{"pane_id":"w1:p2"}]}"#;
+
+    /// Quit a board in `w1:p2` that was opened in the tab `home`.
+    fn quit(covered: &str, home: &str, layout: &str, moved: bool) -> Vec<String> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let board = format!(
+            r#"{{"pane_id":"w1:p2","tokens":{{"scrum_board":"a","scrum_board_over":"{covered}","scrum_board_home":"{home}"}}}}"#
+        );
+        leave_board_pane(&herdr(dir.path(), &board, layout, moved), "w5:p9");
+        changes(dir.path())
+    }
 
     #[test]
     fn quitting_leads_back_to_the_covered_pane() {
-        let quit = |covered: &str, layout: &str| {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let board = format!(
-                r#"{{"pane_id":"w1:p2","tokens":{{"scrum_board":"a","scrum_board_over":"{covered}"}}}}"#
-            );
-            leave_board_pane(&herdr(dir.path(), &board, layout, true), "w5:p9");
-            changes(dir.path())
-        };
+        let quit = |covered: &str, layout: &str| quit(covered, "w1:t1", layout, true);
 
         assert_eq!(quit("w1:p1:zoomed", TAB), ["pane zoom w1:p1 --on"]);
         assert_eq!(
@@ -381,6 +405,28 @@ esac
         let elsewhere = TAB.replace(r#"d":"w1:p2","z"#, r#"d":"w1:p1","z"#);
         assert_ne!(elsewhere, TAB);
         assert!(quit("w1:p1", &elsewhere).is_empty());
+    }
+
+    /// The pane of the board closes last, and would take the zoom of the tab
+    /// along if it were still there.
+    #[test]
+    fn a_board_away_from_home_gets_out_of_a_zoomed_tab_before_it_quits() {
+        assert_eq!(
+            quit("w1:p1:zoomed", "w5:t1", TAB, true),
+            [
+                "pane zoom w1:p2 --off",
+                "pane move w1:p2 --new-tab --workspace w1 --label Scrum --no-focus",
+                "pane zoom w1:p1 --on",
+            ]
+        );
+        // The covered pane gets the focus even if the board cannot get out.
+        let refused = quit("w1:p1:zoomed", "w5:t1", TAB, false);
+        assert_eq!(refused.last().expect("calls"), "pane zoom w1:p1 --on");
+        // Without a zoom to keep, the board stays until it closes.
+        assert_eq!(
+            quit("w1:p1", "w5:t1", TAB, true),
+            ["pane zoom w1:p1 --on", "pane zoom w1:p1 --off"]
+        );
     }
 
     /// `herdr-scrum board` also runs in a pane of the user's own.
