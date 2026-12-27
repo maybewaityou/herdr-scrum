@@ -13,7 +13,7 @@ use super::forms::{
 use super::keymap::Keymap;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, Completion, DodStatus, Item,
-    ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint, SprintSnapshot, Status,
+    ItemEvent, ItemFinalize, ItemReview, Message, ScrumEvent, Sprint, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -69,7 +69,7 @@ impl Default for PlannerView {
             session: new_planner_session(),
             messages: vec![ChatMessage {
                 role: ChatRole::Assistant,
-                text: "Describe what this sprint should achieve. I will ask clarifying questions, then press Ctrl+G to draft a plan.".to_string(),
+                text: "Describe what this sprint should achieve. I will ask clarifying questions. Once they are answered, generate the plan.".to_string(),
             }],
             input: String::new(),
             busy: false,
@@ -315,10 +315,13 @@ pub struct BoardView {
     /// How the current work ended per item id, once it did: with a Completion
     /// Report, or only with the agent stopping.
     pub completions: HashMap<i64, Completion>,
+    /// Keys of the items that wait for the human, on the whole board and not only in
+    /// the part of it on screen. See [`Self::turns`].
+    pub your_turns: HashSet<String>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
-    pub not_ready: HashMap<i64, Vec<String>>,
+    pub not_ready: HashMap<i64, Vec<Message>>,
     /// Item key -> operation currently being spawned in the background.
     ///
     /// Unlike `reviews`/`finalizes` (which only appear after the worker has
@@ -596,6 +599,35 @@ impl BoardView {
         })
     }
 
+    /// Keys of the items that are the human's turn. One that they are at does not
+    /// need them, as in [`Self::auto_review`].
+    pub fn turns(&self) -> impl Iterator<Item = &String> {
+        let turns = self.your_turns.iter();
+        turns.filter(|key| !self.pending.contains_key(*key))
+    }
+
+    /// The next item after the selected one that is the human's turn: down the
+    /// column, then through those to its right, then from the start. That is the
+    /// selected one again if there is no other. The filter does not matter; an item
+    /// without a column on screen is left out.
+    pub fn next_turn(&self) -> Option<&Item> {
+        let columns = self.columns();
+        let before = columns.iter().take(self.selected_col);
+        let mut passed: usize = before.map(|column| self.items_of(*column).len()).sum();
+        let items: Vec<&Item> = columns
+            .iter()
+            .flat_map(|column| self.items_of(*column))
+            .collect();
+        if let Some(selected) = self.selected_item() {
+            let at = items.iter().position(|item| item.id == selected.id);
+            passed = at.map_or(passed, |at| at + 1);
+        }
+        let turns: HashSet<&String> = self.turns().collect();
+        let (passed, ahead) = items.split_at(passed);
+        let mut in_turn = ahead.iter().chain(passed);
+        in_turn.find(|item| turns.contains(&item.key)).copied()
+    }
+
     /// The acceptance criteria of an item with the verdicts of its last review.
     pub fn acceptance(&self, item: &Item) -> Acceptance {
         let review = self.reviews.get(&item.id);
@@ -710,7 +742,7 @@ impl BoardView {
         let before: Vec<_> = before
             .map(|(index, column)| {
                 let shown = ids(self.items_in_column(index));
-                (column, shown, ids(self.all_in_column(column)))
+                (column, shown, ids(self.items_of(column)))
             })
             .collect();
         let selected = self.selected_item().map(|item| item.id);
@@ -727,7 +759,7 @@ impl BoardView {
                 scroll.top = moved_row(&shown, scroll.top, &shown_now);
             }
             // An item that only the filter hides is still remembered.
-            let all_now = ids(self.all_in_column(column));
+            let all_now = ids(self.items_of(column));
             if let Some(id) = self.last_selected.get(&column).copied()
                 && !all_now.contains(&id)
             {
@@ -746,13 +778,13 @@ impl BoardView {
         let Some(column) = self.columns().get(column).copied() else {
             return Vec::new();
         };
-        let mut items = self.all_in_column(column);
+        let mut items = self.items_of(column);
         items.retain(|item| self.matches_filter(item));
         items
     }
 
-    /// The items of a column, also those that the filter hides.
-    fn all_in_column(&self, column: BoardColumn) -> Vec<&Item> {
+    /// Everything in a column, whatever the filter.
+    fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
         match column {
             BoardColumn::Status(status) => self
                 .items
@@ -871,7 +903,7 @@ impl BoardView {
         let Some(id) = self.last_selected.get(&column) else {
             return 0;
         };
-        let items = self.all_in_column(column).into_iter();
+        let items = self.items_of(column).into_iter();
         let above = items.take_while(|item| item.id != *id);
         above.filter(|item| self.matches_filter(item)).count()
     }

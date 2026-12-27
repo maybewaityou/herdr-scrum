@@ -42,6 +42,7 @@ pub enum KeyAction {
     Swimlane,
     SprintReview,
     Retro,
+    YourTurn,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +86,7 @@ pub struct Keymap {
     swimlane: char,
     sprint_review: char,
     retro: char,
+    your_turn: char,
 }
 
 impl Default for Keymap {
@@ -129,6 +131,7 @@ impl Default for Keymap {
             swimlane: 'W',
             sprint_review: 'I',
             retro: 'T',
+            your_turn: 'y',
         }
     }
 }
@@ -136,8 +139,9 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `i`, `w` or `T` before
-    // keeps that key.
+    // they are bound elsewhere, an action that a user had on `y`, `i`, `w` or `T`
+    // before keeps that key.
+    ("your_turn", KeyAction::YourTurn),
     ("toggle_details", KeyAction::ToggleDetails),
     ("rework", KeyAction::Rework),
     ("retro", KeyAction::Retro),
@@ -250,6 +254,15 @@ impl Keymap {
             KeyAction::Swimlane => self.swimlane,
             KeyAction::SprintReview => self.sprint_review,
             KeyAction::Retro => self.retro,
+            KeyAction::YourTurn => self.your_turn,
+        }
+    }
+
+    /// The key of an action, as texts name it.
+    pub fn label(&self, action: KeyAction) -> String {
+        match self.get(action) {
+            ' ' => "Space".to_string(),
+            character => character.to_string(),
         }
     }
 
@@ -294,6 +307,7 @@ impl Keymap {
             KeyAction::Swimlane => self.swimlane = character,
             KeyAction::SprintReview => self.sprint_review = character,
             KeyAction::Retro => self.retro = character,
+            KeyAction::YourTurn => self.your_turn = character,
         }
     }
 }
@@ -336,15 +350,16 @@ mod tests {
             ("w", "rework", KeyAction::Rework),
             ("T", "retro", KeyAction::Retro),
             ("i", "toggle_details", KeyAction::ToggleDetails),
+            ("y", "your_turn", KeyAction::YourTurn),
         ] {
             let character = key.chars().next().unwrap();
             for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
                 assert_eq!(bind(&[(name, key)], character), Some(moved));
-                assert_eq!(bind(&[(name, key), (later, "y")], character), Some(action));
+                assert_eq!(bind(&[(name, key), (later, "o")], character), Some(action));
             }
         }
         // Even one of the other late actions.
-        let keys = [("rework", "i"), ("toggle_details", "y")];
+        let keys = [("rework", "i"), ("toggle_details", "o")];
         assert_eq!(bind(&keys, 'i'), Some(KeyAction::Rework));
     }
 

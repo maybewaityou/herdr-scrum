@@ -1,25 +1,23 @@
 //! The key hint footer and the key binding help overlay.
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::tr;
+use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
 use super::{centered_rect_fixed, clear_popup};
 use crate::domain::{Item, Status};
-use crate::tui::app::{BoardView, KeyAction};
+use crate::tui::app::{BoardView, KeyAction, Modal};
 
 /// A key as the footer shows it, and what it does.
-type Hint = (String, &'static str);
+pub(super) type Hint = (String, &'static str);
 
 pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
-    match view.keymap.get(action) {
-        ' ' => "Space".to_string(),
-        character => character.to_string(),
-    }
+    view.keymap.label(action)
 }
 
 fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {
@@ -50,6 +48,11 @@ fn hints(view: &BoardView) -> Vec<Hint> {
             own.retain(|(action, _)| !matches!(action, KeyAction::Start | KeyAction::Move));
         }
         hints.extend(own.into_iter().map(bound));
+    }
+    if view.turns().next().is_some() {
+        hints.push(hint(view, KeyAction::YourTurn, "Your turn"));
+    }
+    if view.selected_item().is_some() {
         hints.push(("⏎".to_string(), "Full details"));
         hints.push(hint(view, KeyAction::ToggleDetails, "Details"));
     }
@@ -146,16 +149,19 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
     Line::from(spans)
 }
 
-/// As many hints as fit into `width`, which depends on the language. The last
-/// two are always there.
 fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
-    let mut hints = hints(view);
     let last = [
         hint(view, KeyAction::Help, "Help"),
         hint(view, KeyAction::Quit, "Quit"),
     ];
+    fitted_line(hints(view), &last, width)
+}
+
+/// As many of the `hints` as fit into `width`, which depends on the language. The
+/// `last` ones are always there.
+fn fitted_line(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Line<'static> {
     loop {
-        let line = hint_line(&[hints.as_slice(), &last].concat());
+        let line = hint_line(&[hints.as_slice(), last].concat());
         if line.width() <= usize::from(width) || hints.pop().is_none() {
             return line;
         }
@@ -169,6 +175,22 @@ pub(super) fn draw_footer(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(Paragraph::new(footer_line(view, area.width)), area);
 }
 
+/// The keys of the overlay on top, in place of those of the board: they do nothing
+/// now, or something else. See [`modal_hints`] for `scrolls`.
+pub(super) fn draw_modal_footer(
+    frame: &mut Frame,
+    view: &BoardView,
+    modal: Modal,
+    scrolls: bool,
+    area: Rect,
+) {
+    let (hints, close) = modal_hints(view, modal, scrolls);
+    // In a very low window the columns reach down to here.
+    clear_popup(frame, area);
+    let line = fitted_line(hints, &[close], area.width);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
 struct HelpSection {
     title: &'static str,
     keys: &'static [(&'static str, &'static str)],
@@ -180,6 +202,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
         keys: &[
             ("h / l  ← / →", "previous / next column"),
             ("j / k  ↓ / ↑", "next / previous item"),
+            ("y", "next item that is your turn"),
             ("Enter", "full details (read-only)"),
             ("i", "show / hide details"),
             ("J / K  PgDn / PgUp", "scroll details (when shown)"),
@@ -324,7 +347,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
     },
 ];
 
-pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
+pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) -> bool {
     const KEY_WIDTH: usize = 18;
 
     let mut lines = Vec::new();
@@ -353,7 +376,7 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
 
     let width = (area.width.saturating_mul(84) / 100).clamp(1, 78);
     let height = total
-        .saturating_add(3) // borders + key hint line
+        .saturating_add(2) // borders
         .min(area.height.saturating_sub(2))
         .min(area.height.saturating_mul(80) / 100)
         .max(6);
@@ -367,28 +390,10 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
-        .split(inner);
-
-    let max_scroll = total.saturating_sub(chunks[0].height);
+    let max_scroll = total.saturating_sub(inner.height);
     let offset = scroll.min(max_scroll);
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
-
-    let hint = if max_scroll > 0 {
-        "↑/↓, j/k scroll · PgUp/PgDn · ? / Esc close"
-    } else {
-        "? / Esc close"
-    };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            hint,
-            Style::default().fg(hint_text()),
-        )))
-        .alignment(Alignment::Center),
-        chunks[1],
-    );
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    max_scroll > 0
 }
 
 #[cfg(test)]
@@ -469,6 +474,34 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_has_the_key_for_your_turn_while_something_waits() {
+        for (locale, hint, help) in [
+            (Locale::En, "Your turn", "next item that is your turn"),
+            (Locale::Zh, "轮到你", "下一个轮到你的工作项"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::InProgress);
+            assert!(!footer(&view, 200).contains(hint));
+
+            // Wherever it is, and whatever is selected.
+            view.your_turns.insert("S-9".to_string());
+            let line = footer(&view, 100);
+            assert!(line.contains(&format!("  • y {hint}  • ")), "{line}");
+            view.selected_col = 0;
+            assert!(footer(&view, 80).starts_with(&format!("y {hint}  • ")));
+            let keys = [("your_turn".to_string(), "o".to_string())];
+            view.keymap = Keymap::from_config(&keys.into());
+            assert!(footer(&view, 80).starts_with(&format!("o {hint}  • ")));
+
+            view.help_open = true;
+            let cells = screen_cells(120, 70, |frame| draw(frame, &view));
+            let row = cells.iter().map(|row| row.concat());
+            let mut row = row.filter(|row| row.contains(help));
+            assert!(row.next().is_some_and(|row| row.contains("  y  ")));
+        }
+    }
+
+    #[test]
     fn marks_bring_their_own_keys() {
         let mut view = view_of(Status::Review);
         let mut ready = view.items[0].clone();
@@ -531,7 +564,7 @@ mod tests {
         let mut view = view_of(Status::Review);
         let keys = [
             ("diff", "x"),
-            ("done", "y"),
+            ("done", "a"),
             ("mark", "+"),
             ("filter", " "),
             ("toggle_details", "o"),
@@ -540,7 +573,7 @@ mod tests {
         view.keymap = Keymap::from_config(&keys.into());
         let line = footer(&view, 200);
         assert!(
-            line.starts_with("x Changes  • w Rework  • v Agent review  • y Accept  • "),
+            line.starts_with("x Changes  • w Rework  • v Agent review  • a Accept  • "),
             "{line}"
         );
         assert!(line.contains("Space Filter"), "{line}");

@@ -1,8 +1,8 @@
 //! Rendering the board and its overlays with ratatui.
 //!
-//! [`draw`] renders the board and then the topmost modal; each overlay family
-//! lives in its own child module. Layout helpers shared by the overlays stay
-//! here.
+//! [`draw`] renders the board, the open overlays over it and the footer with the
+//! keys that work now. Each overlay family lives in its own child module. Layout
+//! helpers shared by the overlays stay here.
 
 use ratatui::Frame;
 use ratatui::buffer::CellWidth;
@@ -22,7 +22,9 @@ mod dialogs;
 mod forms;
 mod help;
 mod i18n;
+mod modal_hints;
 mod planner;
+mod refusal;
 mod reports;
 mod theme;
 mod wrap;
@@ -31,7 +33,10 @@ mod wrap;
 mod test_support;
 
 pub use self::board::{hit_test, sprint_view_label};
+#[cfg(test)]
+pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, set_locale, status_label, tr, translate};
+pub use self::refusal::explain;
 pub use self::theme::set_theme;
 
 use self::board::{board_layout, draw_columns, draw_header};
@@ -46,47 +51,57 @@ use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
-use self::help::{draw_footer, draw_help};
+use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
-    if view.planner_open {
-        draw_planner(frame, view, frame.area());
-        if let Some(preview) = &view.planner_preview {
-            draw_planner_preview(frame, view, preview, frame.area());
+    let top = view.active_modal();
+    // The planner takes the place of the board.
+    if !view.planner_open {
+        let layout = board_layout(view, frame.area());
+        draw_header(frame, view, layout.header);
+        draw_columns(frame, view, &layout.columns);
+        if let Some(area) = layout.details {
+            draw_details(frame, view, area);
         }
+        if top.is_none() {
+            draw_footer(frame, view, layout.footer);
+        }
+    }
+    let Some(top) = top else {
         return;
-    }
+    };
 
-    let layout = board_layout(view, frame.area());
-    draw_header(frame, view, layout.header);
-    draw_columns(frame, view, &layout.columns);
-    if let Some(area) = layout.details {
-        draw_details(frame, view, area);
-    }
-    draw_footer(frame, view, layout.footer);
-
+    // The footer has the keys of the overlay, so nothing may cover it.
+    let [area, footer] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+    let mut scrolls = false;
     // Paint bottom-up so the overlay that owns the keyboard is on top.
     for modal in view.open_modals().into_iter().rev() {
-        draw_modal(frame, view, modal);
+        scrolls = draw_modal(frame, view, modal, area);
     }
+    draw_modal_footer(frame, view, top, scrolls, footer);
 }
 
-fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
-    let area = frame.area();
+/// Whether there is more text than fits into the overlay, so that it scrolls.
+fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> bool {
     match modal {
-        // Full-screen; drawn by `draw` before the board.
-        Modal::Planner | Modal::PlannerPreview => {}
+        Modal::Planner => return draw_planner(frame, view, area),
+        Modal::PlannerPreview => {
+            if let Some(preview) = &view.planner_preview {
+                return draw_planner_preview(frame, view, preview, area);
+            }
+        }
         Modal::ItemDetail => {
             if let Some(detail) = &view.item_detail {
-                draw_item_detail(frame, view, detail, area);
+                return draw_item_detail(frame, view, detail, area);
             }
         }
         Modal::PromptPreview => {
             if let Some(preview) = &view.prompt_preview {
-                draw_prompt_preview(frame, preview, area);
+                return draw_prompt_preview(frame, preview, area);
             }
         }
         Modal::PendingUnlink => {
@@ -121,7 +136,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         }
         Modal::ReworkForm => {
             if let Some(form) = &view.rework_form {
-                draw_rework_form(frame, form, area);
+                return draw_rework_form(frame, form, area);
             }
         }
         Modal::PromptForm => {
@@ -166,17 +181,17 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
         }
         Modal::Standup => {
             if let Some(standup) = &view.standup {
-                draw_standup(frame, standup, area);
+                return draw_standup(frame, standup, area);
             }
         }
         Modal::SprintReview => {
             if let Some(review) = &view.sprint_review {
-                draw_sprint_review(frame, review, area);
+                return draw_sprint_review(frame, review, area);
             }
         }
         Modal::Retro => {
             if let Some(retro) = &view.retro {
-                draw_retro(frame, retro, area);
+                return draw_retro(frame, retro, area);
             }
         }
         Modal::EventPrompt => {
@@ -213,7 +228,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                         .and_then(|item| view.checks.get(&item.id))
                         .is_some_and(|round| round.state == CheckState::Running),
                 };
-                draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
+                return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
             }
         }
         Modal::PendingArchive => {
@@ -221,8 +236,9 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                 draw_archive_modal(frame, pending, area);
             }
         }
-        Modal::Help => draw_help(frame, view.help_scroll, area),
+        Modal::Help => return draw_help(frame, view.help_scroll, area),
     }
+    false
 }
 
 /// A step of the Preparation. `None` once it is over: the start itself goes on.
@@ -471,7 +487,8 @@ mod tests {
                 assert!(below.iter().all(|cell| cell == "─"), "{place}");
                 at_the_left_edge += usize::from(left == 0);
 
-                for (y, row) in before.iter().enumerate() {
+                // The last row is the footer, which follows what is open.
+                for (y, row) in before.iter().enumerate().take(before.len() - 1) {
                     let beside = (top..=bottom).contains(&y);
                     for (x, cell) in row.iter().enumerate() {
                         if beside && (left..=right).contains(&x) {

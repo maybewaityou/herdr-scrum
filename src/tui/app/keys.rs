@@ -93,6 +93,7 @@ impl App {
                 self.view.clamp_details_scroll();
             }
             KeyAction::ClearFilter => self.view.clear_filter(),
+            KeyAction::YourTurn => self.select_next_turn(),
             KeyAction::Reload => self.reload_requested = true,
             KeyAction::Help => {
                 self.view.help_open = true;
@@ -205,7 +206,7 @@ impl App {
                 self.view.planner_preview = None;
                 self.view.planner.note(
                     ChatRole::Info,
-                    "plan preview closed · refine and press Ctrl+G again".to_string(),
+                    "plan preview closed · refine it and generate the plan again".to_string(),
                 );
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {

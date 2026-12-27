@@ -12,6 +12,7 @@ use super::items::note_action_for_move;
 use super::view::scroll_by;
 use crate::domain::Status;
 use crate::herdr::Herdr;
+use crate::service::moves::guard_blockers;
 use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
 use crate::tui::ui;
 
@@ -160,26 +161,11 @@ impl App {
 
                 // Unblocking goes through the note prompt rather than the
                 // move service, so check open dependencies before asking.
-                if target == Status::InProgress {
-                    match self.store.open_blockers(self.board.id, &picker.item_key) {
-                        Ok(blockers) if !blockers.is_empty() => {
-                            self.view.error(format!(
-                                "{} is blocked by {}; finish those first",
-                                picker.item_key,
-                                blockers
-                                    .iter()
-                                    .map(|item| item.key.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            ));
-                            return;
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            self.view.error(format!("move: {error}"));
-                            return;
-                        }
-                    }
+                let key = &picker.item_key;
+                if let Err(error) = guard_blockers(&self.store, &self.board, key, target, false) {
+                    let why = self.explain(&error);
+                    self.view.error(format!("move: {why}"));
+                    return;
                 }
 
                 if let Some(action) = note_action_for_move(picker.from, target) {
@@ -189,8 +175,8 @@ impl App {
                         text: String::new(),
                     });
                     self.view.info(match action {
-                        NoteAction::Block => "block: type a reason (Enter to submit)".to_string(),
-                        NoteAction::Unblock => "unblock: type a note (Enter to submit)".to_string(),
+                        NoteAction::Block => "block: type a reason".to_string(),
+                        NoteAction::Unblock => "unblock: type a note".to_string(),
                     });
                     return;
                 }
@@ -223,7 +209,10 @@ impl App {
                         self.pending_select = Some(item.key);
                         self.reload_requested = true;
                     }
-                    Err(error) => self.view.error(format!("move: {error:#}")),
+                    Err(error) => {
+                        let why = self.explain(&error);
+                        self.view.error(format!("move: {why}"));
+                    }
                 }
             }
             _ => {}

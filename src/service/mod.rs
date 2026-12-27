@@ -21,6 +21,7 @@ pub mod planner;
 mod prepare;
 pub mod prompt;
 pub mod refine;
+mod refusal;
 pub mod retro;
 pub mod rework;
 mod running_build;
@@ -45,13 +46,14 @@ pub use edit::{edit_item_interactive, edit_text_interactive};
 pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
 pub use focus::{FocusError, focus_item};
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion, unblock_item};
-pub use notify::{Undelivered, announce};
+pub use notify::{Undelivered, announce, your_turns};
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
     run_turn, save_requirements_doc, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
+pub use refusal::{NotStartable, Refusal};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]

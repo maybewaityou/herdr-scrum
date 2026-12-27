@@ -5,12 +5,13 @@ use std::time::Instant;
 
 use super::forms::{Dropdown, DropdownTarget, PromptForm, StartField, StartForm, StartMode};
 use super::view::PromptPreview;
-use super::{App, SpawnKind, StartResult, WorkerUpdate};
+use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    MoveOptions, PreparationStep, ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one,
-    prompt_item, refresh_item_badges, request_review, start_item, start_items, startable_items,
+    MoveOptions, MoveOutcome, PreparationStep, ReviewOptions, StartOptions, StartOutcome,
+    StartUpdate, move_one, prompt_item, refresh_item_badges, request_review, start_item,
+    start_items, startable_items,
 };
 use crate::store::Store;
 use crate::tui::ui;
@@ -80,7 +81,31 @@ fn one_line(error: &str) -> String {
     error.replace('\n', " · ")
 }
 
+/// What the worker that accepted an item has to say.
+pub(super) fn accepted(
+    key: String,
+    moved: anyhow::Result<MoveOutcome>,
+    keymap: &Keymap,
+) -> WorkerUpdate {
+    let (outcome, warnings) = match moved {
+        // Without a Finalizer, the item is Done by now.
+        Ok(moved) => (Ok(moved.finalize_started), moved.warnings),
+        Err(error) => (Err(ui::explain(&error, keymap)), Vec::new()),
+    };
+    WorkerUpdate::Finished(Box::new(StartResult {
+        key,
+        kind: SpawnKind::Finalize,
+        outcome,
+        warnings,
+    }))
+}
+
 impl App {
+    /// An error for the status line, see [`ui::explain`].
+    pub(super) fn explain(&self, error: &anyhow::Error) -> String {
+        ui::explain(error, &self.view.keymap)
+    }
+
     /// Show what a worker or a reload came to. The next key clears the status
     /// line, so while the human types into an overlay it has to wait.
     pub(super) fn report(&mut self, message: String, failed: bool) {
@@ -215,7 +240,7 @@ impl App {
             keys.push(item.key.clone());
         }
         if let Err(error) = startable_items(&self.store, &self.board, &keys, false) {
-            self.view.error(one_line(&error.to_string()));
+            self.view.error(one_line(&self.explain(&error)));
             return;
         }
 
@@ -324,8 +349,8 @@ impl App {
         let items = match loaded {
             Ok(items) => items,
             Err(error) => {
-                self.view
-                    .error(format!("{verb}: {}", one_line(&error.to_string())));
+                let why = one_line(&self.explain(&error));
+                self.view.error(format!("{verb}: {why}"));
                 return;
             }
         };
@@ -369,7 +394,8 @@ impl App {
                         warning = warning.or(outcome.warning);
                     }
                     Err(error) => {
-                        self.view.error(format!("{verb}: {error}"));
+                        let why = one_line(&self.explain(&error));
+                        self.view.error(format!("{verb}: {why}"));
                         return;
                     }
                 }
@@ -425,6 +451,7 @@ impl App {
 
         let tx = self.start_tx.clone();
         let board = self.board.clone();
+        let keymap = self.view.keymap.clone();
         std::thread::spawn(move || {
             let report = |key: &str, update: StartUpdate| {
                 let key = key.to_string();
@@ -436,7 +463,7 @@ impl App {
                             kind,
                             outcome: result
                                 .map(|outcome| Some(*outcome))
-                                .map_err(|error| format!("{error:#}")),
+                                .map_err(|error| ui::explain(&error, &keymap)),
                             warnings: Vec::new(),
                         }))
                     }
@@ -506,30 +533,18 @@ impl App {
         let tx = self.start_tx.clone();
         let board = self.board.clone();
         let config = self.config.clone();
+        let keymap = self.view.keymap.clone();
         std::thread::spawn(move || {
             // The move service runs the DoD gate (which may run slow checks)
             // and the finalize gate, so the whole accept stays off the UI
-            // thread. `Ok(None)` means the item moved without an agent.
-            let mut warnings = Vec::new();
-            let result = (|| -> anyhow::Result<Option<StartOutcome>> {
-                let mut store = Store::open_default()?;
-                let outcome = move_one(
-                    &mut store,
-                    &board,
-                    &config,
-                    &key,
-                    Status::Done,
-                    MoveOptions::default(),
-                )?;
-                warnings = outcome.warnings;
-                Ok(outcome.finalize_started)
-            })();
-            let _ = tx.send(WorkerUpdate::Finished(Box::new(StartResult {
-                key: key.clone(),
-                kind: SpawnKind::Finalize,
-                outcome: result.map_err(|error| format!("{error:#}")),
-                warnings,
-            })));
+            // thread.
+            let moved = Store::open_default()
+                .map_err(anyhow::Error::from)
+                .and_then(|mut store| {
+                    let options = MoveOptions::default();
+                    move_one(&mut store, &board, &config, &key, Status::Done, options)
+                });
+            let _ = tx.send(accepted(key, moved, &keymap));
         });
     }
 
@@ -557,8 +572,7 @@ impl App {
             item_key: key,
             text: String::new(),
         });
-        self.view
-            .info("prompt: type a message (Enter to send, Esc to cancel)".to_string());
+        self.view.info("prompt: type a message".to_string());
     }
 
     pub(super) fn submit_prompt(&mut self) {

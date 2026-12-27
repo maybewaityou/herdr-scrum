@@ -141,6 +141,8 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .bg(accent())
                 .add_modifier(Modifier::BOLD),
         ),
+        // First, because everything after it can be long.
+        your_turn(view),
         Span::raw(format!("  {}  ·  {filter}", view.board_name)),
         // Before the Product Goal, whose length could push it off the screen.
         Span::styled(
@@ -157,8 +159,8 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         let space = width.saturating_sub(title.width() + 5).clamp(16, 48);
         let goal = Span::styled(format!("◆ {goal}"), Style::default().fg(accent()));
         let goal = fit_line(Line::from(goal), space);
-        title.spans.splice(4..4, goal.spans);
-        title.spans.insert(5, Span::raw("  ·  "));
+        title.spans.splice(5..5, goal.spans);
+        title.spans.insert(6, Span::raw("  ·  "));
     }
 
     let mut block = Block::default()
@@ -170,6 +172,21 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     }
     let status = Paragraph::new(fit_line(status_line(view), width)).block(block);
     frame.render_widget(status, area);
+}
+
+/// How many items wait for the human, on the whole board, and the key that goes to
+/// them. Empty if there are none.
+fn your_turn(view: &BoardView) -> Span<'static> {
+    let count = view.turns().count();
+    if count == 0 {
+        return Span::default();
+    }
+    let key = key_label(view, KeyAction::YourTurn);
+    let text = fill("your turn: {} ({})", &[count.to_string(), key]);
+    let style = Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+    Span::styled(format!("  ⚠ {text}"), style)
 }
 
 /// The board does not restart itself: something in it may not be finished. A narrow
@@ -699,8 +716,8 @@ mod tests {
     use std::time::Instant;
 
     use crate::domain::{
-        Assignment, AutoReviewStep, ItemFinalize, ReviewState, SprintState, Status, StopCause,
-        Waiting,
+        Assignment, AutoReviewStep, ItemFinalize, Message, ReviewState, SprintState, Status,
+        StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -776,6 +793,35 @@ mod tests {
                 let end = title.trim_end_matches(['─', '┐']);
                 assert!(end.ends_with('…'), "{title}");
             }
+        }
+    }
+
+    #[test]
+    fn the_header_counts_what_waits_for_the_human_at_any_width() {
+        for ((locale, mut view), [text, other_key]) in crowded_views().into_iter().zip([
+            ["  ⚠ your turn: 12 (y)  ", "  ⚠ your turn: 11 (o)  "],
+            ["  ⚠ 轮到你：12（y）  ", "  ⚠ 轮到你：11（o）  "],
+        ]) {
+            TEST_LOCALE.set(Some(locale));
+            view.board_name = "a-board-with-quite-a-long-name-".repeat(3);
+            view.filter = "retry uploads and downloads ".repeat(3);
+            let [title, _] = header(&view, 80);
+            assert!(!title.contains('⚠'), "{title}");
+
+            // Most of them are not on screen.
+            view.your_turns = (1..=12).map(|id| format!("S-{id}")).collect();
+            for width in [40, 80, 200] {
+                let [title, _] = header(&view, width);
+                assert!(title.contains(text), "{width}: {title}");
+            }
+
+            // The human has just begun with one of them.
+            view.pending
+                .insert("S-12".to_string(), SpawnKind::Finalize.into());
+            let keys = [("your_turn".to_string(), "o".to_string())];
+            view.keymap = Keymap::from_config(&keys.into());
+            let [title, _] = header(&view, 80);
+            assert!(title.contains(other_key), "{title}");
         }
     }
 
@@ -1279,7 +1325,8 @@ mod tests {
         review.note = Some(waiting.to_string());
         view.auto_reviews.insert(1, review);
         view.completions.insert(1, Completion::Missing);
-        view.not_ready.insert(1, vec!["points".to_string()]);
+        view.not_ready
+            .insert(1, vec![Message::new("not estimated", [])]);
         view.reviews
             .insert(1, finished_review(ReviewState::Rejected));
         let failed = ItemFinalize {

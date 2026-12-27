@@ -53,6 +53,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
   be made, the database is not upgraded and the error says why. The README
   explains how to go back to an older version with it.
+- The TUI header shows how many items wait for you, such as `⚠ your turn: 3 (y)`, at any
+  width and whatever is on screen. `y` selects the next one, in another column if
+  necessary, and clears a filter that hides it. It goes by the same rules as the
+  notifications, but needs no setting, and an item counts until you have dealt with it.
+  An agent, Reviewer or Finalizer that is Waiting for Approval counts right away. What
+  somebody is at work on does not count, nor does an item that you blocked yourself.
+  The database moves to schema v29 to record what you did yourself, and backups carry it.
+  What happened before the upgrade, or is in an older backup, does not always tell who did
+  it. A block then counts as yours, and a Completion Report as the agent's if the item had
+  one.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
@@ -251,6 +261,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   many items are out of sight: `↑ 2  ↓ 13`. A column that you leave with `h` or `l`
   keeps its place, and its item is selected again when you return, or one near it if the
   item has left the column.
+- While a form, a dialog or another overlay of the TUI is open, the footer shows its keys
+  in place of those of the board, which do nothing then or something else. The burndown,
+  the cumulative flow, the swimlanes (`g` changes the grouping), the lists in forms and
+  the lists to move an item did not say how to close them. The footer is now the only
+  place for these keys, so the overlays no longer have a line of their own for them and
+  never cover the footer. It names what Enter does in the field you are in, and the keys
+  to scroll only when there is more to see. In a narrow window the key that closes the
+  overlay always stays.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -258,6 +276,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `i` on the board is now taken by the new `toggle_details` action. If you had bound
   another action to `i` under `[keys]`, that binding is ignored until you also bind
   `toggle_details` to a free key.
+- `y` on the board is now taken by the new `your_turn` action. If you had bound
+  another action to `y` under `[keys]`, that binding is ignored until you also bind
+  `your_turn` to a free key.
 - The TUI header has a line of its own for what an action came to. The board, the
   Product Goal and the sprint moved into its border. The number of marked items
   stays there for as long as there are any.
@@ -348,6 +369,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- In a window of 80 columns, the form to start an agent and the Retrospective say again
+  how to close them. In the Sprint Review and the standup, a message such as `wrote ...`
+  no longer takes the place of the keys.
+- The form to link an item (`L`) shows the field for the agent, which was cut off.
 - `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
   clears those first, and the filter with the next press. The footer says so. The
   selected item stays selected, now also when you clear the filter with `c`.
@@ -443,6 +468,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
   what the agent is doing, as do the same actions in the TUI. If it is Waiting for
   Approval, the item shows as Blocked at once and the command says so.
+- The TUI no longer advises `--force`, which only the CLI has, when it refuses to move,
+  start, return or accept an item: because of open dependencies, the Definition of
+  Ready, the Definition of Done, checks that are still running, or a finalizer that
+  rules out bulk Done. It says what you can do on the board instead, with your own key
+  bindings, and in Chinese with `[ui] locale = "zh"`. The rules a card misses are
+  translated in the details, too. The errors of the CLI stay as they were.
 - The swimlanes (`W` in the TUI) no longer cut an item key in the middle, which made
   `S-22` look like `S-2`. A cell shows only whole keys and counts the rest, as in
   `S-20 S-21 +3`, or shows only the number if it is too narrow for a key. A long lane

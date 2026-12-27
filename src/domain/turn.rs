@@ -3,6 +3,10 @@
 //! The history of an item says whose turn it is: its last event that has a say
 //! in that ([`Automation::decisive`]) either asks for the human or shows that
 //! somebody goes on. The human is notified of each such event once.
+//!
+//! The board also counts the items that wait for the human at the moment. For that
+//! the history says what an item waits for while nobody is at work on it
+//! ([`TurnEvent::waits`]), and the store knows whether somebody is.
 
 use super::{EventKind, Status};
 
@@ -42,6 +46,23 @@ impl Automation {
         }
         kinds
     }
+
+    /// The events that decide what an item waits for while nobody is at work on it.
+    ///
+    /// That somebody was asked for, or cancelled again, is not among them: the item
+    /// then waits for what it waited for before.
+    pub fn lasting() -> Vec<EventKind> {
+        let mut kinds = Self::default().decisive();
+        kinds.retain(|kind| {
+            !matches!(
+                kind,
+                EventKind::ReviewRequested
+                    | EventKind::FinalizeRequested
+                    | EventKind::FinalizeCancelled
+            )
+        });
+        kinds
+    }
 }
 
 /// The last decisive event of an item that is in Review or Blocked.
@@ -52,6 +73,8 @@ pub struct TurnEvent {
     pub kind: EventKind,
     pub to: Option<Status>,
     pub note: Option<String>,
+    /// Whether it was the human who did this.
+    pub by_human: bool,
     /// Whether the latest review round is that of the current Automatic Review,
     /// which does what follows from it.
     pub automatic: bool,
@@ -64,10 +87,10 @@ pub struct TurnEvent {
 impl TurnEvent {
     /// What the item needs the human for. `None` when somebody else goes on, or
     /// when it was the human who did this.
-    ///
-    /// The store has marked what a human reported, blocked or cancelled as known,
-    /// so that does not get here.
     pub fn reason(&self, by: Automation) -> Option<String> {
+        if self.by_human {
+            return None;
+        }
         let note = self.note.as_deref().and_then(first_line);
         let with_note = |what: &str| match note {
             Some(note) => format!("{what} · {note}"),
@@ -107,6 +130,12 @@ impl TurnEvent {
             _ => None,
         }
     }
+
+    /// Whether the item waits for the human while nobody is at work on it: they have
+    /// a [reason](Self::reason) to act that no automation takes off their hands.
+    pub fn waits(&self) -> bool {
+        self.reason(Automation::default()).is_some()
+    }
 }
 
 /// Notes can be long, and a notification has little room.
@@ -134,6 +163,7 @@ mod tests {
             kind,
             to: None,
             note: note.map(str::to_string),
+            by_human: false,
             automatic: false,
             accepting: false,
             returning: false,
@@ -243,5 +273,50 @@ mod tests {
             assert!(ALONE.decisive().contains(&kind));
             assert_eq!(event(kind, Some("note")).reason(ALONE), None, "{kind}");
         }
+        for kind in [
+            EventKind::Blocked,
+            EventKind::CompletionReported,
+            EventKind::ReviewCancelled,
+        ] {
+            let by_agent = event(kind, Some("note"));
+            let by_human = TurnEvent {
+                by_human: true,
+                ..by_agent.clone()
+            };
+            assert!(by_agent.reason(ALONE).is_some(), "{kind}");
+            assert_eq!(by_human.reason(ALONE), None, "{kind}");
+        }
+    }
+
+    /// What Automatic Review or the Facilitator would see to does not hide what an
+    /// item waits for: the store knows whether anybody is at work on it.
+    #[test]
+    fn every_reason_to_act_lasts_until_somebody_does() {
+        let waits =
+            |event: &TurnEvent| Automation::lasting().contains(&event.kind) && event.waits();
+        for kind in ALONE.decisive() {
+            let last = TurnEvent {
+                automatic: true,
+                returning: true,
+                ..event(kind, Some("note"))
+            };
+            let nobody_asks = matches!(
+                kind,
+                EventKind::Moved
+                    | EventKind::AgentSync
+                    | EventKind::ReviewRequested
+                    | EventKind::FinalizeRequested
+                    | EventKind::FinalizeCancelled
+            );
+            assert_eq!(waits(&last), !nobody_asks, "{kind}");
+        }
+        for to in [Status::Review, Status::Blocked] {
+            assert!(waits(&synced(to)), "{to:?}");
+        }
+        let accepting = TurnEvent {
+            accepting: true,
+            ..event(EventKind::ReviewApproved, None)
+        };
+        assert!(!waits(&accepting));
     }
 }
