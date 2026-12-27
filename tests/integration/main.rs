@@ -23,6 +23,7 @@ mod increment;
 mod items;
 mod live_board;
 mod notifications;
+mod passed_checks;
 mod paste;
 mod planning;
 mod product_goal;

@@ -647,6 +647,7 @@ mod tests {
                     base_ref: None,
                     head_ref: None,
                     commit: None,
+                    settled: &[],
                 })
                 .expect("start review");
             self.store
@@ -687,6 +688,7 @@ mod tests {
             text: text.to_string(),
             met,
             note: note.map(str::to_string),
+            checked_commit: None,
         }
     }
 
