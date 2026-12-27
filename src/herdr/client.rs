@@ -293,6 +293,12 @@ impl Herdr {
         self.run_json(&args)
     }
 
+    /// Type a command into a pane's shell and run it. Unlike an agent, it does not
+    /// need the shell to be ready: the terminal keeps the input until then.
+    pub fn pane_run(&self, pane_id: &str, command: &str) -> Result<(), HerdrError> {
+        self.run_ok(&["pane", "run", pane_id, command])
+    }
+
     /// Focus a plugin pane, switching to its workspace and tab.
     pub fn plugin_pane_focus(&self, pane_id: &str) -> Result<(), HerdrError> {
         self.run_ok(&["plugin", "pane", "focus", pane_id])

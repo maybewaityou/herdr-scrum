@@ -65,6 +65,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
   gives `D` to another action, that entry is ignored now; choose another character.
   For a Done item that the finalizer merged, it shows what the merge brought in.
+- `[review] auto = true` starts Automatic Review, for all boards or for one under
+  `[boards.<slug>.review]`. It is off by default. An item that is moved to Review
+  explicitly, normally with a Completion Report, has its Definition of Done checks
+  run right away in a Herdr tab of its own. If one fails, the item stays in Review
+  and the notifier tells you; the card, `item show` and the TUI details show which
+  one, with the end of its output. An agent that merely stopped is not checked. If
+  the agent's sandbox cannot reach Herdr, the next sync starts the checks. With
+  `auto_done` on as well, Automatic Review does not run, and `doctor` says so.
+- `item check KEY` runs the Definition of Done checks of an item in Review by hand,
+  whether or not Automatic Review is on.
+- `item show --json` has the state of the checks in `check_round`, the commit they
+  ran on in `dod.checked_commit`, and for each failed entry `check_failure` with
+  the command, its exit code and the end of its output.
 - `item focus KEY` jumps in Herdr to whoever is working on the item, as `f` does
   in the TUI.
 - When a sprint closes while the TUI is open, with `X`, from the CLI or because it
@@ -100,6 +113,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   is not running, `f` goes to its tab, its workspace or the item's worktree, whose
   workspace it reopens if necessary. If nothing is left, it says why, for example
   that the item has not been started or that its worktree went with the merge.
+- Accepting an item no longer repeats Definition of Done checks that have passed on
+  the commit in its checkout, wherever they ran. With uncommitted changes in the
+  checkout, or after a change of the check's command, they run as before. The
+  database moves to schema v22.
+- The TUI history shows the result of every check run.
 - The TUI footer shows `f`. It drops the least important hints until the rest
   fits, so narrow terminals show more of them than before.
 - `w` on the board is now taken by the new `rework` action. If you had bound

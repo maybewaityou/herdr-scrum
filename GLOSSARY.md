@@ -53,6 +53,10 @@ _Avoid_: Final summary, handoff
 The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times, leaving acceptance to the human.
 _Avoid_: Autopilot, auto-accept
 
+**Check Round**:
+One run of the commands in the Definition of Done for an item in Review, started by **Automatic Review** or by the human. Its results count for the commit that was checked.
+_Avoid_: CI run, build, test run
+
 **Rework**:
 The return of an item from Review to In Progress, with the reasons it was not accepted, for a **Developer Agent** to address.
 _Avoid_: Changes requested, retry, reopen

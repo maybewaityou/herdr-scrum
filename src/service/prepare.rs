@@ -291,7 +291,7 @@ fn not_copied_warning(worktree: &Path, files: &[PathBuf]) -> Option<String> {
 }
 
 fn run_setup(command: &str, worktree: &Path, timeout: Duration) -> anyhow::Result<()> {
-    let run = shell::run(command, worktree, timeout)
+    let run = shell::run(command, worktree, timeout, &mut io::sink())
         .with_context(|| format!("run `{command}` in {}", worktree.display()))?;
     let problem = match run.status {
         Some(status) if status.success() => return Ok(()),

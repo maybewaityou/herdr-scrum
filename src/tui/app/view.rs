@@ -9,8 +9,8 @@ use super::forms::{
     PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
 };
 use crate::domain::{
-    CfdPoint, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, ScrumEvent, Sprint,
-    SprintSnapshot, Status,
+    CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview,
+    ScrumEvent, Sprint, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
@@ -288,6 +288,9 @@ pub struct BoardView {
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
     pub finalizes: HashMap<i64, ItemFinalize>,
+    /// Latest check round per item id, open or finished. Only items in Review
+    /// have one.
+    pub checks: HashMap<i64, CheckRound>,
     /// How the current work ended per item id, once it did: with a Completion
     /// Report, or only with the agent stopping.
     pub completions: HashMap<i64, Completion>,
@@ -465,6 +468,8 @@ impl BoardView {
 
     /// Details panel is 9 rows tall with a one-row border on each side.
     pub const DETAILS_INNER_ROWS: u16 = 7;
+    /// Lines of output shown there for a failed check; the overlay has all.
+    pub const FAILURE_LINES: usize = 10;
 
     /// Show an informational status line (default colour).
     pub fn info(&mut self, message: impl Into<String>) {
@@ -515,6 +520,18 @@ impl BoardView {
             Some(Completion::Missing) => 1,
             None => 0,
         };
+        if self.checks.contains_key(&item.id) {
+            lines += 1;
+        }
+        if let Some(dod) = self.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
+            lines += 1;
+            for entry in &dod.entries {
+                lines += 1;
+                if let Some(failure) = &entry.check_failure {
+                    lines += 1 + failure.last_lines(Self::FAILURE_LINES).len();
+                }
+            }
+        }
         if item.status == Status::Blocked {
             lines += 1;
         }
@@ -737,6 +754,8 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "finalize_failed"
             | "rework_requested"
             | "auto_rework_requested"
+            | "dod_checked"
+            | "dod_check_interrupted"
     ) {
         return None;
     }

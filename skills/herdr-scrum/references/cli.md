@@ -51,6 +51,7 @@ Consequences for agents:
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
+| `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict and per-entry Definition of Done results |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
@@ -616,6 +617,32 @@ items currently In Progress; `blockers` = every Blocked item, with a note
 saying whether a human or an agent owns the block. `--since` accepts `24h`,
 `7d`, `90m`, or an RFC3339 timestamp.
 
+### Automatic Review
+
+With `[review] auto = true` (or `[boards.<slug>.review] auto = true`), an explicit
+move to Review runs the Definition of Done checks in a Herdr tab. The item stays in
+Review whatever the result.
+
+- `item move <key> review` prints what happens: `running the DoD checks in tab ID`,
+  `the DoD checks have already passed on commit C`, or `the next sync starts the DoD
+  checks (REASON)` when Herdr cannot be reached, for example from a sandbox. With
+  `--json` that goes to stderr.
+- A move that `sync` makes because the agent stopped does not start them.
+- `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
+  `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
+  `commit`, `tab_id` and `note`. It belongs to one Review visit.
+- `dod.checked_commit` is the commit of the last results, `null` if the checkout had
+  uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
+  (`null` after a timeout) and `output`, the end of what the check printed.
+- A check that has passed on a commit is not run on it again, neither here nor by the
+  Done gate, unless its command has changed.
+- While the checks run, `item move <key> done` fails without `--force`.
+- `auto` has no effect while `auto_done` is on; `doctor` reports that.
+
+`item check <key>` runs the checks in the foreground, with `auto` on or off.
+`--json` prints `{"key", "passed", "commit", "results": [...]}` and sends the output
+of the checks to stderr.
+
 ### Agent review
 
 `item review start <key>` only accepts an item in `Review`. It starts an
@@ -752,6 +779,10 @@ command = "my-notifier"   # optional; defaults to osascript/notify-send
 [start]
 # prompt_template = "Working on {key}: {title}\n\n{description}"
 # prompt_template_file = "/absolute/path/to/brief.md"
+
+[review]
+auto = false              # true: run the DoD checks when an item is moved to Review
+auto_done = false         # true: an approved review moves the item to Done
 
 [boards.demo]                 # overrides for one board, by slug
 workspace_mode = "worktree"

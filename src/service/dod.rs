@@ -1,12 +1,14 @@
 //! Definition of Done: running `check` commands and building the per-item
 //! status shown by `item show` and the TUI.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use super::finalize::git;
 use super::shell;
 use crate::config::{DodConfig, WorkspaceMode};
-use crate::domain::{Board, DodCheckResult, DodItem, DodStatus, Item};
+use crate::domain::{Board, DodCheckResult, DodStatus, Item, same_text};
 use crate::store::Store;
 
 /// Definition of Done state for one item: configured entries merged with the
@@ -46,19 +48,117 @@ pub fn check_dir(board: &Board, item: &Item, mode: WorkspaceMode) -> Option<Path
     Some(repo)
 }
 
-/// Run every entry that has a `check`, sequentially, in `cwd`.
-pub fn run_checks(items: &[DodItem], cwd: &Path, timeout: Duration) -> Vec<DodCheckResult> {
-    items
-        .iter()
-        .filter_map(|item| {
-            let command = item.check()?;
-            Some(run_check(&item.text, command, cwd, timeout))
-        })
-        .collect()
+/// The checks of an item, and which of them the checkout has passed as it is.
+pub struct Checks {
+    pub dir: PathBuf,
+    /// See [`clean_commit`].
+    pub commit: Option<String>,
+    timeout: Duration,
+    entries: Vec<Check>,
 }
 
-fn run_check(text: &str, command: &str, cwd: &Path, timeout: Duration) -> DodCheckResult {
-    let (status, output) = match shell::run(command, cwd, timeout) {
+struct Check {
+    text: String,
+    command: String,
+    /// The result of an earlier run that still holds.
+    passed: Option<DodCheckResult>,
+}
+
+impl Checks {
+    /// Look up what there is to run for `item` in `dir`.
+    ///
+    /// A check that has passed on this very commit is not run again, whether
+    /// Automatic Review or the Done gate ran it.
+    pub fn plan(store: &Store, dod: &DodConfig, item: &Item, dir: PathBuf) -> anyhow::Result<Self> {
+        let commit = clean_commit(&dir);
+        let passed = match &commit {
+            Some(commit) => store.passed_checks(item.id, commit)?,
+            None => Vec::new(),
+        };
+        let entries = dod.items.iter().filter_map(|entry| {
+            let command = entry.check()?;
+            let passed = passed
+                .iter()
+                .find(|result| result.command == command && same_text(&result.text, &entry.text));
+            Some(Check {
+                text: entry.text.clone(),
+                command: command.to_string(),
+                passed: passed.cloned(),
+            })
+        });
+        Ok(Self {
+            entries: entries.collect(),
+            dir,
+            commit,
+            timeout: dod.timeout(),
+        })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Whether there is nothing left to run.
+    pub fn all_passed(&self) -> bool {
+        self.entries.iter().all(|check| check.passed.is_some())
+    }
+
+    /// Run what is left, one after the other, and write a transcript to `out`.
+    ///
+    /// Before each command, `go_on` tells whether the result is still wanted;
+    /// `None` when it was not.
+    pub fn run(
+        self,
+        out: &mut dyn Write,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<DodCheckResult>> {
+        let count = self.entries.len();
+        let mut ran = false;
+        let mut results = Vec::with_capacity(count);
+        for (index, check) in self.entries.into_iter().enumerate() {
+            // The transcript is a service to whoever watches; the results count.
+            let _ = writeln!(out, "\n[{}/{count}] {}", index + 1, check.text);
+            if let Some(passed) = check.passed {
+                let _ = writeln!(out, "✓ passed earlier on this commit");
+                results.push(passed);
+                continue;
+            }
+            if !go_on() {
+                return None;
+            }
+            ran = true;
+            let _ = writeln!(out, "$ {}", check.command);
+            let started = Instant::now();
+            let commit = self.commit.clone();
+            let result = run_check(check, commit, &self.dir, self.timeout, out);
+            let verdict = match (result.passed, result.exit_code) {
+                (true, _) => "✓ passed".to_string(),
+                (false, Some(code)) => format!("✗ failed with exit code {code}"),
+                (false, None) => "✗ did not finish".to_string(),
+            };
+            let seconds = started.elapsed().as_secs();
+            let _ = writeln!(out, "{verdict} after {seconds}s");
+            results.push(result);
+        }
+        if ran && self.commit.is_some() && head(&self.dir) != self.commit {
+            // Somebody committed in the meantime, so nobody knows which commit
+            // each command saw.
+            for result in &mut results {
+                result.commit = None;
+            }
+        }
+        Some(results)
+    }
+}
+
+fn run_check(
+    check: Check,
+    commit: Option<String>,
+    cwd: &Path,
+    timeout: Duration,
+    out: &mut dyn Write,
+) -> DodCheckResult {
+    let (status, output) = match shell::run(&check.command, cwd, timeout, out) {
         Ok(run) if run.status.is_none() => (
             None,
             format!("timed out after {}s\n{}", timeout.as_secs(), run.output),
@@ -67,58 +167,198 @@ fn run_check(text: &str, command: &str, cwd: &Path, timeout: Duration) -> DodChe
         Err(error) => (None, format!("could not run check: {error}")),
     };
     DodCheckResult {
-        text: text.to_string(),
-        command: command.to_string(),
+        text: check.text,
+        command: check.command,
         passed: status.is_some_and(|status| status.success()),
         exit_code: status.and_then(|status| status.code()),
         output,
+        commit,
     }
+}
+
+/// The commit that the checkout in `dir` holds, if it holds nothing else: with
+/// uncommitted changes, a result would not be about that commit.
+pub fn clean_commit(dir: &Path) -> Option<String> {
+    // The user may run Git there at the same moment, so do not take a lock.
+    let status = ["--no-optional-locks", "status", "--porcelain"];
+    if git(dir, &status).ok()?.is_empty() {
+        head(dir)
+    } else {
+        None
+    }
+}
+
+fn head(dir: &Path) -> Option<String> {
+    let commit = git(dir, &["rev-parse", "--verify", "HEAD"]).ok()?;
+    Some(String::from_utf8_lossy(&commit).trim().to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn item(text: &str, check: Option<&str>) -> DodItem {
-        DodItem {
+    use crate::domain::DodItem;
+    use crate::service::moves::tests::new_item;
+
+    fn dod(entries: &[(&str, Option<&str>)], timeout_secs: u64) -> DodConfig {
+        let entry = |(text, check): &(&str, Option<&str>)| DodItem {
             text: text.to_string(),
             check: check.map(str::to_string),
+        };
+        DodConfig {
+            items: entries.iter().map(entry).collect(),
+            timeout_secs: Some(timeout_secs),
+            ..DodConfig::default()
         }
+    }
+
+    fn work_item() -> (Store, Board, Item) {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let item = store
+            .create_item(board.id, &new_item("work"), None)
+            .expect("item");
+        (store, board, item)
+    }
+
+    /// Run the checks in `dir` and record them, like the gate does.
+    fn run(
+        (store, board, item): &mut (Store, Board, Item),
+        dod: &DodConfig,
+        dir: &Path,
+    ) -> (Vec<DodCheckResult>, String) {
+        let checks = Checks::plan(store, dod, item, dir.to_path_buf()).expect("plan");
+        let mut out = Vec::new();
+        let results = checks.run(&mut out, &mut || true).expect("results");
+        store
+            .record_dod_check(board.id, &item.key, &results)
+            .expect("record");
+        (results, String::from_utf8(out).expect("UTF-8"))
+    }
+
+    fn git_ok(dir: &Path, args: &[&str]) -> String {
+        let output = git(dir, args).expect("git");
+        String::from_utf8_lossy(&output).trim().to_string()
+    }
+
+    /// A repository with one commit, in which every check leaves a line in
+    /// `ran`, next to it.
+    fn repository() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
+        git_ok(&repo, &["init", "-q"]);
+        git_ok(&repo, &["config", "user.name", "Test"]);
+        git_ok(&repo, &["config", "user.email", "test@example.com"]);
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        (dir, repo)
+    }
+
+    fn runs(repo: &Path) -> String {
+        std::fs::read_to_string(repo.join("../ran")).unwrap_or_default()
     }
 
     #[test]
     fn runs_checks_and_reports_failures() {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("marker"), "x").expect("write");
-        let results = run_checks(
+        let dod = dod(
             &[
-                item("marker exists", Some("test -f marker")),
-                item("manual", None),
-                item("fails", Some("echo boom >&2; exit 3")),
+                ("marker exists", Some("test -f marker")),
+                ("manual", None),
+                ("fails", Some("echo boom >&2; exit 3")),
             ],
-            dir.path(),
-            Duration::from_secs(10),
+            10,
         );
+        let (results, transcript) = run(&mut work_item(), &dod, dir.path());
         assert_eq!(results.len(), 2);
         assert!(results[0].passed);
+        assert_eq!(results[0].commit, None, "there is no repository");
         assert!(!results[1].passed);
         assert_eq!(results[1].exit_code, Some(3));
         assert!(results[1].output.contains("boom"));
+        assert_eq!(
+            transcript,
+            "\n[1/2] marker exists\n$ test -f marker\n✓ passed after 0s\n\
+             \n[2/2] fails\n$ echo boom >&2; exit 3\nboom\n✗ failed with exit code 3 after 0s\n"
+        );
     }
 
     #[test]
     fn a_slow_check_times_out() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let started = std::time::Instant::now();
-        let results = run_checks(
-            // The shell waits for `sleep` here instead of becoming it.
-            &[item("slow", Some("echo begun; sleep 30; true"))],
-            dir.path(),
-            Duration::from_secs(1),
-        );
+        let started = Instant::now();
+        // The shell waits for `sleep` here instead of becoming it.
+        let dod = dod(&[("slow", Some("echo begun; sleep 30; true"))], 1);
+        let (results, _) = run(&mut work_item(), &dod, dir.path());
         assert!(!results[0].passed);
         assert_eq!(results[0].exit_code, None);
         assert_eq!(results[0].output, "timed out after 1s\nbegun");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn what_passed_on_a_commit_is_not_run_on_it_again() {
+        let (_dir, repo) = repository();
+        let mut work = work_item();
+        let lint = ("lint", Some("echo lint >> ../ran"));
+        let dod_with = |test| dod(&[lint, ("test", Some(test))], 10);
+        let failing = dod_with("echo test >> ../ran; exit 1");
+        let first = git_ok(&repo, &["rev-parse", "HEAD"]);
+
+        let (results, _) = run(&mut work, &failing, &repo);
+        assert_eq!(results[0].commit.as_deref(), Some(first.as_str()));
+        assert_eq!(results[1].commit.as_deref(), Some(first.as_str()));
+        let (results, transcript) = run(&mut work, &failing, &repo);
+        assert_eq!(runs(&repo), "lint\ntest\ntest\n", "only the failed one");
+        assert!(results[0].passed);
+        assert!(transcript.contains("[1/2] lint\n✓ passed earlier on this commit"));
+
+        // Another command is another check.
+        let (results, _) = run(&mut work, &dod_with("echo new >> ../ran"), &repo);
+        assert!(results[1].passed);
+        assert_eq!(runs(&repo), "lint\ntest\ntest\nnew\n");
+
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        run(&mut work, &dod_with("echo new >> ../ran"), &repo);
+        assert_eq!(runs(&repo), "lint\ntest\ntest\nnew\nlint\nnew\n");
+    }
+
+    #[test]
+    fn a_result_only_counts_for_a_commit_that_was_checked_alone() {
+        let (_dir, repo) = repository();
+        let mut work = work_item();
+        let lint = dod(&[("lint", Some("echo lint >> ../ran"))], 10);
+
+        std::fs::write(repo.join("uncommitted"), "x").expect("write");
+        let (results, _) = run(&mut work, &lint, &repo);
+        assert_eq!(results[0].commit, None);
+        run(&mut work, &lint, &repo);
+        assert_eq!(runs(&repo), "lint\nlint\n");
+
+        std::fs::remove_file(repo.join("uncommitted")).expect("remove");
+        let commits = dod(
+            &[("commits", Some("git commit -q --allow-empty -m meanwhile"))],
+            10,
+        );
+        let (results, _) = run(&mut work, &commits, &repo);
+        assert!(results[0].passed);
+        assert_eq!(results[0].commit, None);
+    }
+
+    #[test]
+    fn nothing_more_runs_once_the_result_is_not_wanted() {
+        let (_dir, repo) = repository();
+        let (store, _, item) = work_item();
+        let echo = Some("echo x >> ../ran");
+        let dod = dod(&[("a", echo), ("b", echo)], 10);
+        let checks = Checks::plan(&store, &dod, &item, repo.clone()).expect("plan");
+        let mut left = 1;
+        let results = checks.run(&mut std::io::sink(), &mut || {
+            left -= 1;
+            left >= 0
+        });
+        assert!(results.is_none());
+        assert_eq!(runs(&repo), "x\n");
     }
 }

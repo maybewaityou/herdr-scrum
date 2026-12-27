@@ -4,14 +4,17 @@ use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
 
 use crate::cli::{
-    ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCommand, ItemDependArgs, ItemEditArgs,
-    ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs, ItemNewArgs,
-    ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs, ItemStartArgs,
-    ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
+    ItemEditArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
+    ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
+    ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
-use crate::domain::{Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status};
+use crate::domain::{
+    Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status, short_commit,
+};
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
+use crate::service::auto_review::{CheckRun, check_item};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
@@ -31,6 +34,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Move(args) => move_item(args, ctx),
         ItemCommand::Start(args) => start(args, ctx),
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
+        ItemCommand::Check(args) => check(args, ctx),
         ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
         ItemCommand::Rework(args) => rework(args, ctx),
         ItemCommand::Prompt(args) => prompt(args, ctx),
@@ -410,6 +414,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let config = ctx.config;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
+    let check_round = store.current_check(item.id)?;
     let completion = store.completion(&item)?;
     let dor = if config.dor_for(&board.slug).is_active() {
         let problems = readiness_problems(&store, &board, config, &item)?;
@@ -423,6 +428,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "item": item,
             "completion_report": completion,
             "dod": dod,
+            "check_round": check_round,
             "dor": dor,
             "events": events,
             "dependencies": {
@@ -511,8 +517,23 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         );
     }
 
+    if let Some(round) = &check_round {
+        let state = round.state.label().trim_start_matches("checks ");
+        let detail = round
+            .detail()
+            .map(|(template, value)| format!(" ({})", template.replace("{}", &value)));
+        println!("  dod checks:  {state}{}", detail.unwrap_or_default());
+    }
     if !dod.is_empty() {
-        println!("  definition of done ({}):", dod.summary());
+        let commit = dod
+            .checked_commit
+            .as_deref()
+            .map(|commit| format!(", checked on commit {}", short_commit(commit)));
+        println!(
+            "  definition of done ({}{}):",
+            dod.summary(),
+            commit.unwrap_or_default()
+        );
         for entry in &dod.entries {
             let mut sources = Vec::new();
             if let Some(met) = entry.review {
@@ -530,6 +551,12 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 format!("  ({})", sources.join(", "))
             };
             println!("    {} {}{sources}", entry.mark(), entry.text);
+            if let Some(failure) = &entry.check_failure {
+                println!("        {}", failure.summary());
+                for line in failure.output.lines() {
+                    println!("        | {line}");
+                }
+            }
         }
     }
 
@@ -659,7 +686,62 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             }
         }
     }
+    for step in &outcome.check_steps {
+        if args.json {
+            eprintln!("{step}");
+        } else {
+            println!("{step}");
+        }
+    }
     Ok(())
+}
+
+fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let key = &args.key;
+    let mut out: Box<dyn std::io::Write> = if args.json {
+        Box::new(std::io::stderr())
+    } else {
+        Box::new(std::io::stdout())
+    };
+    let run = check_item(&mut store, &board, ctx.config, key, args.round, &mut out)?;
+    let CheckRun::Finished { results, warning } = run else {
+        eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
+        return Ok(());
+    };
+
+    let failed = results.iter().filter(|result| !result.passed).count();
+    let commit = results.iter().find_map(|result| result.commit.as_deref());
+    if args.json {
+        let payload = serde_json::json!({
+            "key": key,
+            "passed": failed == 0,
+            "commit": commit,
+            "results": results,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        println!(
+            "\n{key}: {}/{} DoD checks passed{}",
+            results.len() - failed,
+            results.len(),
+            commit
+                .map(|commit| format!(" on commit {}", short_commit(commit)))
+                .unwrap_or_default()
+        );
+    }
+    if let Some(warning) = warning {
+        eprintln!("warning: {warning}");
+    }
+    if failed == 0 {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "{key} fails {failed} of {} DoD checks and stays in Review; \
+         `item rework {key} REASON` returns it to its agent",
+        results.len()
+    ))
 }
 
 fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {

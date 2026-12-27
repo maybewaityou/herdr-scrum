@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 21;
+pub const SCHEMA_VERSION: i64 = 22;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -129,6 +129,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 21 {
         add_columns(conn, SCHEMA_V21_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 21)?;
+    }
+
+    if version < 22 {
+        conn.execute_batch(SCHEMA_V22)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -587,3 +592,30 @@ CREATE TABLE IF NOT EXISTS facilitator_mark (
 /// v21 (M13) records the Base Branch an item's worktree was cut from, so the
 /// merge goes back there whatever the configuration says by then.
 const SCHEMA_V21_COLUMNS: &[(&str, &str, &str)] = &[("item", "base_branch", "TEXT")];
+
+/// v22 (M14) adds the check rounds of Automatic Review: runs of an item's
+/// Definition of Done checks, one open round per item at most.
+///
+/// `head_commit` is what the round checks and `opened_at` when a process set
+/// out to open its tab. The results are `dod_checked` events. Like review and
+/// finalize rounds, check rounds are about the running Herdr session, so they
+/// are not backed up or restored.
+const SCHEMA_V22: &str = r#"
+CREATE TABLE IF NOT EXISTS item_check (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  requested_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK(state IN ('pending','running','passed','failed','cancelled')),
+  opened_at TEXT,
+  workspace_id TEXT,
+  tab_id TEXT,
+  head_commit TEXT,
+  note TEXT,
+  finished_at TEXT,
+  superseded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_check_item ON item_check(item_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_check
+  ON item_check(item_id) WHERE state IN ('pending','running');
+"#;

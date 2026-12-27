@@ -16,7 +16,9 @@ use crate::domain::{Board, DodCheckResult, Enforce, EventKind, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
+use super::auto_review::{self, CheckStep};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
+use super::dod::Checks;
 use super::finalize::{FinalizeOptions, request_finalize};
 use super::notify::notify_agent_move;
 use super::start::{StartOutcome, release_managed_tab};
@@ -44,6 +46,8 @@ pub struct MoveOutcome {
     pub finalize_started: Option<StartOutcome>,
     /// DoD check runs performed by the gate, keyed by item.
     pub dod_checks: Vec<(String, Vec<DodCheckResult>)>,
+    /// What Automatic Review did about items that entered Review.
+    pub check_steps: Vec<CheckStep>,
 }
 
 /// Move one item, running every guard and side effect.
@@ -98,7 +102,11 @@ pub fn move_one(
         let warnings = hand_back.finish(store, slice::from_mut(&mut after));
         outcome.warnings.extend(warnings);
     }
+    if target == Status::Review {
+        request_checks(store, board, config, &after, &mut outcome);
+    }
     settle_move(store, board, config, before, after, options, &mut outcome);
+    start_checks(store, board, config, options, &mut outcome);
     Ok(outcome)
 }
 
@@ -162,13 +170,52 @@ pub fn report_completion(
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
     let after = store.report_completion(board.id, key, summary)?;
     let mut outcome = MoveOutcome::default();
+    // Also when it already is in Review: the agent went on and reports again.
+    request_checks(store, board, config, &after, &mut outcome);
     if let Err(error) =
         notify_agent_move(&config.notifications, board, &before, &after, caller_pane)
     {
         outcome.warnings.push(format!("notification: {error}"));
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
+    start_checks(store, board, config, options, &mut outcome);
     Ok(outcome)
+}
+
+/// Have Automatic Review check an item, where it is on. The sync does not get
+/// here: an agent that merely stopped has not said that its work is finished.
+fn request_checks(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    outcome: &mut MoveOutcome,
+) {
+    if let Err(error) = auto_review::request(store, board, config, item) {
+        outcome
+            .warnings
+            .push(format!("{}: DoD checks did not start: {error:#}", item.key));
+    }
+}
+
+fn start_checks(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    options: MoveOptions,
+    outcome: &mut MoveOutcome,
+) {
+    if options.skip_herdr || !auto_review::runs_checks(config, board) {
+        return;
+    }
+    let keys: Vec<String> = outcome.items.iter().map(|item| item.key.clone()).collect();
+    match auto_review::start_requested(store, &Herdr::new(), board, config, &keys) {
+        Ok(progress) => {
+            outcome.check_steps = progress.steps;
+            outcome.warnings.extend(progress.warnings);
+        }
+        Err(error) => outcome.warnings.push(format!("DoD checks: {error:#}")),
+    }
 }
 
 /// What follows the status change of a single item: badges, tabs and warnings.
@@ -245,6 +292,11 @@ pub fn move_many(
     if let Some(hand_back) = hand_back {
         outcome.warnings.extend(hand_back.finish(store, &mut moved));
     }
+    if target == Status::Review {
+        for item in &moved {
+            request_checks(store, board, config, item, &mut outcome);
+        }
+    }
     if !options.skip_herdr {
         let herdr = Herdr::new();
         let mode = config.workspace_mode_for(&board.slug);
@@ -256,6 +308,7 @@ pub fn move_many(
     }
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
+    start_checks(store, board, config, options, &mut outcome);
     Ok(outcome)
 }
 
@@ -364,7 +417,8 @@ pub(crate) fn guard_blockers(
 /// The Definition of Done gate for Review -> Done.
 ///
 /// Entries the current reviewer marked unmet and entries whose `check` fails
-/// count as failures. `warn` turns them into warnings; `block` rejects the
+/// count as failures. A check that has passed on the commit in the checkout does
+/// not run again. `warn` turns them into warnings; `block` rejects the
 /// move. `force` skips the checks and records a `dod_bypassed` event.
 fn dod_gate(
     store: &mut Store,
@@ -392,6 +446,16 @@ fn dod_gate(
         return Ok(());
     }
 
+    if let Some(round) = store.current_check(item.id)?
+        && let Some(place) = auto_review::running_place(store, &round)
+    {
+        return Err(anyhow!(
+            "the DoD checks of {} are running{place}; wait for them or stop them there, \
+             or pass --force to accept without them (recorded)",
+            item.key
+        ));
+    }
+
     let mut failures: Vec<String> = Vec::new();
     if let Some(review) = store.current_review(item.id)? {
         for verdict in review.dod.iter().filter(|verdict| !verdict.met) {
@@ -405,7 +469,10 @@ fn dod_gate(
     if dod.items.iter().any(|entry| entry.check().is_some()) {
         match super::dod::check_dir(board, item, config.workspace_mode_for(&board.slug)) {
             Some(dir) => {
-                let results = super::dod::run_checks(&dod.items, &dir, dod.timeout());
+                let checks = Checks::plan(store, dod, item, dir)?;
+                let results = checks
+                    .run(&mut std::io::sink(), &mut || true)
+                    .unwrap_or_default();
                 store.record_dod_check(board.id, &item.key, &results)?;
                 for result in results.iter().filter(|result| !result.passed) {
                     failures.push(describe_failure(result));
@@ -503,12 +570,12 @@ pub(super) fn push_flow_warnings(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::config::DodConfig;
     use crate::domain::{DodItem, ItemKind, NewItem};
 
-    fn new_item(title: &str) -> NewItem {
+    pub fn new_item(title: &str) -> NewItem {
         NewItem {
             kind: ItemKind::Task,
             title: title.to_string(),

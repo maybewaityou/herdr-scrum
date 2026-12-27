@@ -122,6 +122,9 @@ case "$1" in
       zoom)
         echo '{"id":"cli:pane:zoom","result":{"type":"pane_zoom"}}'
         ;;
+      run)
+        echo '{"id":"cli:pane:run","result":{"type":"ok"}}'
+        ;;
       report-metadata)
         if [ -f "$state/panes/$3" ]; then
           token=$(flag_value --token "$@")

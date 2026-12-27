@@ -11,6 +11,7 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::config::{Config, NotificationsConfig, WorkspaceMode};
 use crate::domain::{Board, EventKind, Status};
 use crate::herdr::{Agent, Herdr};
+use crate::service::auto_review::{self, CheckStep};
 use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox};
 use crate::service::notify::{no_report_suffix, notification_title, notify};
@@ -53,6 +54,7 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         for warning in &outcome.warnings {
             eprintln!("warning: {}{warning}", prefix(label));
         }
+        print_check_steps(&outcome.check_steps, label, args.json);
         if let Some(timebox) = &outcome.timebox {
             eprintln!("warning: {}{}", prefix(label), timebox.message());
         }
@@ -128,6 +130,8 @@ fn prefix(label: Option<&str>) -> String {
 struct SyncOutcome {
     changes: AgentChanges,
     badged: usize,
+    /// What happened to the check rounds of the board.
+    check_steps: Vec<CheckStep>,
     /// Non-fatal notices, for example uncommitted worktree changes entering Review.
     warnings: Vec<String>,
     /// The active sprint ran past its timebox (or was auto-closed).
@@ -149,6 +153,8 @@ fn finish_sync(
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
         warnings.push(format!("round cleanup: {error:#}"));
     }
+    let checks = auto_review::advance(store, &herdr, board, config)?;
+    warnings.extend(checks.warnings);
     // Best effort: a snapshot failure must not break agent syncing. Taken
     // before a timebox auto-close so the last day is recorded.
     let _ = store.snapshot_sprint(board.id);
@@ -169,6 +175,7 @@ fn finish_sync(
     Ok(SyncOutcome {
         changes,
         badged,
+        check_steps: checks.steps,
         warnings,
         timebox,
     })
@@ -306,6 +313,7 @@ fn watch_board(
     for warning in &outcome.warnings {
         eprintln!("warning: {}{warning}", prefix(label));
     }
+    print_check_steps(&outcome.check_steps, label, args.json);
     match &outcome.timebox {
         Some(closed @ TimeboxOutcome::Closed(_)) => {
             eprintln!("warning: {}{}", prefix(label), closed.message());
@@ -463,6 +471,18 @@ pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
     }
     for line in abort_lines(changes) {
         println!("{prefix}{line}");
+    }
+}
+
+/// JSON output only has the status changes, so these go to stderr then.
+pub(super) fn print_check_steps(steps: &[CheckStep], label: Option<&str>, json: bool) {
+    let prefix = prefix(label);
+    for step in steps {
+        if json {
+            eprintln!("{prefix}{step}");
+        } else {
+            println!("{prefix}{step}");
+        }
     }
 }
 

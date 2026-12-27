@@ -48,10 +48,10 @@ pub struct ReviewOutcome {
 /// reaper for the same settle window used by agent sync.
 pub const REVIEW_SETTLE_GRACE_SECS: i64 = 20;
 
-/// End the item's Review visit: cancel pending review/finalize rounds and
-/// mark every round of the visit superseded.
+/// End the item's Review visit: cancel open review, finalize and check rounds
+/// and mark every round of the visit superseded.
 ///
-/// A review or finalize belongs to the Review column, so any path that takes
+/// These rounds belong to the Review column, so any path that takes
 /// an item out of Review (a move, a sprint close carryover) must call this.
 /// Rounds are stamped superseded because the item may come back to Review
 /// after rework, and only rounds requested during *that* later visit may
@@ -62,12 +62,12 @@ pub(super) fn end_review_visit(
     now: &str,
     note: &str,
 ) -> Result<(), StoreError> {
-    for table in ["item_review", "item_finalize"] {
+    for table in ["item_review", "item_finalize", "item_check"] {
         tx.execute(
             &format!(
                 "UPDATE {table}
                  SET state = 'cancelled', finished_at = ?1, note = COALESCE(note, ?3)
-                 WHERE item_id = ?2 AND state = 'pending'"
+                 WHERE item_id = ?2 AND state IN ('pending', 'running')"
             ),
             params![now, item_id, note],
         )?;

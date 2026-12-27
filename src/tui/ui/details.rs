@@ -7,12 +7,14 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
-use super::board::item_key_for_id;
-use super::dialogs::dod_entry_line;
-use super::i18n::tr;
+use super::board::{check_color, item_key_for_id};
+use super::dialogs::{check_failure_lines, dod_entry_line};
+use super::i18n::{fill, tr};
 use super::theme::accent;
 use super::{centered_rect_fixed, pending_label};
-use crate::domain::{Completion, FinalizeState, ItemEvent, ReviewState, Status};
+use crate::domain::{
+    CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ReviewState, Status,
+};
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
@@ -96,15 +98,19 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 note
             )));
         }
+        if let Some(round) = view.checks.get(&item.id) {
+            lines.push(Line::from(Span::styled(
+                format!("checks:      {}", check_text(round)),
+                Style::default().fg(check_color(round.state)),
+            )));
+        }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
             lines.push(Line::from(format!(
                 "{:<13}{}",
                 format!("{}:", tr("DoD")),
                 dod.summary()
             )));
-            for entry in &dod.entries {
-                lines.push(dod_entry_line(entry));
-            }
+            push_dod_entries(&mut lines, dod, BoardView::FAILURE_LINES);
         }
         if let Some(problems) = view.not_ready.get(&item.id) {
             lines.push(Line::from(Span::styled(
@@ -371,6 +377,21 @@ pub(super) fn draw_item_detail(
         None => {}
     }
 
+    let round = view.checks.get(&item.id);
+    let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
+    if round.is_some() || dod.is_some() {
+        detail_section(&mut lines, "Definition of Done");
+    }
+    if let Some(round) = round {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", check_text(round)),
+            Style::default().fg(check_color(round.state)),
+        )));
+    }
+    if let Some(dod) = dod {
+        push_dod_entries(&mut lines, dod, usize::MAX);
+    }
+
     detail_section(&mut lines, "Meta");
     let sprint_label = match item.sprint_id {
         Some(id) => view
@@ -500,6 +521,24 @@ pub(super) fn draw_item_detail(
     );
 }
 
+/// The entries of the Definition of Done, each failed check with the last
+/// `count` lines of its output.
+fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usize) {
+    for entry in &dod.entries {
+        lines.push(dod_entry_line(entry));
+        if let Some(failure) = &entry.check_failure {
+            lines.extend(check_failure_lines(failure, count));
+        }
+    }
+}
+
+fn check_text(round: &CheckRound) -> String {
+    let detail = round
+        .detail()
+        .map(|(template, value)| format!(" · {}", fill(template, &[value])));
+    format!("{}{}", tr(round.state.label()), detail.unwrap_or_default())
+}
+
 fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
@@ -546,7 +585,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::{Completion, ItemEvent, Status};
+    use crate::domain::{
+        CheckRound, CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce, ItemEvent,
+        Status,
+    };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -644,6 +686,76 @@ mod tests {
 
         view.completions.insert(1, Completion::Missing);
         assert!(render(&view, 60).contains("the agent stopped without reporting completion"));
+    }
+
+    #[test]
+    fn a_failed_check_is_shown_with_the_end_of_its_output() {
+        let mut view = sample_view();
+        let item = view.items[0].clone();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let without = view.details_line_count();
+        let output: Vec<String> = (1..=15).map(|n| format!("output {n}.")).collect();
+        let results = [DodCheckResult {
+            text: "tests pass".to_string(),
+            command: "cargo test".to_string(),
+            passed: false,
+            exit_code: Some(101),
+            output: output.join("\n"),
+            commit: Some("0123456789".to_string()),
+        }];
+        let entries = [DodItem {
+            text: "tests pass".to_string(),
+            check: Some("cargo test".to_string()),
+        }];
+        let checks = Some(("2026-12-10T00:01:00Z", &results[..]));
+        view.dod.insert(
+            item.id,
+            DodStatus::build(&entries, Enforce::Warn, &[], checks),
+        );
+        view.checks.insert(
+            item.id,
+            CheckRound {
+                id: 1,
+                item_id: item.id,
+                state: CheckState::Failed,
+                requested_at: "2026-12-10T00:00:00Z".to_string(),
+                opened_at: None,
+                workspace_id: None,
+                tab_id: None,
+                commit: Some("0123456789".to_string()),
+                note: None,
+                finished_at: None,
+            },
+        );
+        // The round, the heading, the entry, the command and ten lines.
+        assert_eq!(view.details_line_count(), without + 14);
+
+        let screen = |view: &BoardView| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(120, 60)).expect("terminal");
+            terminal
+                .draw(|frame| draw(frame, view))
+                .expect("draw should succeed");
+            let buffer = terminal.backend().buffer();
+            buffer.content().iter().map(|cell| cell.symbol()).collect()
+        };
+        let mut pane = String::new();
+        for scroll in 0..=view.max_details_scroll() {
+            view.details_scroll = scroll;
+            pane.push_str(&screen(&view));
+        }
+        assert!(pane.contains("checks:      checks failed · commit 0123456"));
+        assert!(pane.contains("`cargo test` exit 101"));
+        assert!(pane.contains("output 15."));
+        assert!(!pane.contains("output 5."), "only the last lines");
+
+        view.item_detail = Some(ItemDetailView {
+            item,
+            events: Vec::new(),
+            scroll: 0,
+        });
+        let overlay = screen(&view);
+        assert!(overlay.contains("Definition of Done"));
+        assert!(overlay.contains("│ output 1."), "all there is");
     }
 
     #[test]

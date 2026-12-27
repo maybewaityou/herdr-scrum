@@ -76,6 +76,9 @@ pub enum EventKind {
     FinalizeFailed,
     Finalized,
     DodChecked,
+    /// Checks that Automatic Review had asked for ended without a result; the
+    /// note says why.
+    DodCheckInterrupted,
     DodBypassed,
     DorBypassed,
     Refined,
@@ -85,7 +88,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 42] = [
+    pub const ALL: [EventKind; 43] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -124,6 +127,7 @@ impl EventKind {
         EventKind::FinalizeFailed,
         EventKind::Finalized,
         EventKind::DodChecked,
+        EventKind::DodCheckInterrupted,
         EventKind::DodBypassed,
         EventKind::DorBypassed,
         EventKind::Refined,
@@ -170,6 +174,7 @@ impl EventKind {
             EventKind::FinalizeFailed => "finalize_failed",
             EventKind::Finalized => "finalized",
             EventKind::DodChecked => "dod_checked",
+            EventKind::DodCheckInterrupted => "dod_check_interrupted",
             EventKind::DodBypassed => "dod_bypassed",
             EventKind::DorBypassed => "dor_bypassed",
             EventKind::Refined => "refined",

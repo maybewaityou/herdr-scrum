@@ -195,6 +195,9 @@ impl App {
                 if !outcome.warnings.is_empty() {
                     message.push_str(&format!(" · {}", outcome.warnings.join("; ")));
                 }
+                for step in &outcome.check_steps {
+                    message.push_str(&format!(" · {step}"));
+                }
                 self.view.info(message);
                 self.reload_requested = true;
             }
