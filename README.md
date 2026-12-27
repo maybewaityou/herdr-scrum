@@ -1822,6 +1822,9 @@ description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 Enter closes it. Background refreshes leave the popup untouched so the text
 does not shift while it is being read, except that an async review or finalize
 round changing state refreshes it once in place (scroll position kept).
+The panel and the popup keep the line breaks and the indentation of the
+description, the Completion Report and the notes of the Reviewer and the
+Finalizer, and align long lines when they wrap.
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a
