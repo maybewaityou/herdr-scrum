@@ -658,7 +658,7 @@ mod tests {
         }
         app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
         let request = app.take_long_text_request().expect("editor");
-        app.apply_long_text(request.target, "a long\ndescription".to_string());
+        app.apply_long_text(request.target, edited("a long\ndescription"));
 
         assert!(asks_after(&mut app, &[]));
         let form = app.view.new_item.as_ref().expect("form");
