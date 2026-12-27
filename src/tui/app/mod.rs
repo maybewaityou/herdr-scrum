@@ -51,6 +51,7 @@ pub use self::forms::{
 // Only the UI tests name the dropdown target directly.
 #[cfg(test)]
 pub use self::forms::DropdownTarget;
+pub use self::keymap::{KeyAction, Keymap};
 pub use self::view::{
     BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
     PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView, SprintView,
@@ -60,7 +61,6 @@ pub use self::view::{
 use self::agents::StartReport;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
-use self::keymap::Keymap;
 use self::rework::ReworkDraft;
 use self::view::RetroWork;
 
@@ -156,7 +156,6 @@ pub struct App {
     pub view: BoardView,
     pub store: Store,
     pub board: Board,
-    pub keymap: Keymap,
     /// Plugin config for every action in this session, re-read on reload.
     pub config: Config,
     /// File `reload` re-reads the config from; `None` keeps `config` fixed
@@ -176,10 +175,9 @@ pub struct App {
     start_rx: Receiver<WorkerUpdate>,
     planner_tx: Sender<PlannerResult>,
     planner_rx: Receiver<PlannerResult>,
-    /// Status to show after the next reload (e.g. "started S-1 as claude").
-    pending_status: Option<String>,
-    /// Whether `pending_status` reports a failure.
-    pending_failed: bool,
+    /// Results that came in while an overlay was open, and whether each is a
+    /// failure; see `report`.
+    waiting_reports: Vec<(String, bool)>,
     /// Starts that finished while others are still under way.
     start_report: StartReport,
     /// Item key -> the reason of a Rework that is under way or failed.
@@ -226,11 +224,11 @@ impl App {
             view: BoardView {
                 board_name: board.name.clone(),
                 sprint_view: initial_sprint_view(&store, board.id),
+                keymap: Keymap::from_config(&config.keys),
                 ..BoardView::default()
             },
             store,
             board,
-            keymap: Keymap::from_config(&config.keys),
             config,
             config_path: Some(crate::config::plugin_config_dir().join("config.toml")),
             should_quit: false,
@@ -244,8 +242,7 @@ impl App {
             start_rx,
             planner_tx,
             planner_rx,
-            pending_status: None,
-            pending_failed: false,
+            waiting_reports: Vec::new(),
             start_report: StartReport::default(),
             rework_drafts: HashMap::new(),
             retro_work: HashMap::new(),
@@ -261,15 +258,14 @@ impl App {
         self.last_refresh.elapsed() >= interval
     }
 
-    /// Reload once if the database changed or an action asked for it.
-    ///
-    /// A finished start does both. Reloading for each would replace its
-    /// message with the item count before it was ever drawn.
+    /// Reload once if the database changed or an action asked for it; a finished
+    /// start does both. Called before each draw.
     pub fn reload_if_changed(&mut self) {
         let changed = self.db_changed();
         if std::mem::take(&mut self.reload_requested) || changed {
             self.reload();
         }
+        self.show_waiting_reports();
     }
 
     /// True when another process changed the SQLite database or its WAL.
@@ -335,7 +331,7 @@ impl App {
         let path = self.config_path.as_deref()?;
         match Config::load_from(path) {
             Ok(config) => {
-                self.keymap = Keymap::from_config(&config.keys);
+                self.view.keymap = Keymap::from_config(&config.keys);
                 self.config = config;
                 None
             }
@@ -360,6 +356,23 @@ impl App {
             self.view.events.insert(item_id, events);
         }
         Ok(())
+    }
+
+    /// The columns with more items than their WIP limit, if any.
+    fn wip_notice(&self) -> String {
+        let mut over = Vec::new();
+        for status in [Status::InProgress, Status::Review] {
+            if let Some(limit) = self.config.wip_limits.limit_for(status)
+                && let Ok(count) = self.store.count_items_in_status(self.board.id, status)
+                && count > limit
+            {
+                over.push(format!("{} {count}/{limit}", ui::status_label(status)));
+            }
+        }
+        if over.is_empty() {
+            return String::new();
+        }
+        format!("WIP over: {}", over.join(", "))
     }
 
     pub fn reload(&mut self) {
@@ -421,7 +434,7 @@ impl App {
                     }
                     self.ask_about_events(&summary.sprint);
                 }
-                self.pending_status = Some(outcome.message());
+                self.report(outcome.message(), false);
             }
             // The header shows the overdue state on every frame.
             Ok(_) => {}
@@ -533,67 +546,12 @@ impl App {
             problems.push(format!("events: {error}"));
         }
 
-        let has_problems = !problems.is_empty();
-        let mut status = if let Some(status) = self.pending_status.take() {
-            status
-        } else if !has_problems {
-            let archived = self
-                .view
-                .items
-                .iter()
-                .filter(|item| item.archived_at.is_some())
-                .count();
-            let live = self.view.items.len() - archived;
-            if archived > 0 {
-                format!("{live} items · {archived} archived")
-            } else {
-                format!("{live} items")
-            }
+        self.view.notice_is_error = !problems.is_empty();
+        self.view.notice = if problems.is_empty() {
+            self.wip_notice()
         } else {
             problems.join(" | ")
         };
-        if !self.starting.is_empty() {
-            let mut pending: Vec<String> = self
-                .starting
-                .iter()
-                .map(|(key, kind)| {
-                    let step = self.view.pending.get(key);
-                    let step = step.and_then(|pending| ui::step_label(&pending.step.as_ref()?.0));
-                    match step {
-                        Some(step) => format!("{} {key} ({step})", ui::tr(kind.label())),
-                        None => format!("{} {key}", ui::tr(kind.label())),
-                    }
-                })
-                .collect();
-            pending.sort_unstable();
-            status.push_str(&format!(" · {}", pending.join(", ")));
-        }
-        if !has_problems {
-            let limits = &self.config.wip_limits;
-            let mut over = Vec::new();
-            for column_status in [Status::InProgress, Status::Review] {
-                if let Some(limit) = limits.limit_for(column_status)
-                    && let Ok(count) = self
-                        .store
-                        .count_items_in_status(self.board.id, column_status)
-                    && count > limit
-                {
-                    over.push(format!(
-                        "{} {count}/{limit}",
-                        ui::status_label(column_status)
-                    ));
-                }
-            }
-            if !over.is_empty() {
-                status.push_str(&format!(" · WIP over: {}", over.join(", ")));
-            }
-        }
-        let failed = std::mem::take(&mut self.pending_failed);
-        if has_problems || failed {
-            self.view.error(status);
-        } else {
-            self.view.info(status);
-        }
         self.view.clamp_selection();
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
@@ -625,10 +583,12 @@ mod tests {
     use std::sync::mpsc::{self};
     use std::time::Instant;
 
+    use crossterm::event::{KeyCode, KeyModifiers};
+
     use crate::config::Config;
     use crate::domain::{Completion, Status};
     use crate::store::Store;
-    use crate::tui::app::keymap::{KeyAction, Keymap};
+    use crate::tui::app::keymap::KeyAction;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardView, SprintView};
 
@@ -649,7 +609,7 @@ mod tests {
             app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
-        assert_eq!(app.keymap.action_for('z'), Some(KeyAction::Reload));
+        assert_eq!(app.view.keymap.action_for('z'), Some(KeyAction::Reload));
 
         std::fs::write(&path, "workspace_mode = [").expect("write broken config");
         let problem = app.reload_config().expect("parse error is reported");
@@ -767,6 +727,88 @@ mod tests {
         );
     }
 
+    /// Two items are In Progress where one may be, and Herdr does not answer.
+    fn app_with_a_warning() -> App {
+        let mut app = test_app();
+        app.config = toml::from_str("[wip_limits]\nin_progress = 1").expect("config");
+        for title in ["first", "second"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        for (key, status) in [
+            ("S-1", Status::Ready),
+            ("S-1", Status::InProgress),
+            ("S-2", Status::Ready),
+        ] {
+            app.store.move_item(app.board.id, key, status).unwrap();
+        }
+        app.reload();
+        app.select_item("S-2");
+        press(&mut app, 'm');
+        let options = &app.view.move_picker.as_ref().expect("picker").options;
+        let target = options.iter().position(|to| *to == Status::InProgress);
+        app.view.move_picker.as_mut().unwrap().selected = target.expect("a legal move");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        app
+    }
+
+    fn press(app: &mut App, key: char) {
+        app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn a_warning_stays_until_the_next_key() {
+        let mut app = app_with_a_warning();
+        let warning = "S-2 -> In Progress · In Progress has 2 item(s); the WIP limit is 1";
+        assert!(app.reload_requested);
+        app.reload_if_changed();
+        app.reload();
+        assert_eq!(app.view.status, warning);
+        assert!(app.view.notice.contains("agents: "), "{}", app.view.notice);
+
+        press(&mut app, 'k');
+        assert_eq!(app.view.status, "");
+
+        // The next message replaces it.
+        press(&mut app, 'w');
+        app.reload();
+        assert_eq!(
+            app.view.status,
+            "S-1 is In Progress; only an item in Review can be returned for Rework"
+        );
+        assert!(app.view.status_is_error);
+        app.report("started S-3 as claude".to_string(), false);
+        assert_eq!(app.view.status, "started S-3 as claude");
+        assert!(!app.view.status_is_error);
+    }
+
+    /// The next key typed into the form would clear them before anybody could
+    /// read them.
+    #[test]
+    fn what_workers_report_waits_until_the_overlay_is_closed() {
+        let mut app = app_with_a_warning();
+        press(&mut app, 'n');
+        app.report("start S-3: herdr timed out".to_string(), true);
+        app.report("started S-4 as claude".to_string(), false);
+        for key in ['a', 'b'] {
+            app.reload_if_changed();
+            press(&mut app, key);
+        }
+        assert_eq!(app.view.status, "");
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        app.reload_if_changed();
+        assert_eq!(
+            app.view.status,
+            "new item cancelled · start S-3: herdr timed out · started S-4 as claude"
+        );
+        assert!(app.view.status_is_error);
+        press(&mut app, 'k');
+        app.reload_if_changed();
+        assert_eq!(app.view.status, "", "only once");
+    }
+
     #[test]
     fn db_changes_from_another_connection_are_detected() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -781,7 +823,6 @@ mod tests {
             view: BoardView::default(),
             store,
             board: board.clone(),
-            keymap: Keymap::default(),
             config: Config::default(),
             config_path: None,
             should_quit: false,
@@ -795,8 +836,7 @@ mod tests {
             start_rx,
             planner_tx,
             planner_rx,
-            pending_status: None,
-            pending_failed: false,
+            waiting_reports: Vec::new(),
             start_report: StartReport::default(),
             rework_drafts: HashMap::new(),
             retro_work: HashMap::new(),

@@ -204,7 +204,7 @@ impl Keymap {
             .map(|(_, action)| *action)
     }
 
-    fn get(&self, action: KeyAction) -> char {
+    pub fn get(&self, action: KeyAction) -> char {
         match action {
             KeyAction::NewItem => self.new_item,
             KeyAction::Edit => self.edit,
@@ -304,7 +304,7 @@ mod tests {
         let mut app = test_app();
         let mut keys = std::collections::HashMap::new();
         keys.insert("new_item".to_string(), "N".to_string());
-        app.keymap = Keymap::from_config(&keys);
+        app.view.keymap = Keymap::from_config(&keys);
 
         app.handle_key(KeyCode::Char('N'), KeyModifiers::NONE);
         assert!(app.view.new_item.is_some(), "the override opens the form");

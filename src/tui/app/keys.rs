@@ -39,7 +39,7 @@ impl App {
         }
     }
 
-    fn has_modal(&self) -> bool {
+    pub(super) fn has_modal(&self) -> bool {
         self.view.active_modal().is_some()
     }
 
@@ -164,6 +164,8 @@ impl App {
             self.should_quit = true;
             return;
         }
+        // What the last action came to has been read by now.
+        self.view.info("");
         // The topmost open overlay owns every key; see `BoardView::open_modals`.
         match self.view.active_modal() {
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),
@@ -357,7 +359,7 @@ impl App {
             KeyCode::Char(character)
                 if !modifiers.contains(KeyModifiers::CONTROL)
                     && !modifiers.contains(KeyModifiers::ALT)
-                    && self.keymap.action_for(character) == Some(KeyAction::Reload) =>
+                    && self.view.keymap.action_for(character) == Some(KeyAction::Reload) =>
             {
                 self.refresh_item_detail(false);
             }
@@ -441,7 +443,7 @@ impl App {
         if let KeyCode::Char(character) = code
             && !modifiers.contains(KeyModifiers::CONTROL)
             && !modifiers.contains(KeyModifiers::ALT)
-            && let Some(action) = self.keymap.action_for(character)
+            && let Some(action) = self.view.keymap.action_for(character)
         {
             self.run_key_action(action);
             return;

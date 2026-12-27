@@ -40,7 +40,18 @@ pub fn set_locale(name: &str) {
 }
 
 pub(super) fn locale() -> Locale {
+    #[cfg(test)]
+    if let Some(locale) = TEST_LOCALE.get() {
+        return locale;
+    }
     *LOCALE.get_or_init(|| Locale::En)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The language of one test: `LOCALE` is shared by all of them.
+    pub(super) static TEST_LOCALE: std::cell::Cell<Option<Locale>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Translate a fixed TUI string. Unknown strings fall back to English.
@@ -71,6 +82,13 @@ pub fn tr(text: &'static str) -> &'static str {
         "Reload" => "刷新",
         "Help" => "帮助",
         "Quit" => "退出",
+        "Edit" => "编辑",
+        "Changes" => "改动",
+        "Agent review" => "审核",
+        "Accept" => "接受",
+        "Archive" => "归档",
+        "Restore" => "恢复",
+        "Clear" => "清除标记",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -439,6 +457,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "{}: its agent, tab and workspace are closed" => {
             "{} 的 Agent 已退出，标签页和工作区也已关闭"
         }
+        "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
         "diff opened in a pane" => "已在窗格中打开改动",

@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::i18n::{fill, tr};
 use super::theme::{accent, on_accent, selection_bg};
-use super::{pending_label, truncate_chars};
+use super::{fit_line, pending_label, step_label};
 use crate::domain::{
     CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint,
     SprintState, Status,
@@ -32,6 +32,7 @@ fn sprint_schedule(sprint: &Sprint) -> String {
     }
 }
 
+/// The board and its sprint in the border, and the status line inside.
 pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     let sprint_label = match view.sprint_view {
         SprintView::Sprint(id) => view
@@ -54,9 +55,9 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     };
 
     let filter = if view.filter_mode {
-        format!("  ·  filter: {}_", view.filter)
+        format!("filter: {}_  ·  ", view.filter)
     } else if !view.filter.is_empty() {
-        format!("  ·  filter: {}", view.filter)
+        format!("filter: {}  ·  ", view.filter)
     } else {
         String::new()
     };
@@ -89,14 +90,7 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         Style::default()
     };
 
-    // Errors stand out in red so a failed action is not mistaken for the
-    // normal item count.
-    let status_style = if view.status_is_error {
-        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default()
-    };
-    let title = Line::from(vec![
+    let mut title = Line::from(vec![
         Span::styled(
             " Scrum ",
             Style::default()
@@ -104,21 +98,90 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .bg(accent())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::raw(format!("  {}  ·  ", view.board_name)),
-        Span::styled(
-            view.product_goal
-                .as_deref()
-                .map(|goal| format!("◆ {}  ·  ", truncate_chars(goal, 48)))
-                .unwrap_or_default(),
-            Style::default().fg(accent()),
-        ),
+        Span::raw(format!("  {}  ·  {filter}", view.board_name)),
         Span::styled(sprint_label, sprint_style),
-        Span::raw(format!("{filter}  ·  ")),
-        Span::styled(view.status.as_str(), status_style),
+        Span::raw(" "),
     ]);
+    let width = usize::from(area.width.saturating_sub(2));
+    if let Some(goal) = &view.product_goal {
+        // The goal gives way to the sprint, down to a few words.
+        let space = width.saturating_sub(title.width() + 5).clamp(16, 48);
+        let goal = Span::styled(format!("◆ {goal}"), Style::default().fg(accent()));
+        let goal = fit_line(Line::from(goal), space);
+        title.spans.splice(2..2, goal.spans);
+        title.spans.insert(3, Span::raw("  ·  "));
+    }
 
-    let header = Paragraph::new(title).block(Block::default().borders(Borders::ALL));
-    frame.render_widget(header, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(fit_line(title, width));
+    let status = Paragraph::new(fit_line(status_line(view), width)).block(block);
+    frame.render_widget(status, area);
+}
+
+/// What the last action came to, then what is true at the moment. The end is
+/// lost first if there is not enough room.
+fn status_line(view: &BoardView) -> Line<'static> {
+    // Errors stand out in red so a failed action is not mistaken for the
+    // normal item count.
+    let style = |is_error| {
+        if is_error {
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        }
+    };
+    let mut parts = vec![(view.status.clone(), style(view.status_is_error))];
+    if !view.marked.is_empty() {
+        let count = view.marked.len().to_string();
+        parts.push((
+            fill("{} marked", &[count]),
+            Style::default().fg(Color::Green),
+        ));
+    }
+    parts.push((operations(view), Style::default().fg(Color::Yellow)));
+    parts.push((view.notice.clone(), style(view.notice_is_error)));
+    parts.push((item_count(view), style(false)));
+
+    let mut spans = Vec::new();
+    for (text, style) in parts {
+        // An error of Git or the store may have several lines.
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let text = lines.collect::<Vec<_>>().join(" · ");
+        if text.is_empty() {
+            continue;
+        }
+        if !spans.is_empty() {
+            spans.push(Span::raw("  ·  "));
+        }
+        spans.push(Span::styled(text, style));
+    }
+    Line::from(spans)
+}
+
+fn item_count(view: &BoardView) -> String {
+    let archived = view.items.iter().filter(|item| item.archived_at.is_some());
+    let archived = archived.count();
+    let live = view.items.len() - archived;
+    if archived > 0 {
+        format!("{live} items · {archived} archived")
+    } else {
+        format!("{live} items")
+    }
+}
+
+/// What the workers are doing, such as `starting S-1 (running setup)`.
+fn operations(view: &BoardView) -> String {
+    let operation = |(key, pending): (&String, &PendingOperation)| {
+        let kind = tr(pending.kind.label());
+        match pending.step.as_ref().and_then(|(step, _)| step_label(step)) {
+            Some(step) => format!("{kind} {key} ({step})"),
+            None => format!("{kind} {key}"),
+        }
+    };
+    let mut operations: Vec<String> = view.pending.iter().map(operation).collect();
+    operations.sort_unstable();
+    operations.join(", ")
 }
 
 pub(super) fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
@@ -492,9 +555,13 @@ mod tests {
 
     use ratatui::text::Line;
 
+    use std::time::Instant;
+
     use crate::domain::{ReviewState, Status};
+    use crate::service::PreparationStep;
     use crate::tui::app::{BoardView, SpawnKind};
     use crate::tui::ui::draw;
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
 
     #[test]
@@ -506,6 +573,113 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    /// The first two rows of a board that is 80 columns wide.
+    fn header(view: &BoardView) -> [String; 2] {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        terminal.draw(|frame| draw(frame, view)).expect("draw");
+        let buffer = terminal.backend().buffer();
+        [0, 1].map(|row| {
+            let mut text = String::new();
+            let mut covered = 0;
+            for x in 0..80 {
+                if covered > 0 {
+                    // The second half of a wide character.
+                    covered -= 1;
+                    continue;
+                }
+                let symbol = buffer[(x, row)].symbol();
+                covered = Span::raw(symbol).width().saturating_sub(1);
+                text.push_str(symbol);
+            }
+            text
+        })
+    }
+
+    /// A board with a long goal and sprint name, in both languages.
+    fn crowded_views() -> [(Locale, BoardView); 2] {
+        [
+            (
+                Locale::En,
+                "Everybody can plan a sprint and ",
+                "automatic-rework-and-review-",
+            ),
+            (
+                Locale::Zh,
+                "每个人都能在看板上规划冲刺并",
+                "自动返工与自动审核的冲刺",
+            ),
+        ]
+        .map(|(locale, goal, name)| {
+            let sprint = Sprint {
+                name: name.repeat(4),
+                ..burndown_sprint()
+            };
+            let view = BoardView {
+                product_goal: Some(goal.repeat(4)),
+                sprint_view: SprintView::Sprint(sprint.id),
+                sprints: vec![sprint.clone()],
+                sprint: Some(sprint),
+                ..sample_view()
+            };
+            (locale, view)
+        })
+    }
+
+    #[test]
+    fn a_message_has_room_next_to_long_names() {
+        for (locale, mut view) in crowded_views() {
+            TEST_LOCALE.set(Some(locale));
+            view.filter = "retry".to_string();
+            let failure = "S-7 is Backlog; only an item in Review can be returned for Rework";
+            view.error(failure);
+            let [title, status] = header(&view);
+            assert_eq!(status, format!("│{failure}  ·  1 items │"));
+            assert!(title.contains("filter: retry  ·  ◆ "), "{title}");
+            assert!(title.contains("…  ·  ⚠ viewing "), "{title}");
+            let end = title.trim_end_matches(['─', '┐']);
+            assert!(end.ends_with('…'), "{title}");
+        }
+    }
+
+    #[test]
+    fn a_message_that_is_too_long_ends_in_an_ellipsis() {
+        for (locale, mut view) in crowded_views() {
+            TEST_LOCALE.set(Some(locale));
+            for start in ["", "x"] {
+                view.error(format!("{start}{}", "合并失败：".repeat(20)));
+                let [_, status] = header(&view);
+                assert!(
+                    status.starts_with(&format!("│{start}合并失败：")),
+                    "{status}"
+                );
+                let end = status.trim_end_matches([' ', '│']);
+                assert!(end.ends_with('…'), "{status}");
+                assert!(Span::raw(end).width() >= 78, "{status}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_status_line_shows_what_goes_on_after_the_message() {
+        let mut view = sample_view();
+        view.notice = "WIP over: Review 3/2".to_string();
+        view.marked.insert("S-1".to_string());
+        let start = PendingOperation {
+            kind: SpawnKind::Start,
+            step: Some((PreparationStep::CopyFiles(3), Instant::now())),
+        };
+        view.pending.insert("S-2".to_string(), start);
+        view.pending
+            .insert("S-1".to_string(), SpawnKind::Review.into());
+        view.error("git failed:\n\n  not a repository\n");
+        assert_eq!(
+            status_line(&view).to_string(),
+            "git failed: · not a repository  ·  1 marked  ·  reviewing S-1, \
+             starting S-2 (copying ignored files (3))  ·  WIP over: Review 3/2  ·  1 items"
+        );
+        assert_eq!(status_line(&BoardView::default()).to_string(), "0 items");
     }
 
     #[test]

@@ -8,6 +8,7 @@ use super::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkForm, MovePicker, NewItemForm, NoteForm,
     PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
 };
+use super::keymap::Keymap;
 use crate::domain::{
     CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview,
     ScrumEvent, Sprint, SprintSnapshot, Status,
@@ -365,9 +366,16 @@ pub struct BoardView {
     pub help_open: bool,
     /// Vertical offset of the help overlay, in rendered lines.
     pub help_scroll: u16,
+    /// What the last action came to; empty from the next key on. A reload
+    /// leaves it alone.
     pub status: String,
     /// Whether `status` is an error, so the header can colour it.
     pub status_is_error: bool,
+    /// What the last reload has to say: its problems, or else the columns over
+    /// their WIP limit.
+    pub notice: String,
+    pub notice_is_error: bool,
+    pub keymap: Keymap,
     pub herdr_version: String,
     /// Vertical offset of the Details panel, in rendered lines.
     pub details_scroll: u16,
@@ -473,14 +481,17 @@ impl BoardView {
 
     /// Show an informational status line (default colour).
     pub fn info(&mut self, message: impl Into<String>) {
-        self.status = message.into();
-        self.status_is_error = false;
+        self.set_status(message.into(), false);
     }
 
     /// Show an error status line (rendered in a warning colour).
     pub fn error(&mut self, message: impl Into<String>) {
-        self.status = message.into();
-        self.status_is_error = true;
+        self.set_status(message.into(), true);
+    }
+
+    pub(super) fn set_status(&mut self, message: String, is_error: bool) {
+        self.status = message;
+        self.status_is_error = is_error;
     }
 
     /// A closed sprint is shown read-only so history cannot be rewritten.

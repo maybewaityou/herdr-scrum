@@ -308,8 +308,7 @@ impl App {
                 view.message = Some(message);
                 view.show_action.set(!failed);
             }
-            _ if failed => self.view.error(message),
-            _ => self.view.info(message),
+            _ => self.report(message, failed),
         }
     }
 

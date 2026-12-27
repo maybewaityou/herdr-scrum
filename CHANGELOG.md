@@ -64,7 +64,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
   the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
   gives `D` to another action, that entry is ignored now; choose another character.
-  For a Done item that the finalizer merged, it shows what the merge brought in.
+  For a Done item that the finalizer merged, it shows what the merge brought in. Its
+  worktree is gone by then, so the default runs if your command uses `{worktree}`.
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
   `[boards.<slug>.review]`. It is off by default. An item that is moved to Review
   explicitly, normally with a Completion Report, has its Definition of Done checks
@@ -118,8 +119,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   checkout, or after a change of the check's command, they run as before. The
   database moves to schema v22.
 - The TUI history shows the result of every check run.
-- The TUI footer shows `f`. It drops the least important hints until the rest
-  fits, so narrow terminals show more of them than before.
+- The TUI footer follows the selected item: `D`, `w`, `v` and `d` in Review, `D`,
+  `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
+  while there are any. It shows the keys set under `[keys]`. In a narrow window the
+  hints that help least go first; `?` and `q` always stay.
+- The TUI header has a line of its own for what an action came to. The board, the
+  Product Goal and the sprint moved into its border. The number of marked items
+  stays there for as long as there are any.
 - `w` on the board is now taken by the new `rework` action. If you had bound
   another action to `w` under `[keys]`, that binding is ignored until you also
   bind `rework` to a free key.
@@ -196,8 +202,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the
   background no longer waits for it either.
-- The TUI no longer replaces the error of a failed start with the item count when
-  the start had written to the database.
+- The TUI shows the result or error of every action. It came last in the header, so
+  a long sprint name or Product Goal left no room for it, and a key that did not
+  apply seemed to do nothing. Now it has the whole line, and ends in `…` if it is
+  still too long.
+- The TUI no longer replaces warnings and errors with the item count when it
+  reloads. They stay until the next key or the next message. What a background
+  start or merge reports while a form is open is shown after that is closed.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
 - `item block --reason` no longer fails on an item that is blocked by its agent.

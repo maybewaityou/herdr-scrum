@@ -7,6 +7,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 
 use crate::domain::{CheckState, ReviewState};
 use crate::service::PreparationStep;
@@ -69,7 +70,7 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     draw_header(frame, view, chunks[0]);
     draw_columns(frame, view, chunks[1]);
     draw_details(frame, view, chunks[2]);
-    draw_footer(frame, chunks[3]);
+    draw_footer(frame, view, chunks[3]);
 
     // Paint bottom-up so the overlay that owns the keyboard is on top.
     for modal in view.open_modals().into_iter().rev() {
@@ -226,7 +227,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
 }
 
 /// A step of the Preparation. `None` once it is over: the start itself goes on.
-pub fn step_label(step: &PreparationStep) -> Option<String> {
+fn step_label(step: &PreparationStep) -> Option<String> {
     match step {
         PreparationStep::CopyFiles(count) => {
             Some(fill("copying ignored files ({})", &[count.to_string()]))
@@ -246,12 +247,28 @@ fn pending_label(pending: &PendingOperation) -> String {
     }
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        text.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
+/// `line` in at most `width` terminal columns. One that is cut ends in `…`.
+fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
+    if line.width() <= width {
+        return line;
     }
+    let mut left = width.saturating_sub(1);
+    let mut spans = Vec::new();
+    for span in line.spans {
+        let mut text = String::new();
+        for character in span.content.chars() {
+            let character_width = Span::raw(character.to_string()).width();
+            if character_width > left {
+                text.push('…');
+                spans.push(Span::styled(text, span.style));
+                return Line::from(spans);
+            }
+            left -= character_width;
+            text.push(character);
+        }
+        spans.push(Span::styled(text, span.style));
+    }
+    Line::from(spans)
 }
 
 fn active_style() -> Style {
