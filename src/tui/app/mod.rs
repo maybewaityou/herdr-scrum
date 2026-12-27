@@ -394,14 +394,20 @@ impl App {
                         Err(error) => problems.push(format!("agent sync: {error:#}")),
                     }
                 }
-                match auto_review::advance(&mut self.store, &herdr, &self.board, &self.config) {
-                    Ok(checks) => {
-                        // The cards show the rounds that go well.
-                        let steps = checks.steps.iter().filter(|step| step.is_problem());
-                        problems.extend(steps.map(ToString::to_string));
-                        problems.extend(checks.warnings);
+                match auto_review::advance(
+                    &mut self.store,
+                    &herdr,
+                    &self.board,
+                    &self.config,
+                    &sync.updates,
+                ) {
+                    Ok(progress) => {
+                        // The cards show what goes well.
+                        let notices = progress.notices.iter().filter(|it| it.is_problem());
+                        problems.extend(notices.map(ToString::to_string));
+                        problems.extend(progress.warnings);
                     }
-                    Err(error) => problems.push(format!("DoD checks: {error:#}")),
+                    Err(error) => problems.push(format!("Automatic Review: {error:#}")),
                 }
             }
             Err(error) => {
@@ -466,6 +472,10 @@ impl App {
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
             Err(error) => problems.push(format!("check rounds: {error}")),
+        }
+        match auto_review::current(&self.store, &self.config, &self.board) {
+            Ok(reviews) => self.view.auto_reviews = reviews,
+            Err(error) => problems.push(format!("Automatic Review: {error:#}")),
         }
         self.view.completions.clear();
         for item in &self.view.items {

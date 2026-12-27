@@ -13,7 +13,7 @@ use super::i18n::{fill, tr};
 use super::theme::accent;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
-    CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ReviewState, Status,
+    AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ReviewState, Status,
 };
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
@@ -102,6 +102,12 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             lines.push(Line::from(Span::styled(
                 format!("checks:      {}", check_text(round)),
                 Style::default().fg(check_color(round.state)),
+            )));
+        }
+        if let Some(review) = view.auto_review(item.id) {
+            lines.push(Line::from(Span::styled(
+                format!("auto review: {}", auto_review_text(review)),
+                Style::default().fg(Color::Yellow),
             )));
         }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
@@ -391,6 +397,13 @@ pub(super) fn draw_item_detail(
     if let Some(dod) = dod {
         push_dod_entries(&mut lines, dod, usize::MAX);
     }
+    if let Some(review) = view.auto_review(item.id) {
+        detail_section(&mut lines, "Automatic Review");
+        lines.push(Line::from(Span::styled(
+            format!("  {}", auto_review_text(review)),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
 
     detail_section(&mut lines, "Meta");
     let sprint_label = match item.sprint_id {
@@ -533,10 +546,21 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
 }
 
 fn check_text(round: &CheckRound) -> String {
-    let detail = round
-        .detail()
-        .map(|(template, value)| format!(" · {}", fill(template, &[value])));
-    format!("{}{}", tr(round.state.label()), detail.unwrap_or_default())
+    with_detail(round.state.label(), round.detail())
+}
+
+fn auto_review_text(review: &AutoReview) -> String {
+    let detail = review.detail().map(|(template, value)| {
+        let note = review.note_template();
+        let note = note.map(|(note, values)| fill(note, &values));
+        (template, note.unwrap_or(value))
+    });
+    with_detail(review.step.label(), detail)
+}
+
+fn with_detail(label: &'static str, detail: Option<(&'static str, String)>) -> String {
+    let detail = detail.map(|(template, value)| format!(" · {}", fill(template, &[value])));
+    format!("{}{}", tr(label), detail.unwrap_or_default())
 }
 
 fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
@@ -586,12 +610,26 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use crate::domain::{
-        CheckRound, CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce, ItemEvent,
-        Status,
+        AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
+        DodStatus, Enforce, ItemEvent, Status, StopCause,
     };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
+
+    fn render(view: &BoardView, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, height)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, view))
+            .expect("draw should succeed");
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
 
     #[test]
     fn renders_item_detail_overlay_contents() {
@@ -658,19 +696,6 @@ mod tests {
         // The two lines moved from the history to their own section.
         assert_eq!(view.details_line_count(), without);
 
-        let render = |view: &_, height: u16| {
-            let mut terminal = Terminal::new(TestBackend::new(120, height)).expect("terminal");
-            terminal
-                .draw(|frame| draw(frame, view))
-                .expect("draw should succeed");
-            terminal
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>()
-        };
         let pane = render(&view, 40);
         assert!(pane.contains("report:      added a retry"), "{pane}");
 
@@ -686,6 +711,53 @@ mod tests {
 
         view.completions.insert(1, Completion::Missing);
         assert!(render(&view, 60).contains("the agent stopped without reporting completion"));
+    }
+
+    #[test]
+    fn an_automatic_review_is_shown_while_it_needs_somebody() {
+        let mut view = sample_view();
+        let item = view.items[0].clone();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.item_detail = Some(ItemDetailView {
+            item: item.clone(),
+            events: Vec::new(),
+            scroll: 0,
+        });
+        let without = view.details_line_count();
+        let mut review = auto_review(item.id, AutoReviewStep::Reviewing);
+        let mut screen = |review: &AutoReview| -> (usize, String) {
+            view.auto_reviews.insert(item.id, review.clone());
+            let overlay = render(&view, 60);
+            (view.details_line_count() - without, overlay)
+        };
+        let (lines, overlay) = screen(&review);
+        assert_eq!(lines, 0, "the review round says it");
+        assert!(!overlay.contains("Automatic Review"), "{overlay}");
+
+        review.step = AutoReviewStep::Returning;
+        let (lines, overlay) = screen(&review);
+        assert_eq!(lines, 1);
+        assert!(overlay.contains("Automatic Review"), "{overlay}");
+        assert!(
+            overlay.contains("  returning for Rework · the next sync does it"),
+            "{overlay}"
+        );
+        review.opened_at = Some("2026-12-26T00:00:01Z".to_string());
+        let (_, overlay) = screen(&review);
+        assert!(
+            overlay.contains("  returning for Rework · tab w9:t1"),
+            "{overlay}"
+        );
+
+        review.step = AutoReviewStep::Stopped;
+        review.stop_cause = Some(StopCause::ReworkLimit);
+        review.note = Some("no tests".to_string());
+        let (lines, overlay) = screen(&review);
+        assert_eq!(lines, 1);
+        assert!(
+            overlay.contains("  needs you · no automatic Rework left; no tests"),
+            "{overlay}"
+        );
     }
 
     #[test]

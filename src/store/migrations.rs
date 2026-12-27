@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 22;
+pub const SCHEMA_VERSION: i64 = 23;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -134,6 +134,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 22 {
         conn.execute_batch(SCHEMA_V22)?;
+        conn.pragma_update(None, "user_version", 22)?;
+    }
+
+    if version < 23 {
+        conn.execute_batch(SCHEMA_V23)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -618,4 +623,38 @@ CREATE TABLE IF NOT EXISTS item_check (
 CREATE INDEX IF NOT EXISTS idx_check_item ON item_check(item_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_check
   ON item_check(item_id) WHERE state IN ('pending','running');
+"#;
+
+/// v23 (M14) adds how far Automatic Review has come with an item: one row per
+/// visit to Review, the current one without `superseded_at`.
+///
+/// `head_commit` is what the current step judges, `review_id` the round of the
+/// Reviewer it started, and `reason` what the item goes back with. `opened_at`
+/// is when a process set out to do the step, in the tab `tab_id`. A stopped one
+/// has a `stop_cause`, and `announced_at` once the human was told. Like the
+/// rounds it coordinates, it is about the running Herdr session, so it is not
+/// backed up or restored. The history keeps the Reworks, which limit it, but
+/// after a restore not the commits they were about: the next report is then
+/// reviewed in any case.
+const SCHEMA_V23: &str = r#"
+CREATE TABLE IF NOT EXISTS auto_review (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  requested_at TEXT NOT NULL,
+  step TEXT NOT NULL DEFAULT 'checking'
+    CHECK(step IN ('checking','asking','reviewing','returning','approved','stopped')),
+  head_commit TEXT,
+  review_id INTEGER REFERENCES item_review(id),
+  reason TEXT,
+  stop_cause TEXT,
+  note TEXT,
+  opened_at TEXT,
+  workspace_id TEXT,
+  tab_id TEXT,
+  announced_at TEXT,
+  superseded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_auto_review_item ON auto_review(item_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_auto_review
+  ON auto_review(item_id) WHERE superseded_at IS NULL;
 "#;

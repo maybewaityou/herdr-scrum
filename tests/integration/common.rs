@@ -224,6 +224,7 @@ case "$1" in
           echo '{"error":{"code":"agent_blocked","message":"agent is waiting for input"}}' >&2
           exit 1
         fi
+        while [ "$2" = start ] && [ -f "$state/agents_slow" ]; do sleep 0.05; done
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;

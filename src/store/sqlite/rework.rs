@@ -16,6 +16,9 @@ use crate::domain::{EventKind, Item, Rework, ReworkBy, Status};
 pub struct NewRework<'a> {
     pub by: ReworkBy,
     pub reason: &'a str,
+    /// The commit that was not accepted, if it is known. Automatic Review does
+    /// not judge it a second time.
+    pub commit: Option<&'a str>,
 }
 
 /// Where the agent that was started for a Rework runs.
@@ -71,7 +74,7 @@ impl Store {
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         ensure_reworkable(&tx, &item)?;
-        apply_transition(
+        let event_id = apply_transition(
             &tx,
             &item,
             Status::InProgress,
@@ -79,6 +82,12 @@ impl Store {
             rework.by.event_kind(),
             Some(rework.reason),
         )?;
+        if let Some(commit) = rework.commit {
+            tx.execute(
+                "UPDATE item_event SET payload_json = json_object('commit', ?1) WHERE id = ?2",
+                params![commit, event_id],
+            )?;
+        }
         match new_agent {
             Some(agent) => {
                 tx.execute(
@@ -131,6 +140,7 @@ mod tests {
         NewRework {
             by: ReworkBy::Human,
             reason,
+            commit: None,
         }
     }
 
@@ -214,7 +224,8 @@ mod tests {
             (ReworkBy::AutomaticReview, "first"),
             (ReworkBy::Human, "second"),
         ] {
-            let rework = NewRework { by, reason };
+            let commit = None;
+            let rework = NewRework { by, reason, commit };
             store
                 .rework_item(board.id, &item.key, rework, None)
                 .expect("rework");

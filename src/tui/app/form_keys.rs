@@ -211,8 +211,8 @@ impl App {
                         for warning in &outcome.warnings {
                             message.push_str(&format!(" · {warning}"));
                         }
-                        for step in &outcome.check_steps {
-                            message.push_str(&format!(" · {step}"));
+                        for notice in &outcome.review_notices {
+                            message.push_str(&format!(" · {notice}"));
                         }
                         self.view.info(message);
                         self.pending_select = Some(item.key);

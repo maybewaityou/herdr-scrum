@@ -100,6 +100,9 @@ pub enum StoreError {
     #[error("item {0} has no pending review")]
     ReviewNotFound(String),
 
+    #[error("item {0} was reported again or left Review")]
+    AutoReviewOver(String),
+
     #[error("review token for {0} does not match the reviewer's token")]
     ReviewTokenMismatch(String),
 

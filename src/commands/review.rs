@@ -5,9 +5,11 @@ use crate::cli::{
     ReviewVerdictArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{DodVerdict, Enforce, ItemReview, ReviewVerdict, Status, parse_dod_verdicts};
-use crate::herdr::Herdr;
+use crate::herdr::{Herdr, own_pane_id};
+use crate::service::auto_review;
 use crate::service::moves::apply_link_side_effects;
 use crate::service::{
     MoveOptions, ReviewOptions, move_one, refresh_item_badges, refresh_workspace_summary,
@@ -21,6 +23,12 @@ pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()>
         ReviewCommand::Finish(args) => finish(args, ctx),
         ReviewCommand::Cancel(args) => cancel(args, ctx),
         ReviewCommand::Show(args) => show(args, ctx),
+        ReviewCommand::Continue(args) => {
+            let mut store = Store::open_default().context("open scrum database")?;
+            let board = resolve_board(&mut store, ctx)?.board;
+            let out = &mut std::io::stdout();
+            auto_review::run_steps(&mut store, &board, ctx.config, &args.key, args.id, out)
+        }
     }
 }
 
@@ -31,30 +39,12 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let config = ctx.config;
-    let agent_kind = args
-        .agent
-        .unwrap_or_else(|| config.review_for(&board.slug).agent);
-    let agent_args = if args.agent_args.is_empty() {
-        config.agent_args_for(&agent_kind)
-    } else {
-        args.agent_args.clone()
-    };
-
-    let mut outcome = request_review(
-        &mut store,
-        &board,
-        &item,
-        &ReviewOptions {
-            agent_kind,
-            agent_args,
-            dry_run: args.dry_run,
-            workspace_mode: config.workspace_mode_for(&board.slug),
-            base_branch: config.base_branch_for(&board.slug),
-            language: config.agent_language(),
-            dod: config.dod_for(&board.slug).items.clone(),
-        },
-    )?;
+    let mut options = ReviewOptions::from_config(ctx.config, &board, args.agent);
+    options.dry_run = args.dry_run;
+    if !args.agent_args.is_empty() {
+        options.agent_args = args.agent_args;
+    }
+    let mut outcome = request_review(&mut store, &board, &item, &options)?;
 
     // The brief carries the one-time token. Only a dry run prints it; a real
     // review start must not leak it through `--json` output.
@@ -144,6 +134,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let before = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let automatic = auto_review::awaits_verdict(&store, config, &board, &before)?;
     let mut outcome = store
         .finish_review(
             board.id,
@@ -189,6 +180,15 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
+    let progress = auto_review::after_review(
+        &mut store,
+        &herdr,
+        &board,
+        config,
+        &args.key,
+        &outcome.review,
+    )?;
+    warnings.extend(progress.warnings);
 
     for warning in &warnings {
         eprintln!("warning: {warning}");
@@ -210,6 +210,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             ),
             None => println!("{}", serde_json::to_string_pretty(&outcome)?),
         }
+        print_notices(&progress.notices, None, true);
         return Ok(());
     }
 
@@ -226,6 +227,11 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             (ReviewVerdict::Approved, _) => println!(
                 "{} review approved; item stays in Review (accept with `item move {} done`)",
                 outcome.item.key, outcome.item.key
+            ),
+            // Another process may be faster, and there is no notice then.
+            (ReviewVerdict::Rejected, _) if automatic => println!(
+                "{} review rejected; Automatic Review takes it from here",
+                outcome.item.key
             ),
             (ReviewVerdict::Rejected, _) => println!(
                 "{} review rejected; item stays in Review (a human can return it with `item rework`)",
@@ -248,6 +254,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 .unwrap_or_default()
         );
     }
+    print_notices(&progress.notices, None, false);
     Ok(())
 }
 
@@ -293,15 +300,28 @@ fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let review = store.cancel_review(board.id, &args.key, args.note.as_deref())?;
+    let progress = auto_review::after_cancelled_review(
+        &mut store,
+        &Herdr::new(),
+        &board,
+        ctx.config,
+        &args.key,
+        &review,
+        own_pane_id().as_deref(),
+    )?;
+    for warning in &progress.warnings {
+        eprintln!("warning: {warning}");
+    }
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&review)?);
-        return Ok(());
+    } else {
+        println!("cancelled the pending review for {}", args.key);
+        if let Some(note) = &review.note {
+            println!("note: {note}");
+        }
     }
-    println!("cancelled the pending review for {}", args.key);
-    if let Some(note) = &review.note {
-        println!("note: {note}");
-    }
+    print_notices(&progress.notices, None, args.json);
     Ok(())
 }
 

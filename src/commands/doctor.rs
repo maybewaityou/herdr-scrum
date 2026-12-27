@@ -145,12 +145,15 @@ fn report_dod(config: &config::Config) {
     }
 }
 
-/// Where Automatic Review is on, whether it has something to do.
+/// Where Automatic Review is on, and what keeps it from running.
 fn report_automatic_review(config: &config::Config) {
     let mut boards: Vec<_> = config
         .boards
         .iter()
-        .filter(|(_, board)| board.review.auto.is_some() || board.review.auto_done.is_some())
+        .filter(|(_, board)| {
+            let review = &board.review;
+            review.auto.is_some() || review.auto_done.is_some() || review.max_rework.is_some()
+        })
         .map(|(slug, _)| (format!("boards.{slug}.review"), slug.as_str()))
         .collect();
     boards.sort();
@@ -164,13 +167,16 @@ fn report_automatic_review(config: &config::Config) {
                 "[{name}]: WARNING auto does not run together with auto_done, which would \
                  take items to Done without a human; turn one of them off"
             );
-        } else if review.automatic() && !config.dod_for(slug).gate_active() {
-            println!(
-                "[{name}]: WARNING auto has nothing to run; the Definition of Done has no \
-                 checks or enforce = off"
-            );
         } else if review.automatic() {
-            println!("[{name}]: OK (auto = true)");
+            let checks = if config.dod_for(slug).gate_active() {
+                ""
+            } else {
+                ", no DoD checks to run before the Reviewer"
+            };
+            println!(
+                "[{name}]: OK (auto = true, max_rework = {}{checks})",
+                review.max_rework
+            );
         }
     }
 }

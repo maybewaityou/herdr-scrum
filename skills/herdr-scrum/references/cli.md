@@ -130,7 +130,7 @@ reason and `--from-file`, or neither, is an error.
   the reason cannot be delivered or the new agent does not start.
 
 The event is `rework_requested`, with the whole reason as its note.
-`auto_rework_requested` is reserved for Automatic Review. The JSON result:
+Automatic Review records `auto_rework_requested` instead. The JSON result:
 
 ```json
 {
@@ -623,14 +623,26 @@ saying whether a human or an agent owns the block. `--since` accepts `24h`,
 ### Automatic Review
 
 With `[review] auto = true` (or `[boards.<slug>.review] auto = true`), an explicit
-move to Review runs the Definition of Done checks in a Herdr tab. The item stays in
-Review whatever the result.
+move to Review runs the Definition of Done checks in a Herdr tab and then starts a
+Reviewer. A rejected item goes back for Rework, up to `max_rework` times in a row; so
+does one with a failed check under `enforce = "block"`. An approved one stays in Review
+for the human.
 
-- `item move <key> review` prints what happens: `running the DoD checks in tab ID`,
-  `the DoD checks have already passed on commit C`, or `the next sync starts the DoD
-  checks (REASON)` when Herdr cannot be reached, for example from a sandbox. With
-  `--json` that goes to stderr.
-- A move that `sync` makes because the agent stopped does not start them.
+- `item move <key> review` and `item review finish` print what happens next, such as
+  `running the DoD checks in tab ID`, `starting a Reviewer from tab ID` or `returning it
+  for Rework from tab ID`. `the next sync ... (REASON)` means that Herdr cannot be
+  reached, for example from a sandbox, and `<key> needs you: ...` that it is the human's
+  turn. With `--json` that goes to stderr.
+- A move that `sync` makes because the agent stopped does not start it. Nothing follows
+  from a review that a human starts, nor from `item check`, unless Automatic Review is
+  waiting for those checks.
+- A report without a new commit since the last Rework is not reviewed: the item stays in
+  Review and the human is notified. Reporting once more without a new commit does
+  nothing. Outside of `worktree` mode, uncommitted changes count as new work.
+- `item show --json` → `auto_review` is `null` or an object with `step` (`checking`,
+  `asking` for a Reviewer, `reviewing`, `returning`, `approved` or `stopped`), and when
+  it stopped `stop_cause` (`no_new_commit`, `rework_limit`, `no_verdict`,
+  `no_check_result` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
   `commit`, `tab_id` and `note`. It belongs to one Review visit.
@@ -662,7 +674,8 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - `approved` leaves the item in `Review` and marks it `agent approved` unless
   `[review] auto_done = true`, in which case it moves to `Done`.
 - `rejected` leaves the item in `Review` with the reviewer's note; a human
-  decides whether to return it with `item rework`.
+  decides whether to return it with `item rework`. If Automatic Review started the
+  reviewer, it returns the item itself.
 - The token is never printed by `--json` and never appears in `item review
   show`; only the reviewer's prompt carries it.
 - A pending review whose reviewer exits without a verdict is cancelled by
@@ -802,7 +815,8 @@ command = "my-notifier"   # optional; defaults to osascript/notify-send
 # prompt_template_file = "/absolute/path/to/brief.md"
 
 [review]
-auto = false              # true: run the DoD checks when an item is moved to Review
+auto = false              # true: check, review and return reported items (Automatic Review)
+max_rework = 2            # how often in a row it may return an item
 auto_done = false         # true: an approved review moves the item to Done
 
 [boards.demo]                 # overrides for one board, by slug

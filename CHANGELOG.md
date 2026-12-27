@@ -49,9 +49,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the same worktree, with every reason so far in its brief. The item stays in
   Review if the agent is Waiting for Approval, if a review or finalize is
   pending, or if the reason cannot be delivered. In the TUI `w` does the same: it
-  opens a form with what the Reviewer said or why the merge failed, to edit before
-  sending. The history tells a Rework by a human (`rework_requested`) from one by
-  Automatic Review (`auto_rework_requested`), which will follow.
+  opens a form with what the Reviewer said, which checks failed or why the merge
+  failed, to edit before sending. The history tells a Rework by a human
+  (`rework_requested`) from one by Automatic Review (`auto_rework_requested`).
 - Custom briefs can place the earlier reasons with `{rework_reasons}`; they are
   appended to a brief that omits it.
 - The database is backed up before its schema is upgraded, because an upgrade
@@ -69,11 +69,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
   `[boards.<slug>.review]`. It is off by default. An item that is moved to Review
   explicitly, normally with a Completion Report, has its Definition of Done checks
-  run right away in a Herdr tab of its own. If one fails, the item stays in Review
-  and the notifier tells you; the card, `item show` and the TUI details show which
-  one, with the end of its output. An agent that merely stopped is not checked. If
-  the agent's sandbox cannot reach Herdr, the next sync starts the checks. With
+  run right away in a Herdr tab of its own, and then a Reviewer judges it. If the
+  Reviewer rejects it, the item goes back to its agent for Rework, with the note as
+  the reason. A failed check does the same with `enforce = "block"`; with `warn` the
+  Reviewer gets the results in its brief. An approved item waits for you to accept it.
+- Automatic Review returns an item `[review] max_rework` times in a row (default 2). A
+  Rework by you starts the count again. It leaves the item in Review and notifies you
+  once when the limit is reached, when the agent reports without a new commit since
+  the Rework, when the Reviewer ends without a verdict, or when a step fails. The card
+  then says `⚠ needs you`; the details and `item show` (`auto_review` in `--json`) say
+  why, and the history keeps it as an `auto_review_stopped` event.
+- An agent that merely stopped does not start Automatic Review. If the sandbox of an
+  agent or a Reviewer cannot reach Herdr, the next sync takes the next step. With
   `auto_done` on as well, Automatic Review does not run, and `doctor` says so.
+- The review brief has the results of the Definition of Done checks, if they ran since
+  the item entered Review.
 - `item check KEY` runs the Definition of Done checks of an item in Review by hand,
   whether or not Automatic Review is on.
 - `item show --json` has the state of the checks in `check_round`, the commit they
@@ -141,7 +151,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before. The
-  database moves to schema v22.
+  database moves to schema v23.
 - The TUI history shows the result of every check run.
 - The TUI footer follows the selected item: `D`, `w`, `v` and `d` in Review, `D`,
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items

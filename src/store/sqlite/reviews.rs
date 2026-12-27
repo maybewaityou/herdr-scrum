@@ -35,6 +35,8 @@ pub struct NewReview<'a> {
     pub token: &'a str,
     pub base_ref: Option<&'a str>,
     pub head_ref: Option<&'a str>,
+    /// The Automatic Review that starts the Reviewer; `None` for a human.
+    pub auto_review: Option<i64>,
 }
 
 /// The result of recording a reviewer verdict.
@@ -48,8 +50,8 @@ pub struct ReviewOutcome {
 /// reaper for the same settle window used by agent sync.
 pub const REVIEW_SETTLE_GRACE_SECS: i64 = 20;
 
-/// End the item's Review visit: cancel open review, finalize and check rounds
-/// and mark every round of the visit superseded.
+/// End the item's Review visit: cancel open review, finalize and check rounds,
+/// mark every round of the visit superseded, and end its Automatic Review.
 ///
 /// These rounds belong to the Review column, so any path that takes
 /// an item out of Review (a move, a sprint close carryover) must call this.
@@ -79,6 +81,11 @@ pub(super) fn end_review_visit(
             params![now, item_id],
         )?;
     }
+    tx.execute(
+        "UPDATE auto_review SET superseded_at = ?1
+         WHERE item_id = ?2 AND superseded_at IS NULL",
+        params![now, item_id],
+    )?;
     Ok(())
 }
 
@@ -197,6 +204,18 @@ impl Store {
             ],
         )?;
         let review_id = tx.last_insert_rowid();
+        if let Some(id) = request.auto_review {
+            // Right away: a pending round of its own must never look like that of
+            // a human, and a new report has to find the Reviewer it cancels.
+            let linked = tx.execute(
+                "UPDATE auto_review SET review_id = ?1
+                 WHERE id = ?2 AND step = 'asking' AND superseded_at IS NULL",
+                params![review_id, id],
+            )?;
+            if linked == 0 {
+                return Err(StoreError::AutoReviewOver(item.key.clone()));
+            }
+        }
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3)",
@@ -315,6 +334,27 @@ impl Store {
 
         self.review_by_id(review.id)?
             .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))
+    }
+
+    /// Take back a round whose Reviewer did not start, unless it is over already.
+    pub fn abandon_review(&mut self, id: i64, note: &str) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        let cancelled = tx.execute(
+            "UPDATE item_review SET state = 'cancelled', note = ?1, finished_at = ?2
+             WHERE id = ?3 AND state = 'pending'",
+            params![note, now, id],
+        )?;
+        if cancelled == 1 {
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 SELECT item_id, ?1, 'review_cancelled', 'review', 'review', ?2
+                 FROM item_review WHERE id = ?3",
+                params![now, note, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Latest review round for an item, pending or finished.
@@ -437,11 +477,7 @@ impl Store {
             if fresh {
                 continue;
             }
-            let alive = live.iter().any(|update| {
-                (review.reviewer_pane.is_some()
-                    && update.pane_id.as_deref() == review.reviewer_pane.as_deref())
-                    || update.agent_name.as_deref() == Some(review.reviewer_agent.as_str())
-            });
+            let alive = live.iter().any(|agent| agent.is_reviewer_of(&review));
             if alive {
                 continue;
             }
@@ -470,7 +506,7 @@ impl Store {
         Ok(aborted)
     }
 
-    fn review_by_id(&self, id: i64) -> Result<Option<ItemReview>, StoreError> {
+    pub fn review_by_id(&self, id: i64) -> Result<Option<ItemReview>, StoreError> {
         Ok(self
             .conn
             .query_row(
@@ -659,6 +695,7 @@ mod tests {
 
         let error = store
             .start_review(NewReview {
+                auto_review: None,
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "scrum-s-1",
@@ -678,6 +715,7 @@ mod tests {
         start_test_review(&mut store, board.id, &item.key);
         let error = store
             .start_review(NewReview {
+                auto_review: None,
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1-2",
@@ -801,6 +839,7 @@ mod tests {
 
         let error = store
             .start_review(NewReview {
+                auto_review: None,
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1",

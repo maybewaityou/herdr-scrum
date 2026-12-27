@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use super::agents::{on_this_server, this_server};
 use super::error::StoreError;
@@ -35,6 +35,59 @@ fn map_check(row: &Row<'_>) -> rusqlite::Result<CheckRound> {
     })
 }
 
+/// See [`Store::request_check`].
+pub(super) fn request_check(
+    tx: &Transaction<'_>,
+    item_id: i64,
+    commit: Option<&str>,
+) -> Result<CheckRound, StoreError> {
+    let open = tx
+        .query_row(
+            &format!(
+                "SELECT {CHECK_COLUMNS} FROM item_check c
+                 WHERE c.item_id = ?1 AND c.state IN ('pending', 'running')"
+            ),
+            [item_id],
+            map_check,
+        )
+        .optional()?;
+    if let Some(open) = open
+        && (open.state == CheckState::Pending
+            || (commit.is_some() && open.commit.as_deref() == commit))
+    {
+        return Ok(open);
+    }
+
+    end_checks(tx, item_id)?;
+    tx.execute(
+        "INSERT INTO item_check (item_id, requested_at) VALUES (?1, ?2)",
+        params![item_id, now_rfc3339()],
+    )?;
+    let id = tx.last_insert_rowid();
+    Ok(tx.query_row(
+        &format!("SELECT {CHECK_COLUMNS} FROM item_check c WHERE c.id = ?1"),
+        [id],
+        map_check,
+    )?)
+}
+
+/// Let the check rounds so far count no longer.
+pub(super) fn end_checks(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    let now = now_rfc3339();
+    tx.execute(
+        "UPDATE item_check
+         SET state = 'cancelled', finished_at = ?1, note = 'replaced by a new request'
+         WHERE item_id = ?2 AND state IN ('pending', 'running')",
+        params![now, item_id],
+    )?;
+    tx.execute(
+        "UPDATE item_check SET superseded_at = ?1
+         WHERE item_id = ?2 AND superseded_at IS NULL",
+        params![now, item_id],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Ask for the checks of an item in Review, whose checkout is at `commit`.
     ///
@@ -55,45 +108,7 @@ impl Store {
         if item.status != Status::Review {
             return Err(StoreError::ItemNotInReview(item.status));
         }
-        let open = tx
-            .query_row(
-                &format!(
-                    "SELECT {CHECK_COLUMNS} FROM item_check c
-                     WHERE c.item_id = ?1 AND c.state IN ('pending', 'running')"
-                ),
-                [item.id],
-                map_check,
-            )
-            .optional()?;
-        if let Some(open) = open
-            && (open.state == CheckState::Pending
-                || (commit.is_some() && open.commit.as_deref() == commit))
-        {
-            return Ok(open);
-        }
-
-        let now = now_rfc3339();
-        tx.execute(
-            "UPDATE item_check
-             SET state = 'cancelled', finished_at = ?1, note = 'replaced by a new request'
-             WHERE item_id = ?2 AND state = 'running'",
-            params![now, item.id],
-        )?;
-        tx.execute(
-            "UPDATE item_check SET superseded_at = ?1
-             WHERE item_id = ?2 AND superseded_at IS NULL",
-            params![now, item.id],
-        )?;
-        tx.execute(
-            "INSERT INTO item_check (item_id, requested_at) VALUES (?1, ?2)",
-            params![item.id, now],
-        )?;
-        let id = tx.last_insert_rowid();
-        let round = tx.query_row(
-            &format!("SELECT {CHECK_COLUMNS} FROM item_check c WHERE c.id = ?1"),
-            [id],
-            map_check,
-        )?;
+        let round = request_check(&tx, item.id, commit)?;
         tx.commit()?;
         Ok(round)
     }

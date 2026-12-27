@@ -119,6 +119,7 @@ impl App {
                 let mut store = Store::open_default()?;
                 let options = StartOptions::from_config(&config, &board, None)?;
                 let rework = NewRework {
+                    commit: None,
                     by: ReworkBy::Human,
                     reason: &form.text,
                 };
@@ -216,6 +217,7 @@ mod tests {
         let board = app.board.id;
         app.store
             .start_review(NewReview {
+                auto_review: None,
                 board_id: board,
                 key: "S-1",
                 reviewer_agent: "review-demo-s-1",

@@ -188,7 +188,8 @@ pub fn clean_commit(dir: &Path) -> Option<String> {
     }
 }
 
-fn head(dir: &Path) -> Option<String> {
+/// The commit the checkout in `dir` is on.
+pub(super) fn head(dir: &Path) -> Option<String> {
     let commit = git(dir, &["rev-parse", "--verify", "HEAD"]).ok()?;
     Some(String::from_utf8_lossy(&commit).trim().to_string())
 }

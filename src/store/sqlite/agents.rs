@@ -12,7 +12,7 @@ use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
 use crate::config::{own_herdr_socket, socket_path};
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, Status,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, ItemReview, Status,
     agent_settles_in, agent_sync_transition, ensure_transition,
 };
 
@@ -100,6 +100,14 @@ pub struct AgentStateUpdate {
     pub pane_id: Option<String>,
     pub agent_name: Option<String>,
     pub status: AgentStatus,
+}
+
+impl AgentStateUpdate {
+    /// Whether this is the Reviewer of that round.
+    pub fn is_reviewer_of(&self, review: &ItemReview) -> bool {
+        (review.reviewer_pane.is_some() && self.pane_id == review.reviewer_pane)
+            || self.agent_name.as_deref() == Some(review.reviewer_agent.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -422,8 +430,8 @@ impl Store {
     }
 
     /// The boards that an agent of the Herdr server at `herdr_socket` works
-    /// for, as the Developer Agent of an item or in a pending review or
-    /// finalize round.
+    /// for, as the Developer Agent of an item, in a pending review or finalize
+    /// round, or as the Reviewer whose verdict Automatic Review has to act on.
     ///
     /// An agent of another server can have the same pane id. A link made
     /// outside Herdr or by an older version does not say which server it is
@@ -447,6 +455,10 @@ impl Store {
                  UNION
                  SELECT item_id FROM item_finalize
                  WHERE state = 'pending' AND (pane_id = ?1 OR agent = ?2)
+                 UNION
+                 SELECT a.item_id FROM auto_review a JOIN item_review r ON r.id = a.review_id
+                 WHERE a.superseded_at IS NULL AND a.step <> 'approved'
+                   AND (r.reviewer_pane = ?1 OR r.reviewer_agent = ?2)
                )
                AND ?3 IS COALESCE({LINK_SERVER}, ?3)
              )
@@ -482,7 +494,8 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, BlockedBy, Status};
+    use crate::domain::{AgentStatus, BlockedBy, ReviewVerdict, Status};
+    use crate::store::FirstStep;
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
 
@@ -600,6 +613,29 @@ mod tests {
         store.move_item(board.id, &key, Status::InProgress).unwrap();
         assert!(slugs(&store, "w10:p1", Some("review-s-1")).is_empty());
         store.move_item(board.id, &key, Status::Review).unwrap();
+
+        // The verdict of this one still has to be acted on.
+        let item = store.get_item(board.id, &key).unwrap().unwrap();
+        let auto = store
+            .start_auto_review(item.id, None, FirstStep::Asking)
+            .unwrap();
+        start_test_review_for(&mut store, board.id, &key, Some(auto.id));
+        let token = "secret-token";
+        store
+            .finish_review(
+                board.id,
+                &key,
+                ReviewVerdict::Rejected,
+                None,
+                token,
+                false,
+                &[],
+            )
+            .unwrap();
+        assert_eq!(slugs(&store, "w10:p1", None), ["demo"]);
+        store.end_auto_review(auto.id).unwrap();
+        assert!(slugs(&store, "w10:p1", None).is_empty());
+
         start_test_finalize(&mut store, board.id, &key);
         assert_eq!(slugs(&store, "w20:p1", None), ["demo"]);
         assert_eq!(slugs(&store, "w1:p1", Some("finalize-s-1")), ["demo"]);

@@ -1,6 +1,6 @@
 use anyhow::Context;
 
-use super::sync::{print_changes, print_check_steps, review_warnings, send_notifications};
+use super::sync::{print_changes, print_notices, review_warnings, send_notifications};
 use crate::config::Config;
 use crate::herdr::{Herdr, PluginEvent};
 use crate::service::auto_review;
@@ -47,17 +47,25 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
                 refresh_changed_badges(&herdr, &store, board, &changes.items, mode);
                 refresh_workspace_summary(&herdr, &store, board, mode);
             }
-            // An agent that could not reach Herdr itself reported completion.
-            let checks = auto_review::advance(&mut store, &herdr, board, config)?;
-            print_check_steps(&checks.steps, label, false);
-            for warning in &checks.warnings {
+            // The agent may have reported completion, or judged an item, in a
+            // sandbox that keeps it from Herdr.
+            let progress = auto_review::advance(&mut store, &herdr, board, config, &sync.updates)?;
+            print_notices(&progress.notices, label, false);
+            for warning in &progress.warnings {
                 eprintln!("warning: [{}] {warning}", board.slug);
             }
             if config.notifications.enabled {
                 send_notifications(&config.notifications, &changes.items, label);
             }
-            settles_in =
-                settles_in.max(store.agent_settles_in(board.id, &pane_id, &sync.updates)?);
+            settles_in = settles_in
+                .max(store.agent_settles_in(board.id, &pane_id, &sync.updates)?)
+                .max(auto_review::reviewer_settles_in(
+                    &store,
+                    config,
+                    board,
+                    &pane_id,
+                    &sync.updates,
+                )?);
         }
 
         // No event will follow for an agent that has stopped already.

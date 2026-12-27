@@ -10,11 +10,12 @@ use crate::cli::{
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::sync::print_notices;
 use crate::domain::{
     Completion, Item, ItemEvent, ItemKind, NewItem, ReworkBy, Status, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
-use crate::service::auto_review::{CheckRun, check_item};
+use crate::service::auto_review::{self, CheckRun, check_item};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
@@ -415,6 +416,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = ctx.config;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
     let check_round = store.current_check(item.id)?;
+    let auto_review = auto_review::current(&store, ctx.config, &board)?.remove(&item.id);
     let completion = store.completion(&item)?;
     let dor = if config.dor_for(&board.slug).is_active() {
         let problems = readiness_problems(&store, &board, config, &item)?;
@@ -429,6 +431,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "completion_report": completion,
             "dod": dod,
             "check_round": check_round,
+            "auto_review": auto_review,
             "dor": dor,
             "events": events,
             "dependencies": {
@@ -519,10 +522,11 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if let Some(round) = &check_round {
         let state = round.state.label().trim_start_matches("checks ");
-        let detail = round
-            .detail()
-            .map(|(template, value)| format!(" ({})", template.replace("{}", &value)));
-        println!("  dod checks:  {state}{}", detail.unwrap_or_default());
+        println!("  dod checks:  {state}{}", in_brackets(round.detail()));
+    }
+    if let Some(review) = &auto_review {
+        let (step, detail) = (review.step.label(), review.detail());
+        println!("  auto review: {step}{}", in_brackets(detail));
     }
     if !dod.is_empty() {
         let commit = dod
@@ -686,13 +690,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             }
         }
     }
-    for step in &outcome.check_steps {
-        if args.json {
-            eprintln!("{step}");
-        } else {
-            println!("{step}");
-        }
-    }
+    print_notices(&outcome.review_notices, None, args.json);
     Ok(())
 }
 
@@ -705,8 +703,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         Box::new(std::io::stdout())
     };
-    let run = check_item(&mut store, &board, ctx.config, key, args.round, &mut out)?;
-    let CheckRun::Finished { results, warning } = run else {
+    let run = check_item(&mut store, &board, ctx.config, key, args.round, &mut out);
+    let run = match (run, args.round) {
+        (Err(error), Some(_)) => {
+            // Automatic Review stops then, and tells the human.
+            eprintln!("error: {error:#}");
+            return auto_review::after_checks(&mut store, &board, ctx.config, key, &mut out);
+        }
+        (run, _) => run?,
+    };
+    let CheckRun::Finished { results, alive } = run else {
         eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
         return Ok(());
     };
@@ -731,11 +737,27 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 .unwrap_or_default()
         );
     }
-    if let Some(warning) = warning {
+    if args.round.is_some() {
+        auto_review::after_checks(&mut store, &board, ctx.config, key, &mut out)?;
+        drop(alive);
+        return Ok(());
+    }
+    drop(alive);
+    let herdr = Herdr::new();
+    let progress = auto_review::after_checks_by_hand(&mut store, &herdr, &board, ctx.config, key);
+    print_notices(&progress.notices, None, args.json);
+    for warning in &progress.warnings {
         eprintln!("warning: {warning}");
     }
     if failed == 0 {
         return Ok(());
+    }
+    // Automatic Review may have waited for these very results.
+    if !progress.notices.is_empty() {
+        return Err(anyhow!(
+            "{key} fails {failed} of {} DoD checks",
+            results.len()
+        ));
     }
     Err(anyhow!(
         "{key} fails {failed} of {} DoD checks and stays in Review; \
@@ -874,6 +896,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let rework = NewRework {
         by: ReworkBy::Human,
         reason: &reason,
+        commit: None,
     };
     let key = &args.key;
     let outcome = rework_item(
@@ -1368,6 +1391,13 @@ fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// A template and its value, as the domain describes the details of a round.
+fn in_brackets(detail: Option<(&'static str, String)>) -> String {
+    detail
+        .map(|(template, value)| format!(" ({})", template.replace("{}", &value)))
+        .unwrap_or_default()
 }
 
 fn print_item(item: &Item) {

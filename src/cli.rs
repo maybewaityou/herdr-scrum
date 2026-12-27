@@ -416,6 +416,9 @@ pub enum ReviewCommand {
     Cancel(ReviewCancelArgs),
     /// Show review rounds for an item
     Show(ReviewShowArgs),
+    /// Do the next step of an Automatic Review; run by the tab opened for it
+    #[command(hide = true)]
+    Continue(ReviewContinueArgs),
 }
 
 #[derive(Debug, Args)]
@@ -485,6 +488,16 @@ pub struct ReviewShowArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewContinueArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// The Automatic Review the tab was opened for
+    #[arg(long)]
+    pub id: i64,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
