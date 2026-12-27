@@ -138,6 +138,61 @@ pub struct ItemFilter {
     pub include_archived: bool,
 }
 
+/// See [`Store::set_item_sprint`].
+fn assign_sprint(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    sprint_id: Option<i64>,
+) -> Result<(), StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    if matches!(item.status, Status::Done | Status::Cancelled) {
+        return Err(StoreError::ItemNotPlannable(item.status));
+    }
+
+    let sprint_name = match sprint_id {
+        Some(id) => {
+            let name = tx
+                .query_row(
+                    "SELECT name FROM sprint
+                     WHERE id = ?1 AND board_id = ?2 AND state = 'active'",
+                    params![id, board_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            Some(name.ok_or(StoreError::NoActiveSprint(board_id))?)
+        }
+        None => None,
+    };
+
+    let now = now_rfc3339();
+    tx.execute(
+        "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![sprint_id, now, item.id],
+    )?;
+    if item.sprint_id != sprint_id {
+        if let Some(previous) = item.sprint_id {
+            let previous_name: String =
+                tx.query_row("SELECT name FROM sprint WHERE id = ?1", [previous], |row| {
+                    row.get(0)
+                })?;
+            record_scope_event(
+                tx,
+                item.id,
+                EventKind::RemovedFromSprint,
+                previous,
+                &previous_name,
+                &now,
+            )?;
+        }
+        if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
+            record_scope_event(tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn create_item(
         &mut self,
@@ -605,55 +660,26 @@ impl Store {
         sprint_id: Option<i64>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        if matches!(item.status, Status::Done | Status::Cancelled) {
-            return Err(StoreError::ItemNotPlannable(item.status));
-        }
-
-        let sprint_name = match sprint_id {
-            Some(id) => {
-                let name = tx
-                    .query_row(
-                        "SELECT name FROM sprint
-                         WHERE id = ?1 AND board_id = ?2 AND state = 'active'",
-                        params![id, board_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?;
-                Some(name.ok_or(StoreError::NoActiveSprint(board_id))?)
-            }
-            None => None,
-        };
-
-        let now = now_rfc3339();
-        tx.execute(
-            "UPDATE item SET sprint_id = ?1, updated_at = ?2 WHERE id = ?3",
-            params![sprint_id, now, item.id],
-        )?;
-        if item.sprint_id != sprint_id {
-            if let Some(previous) = item.sprint_id {
-                let previous_name: String =
-                    tx.query_row("SELECT name FROM sprint WHERE id = ?1", [previous], |row| {
-                        row.get(0)
-                    })?;
-                record_scope_event(
-                    &tx,
-                    item.id,
-                    EventKind::RemovedFromSprint,
-                    previous,
-                    &previous_name,
-                    &now,
-                )?;
-            }
-            if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
-                record_scope_event(&tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
-            }
-        }
-
+        assign_sprint(&tx, board_id, key, sprint_id)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Like [`Self::set_item_sprint`] for several items: all of them, or none if one is
+    /// refused.
+    pub fn set_items_sprint(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        sprint_id: Option<i64>,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        for key in keys {
+            assign_sprint(&tx, board_id, key, sprint_id)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Hide an item from normal lists without deleting its history.

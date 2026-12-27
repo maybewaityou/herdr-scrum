@@ -9,7 +9,7 @@ use super::details::draw_details;
 use super::i18n::{Locale, TEST_LOCALE, tr};
 use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
-use super::{draw, draw_modal};
+use super::{StatusText, draw, draw_modal};
 use crate::domain::{
     AutoReviewStep, BlockedBy, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
     DodStatus, Enforce, EventKind, FinalizeState, GoalProgress, Item, ItemEvent, ItemFinalize,
@@ -335,6 +335,15 @@ fn full(modal: Modal, text: &str) -> BoardView {
     if let Some(preview) = &mut view.pending_close_sprint {
         preview.name = text.to_string();
         preview.goal = Some(text.repeat(2));
+    }
+    if let Some(pending) = &mut view.pending_unplan {
+        pending.sprint = sprint(text);
+    }
+    if let Some(picker) = &mut view.dependency_picker {
+        picker.items = vec![view.items.clone(); 8].concat();
+        picker.filter = text.chars().take(1).collect();
+        picker.selected = 9;
+        picker.message = Some((StatusText::verbatim(text), true));
     }
     if let Some(prompt) = &mut view.event_prompt {
         prompt.sprint = sprint(text);

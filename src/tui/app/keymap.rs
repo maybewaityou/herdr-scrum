@@ -43,6 +43,7 @@ pub enum KeyAction {
     SprintReview,
     Retro,
     YourTurn,
+    Depend,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +88,7 @@ pub struct Keymap {
     sprint_review: char,
     retro: char,
     your_turn: char,
+    depend: char,
 }
 
 impl Default for Keymap {
@@ -132,6 +134,7 @@ impl Default for Keymap {
             sprint_review: 'I',
             retro: 'T',
             your_turn: 'y',
+            depend: 'a',
         }
     }
 }
@@ -139,8 +142,9 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `y`, `i`, `w` or `T`
-    // before keeps that key.
+    // they are bound elsewhere, an action that a user had on `a`, `y`, `i`, `w` or
+    // `T` before keeps that key.
+    ("depend", KeyAction::Depend),
     ("your_turn", KeyAction::YourTurn),
     ("toggle_details", KeyAction::ToggleDetails),
     ("rework", KeyAction::Rework),
@@ -255,6 +259,7 @@ impl Keymap {
             KeyAction::SprintReview => self.sprint_review,
             KeyAction::Retro => self.retro,
             KeyAction::YourTurn => self.your_turn,
+            KeyAction::Depend => self.depend,
         }
     }
 
@@ -308,6 +313,7 @@ impl Keymap {
             KeyAction::SprintReview => self.sprint_review = character,
             KeyAction::Retro => self.retro = character,
             KeyAction::YourTurn => self.your_turn = character,
+            KeyAction::Depend => self.depend = character,
         }
     }
 }
@@ -351,6 +357,7 @@ mod tests {
             ("T", "retro", KeyAction::Retro),
             ("i", "toggle_details", KeyAction::ToggleDetails),
             ("y", "your_turn", KeyAction::YourTurn),
+            ("a", "depend", KeyAction::Depend),
         ] {
             let character = key.chars().next().unwrap();
             for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {

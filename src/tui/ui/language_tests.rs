@@ -312,6 +312,12 @@ fn boards(screens: &mut Screens) {
             }
         });
     }
+    for sprint_id in [None, Some(1)] {
+        screens.board(format!("marked items to plan, {sprint_id:?}"), |view| {
+            view.items[0].sprint_id = sprint_id;
+            view.marked = ["S-1".to_string()].into();
+        });
+    }
     screens.board("an archived item is marked", |view| {
         view.show_archived = true;
         view.items[0].archived_at = text("2026-12-10 08:00");
@@ -682,6 +688,17 @@ fn dialogs(screens: &mut Screens) {
         let active = Status::BOARD.map(|status| ("S-1".to_string(), status));
         view.pending_archive.as_mut().unwrap().active = active.into();
     });
+    for filter in ["", "重试", "没有"] {
+        screens.overlay(Modal::Dependencies, &format!("filter {filter}"), |view| {
+            let picker = view.dependency_picker.as_mut().unwrap();
+            picker.items = (2..)
+                .zip(Status::ALL)
+                .map(|(id, it)| item(id, it))
+                .collect();
+            picker.items[0].archived_at = text("2026-12-10 08:00");
+            picker.filter = filter.to_string();
+        });
+    }
     screens.overlay(Modal::MovePicker, "every status", |view| {
         let picker = view.move_picker.as_mut().unwrap();
         picker.options = [&Status::BOARD[..], &[Status::Cancelled]].concat();
