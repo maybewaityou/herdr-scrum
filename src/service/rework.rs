@@ -1,0 +1,602 @@
+//! Rework: one operation that returns an item from Review to In Progress and
+//! tells the Developer Agent why.
+//!
+//! The CLI and the TUI both call [`rework_item`], so the status, the message to
+//! the agent and the record in the history cannot come apart.
+
+use anyhow::{Context, anyhow};
+use serde::Serialize;
+
+use crate::config::{AgentLanguage, Config, WorkspaceMode};
+use crate::domain::{
+    AgentStatus, Board, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Rework,
+    ReworkBy, Status,
+};
+use crate::herdr::Herdr;
+use crate::store::{NewRework, Store};
+
+use super::badges::item_workspace_mode;
+use super::completion::report_instructions;
+use super::finalize::own_command;
+use super::moves::{MoveOptions, MoveOutcome, guard_blockers, push_flow_warnings, settle_move};
+use super::prepare::PreparationStep;
+use super::start::{StartOptions, StartOutcome, start_rework, worktree_commit_instruction};
+use super::worktree::item_worktree_path;
+
+/// Who will do the Rework of an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recipient {
+    /// The linked agent is still running; this is what Herdr calls it.
+    Linked(String),
+    /// There is no agent to send anything to, so a new one has to start.
+    New,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReworkOutcome {
+    pub item: Item,
+    /// The agent that has the reason now.
+    pub agent: String,
+    /// Set when a new agent had to be started.
+    pub started: Option<StartOutcome>,
+    /// Non-fatal notices, such as an exceeded WIP limit.
+    pub warnings: Vec<String>,
+}
+
+/// Whether `item` can be returned for Rework as it is now.
+pub(super) fn guard_rework(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    force: bool,
+) -> anyhow::Result<()> {
+    store.ensure_reworkable(item)?;
+    guard_blockers(store, board, item, Status::InProgress, force)
+}
+
+/// Who would do the Rework of `item`; the error says why it cannot be returned.
+///
+/// An agent that is Waiting for Approval cannot take a message, and a second
+/// agent next to it would work on the same files. Only a human can answer it.
+pub fn rework_recipient(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    force: bool,
+) -> anyhow::Result<Recipient> {
+    guard_rework(store, board, item, force)?;
+    if item.pane_id.is_none() && item.agent_name.is_none() {
+        return Ok(Recipient::New);
+    }
+
+    let running = Herdr::new().agents().with_context(|| {
+        format!(
+            "{} stays in Review: cannot tell whether its agent is still running",
+            item.key
+        )
+    })?;
+    // The pane is the better match: an agent can be renamed.
+    let in_pane =
+        |agent: &&crate::herdr::Agent| item.pane_id.is_some() && agent.pane_id == item.pane_id;
+    let by_name =
+        |agent: &&crate::herdr::Agent| item.agent_name.is_some() && agent.name == item.agent_name;
+    let agents = &running.agents;
+    let Some(agent) = agents.iter().find(in_pane).or(agents.iter().find(by_name)) else {
+        return Ok(Recipient::New);
+    };
+    let Some(target) = agent.name.clone().or_else(|| agent.pane_id.clone()) else {
+        return Ok(Recipient::New);
+    };
+    if agent.status() == AgentStatus::Blocked {
+        return Err(waiting_for_approval(item, &target));
+    }
+    Ok(Recipient::Linked(target))
+}
+
+fn waiting_for_approval(item: &Item, agent: &str) -> anyhow::Error {
+    anyhow!(
+        "{} stays in Review: {agent} is Waiting for Approval; \
+         answer it first (`herdr agent focus {agent}`), then return the item again",
+        item.key
+    )
+}
+
+/// Return an item from Review to In Progress and tell the Developer Agent why.
+///
+/// The linked agent gets the reason if it is still running. Otherwise a new one
+/// starts as `options` say, where the work is, with every reason so far in its
+/// brief; `report` learns how the Preparation for that goes. When the reason
+/// reaches no agent, the item stays in Review.
+pub fn rework_item(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    rework: NewRework<'_>,
+    options: &StartOptions,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<ReworkOutcome> {
+    let rework = NewRework {
+        reason: rework.reason.trim(),
+        ..rework
+    };
+    if rework.reason.is_empty() {
+        return Err(anyhow!("a Rework needs a reason"));
+    }
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+
+    match rework_recipient(store, board, &before, options.force)? {
+        Recipient::Linked(agent) => {
+            tell_linked_agent(store, board, config, before, agent, rework, options)
+        }
+        Recipient::New => {
+            let options = StartOptions {
+                workspace_mode: mode_of_the_work(store, board, &before, options.workspace_mode),
+                ..options.clone()
+            };
+            let mut started = start_rework(store, board, &before, rework, &options, report)?;
+            let mut outcome = MoveOutcome::default();
+            outcome.warnings.extend(started.warning.take());
+            push_flow_warnings(
+                store,
+                board,
+                config,
+                &[before],
+                Status::InProgress,
+                &mut outcome,
+            );
+            let item = store
+                .get_item(board.id, key)?
+                .ok_or_else(|| anyhow!("item not found: {key}"))?;
+            Ok(ReworkOutcome {
+                item,
+                agent: started.agent_name.clone(),
+                started: Some(started),
+                warnings: outcome.warnings,
+            })
+        }
+    }
+}
+
+/// The message goes first: a status that says In Progress while nobody knows of
+/// the Rework would be worse than an agent that starts a moment early.
+fn tell_linked_agent(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    before: Item,
+    agent: String,
+    rework: NewRework<'_>,
+    options: &StartOptions,
+) -> anyhow::Result<ReworkOutcome> {
+    let key = before.key.clone();
+    let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
+    let message = message(&before, &board.slug, rework.reason, mode, &options.language);
+    if let Err(error) = Herdr::new().agent_prompt(&agent, &message) {
+        // It may have asked something since the check.
+        if error.is_agent_blocked() {
+            return Err(waiting_for_approval(&before, &agent));
+        }
+        return Err(anyhow!(
+            "{key} stays in Review: cannot send the reason to {agent}: {}",
+            error.reason()
+        ));
+    }
+
+    let after = store
+        .rework_item(board.id, &key, rework, None)
+        .map_err(|error| {
+            anyhow!(
+                "{agent} already has the reason, but {key} could not be moved to In Progress: \
+                 {error}"
+            )
+        })?;
+    let mut outcome = MoveOutcome::default();
+    settle_move(
+        store,
+        board,
+        config,
+        before,
+        after.clone(),
+        MoveOptions::default(),
+        &mut outcome,
+    );
+    Ok(ReworkOutcome {
+        item: after,
+        agent,
+        started: None,
+        warnings: outcome.warnings,
+    })
+}
+
+/// The workspace mode that leads to the work already done on `item`, which is
+/// not always the `configured` one: that may have changed since.
+fn mode_of_the_work(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    configured: WorkspaceMode,
+) -> WorkspaceMode {
+    if item_worktree_path(board, item).is_some() {
+        return WorkspaceMode::Worktree;
+    }
+    item_workspace_mode(store, item, configured)
+}
+
+/// What the last failed attempt to accept `item` says, as a draft for the
+/// reason: the opinion of the Reviewer that rejected it, or why the merge
+/// failed.
+pub fn suggested_reason(
+    store: &Store,
+    item: &Item,
+    language: &AgentLanguage,
+) -> anyhow::Result<Option<String>> {
+    let rejected = store
+        .current_review(item.id)?
+        .filter(|review| review.state == ReviewState::Rejected);
+    let failed = store
+        .current_finalize(item.id)?
+        .filter(|finalize| finalize.state == FinalizeState::Failed);
+    let reason = match (rejected, failed) {
+        (Some(review), Some(finalize)) if review.finished_at > finalize.finished_at => {
+            rejection(&review, language)
+        }
+        (_, Some(finalize)) => finalize_failure(&finalize, language),
+        (Some(review), None) => rejection(&review, language),
+        (None, None) => return Ok(None),
+    };
+    Ok(Some(reason).filter(|reason| !reason.is_empty()))
+}
+
+fn rejection(review: &ItemReview, language: &AgentLanguage) -> String {
+    let mut parts = Vec::new();
+    if let Some(note) = review.note.as_deref().map(str::trim)
+        && !note.is_empty()
+    {
+        parts.push(note.to_string());
+    }
+    let zh = language.is_chinese();
+    let unmet: Vec<String> = review
+        .dod
+        .iter()
+        .filter(|entry| !entry.met)
+        .map(|entry| {
+            let text = entry.text.trim();
+            match entry.note.as_deref().map(str::trim) {
+                Some(note) if !note.is_empty() && zh => format!("- {text}：{note}"),
+                Some(note) if !note.is_empty() => format!("- {text}: {note}"),
+                _ => format!("- {text}"),
+            }
+        })
+        .collect();
+    if !unmet.is_empty() {
+        let heading = if zh {
+            "未满足的完成定义（Definition of Done）："
+        } else {
+            "Unmet Definition of Done entries:"
+        };
+        parts.push(format!("{heading}\n{}", unmet.join("\n")));
+    }
+    parts.join("\n\n")
+}
+
+fn finalize_failure(finalize: &ItemFinalize, language: &AgentLanguage) -> String {
+    let heading = match (language.is_chinese(), finalize.base_ref.as_deref()) {
+        (true, Some(base)) => format!("合并到 `{base}` 失败"),
+        (true, None) => "终结（Finalize）失败".to_string(),
+        (false, Some(base)) => format!("The merge into `{base}` failed"),
+        (false, None) => "Finalizing the item failed".to_string(),
+    };
+    match finalize.note.as_deref().map(str::trim) {
+        Some(note) if !note.is_empty() && language.is_chinese() => format!("{heading}：\n{note}"),
+        Some(note) if !note.is_empty() => format!("{heading}:\n{note}"),
+        _ => heading,
+    }
+}
+
+/// What an agent that is still running is told. It knows the item, so this is
+/// much shorter than a brief.
+fn message(
+    item: &Item,
+    board_slug: &str,
+    reason: &str,
+    mode: WorkspaceMode,
+    language: &AgentLanguage,
+) -> String {
+    let Item { key, title, .. } = item;
+    let scrum = own_command();
+    let commit = match mode {
+        WorkspaceMode::Worktree => worktree_commit_instruction(language),
+        WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
+    };
+    let report = report_instructions(&scrum, board_slug, key, language);
+    let mut message = if language.is_chinese() {
+        format!(
+            "Scrum 工作项 {key}（{title}）没有被接受，已退回返工（Rework）。\n\n\
+退回原因：\n{reason}\n\n\
+要求：\n\
+- 在已有工作的基础上继续，逐条解决上面的问题。\n\
+- 需要重看工作项、验收标准和历史时，运行 `{scrum} --board {board_slug} item show {key}`。\n\
+- 运行相关测试。\n\
+{commit}- 不要自行把工作项标记为完成；由人工审核并接受。\n\
+{report}"
+        )
+    } else {
+        format!(
+            "Scrum item {key} ({title}) was not accepted and is returned to you for Rework.\n\n\
+Reason:\n{reason}\n\n\
+Instructions:\n\
+- Continue from the work that is already there, and address every point above.\n\
+- To see the item, its acceptance criteria and its history again, run `{scrum} --board {board_slug} item show {key}`.\n\
+- Run the relevant tests.\n\
+{commit}- Do not mark the item done yourself; a human will review and accept it.\n\
+{report}"
+        )
+    };
+    if let Some(directive) = language.reply_directive() {
+        message.push('\n');
+        message.push_str(&directive);
+    }
+    message
+}
+
+/// The `{rework_reasons}` section of a task brief; empty for an item that never
+/// came back from Review.
+pub(super) fn brief_section(reworks: &[Rework], language: &AgentLanguage) -> String {
+    if reworks.is_empty() {
+        return String::new();
+    }
+    let zh = language.is_chinese();
+    let count = reworks.len();
+    let mut section = if zh {
+        format!(
+            "返工（Rework）：这个工作项已从 Review 退回 {count} 次。\
+             之前的工作还在这个仓库里（用 `git log` 和 `git status` 查看），\
+             请在它的基础上继续，不要从头开始。\n\
+             历次退回原因，从早到晚（较早的可能已经解决，请核实）：\n\n"
+        )
+    } else {
+        let times = if count == 1 {
+            "once".to_string()
+        } else {
+            format!("{count} times")
+        };
+        format!(
+            "Rework: this item was returned from Review {times}. The earlier work is still in this \
+             repository (see `git log` and `git status`); continue from it instead of starting \
+             over.\n\
+             Why it was returned, oldest first (earlier reasons may be fixed already; check):\n\n"
+        )
+    };
+    for (index, rework) in reworks.iter().enumerate() {
+        let by = match (rework.by, zh) {
+            (ReworkBy::Human, true) => "由人工退回",
+            (ReworkBy::Human, false) => "by a human",
+            (ReworkBy::AutomaticReview, true) => "由自动审核（Automatic Review）退回",
+            (ReworkBy::AutomaticReview, false) => "by Automatic Review",
+        };
+        let (number, at, reason) = (index + 1, &rework.at, rework.reason.trim());
+        section.push_str(&if zh {
+            format!("{number}. {at}，{by}：\n{reason}\n\n")
+        } else {
+            format!("{number}. {at}, {by}:\n{reason}\n\n")
+        });
+    }
+    section
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{DodVerdict, ItemKind, NewItem, ReviewVerdict};
+    use crate::store::{NewFinalize, NewReview};
+
+    struct Demo {
+        store: Store,
+        board: Board,
+        item: Item,
+    }
+
+    impl Demo {
+        fn in_review() -> Self {
+            let mut store = Store::open_in_memory().expect("store");
+            let board = store
+                .get_or_create_board("demo", "Demo", None)
+                .expect("board");
+            let new = NewItem {
+                kind: ItemKind::Task,
+                title: "retry uploads".to_string(),
+                description: None,
+                acceptance: None,
+                priority: 3,
+                points: None,
+                labels: vec![],
+                external_ref: None,
+                workspace_id: None,
+                pane_id: None,
+                tab_id: None,
+                agent_name: None,
+                due_on: None,
+                estimate_minutes: None,
+                spent_minutes: None,
+                goal_item: false,
+            };
+            let key = store.create_item(board.id, &new, None).expect("item").key;
+            for status in [Status::Ready, Status::InProgress, Status::Review] {
+                store.move_item(board.id, &key, status).expect("move");
+            }
+            let item = store.get_item(board.id, &key).unwrap().unwrap();
+            Self { store, board, item }
+        }
+
+        fn review(&mut self, verdict: ReviewVerdict, note: &str, dod: &[DodVerdict]) {
+            let (board, key) = (self.board.id, self.item.key.as_str());
+            self.store
+                .start_review(NewReview {
+                    board_id: board,
+                    key,
+                    reviewer_agent: "review-demo-s-1",
+                    reviewer_pane: None,
+                    reviewer_workspace: None,
+                    reviewer_tab: None,
+                    token: "t",
+                    base_ref: None,
+                    head_ref: None,
+                })
+                .expect("start review");
+            self.store
+                .finish_review(board, key, verdict, Some(note), "t", false, dod)
+                .expect("finish review");
+        }
+
+        fn failed_merge(&mut self, note: Option<&str>) {
+            let (board, key) = (self.board.id, self.item.key.as_str());
+            self.store
+                .start_finalize(NewFinalize {
+                    board_id: board,
+                    key,
+                    agent: "finalize-demo-s-1",
+                    pane_id: None,
+                    workspace_id: None,
+                    tab_id: None,
+                    token: "t",
+                    base_ref: Some("main"),
+                    head_ref: None,
+                    worktree_path: None,
+                    source_checkout: None,
+                })
+                .expect("start finalize");
+            self.store
+                .fail_finalize(board, key, "t", note)
+                .expect("fail finalize");
+        }
+
+        fn suggestion(&self, language: AgentLanguage) -> Option<String> {
+            suggested_reason(&self.store, &self.item, &language).expect("suggestion")
+        }
+    }
+
+    fn verdict(text: &str, met: bool, note: Option<&str>) -> DodVerdict {
+        DodVerdict {
+            text: text.to_string(),
+            met,
+            note: note.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_suggestion_is_the_opinion_of_the_reviewer() {
+        let mut demo = Demo::in_review();
+        assert_eq!(demo.suggestion(AgentLanguage::English), None);
+
+        let dod = [
+            verdict("tests pass", false, Some("2 failed")),
+            verdict("changelog", true, Some("fine")),
+            verdict("docs", false, None),
+        ];
+        demo.review(ReviewVerdict::Rejected, "The retry has no test.", &dod);
+
+        assert_eq!(
+            demo.suggestion(AgentLanguage::English).as_deref(),
+            Some(
+                "The retry has no test.\n\n\
+                 Unmet Definition of Done entries:\n- tests pass: 2 failed\n- docs"
+            )
+        );
+        assert_eq!(
+            demo.suggestion(AgentLanguage::Chinese).as_deref(),
+            Some(
+                "The retry has no test.\n\n\
+                 未满足的完成定义（Definition of Done）：\n- tests pass：2 failed\n- docs"
+            )
+        );
+
+        // What was said when it was approved is no reason to return it.
+        demo.review(ReviewVerdict::Approved, "all good", &[]);
+        assert_eq!(demo.suggestion(AgentLanguage::English), None);
+    }
+
+    #[test]
+    fn a_failed_merge_is_the_suggestion_after_a_review() {
+        let mut demo = Demo::in_review();
+        demo.review(ReviewVerdict::Approved, "all good", &[]);
+        demo.failed_merge(Some("conflict in src/a.rs"));
+        assert_eq!(
+            demo.suggestion(AgentLanguage::English).as_deref(),
+            Some("The merge into `main` failed:\nconflict in src/a.rs")
+        );
+        assert_eq!(
+            demo.suggestion(AgentLanguage::Chinese).as_deref(),
+            Some("合并到 `main` 失败：\nconflict in src/a.rs")
+        );
+
+        demo.failed_merge(None);
+        assert_eq!(
+            demo.suggestion(AgentLanguage::English).as_deref(),
+            Some("The merge into `main` failed")
+        );
+    }
+
+    #[test]
+    fn reasons_from_an_earlier_visit_to_review_are_not_suggested() {
+        let mut demo = Demo::in_review();
+        demo.review(ReviewVerdict::Rejected, "no tests", &[]);
+        demo.failed_merge(Some("conflict"));
+        let (board, key) = (demo.board.id, demo.item.key.clone());
+        let rework = NewRework {
+            by: ReworkBy::Human,
+            reason: "no tests",
+        };
+        demo.store
+            .rework_item(board, &key, rework, None)
+            .expect("rework");
+        demo.item = demo
+            .store
+            .move_item(board, &key, Status::Review)
+            .expect("back to review");
+
+        assert_eq!(demo.suggestion(AgentLanguage::English), None);
+    }
+
+    #[test]
+    fn the_message_says_the_same_in_both_languages() {
+        let item = Demo::in_review().item;
+        for (language, heading, commit) in [
+            (
+                AgentLanguage::English,
+                "Reason:\n",
+                "Commit the completed work",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "退回原因：\n",
+                "提交到该工作项的分支上",
+            ),
+        ] {
+            let text = |mode| message(&item, "demo", "no tests\nno docs", mode, &language);
+
+            let worktree = text(WorkspaceMode::Worktree);
+            assert!(worktree.contains("S-1"), "{worktree}");
+            assert!(
+                worktree.contains(&format!("{heading}no tests\nno docs\n\n")),
+                "{worktree}"
+            );
+            assert!(worktree.contains(commit), "{worktree}");
+            for command in [
+                "--board demo item show S-1",
+                "--board demo item move S-1 review --summary",
+                "--board demo item block S-1 --reason",
+            ] {
+                assert_eq!(worktree.matches(command).count(), 1, "{worktree}");
+            }
+            assert_eq!(
+                worktree.contains("简体中文"),
+                language.is_chinese(),
+                "{worktree}"
+            );
+            assert!(!text(WorkspaceMode::Shared).contains(commit));
+        }
+    }
+}

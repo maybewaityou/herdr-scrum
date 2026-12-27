@@ -47,6 +47,7 @@ pub(super) fn test_app() -> App {
         pending_status: None,
         pending_failed: false,
         start_report: Default::default(),
+        rework_drafts: HashMap::new(),
         detail_stamp: None,
         last_refresh: Instant::now(),
         db_mtime: None,

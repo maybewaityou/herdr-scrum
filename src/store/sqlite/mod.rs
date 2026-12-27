@@ -25,6 +25,7 @@ mod metrics;
 mod relations;
 mod restore;
 mod reviews;
+mod rework;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;
@@ -41,6 +42,7 @@ pub use self::metrics::ItemTiming;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
 pub use self::reviews::NewReview;
+pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
 
@@ -162,6 +164,7 @@ mod tests {
             include_str!("relations.rs"),
             include_str!("restore.rs"),
             include_str!("reviews.rs"),
+            include_str!("rework.rs"),
             include_str!("sprint_close.rs"),
             include_str!("sprint_plan.rs"),
             include_str!("sprints.rs"),

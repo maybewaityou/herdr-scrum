@@ -8,6 +8,7 @@ pub enum KeyAction {
     Move,
     Start,
     Review,
+    Rework,
     Prompt,
     Done,
     Block,
@@ -47,6 +48,7 @@ pub struct Keymap {
     move_item: char,
     start: char,
     review: char,
+    rework: char,
     prompt: char,
     done: char,
     block: char,
@@ -87,6 +89,7 @@ impl Default for Keymap {
             move_item: 'm',
             start: 's',
             review: 'v',
+            rework: 'w',
             prompt: 'p',
             done: 'd',
             block: 'b',
@@ -121,7 +124,11 @@ impl Default for Keymap {
     }
 }
 
+/// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
+    // First, because it came later than the others: once it is bound elsewhere,
+    // an action that a user had on `w` before keeps that key.
+    ("rework", KeyAction::Rework),
     ("new_item", KeyAction::NewItem),
     ("edit", KeyAction::Edit),
     ("move", KeyAction::Move),
@@ -196,6 +203,7 @@ impl Keymap {
             KeyAction::Move => self.move_item,
             KeyAction::Start => self.start,
             KeyAction::Review => self.review,
+            KeyAction::Rework => self.rework,
             KeyAction::Prompt => self.prompt,
             KeyAction::Done => self.done,
             KeyAction::Block => self.block,
@@ -236,6 +244,7 @@ impl Keymap {
             KeyAction::Move => self.move_item = character,
             KeyAction::Start => self.start = character,
             KeyAction::Review => self.review = character,
+            KeyAction::Rework => self.rework = character,
             KeyAction::Prompt => self.prompt = character,
             KeyAction::Done => self.done = character,
             KeyAction::Block => self.block = character,
@@ -294,6 +303,20 @@ mod tests {
             app.view.new_item.is_none(),
             "the old default no longer opens the form"
         );
+    }
+
+    #[test]
+    fn w_can_go_to_another_action_once_rework_moves() {
+        let bind = |keys: &[(&str, &str)]| {
+            let keys = keys
+                .iter()
+                .map(|(name, key)| (name.to_string(), key.to_string()));
+            Keymap::from_config(&keys.collect()).action_for('w')
+        };
+        for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {
+            assert_eq!(bind(&[(name, "w")]), Some(KeyAction::Rework));
+            assert_eq!(bind(&[(name, "w"), ("rework", "y")]), Some(action));
+        }
     }
 
     #[test]

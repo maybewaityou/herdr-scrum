@@ -523,6 +523,21 @@ impl HerdrError {
     fn is_pane_busy(&self) -> bool {
         matches!(self, Self::Command { message, .. } if message.starts_with("agent_pane_busy"))
     }
+
+    /// Whether Herdr refused a prompt because the agent waits for an answer.
+    pub fn is_agent_blocked(&self) -> bool {
+        matches!(self, Self::Command { message, .. } if message.starts_with("agent_blocked"))
+    }
+
+    /// The error without the command line, which for a prompt holds all of its
+    /// text.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Command { message, .. } => message.clone(),
+            Self::Timeout { secs, .. } => format!("herdr did not answer within {secs}s"),
+            _ => self.to_string(),
+        }
+    }
 }
 
 #[cfg(test)]

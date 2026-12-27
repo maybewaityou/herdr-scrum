@@ -106,6 +106,21 @@ pub enum StoreError {
     #[error("finalize token for {0} does not match the finalizer's token")]
     FinalizeTokenMismatch(String),
 
+    #[error("{key} is {}; only an item in Review can be returned for Rework", .status.label())]
+    ReworkOutsideReview { key: String, status: Status },
+
+    #[error(
+        "{key} is being reviewed by {agent}; wait for the verdict, or run \
+         `item review cancel {key}` first"
+    )]
+    PendingReviewBlocksRework { key: String, agent: String },
+
+    #[error(
+        "{key} is being merged by {agent}; wait for the result, or run \
+         `item finalize cancel {key}` first"
+    )]
+    PendingFinalizeBlocksRework { key: String, agent: String },
+
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),
 

@@ -35,9 +35,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Ready. The error shows the end of the command's output, and the item's history
   keeps it as a `preparation_failed` event. Every start does all of this again.
   The TUI shows the current step on the card and the CLI prints it to stderr.
+- `item rework KEY "reason"` (or `--from-file FILE`, `-` for stdin) returns an
+  item from Review for Rework in one step: it moves the item to In Progress,
+  tells the Developer Agent why and keeps the reason in the item's history. If
+  the agent is gone, a new one starts where the work is, in `worktree` mode in
+  the same worktree, with every reason so far in its brief. The item stays in
+  Review if the agent is Waiting for Approval, if a review or finalize is
+  pending, or if the reason cannot be delivered. In the TUI `w` does the same: it
+  opens a form with what the Reviewer said or why the merge failed, to edit before
+  sending. The history tells a Rework by a human (`rework_requested`) from one by
+  Automatic Review (`auto_rework_requested`), which will follow.
+- Custom briefs can place the earlier reasons with `{rework_reasons}`; they are
+  appended to a brief that omits it.
 
 ### Changed
 
+- `w` on the board is now taken by the new `rework` action. If you had bound
+  another action to `w` under `[keys]`, that binding is ignored until you also
+  bind `rework` to a free key.
 - An item that is edited while it starts in `worktree` mode is briefed as it is
   when the agent starts, and one that has left Ready by then is not started.
 - Task briefs tell the agent to report with that command when it is finished,
