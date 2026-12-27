@@ -384,23 +384,7 @@ pub fn review_doc_path(board: &Board, sprint: &Sprint) -> Option<PathBuf> {
 }
 
 fn file_stem(name: &str) -> String {
-    let stem: String = name
-        .trim()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let stem = stem.trim_matches(|c| c == '-' || c == '.').to_string();
-    if stem.is_empty() {
-        "sprint".to_string()
-    } else {
-        stem
-    }
+    super::sprint_events::file_stem(name, &['-', '_', '.'])
 }
 
 /// `sprint/<name>` (prefix configurable), restricted to safe ref characters.

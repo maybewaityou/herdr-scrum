@@ -1,0 +1,698 @@
+//! The Retrospective overlay, and going on to it and the Sprint Review once a
+//! sprint has closed.
+
+use std::path::Path;
+
+use crossterm::event::KeyCode;
+
+use super::agents::shortened;
+use super::forms::{TextEditRequest, TextTarget};
+use super::view::{RetroView, RetroWork, SprintEventPrompt, SprintView};
+use super::{App, WorkerUpdate};
+use crate::domain::{ScrumEvent, Sprint, SprintState};
+use crate::service::planner_cwd;
+use crate::service::retro::{
+    RetroDraft, RetroNotes, build_retro, draft_system_prompt, notes_in_document, request_draft,
+    retro_doc_path, write_retro,
+};
+use crate::service::sprint_events::{DocumentOutcome, event_sprint};
+use crate::tui::ui;
+
+/// What to do about a document that exists already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExistingDocument {
+    Overwrite,
+    /// It is what the human wants, so the event counts as held.
+    Keep,
+    Undecided,
+}
+
+impl ExistingDocument {
+    pub(super) fn from_key(code: KeyCode) -> Option<Self> {
+        match code {
+            KeyCode::Char('y') | KeyCode::Char('Y') => Some(Self::Overwrite),
+            KeyCode::Char('k') | KeyCode::Char('K') => Some(Self::Keep),
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Some(Self::Undecided),
+            _ => None,
+        }
+    }
+}
+
+impl App {
+    /// The sprint a Review or Retrospective opens for: the one on screen if it
+    /// has started, so that earlier ones stay within reach, else the active or
+    /// the last closed one.
+    pub(super) fn sprint_for_event(&self) -> anyhow::Result<Sprint> {
+        if let SprintView::Sprint(id) = self.view.sprint_view
+            && let Some(sprint) = self.store.sprint_by_id(id)?
+            && sprint.state != SprintState::Planned
+        {
+            return Ok(sprint);
+        }
+        event_sprint(&self.store, self.board.id, None)
+    }
+
+    /// `path` as seen from the repository.
+    pub(super) fn shown_path(&self, path: &Path) -> String {
+        let root = self.board.repo_root.as_deref().unwrap_or_default();
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    // -- After a sprint closed ----------------------------------------------
+
+    /// Ask about the Sprint Review and the Retrospective, unless they were held
+    /// while the sprint was still active.
+    pub(super) fn ask_about_events(&mut self, sprint: &Sprint) {
+        let event = if sprint.review_held_at.is_none() {
+            ScrumEvent::SprintReview
+        } else {
+            ScrumEvent::Retrospective
+        };
+        self.ask_about(sprint, event, None);
+    }
+
+    /// The sprint is no longer active. The CLI or `sync --watch` may have closed
+    /// it, not only this board.
+    pub(super) fn ask_if_closed(&mut self, sprint_id: i64) {
+        if self.view.event_prompt.is_none()
+            && let Ok(Some(sprint)) = self.store.sprint_by_id(sprint_id)
+            && sprint.state == SprintState::Closed
+        {
+            self.ask_about_events(&sprint);
+        }
+    }
+
+    /// `wrote` is the document of the event before this one.
+    pub(super) fn ask_about(&mut self, sprint: &Sprint, event: ScrumEvent, wrote: Option<String>) {
+        if event == ScrumEvent::Retrospective && sprint.retro_held_at.is_some() {
+            return;
+        }
+        self.view.event_prompt = Some(SprintEventPrompt {
+            sprint: sprint.clone(),
+            event,
+            wrote,
+        });
+    }
+
+    pub(super) fn key_event_prompt(&mut self, code: KeyCode) {
+        let Some(prompt) = &self.view.event_prompt else {
+            return;
+        };
+        let review = prompt.event == ScrumEvent::SprintReview;
+        match code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                let sprint = prompt.sprint.clone();
+                self.view.event_prompt = None;
+                if review {
+                    self.open_sprint_review(&sprint, true);
+                } else {
+                    self.open_retro(&sprint);
+                }
+            }
+            KeyCode::Char('s') | KeyCode::Char('S') if review => {
+                let sprint = prompt.sprint.clone();
+                self.view.event_prompt = None;
+                self.open_retro(&sprint);
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('q') | KeyCode::Esc => {
+                self.view.event_prompt = None;
+                self.view.info(ui::tr(
+                    "later: I opens the Sprint Review, T the Retrospective",
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    // -- The Retrospective ---------------------------------------------------
+
+    pub(super) fn open_retro(&mut self, sprint: &Sprint) {
+        let retro = match build_retro(&self.store, &self.board, sprint) {
+            Ok(retro) => retro,
+            Err(error) => {
+                self.view.error(format!("retro: {error:#}"));
+                return;
+            }
+        };
+        let work = self
+            .retro_work
+            .remove(&retro.sprint.id)
+            .unwrap_or_else(|| RetroWork {
+                notes: notes_in_document(&self.board, &retro).unwrap_or_default(),
+                ..RetroWork::default()
+            });
+        self.view.retro = Some(RetroView {
+            retro,
+            work,
+            selected_action: 0,
+            scroll: Default::default(),
+            show_action: Default::default(),
+            existing: None,
+            message: None,
+        });
+    }
+
+    /// Notes that are not in a document yet wait for the next time.
+    fn close_retro(&mut self) {
+        let Some(view) = self.view.retro.take() else {
+            return;
+        };
+        let unfinished = view.work.changed || view.work.drafting;
+        if unfinished {
+            self.retro_work.insert(view.retro.sprint.id, view.work);
+        }
+        self.view.info(ui::tr(if unfinished {
+            "retrospective closed · T brings the notes back until you quit"
+        } else {
+            "retrospective closed"
+        }));
+    }
+
+    pub(super) fn key_retro(&mut self, code: KeyCode) {
+        let Some(view) = &mut self.view.retro else {
+            return;
+        };
+        if view.existing.is_some() {
+            if let Some(answer) = ExistingDocument::from_key(code) {
+                view.existing = None;
+                match answer {
+                    ExistingDocument::Overwrite => self.write_retro(true),
+                    ExistingDocument::Keep => self.keep_retro(),
+                    ExistingDocument::Undecided => {}
+                }
+            }
+            return;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('T') => self.close_retro(),
+            KeyCode::Up | KeyCode::Char('k') => view.scroll_by(-3),
+            KeyCode::Down | KeyCode::Char('j') => view.scroll_by(3),
+            KeyCode::PageUp => view.scroll_by(-10),
+            KeyCode::PageDown => view.scroll_by(10),
+            KeyCode::Home => view.scroll.set(0),
+            KeyCode::End => view.scroll.set(u16::MAX),
+            KeyCode::Tab => view.next_action(1),
+            KeyCode::BackTab => view.next_action(-1),
+            KeyCode::Char(' ') => view.toggle_action(),
+            KeyCode::Char('d') => self.draft_retro(),
+            KeyCode::Char('e') => self.edit_retro(),
+            KeyCode::Char('w') => self.write_retro(false),
+            KeyCode::Char('r') => self.refresh_retro(ui::tr("retrospective refreshed").to_string()),
+            _ => {}
+        }
+    }
+
+    fn refresh_retro(&mut self, message: String) {
+        let Some(view) = &mut self.view.retro else {
+            return;
+        };
+        match build_retro(&self.store, &self.board, &view.retro.sprint) {
+            Ok(retro) => {
+                view.retro = retro;
+                view.message = Some(message);
+            }
+            Err(error) => view.message = Some(format!("{message} · refresh: {error:#}")),
+        }
+    }
+
+    fn edit_retro(&mut self) {
+        if let Some(view) = &self.view.retro {
+            let hint = ui::tr(
+                "Edit the notes. Mark an action with [x] to put it into the Product Backlog.",
+            );
+            self.long_text_request = Some(TextEditRequest {
+                target: TextTarget::Retro,
+                initial: view.work.notes.to_markdown(hint),
+            });
+        }
+    }
+
+    pub(super) fn apply_retro_text(&mut self, text: &str) {
+        if let Some(view) = &mut self.view.retro {
+            view.work.notes = RetroNotes::parse(text);
+            view.work.changed = true;
+            view.work.unedited_draft = false;
+            view.selected_action = 0;
+            view.message = Some(ui::tr("notes updated · w writes the document").to_string());
+        }
+    }
+
+    /// Have the planner backend draft the notes. It can take minutes, so the
+    /// board stays usable and the overlay can be closed meanwhile.
+    fn draft_retro(&mut self) {
+        let Some(view) = &mut self.view.retro else {
+            return;
+        };
+        if view.work.drafting {
+            return;
+        }
+        view.work.drafting = true;
+        view.message = None;
+        let sprint_id = view.retro.sprint.id;
+        let language = self.config.agent_language();
+        let system = draft_system_prompt(&self.board, &view.retro, &view.work.notes, &language);
+        let planner = self.config.sprint_planner.clone();
+        let cwd = planner_cwd(&self.board);
+        let tx = self.start_tx.clone();
+        std::thread::spawn(move || {
+            let result = request_draft(&planner, &system, &cwd);
+            let result = result.map_err(|error| format!("{error:#}"));
+            let _ = tx.send(WorkerUpdate::RetroDrafted { sprint_id, result });
+        });
+    }
+
+    pub(super) fn finish_retro_draft(
+        &mut self,
+        sprint_id: i64,
+        result: Result<RetroDraft, String>,
+    ) {
+        let open = self
+            .view
+            .retro
+            .as_mut()
+            .filter(|view| view.retro.sprint.id == sprint_id);
+        let is_open = open.is_some();
+        let work = match open {
+            Some(view) => &mut view.work,
+            None => self.retro_work.entry(sprint_id).or_default(),
+        };
+        work.drafting = false;
+        let failed = result.is_err();
+        let message = match result {
+            Ok(draft) => {
+                work.notes.add_draft(&draft);
+                work.changed = true;
+                work.unedited_draft = true;
+                ui::tr(if is_open {
+                    "draft added · Tab/Space choose actions · e edit · w write"
+                } else {
+                    "the draft of the retrospective is ready · T to open it"
+                })
+                .to_string()
+            }
+            Err(error) => format!("{}: {}", ui::tr("draft failed"), shortened(&error)),
+        };
+        if !is_open
+            && self
+                .retro_work
+                .get(&sprint_id)
+                .is_some_and(|work| !work.changed)
+        {
+            self.retro_work.remove(&sprint_id);
+        }
+        match &mut self.view.retro {
+            Some(view) if is_open => {
+                view.message = Some(message);
+                view.show_action.set(!failed);
+            }
+            _ if failed => self.view.error(message),
+            _ => self.view.info(message),
+        }
+    }
+
+    /// Write the document and add the selected actions to the backlog. A draft
+    /// goes through the editor first: what is in the document is the human's.
+    fn write_retro(&mut self, overwrite: bool) {
+        let Some(view) = &mut self.view.retro else {
+            return;
+        };
+        if view.work.unedited_draft {
+            view.message = Some(ui::tr("edit the draft first, then press w again").to_string());
+            self.edit_retro();
+            return;
+        }
+        let sprint = view.retro.sprint.clone();
+        let Some(path) = retro_doc_path(&self.board, &sprint) else {
+            view.message =
+                Some(ui::tr("not written: the board has no repository root").to_string());
+            return;
+        };
+        let result = write_retro(
+            &mut self.store,
+            &self.board,
+            &sprint,
+            &view.work.notes,
+            &path,
+            overwrite,
+        );
+        let shown = self.shown_path(&path);
+        let Some(view) = &mut self.view.retro else {
+            return;
+        };
+        match result {
+            Ok(written) if written.outcome == DocumentOutcome::Kept => view.existing = Some(shown),
+            Ok(written) => {
+                view.work.notes.drop_selected();
+                view.work.changed = false;
+                view.selected_action = 0;
+                let mut message = ui::fill("wrote {}", &[shown]);
+                if !written.created.is_empty() {
+                    let keys: Vec<&str> = written
+                        .created
+                        .iter()
+                        .map(|item| item.key.as_str())
+                        .collect();
+                    message.push_str(" · ");
+                    message.push_str(&ui::fill(
+                        "added to the Product Backlog: {}",
+                        &[keys.join(", ")],
+                    ));
+                    self.reload_requested = true;
+                }
+                self.refresh_retro(message);
+            }
+            Err(error) => view.message = Some(format!("write: {error:#}")),
+        }
+    }
+
+    fn keep_retro(&mut self) {
+        let Some(view) = &self.view.retro else {
+            return;
+        };
+        let held = self
+            .store
+            .record_scrum_event_held(view.retro.sprint.id, ScrumEvent::Retrospective);
+        self.refresh_retro(match held {
+            Ok(()) => ui::tr("the document stays as it is and counts as held").to_string(),
+            Err(error) => format!("write: {error}"),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::KeyModifiers;
+
+    use super::*;
+    use crate::service::retro::{ProposedAction, improvement_items};
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::view::Modal;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(code, KeyModifiers::NONE);
+    }
+
+    /// `s1` is closed and its board has a repository.
+    fn closed_app() -> (App, Sprint, tempfile::TempDir) {
+        let repo = tempfile::tempdir().expect("tempdir");
+        let mut app = test_app();
+        app.board.repo_root = Some(repo.path().display().to_string());
+        app.store
+            .start_sprint(app.board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        press(&mut app, KeyCode::Char('X'));
+        press(&mut app, KeyCode::Char('y'));
+        let sprint = app.store.last_closed_sprint(app.board.id).unwrap().unwrap();
+        (app, sprint, repo)
+    }
+
+    fn held(app: &App, sprint: &Sprint) -> (bool, bool) {
+        let sprint = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        (
+            sprint.review_held_at.is_some(),
+            sprint.retro_held_at.is_some(),
+        )
+    }
+
+    fn work(app: &App) -> &RetroWork {
+        &app.view.retro.as_ref().expect("retro").work
+    }
+
+    fn draft(app: &mut App, sprint: &Sprint, result: Result<RetroDraft, String>) {
+        app.start_tx
+            .send(WorkerUpdate::RetroDrafted {
+                sprint_id: sprint.id,
+                result,
+            })
+            .unwrap();
+        app.poll_start_results();
+    }
+
+    fn sample_draft() -> RetroDraft {
+        RetroDraft {
+            went_well: vec!["S-1 shipped".to_string()],
+            to_improve: vec![],
+            actions: vec!["Smaller items".to_string(), "Ask early".to_string()],
+        }
+    }
+
+    #[test]
+    fn closing_a_sprint_leads_through_the_review_to_the_retro() {
+        let (mut app, sprint, repo) = closed_app();
+        assert_eq!(app.view.active_modal(), Some(Modal::EventPrompt));
+
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.view.active_modal(), Some(Modal::SprintReview));
+        assert_eq!(held(&app, &sprint), (false, false));
+
+        press(&mut app, KeyCode::Char('w'));
+        assert!(repo.path().join("docs/review/s1.md").is_file());
+        assert_eq!(held(&app, &sprint), (true, false));
+        let prompt = app.view.event_prompt.as_ref().expect("asks for the retro");
+        assert_eq!(prompt.event, ScrumEvent::Retrospective);
+        assert_eq!(prompt.wrote.as_deref(), Some("docs/review/s1.md"));
+
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.open_modals(), [Modal::Retro]);
+        press(&mut app, KeyCode::Char('w'));
+        assert!(repo.path().join("docs/retro/s1.md").is_file());
+        assert_eq!(held(&app, &sprint), (true, true));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), None);
+        assert!(app.retro_work.is_empty(), "everything is in the document");
+    }
+
+    #[test]
+    fn both_steps_can_be_skipped_and_opened_later() {
+        let (mut app, sprint, repo) = closed_app();
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.view.active_modal(), None);
+
+        // Skipping only the Review.
+        app.ask_about_events(&sprint);
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.view.active_modal(), Some(Modal::Retro));
+        press(&mut app, KeyCode::Esc);
+
+        // Leaving the Review without writing it.
+        app.ask_about_events(&sprint);
+        press(&mut app, KeyCode::Char('y'));
+        press(&mut app, KeyCode::Esc);
+        let prompt = app.view.event_prompt.as_ref().expect("asks for the retro");
+        assert_eq!(prompt.wrote, None);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), None);
+        assert_eq!(held(&app, &sprint), (false, false));
+        assert!(!repo.path().join("docs").exists());
+
+        // Opened by hand, the Review does not lead anywhere.
+        press(&mut app, KeyCode::Char('I'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), None);
+
+        // The sprint on screen counts, not the one that started since.
+        let next = app.store.start_sprint(app.board.id, "s2", 7, None).unwrap();
+        for (viewed, name) in [
+            (SprintView::Sprint(sprint.id), "s1"),
+            (SprintView::Sprint(next.id), "s2"),
+            (SprintView::All, "s2"),
+        ] {
+            app.view.sprint_view = viewed;
+            press(&mut app, KeyCode::Char('T'));
+            assert_eq!(app.view.retro.as_ref().unwrap().retro.sprint.name, name);
+            press(&mut app, KeyCode::Char('T'));
+            press(&mut app, KeyCode::Char('I'));
+            let review = app.view.sprint_review.as_ref().unwrap();
+            assert_eq!(review.review.sprint.name, name);
+            press(&mut app, KeyCode::Char('I'));
+        }
+    }
+
+    #[test]
+    fn a_sprint_that_another_process_closed_is_asked_about_once() {
+        let mut app = test_app();
+        let start = |app: &mut App, name| {
+            let sprint = app.store.start_sprint(app.board.id, name, 7, None).unwrap();
+            app.reload();
+            sprint
+        };
+        let sprint = start(&mut app, "s1");
+        assert!(app.view.event_prompt.is_none());
+
+        app.store.close_sprint(app.board.id).unwrap();
+        app.reload();
+        let prompt = app.view.event_prompt.as_ref().expect("asks");
+        assert_eq!(prompt.sprint.id, sprint.id);
+        press(&mut app, KeyCode::Esc);
+        app.reload();
+        assert!(app.view.event_prompt.is_none(), "once is enough");
+
+        // A cancelled sprint has no Increment to review.
+        start(&mut app, "s2");
+        app.store
+            .cancel_sprint(app.board.id, "goal obsolete")
+            .unwrap();
+        app.reload();
+        assert!(app.view.event_prompt.is_none());
+    }
+
+    #[test]
+    fn what_was_held_before_the_close_is_not_asked_for() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.store
+            .record_scrum_event_held(sprint.id, ScrumEvent::SprintReview)
+            .unwrap();
+        press(&mut app, KeyCode::Char('X'));
+        press(&mut app, KeyCode::Char('y'));
+        let prompt = app.view.event_prompt.take().expect("the retro is missing");
+        assert_eq!(prompt.event, ScrumEvent::Retrospective);
+
+        app.store
+            .record_scrum_event_held(sprint.id, ScrumEvent::Retrospective)
+            .unwrap();
+        let sprint = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        app.ask_about_events(&sprint);
+        assert!(app.view.event_prompt.is_none());
+    }
+
+    #[test]
+    fn a_draft_reaches_the_document_only_through_the_editor() {
+        let (mut app, sprint, repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        assert_eq!(work(&app).notes.went_well, "- S-1 shipped");
+        assert!(
+            work(&app)
+                .notes
+                .actions
+                .iter()
+                .all(|action| !action.selected)
+        );
+
+        // Choose the second action, then try to write.
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char('w'));
+        assert!(!repo.path().join("docs").exists(), "not without the human");
+        let request = app.take_long_text_request().expect("editor");
+        assert!(
+            request
+                .initial
+                .contains("- [ ] Smaller items\n- [x] Ask early\n")
+        );
+
+        let edited = request.initial.replace("S-1 shipped", "S-1 shipped early");
+        app.apply_long_text(request.target, edited);
+        press(&mut app, KeyCode::Char('w'));
+
+        let document = std::fs::read_to_string(repo.path().join("docs/retro/s1.md")).unwrap();
+        assert!(document.contains("- S-1 shipped early\n"), "{document}");
+        assert!(
+            document.ends_with("- [ ] S-1 Ask early — Backlog\n- Smaller items\n"),
+            "{document}"
+        );
+        let backlog = improvement_items(&app.store, app.board.id).unwrap();
+        assert_eq!(backlog.len(), 1, "only the selected action");
+        assert_eq!(
+            work(&app).notes.actions,
+            [ProposedAction {
+                text: "Smaller items".to_string(),
+                selected: false
+            }]
+        );
+        assert!(app.reload_requested);
+    }
+
+    #[test]
+    fn a_draft_that_arrives_later_waits_for_the_human() {
+        let (mut app, sprint, _repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        app.view.retro.as_mut().unwrap().work.drafting = true;
+        press(&mut app, KeyCode::Esc);
+
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        assert!(
+            app.view.status.contains("T to open it"),
+            "{}",
+            app.view.status
+        );
+        press(&mut app, KeyCode::Char('T'));
+        assert!(work(&app).unedited_draft && !work(&app).drafting);
+        assert_eq!(work(&app).notes.actions.len(), 2);
+
+        // A failure leaves the notes alone.
+        draft(&mut app, &sprint, Err("timed out".to_string()));
+        assert_eq!(work(&app).notes.actions.len(), 2);
+        let message = app.view.retro.as_ref().unwrap().message.as_deref();
+        assert_eq!(message, Some("draft failed: timed out"));
+    }
+
+    #[test]
+    fn a_failed_draft_of_a_closed_overlay_leaves_nothing_behind() {
+        let (mut app, sprint, _repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        app.view.retro.as_mut().unwrap().work.drafting = true;
+        press(&mut app, KeyCode::Esc);
+        draft(&mut app, &sprint, Err("timed out".to_string()));
+        assert!(app.view.status_is_error);
+        assert!(app.retro_work.is_empty());
+    }
+
+    #[test]
+    fn an_existing_retro_is_only_replaced_on_request() {
+        let (mut app, sprint, repo) = closed_app();
+        let path = repo.path().join("docs/retro/s1.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = "# Retrospective · s1\n\n## What went well\n\n- by hand\n";
+        std::fs::write(&path, text).unwrap();
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(work(&app).notes.went_well, "- by hand");
+
+        for answer in [KeyCode::Esc, KeyCode::Char('k')] {
+            assert_eq!(held(&app, &sprint), (false, false));
+            press(&mut app, KeyCode::Char('w'));
+            let existing = app.view.retro.as_ref().unwrap().existing.as_deref();
+            assert_eq!(existing, Some("docs/retro/s1.md"));
+            press(&mut app, answer);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        assert_eq!(held(&app, &sprint), (false, true), "kept on purpose");
+
+        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('y'));
+        let document = std::fs::read_to_string(&path).unwrap();
+        assert!(document.contains("## Time in each stage"), "{document}");
+        assert!(document.contains("- by hand"), "{document}");
+    }
+
+    #[test]
+    fn an_existing_review_is_only_replaced_on_request() {
+        let (mut app, sprint, repo) = closed_app();
+        let path = repo.path().join("docs/review/s1.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "by hand").unwrap();
+        press(&mut app, KeyCode::Char('y'));
+
+        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.view.active_modal(), Some(Modal::SprintReview));
+        assert_eq!(held(&app, &sprint), (false, false));
+
+        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "by hand");
+        assert_eq!(held(&app, &sprint), (true, false));
+        assert_eq!(app.view.active_modal(), Some(Modal::EventPrompt));
+
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('I'));
+        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('y'));
+        let document = std::fs::read_to_string(&path).unwrap();
+        assert!(document.starts_with("# Sprint Review · s1"), "{document}");
+    }
+}

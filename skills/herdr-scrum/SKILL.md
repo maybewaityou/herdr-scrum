@@ -118,6 +118,10 @@ to see each board's `slug` and `repo_root`.
 13. **Archiving is a human decision.** Do not run `item archive`,
     `item unarchive`, `boards archive`, or `boards unarchive` unless the user
     asks. Archiving hides work, releases managed tabs, and clears the link.
+14. **Holding a Sprint Review or Retrospective is up to the human.** Run
+    `retro write` or `sprint review` without `--print` only when the user asks.
+    You may print a draft with `retro write --draft --json`, but the user edits
+    it and chooses which actions enter the Product Backlog.
 
 ## Workflows
 
@@ -394,10 +398,10 @@ herdr-scrum --board <board> item finalize fail S-12 \
 ```
 
 Never run `finish` unless the checks passed: it merges the item's branch into the
-Base Branch, removes the worktree, moves the item to Done, and closes the
-implementation workspace/tab/agent last. If you run in that workspace, you are
-closed with it: make `finish` your last step and put everything worth keeping in
-`--note`.
+Base Branch, removes the worktree, moves the item to Done, deletes the merged
+branch, and closes the implementation workspace/tab/agent last. If you run in that
+workspace, you are closed with it: make `finish` your last step and put everything
+worth keeping in `--note`.
 
 If `finish` asks you to retry, usually because the Base Branch has new commits,
 nothing has changed: merge and test again as it says, then run `finish` again
@@ -457,6 +461,8 @@ machine-readable view.
 | Inspect finalize | `item finalize show S-12 --json` |
 | Record a finalize | `item finalize finish S-12 --token ...` |
 | Standup | `standup --json` |
+| Read the Increment | `sprint review --print --json` |
+| Draft a Retrospective (writes nothing) | `retro write --draft --json` |
 | Diagnostics | `doctor` |
 
 ## More detail

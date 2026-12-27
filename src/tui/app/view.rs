@@ -1,5 +1,6 @@
 //! What the board shows: columns, selection, filters and overlay snapshots.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use super::PendingOperation;
@@ -8,9 +9,10 @@ use super::forms::{
     PendingArchive, PromptForm, RenameForm, ReworkForm, SprintEditForm, SprintForm, StartForm,
 };
 use crate::domain::{
-    CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview, Sprint,
-    SprintSnapshot, Status,
+    CfdPoint, CheckRound, Completion, DodStatus, Item, ItemEvent, ItemFinalize, ItemReview,
+    ScrumEvent, Sprint, SprintSnapshot, Status,
 };
+use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
 
 /// Which slice of items the board is showing.
@@ -102,7 +104,74 @@ pub struct SprintReviewView {
     pub scroll: u16,
     /// `Some` while typing a feedback entry.
     pub feedback_input: Option<String>,
+    /// The document that exists already, while the human decides about it.
+    pub existing: Option<String>,
+    /// The sprint just closed, so the Retrospective comes next.
+    pub retro_next: bool,
     pub message: Option<String>,
+}
+
+/// Asked once a sprint has closed: whether to hold its Sprint Review or its
+/// Retrospective now.
+#[derive(Debug, Clone)]
+pub struct SprintEventPrompt {
+    pub sprint: Sprint,
+    pub event: ScrumEvent,
+    /// The document of the event before this one.
+    pub wrote: Option<String>,
+}
+
+/// The human's work on a Retrospective. It outlives the overlay until it is in
+/// the document.
+#[derive(Debug, Clone, Default)]
+pub struct RetroWork {
+    pub notes: RetroNotes,
+    /// The notes differ from the document.
+    pub changed: bool,
+    /// The notes contain a draft that has not been in the human's editor yet.
+    pub unedited_draft: bool,
+    /// The planner is at work.
+    pub drafting: bool,
+}
+
+/// Retrospective overlay: the sprint's data and the human's notes.
+#[derive(Debug, Clone)]
+pub struct RetroView {
+    pub retro: Retro,
+    pub work: RetroWork,
+    /// Index into the proposed actions of the notes.
+    pub selected_action: usize,
+    /// Only drawing knows how many lines the text takes, so it keeps this in
+    /// range and brings the selected action into view when asked to.
+    pub scroll: Cell<u16>,
+    pub show_action: Cell<bool>,
+    /// The document that exists already, while the human decides about it.
+    pub existing: Option<String>,
+    pub message: Option<String>,
+}
+
+impl RetroView {
+    pub(super) fn scroll_by(&self, lines: i16) {
+        self.scroll
+            .set(self.scroll.get().saturating_add_signed(lines));
+    }
+
+    pub(super) fn next_action(&mut self, step: isize) {
+        let count = self.work.notes.actions.len();
+        if count > 0 {
+            self.selected_action =
+                (self.selected_action + count).saturating_add_signed(step) % count;
+            self.show_action.set(true);
+        }
+    }
+
+    pub(super) fn toggle_action(&mut self) {
+        if let Some(action) = self.work.notes.actions.get_mut(self.selected_action) {
+            action.selected = !action.selected;
+            self.work.changed = true;
+            self.show_action.set(true);
+        }
+    }
 }
 
 /// Daily standup snapshot shown as a scrollable overlay.
@@ -282,6 +351,10 @@ pub struct BoardView {
     pub standup: Option<StandupView>,
     /// Sprint Review overlay; `None` when it is closed.
     pub sprint_review: Option<SprintReviewView>,
+    /// Retrospective overlay; `None` when it is closed.
+    pub retro: Option<RetroView>,
+    /// What to hold now that a sprint has closed.
+    pub event_prompt: Option<SprintEventPrompt>,
     /// Burndown overlay; `None` when it is closed.
     pub burndown: Option<BurndownView>,
     /// Cumulative flow overlay; `None` when it is closed.
@@ -312,6 +385,7 @@ pub enum Modal {
     Cfd,
     Swimlane,
     SprintReview,
+    Retro,
     Standup,
     ItemDetail,
     PendingDone,
@@ -332,6 +406,7 @@ pub enum Modal {
     SprintEditForm,
     PendingCloseSprint,
     SprintHistory,
+    EventPrompt,
 }
 
 impl BoardView {
@@ -351,6 +426,7 @@ impl BoardView {
             (self.cfd.is_some(), Modal::Cfd),
             (self.swimlane.is_some(), Modal::Swimlane),
             (self.sprint_review.is_some(), Modal::SprintReview),
+            (self.retro.is_some(), Modal::Retro),
             (self.standup.is_some(), Modal::Standup),
             (self.item_detail.is_some(), Modal::ItemDetail),
             (self.pending_done.is_some(), Modal::PendingDone),
@@ -376,6 +452,9 @@ impl BoardView {
                 Modal::PendingCloseSprint,
             ),
             (self.sprint_history.is_some(), Modal::SprintHistory),
+            // A sprint can also close by itself, so this waits below whatever
+            // the human is doing.
+            (self.event_prompt.is_some(), Modal::EventPrompt),
         ];
         open.into_iter()
             .filter_map(|(is_open, modal)| is_open.then_some(modal))

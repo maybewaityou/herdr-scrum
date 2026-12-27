@@ -1,14 +1,17 @@
 //! Fixtures shared by the store tests.
 
 use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::sync::mpsc::{self};
 use std::time::Instant;
 
 use super::App;
 use super::keymap::Keymap;
 use super::view::{BoardColumn, BoardView};
-use crate::config::Config;
+use crate::config::{Config, TEST_HERDR_BIN};
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
+use crate::herdr::Herdr;
 use crate::service::StartOutcome;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
@@ -48,10 +51,24 @@ pub(super) fn test_app() -> App {
         pending_failed: false,
         start_report: Default::default(),
         rework_drafts: HashMap::new(),
+        retro_work: HashMap::new(),
         detail_stamp: None,
         last_refresh: Instant::now(),
         db_mtime: None,
     }
+}
+
+/// A Herdr whose only agent, in `pane`, has this status. The current thread uses
+/// it from now on.
+pub(super) fn herdr_listing(dir: &Path, pane: &str, status: &str) -> Herdr {
+    let list = serde_json::json!({ "result": { "agents": [{
+        "agent": "claude", "name": "dev", "pane_id": pane, "agent_status": status,
+    }]}});
+    let script = dir.join("herdr");
+    std::fs::write(&script, format!("#!/bin/sh\necho '{list}'\n")).expect("write herdr");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    TEST_HERDR_BIN.set(script.to_string_lossy().into_owned());
+    Herdr::new()
 }
 
 pub(super) fn blocked_view() -> BoardView {

@@ -21,7 +21,8 @@
 - 可选:Agent 一报告完工,就在看得见的标签页里运行完成定义的校验(`[review] auto`)
 - 接受之前,用你自己选的 diff 工具查看工作项的改动
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
-  随后由 CLI 合并、移除 worktree、把工作项移入 Done,最后关闭实现 agent 的 workspace/tab/pane。
+  随后由 CLI 合并、移除 worktree、把工作项移入 Done、删除已合并的分支,最后关闭实现 agent 的
+  workspace/tab/pane。
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
   Herdr 侧边栏中可见
 - 带 `--json` 的 CLI,Agent 也可以通过它创建和移动工作项
@@ -268,7 +269,8 @@ herdr-scrum report cycle --format json
 herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
 herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
-# 回顾模板(docs/retro/<冲刺名>.md)
+# 回顾(docs/retro/<冲刺名>.md)与可跟踪的行动项
+herdr-scrum retro write --draft      # 规划后端起草笔记,由你修改
 herdr-scrum retro write --sprint sprint-1
 herdr-scrum retro write --sprint sprint-1 --force --edit
 herdr-scrum retro add-action --sprint sprint-1 "PR 控制在 300 行以内"
@@ -402,7 +404,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 在插件配置中设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。
 
-设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
 新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
 
@@ -464,7 +466,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -480,13 +482,15 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步,可用 [`item rework`](#返工rework) 退回。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
 
 基础分支只在这个命令里推进,而且是在测试之后:
 
 - 测试失败,或 worktree 里还有未提交的改动时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。
 - Agent 合入基础分支之后,基础分支又有了新提交(例如另一个工作项刚被接受)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
 - 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
+
+只有当工作项分支仍然是测试并合并过的那个提交时,才会删除它,与主检出停在哪个分支无关。如果分支又有了新提交,或者在别的 worktree 里检出,就保留分支,`finish` 给出警告,工作项照样进入 Done。没有经过合并就进入 Done 的工作项(用了 `--force`,或看板没有配置收尾 Agent)保留分支。重新打开分支已删除的工作项时,下一次启动会从当前的基础分支切出新分支。
 
 `merge_args` 不影响冲突的解决方式,因为冲突由 Agent 事先在工作项分支上解决。`--squash` 和 `--no-commit` 不可用:工作项分支必须真正合并。
 
@@ -548,6 +552,7 @@ diff_command = "git diff {base}...{branch}"   # 默认值
 - 命令由 `sh` 运行。值在需要时会自动加引号,不要自己再加。
 - 默认命令显示接受后会合并的内容,因此不包含未提交的改动。
 - 只有以 `worktree` 模式启动的工作项才有可以比较的分支。worktree 移除后,不含 `{worktree}` 的命令仍然可用,改在主检出中运行。
+- 对于由收尾 Agent 合并的 Done 工作项,`{base}` 和 `{branch}` 是那次合并的两个父提交,因此默认命令显示合并带进来的改动;分支本身这时已经删除。如果 `[finalize] merge_args` 让合并变成了快进,就没有合并提交可以依据,`D` 会提示这一点。
 - 命令失败,或在两秒内结束时(diff 不满一屏时分页器会直接退出),窗格会等你按 Enter 再关闭。
 
 想逐行写评论,并把评论作为 Rework 退回,可以使用 [`plannotator-tui`](https://github.com/plannotator/plannotator-tui):
@@ -673,8 +678,9 @@ standup_at = "off"
   取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
   无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
 
-`sprint review` 与 `retro write` 会在冲刺上记录举行时间(`review_held_at`、`retro_held_at`)。
-哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
+(`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
 
 ### 产品目标(Product Goal)
 
@@ -715,6 +721,8 @@ enforce = "warn"                     # off | warn(默认)| block
 - `report velocity` 增加「Goal」列与目标达成率;`retro write` 写入目标达成结论与目标项进度。
 
 Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
+
+用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 
 `sync --watch` 按间隔同步(默认 10 秒;`--interval 5s`、`1m`、`1h`)。不由 Agent 触发的事仍然需要它:Facilitator、自动备份和冲刺超期提醒。它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
 
@@ -786,11 +794,17 @@ auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 TUI 中按 `W` 打开泳道图:行为泳道、列为六种状态,格子内是该状态下的工作项 key。默认按工作项类型分组,按 `g` 可在类型、标签、Agent 之间循环;按标签分组时一个工作项会出现在它的每个标签泳道中。泳道图读取的是当前看板正在显示的工作项(受冲刺视图与过滤影响),归档项和已取消项不显示;`Esc` 或 `q` 关闭。
 
-`retro write` 会在 `docs/retro/<冲刺名>.md`(或用 `--out`)生成 Markdown 回顾模板,包含日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成工作项,以及空的"What went well / What to improve / Action items"小节。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
+TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问是否现在整理 Sprint Review;写完后再询问是否接着整理回顾。两步都可以跳过,之后随时按 `I` 和 `T` 打开。它们针对正在查看的冲刺(`V`),否则针对活跃冲刺或最近关闭的冲刺。
+
+`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
+
+加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
+
+TUI 中按 `T` 可以做同样的事:`d` 在后台起草,`e` 在编辑器中打开笔记,`Tab` 和 `Space` 选择行动项,`w` 写入。草稿必须先经过编辑器,`w` 才会写入。文档已存在时,由你选择覆盖还是保留。退出看板之前,尚未写入的笔记可以再按 `T` 恢复。
 
 回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也可用于 `item new --kind`。
 
-`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档。配置
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。配置
 
 ```toml
 [sprint_review]
@@ -847,6 +861,8 @@ TUI 的工作项操作与 CLI 对应:
 | `item list --status cancelled` | `C` 切换 Cancelled 列 |
 | `item list --include-archived` | `H` 切换 Archived 列 |
 | `standup` | `t`(可滚动浮层;`r` 刷新,`w` 写入 Markdown) |
+| `sprint review` | `I`(`a` 添加反馈,`w` 写入文档) |
+| `retro write` | `T`(`d` 由规划后端起草,`e` 编辑笔记,`w` 写入文档) |
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
 | `report cfd` | `F`(活跃冲刺或最近关闭冲刺的累积流图) |
 | — | `W`(按类型/标签/Agent 分组的泳道图,`g` 切换维度) |

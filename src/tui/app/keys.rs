@@ -10,6 +10,7 @@ use ratatui::layout::Rect;
 use super::App;
 use super::forms::NoteAction;
 use super::keymap::KeyAction;
+use super::retro::ExistingDocument;
 use super::view::{ChatRole, Modal};
 use crate::tui::ui;
 
@@ -146,7 +147,14 @@ impl App {
             KeyAction::Burndown => self.open_burndown(),
             KeyAction::Cfd => self.open_cfd(),
             KeyAction::Swimlane => self.open_swimlane(),
-            KeyAction::SprintReview => self.open_sprint_review(),
+            KeyAction::SprintReview => match self.sprint_for_event() {
+                Ok(sprint) => self.open_sprint_review(&sprint, false),
+                Err(error) => self.view.error(format!("sprint review: {error:#}")),
+            },
+            KeyAction::Retro => match self.sprint_for_event() {
+                Ok(sprint) => self.open_retro(&sprint),
+                Err(error) => self.view.error(format!("retro: {error:#}")),
+            },
         }
     }
 
@@ -165,6 +173,7 @@ impl App {
             Some(Modal::Cfd) => self.key_cfd(code),
             Some(Modal::Swimlane) => self.key_swimlane(code),
             Some(Modal::SprintReview) => self.key_sprint_review(code),
+            Some(Modal::Retro) => self.key_retro(code),
             Some(Modal::Standup) => self.key_standup(code),
             Some(Modal::ItemDetail) => self.key_item_detail(code, modifiers),
             Some(Modal::PendingDone) => self.key_pending_done(code),
@@ -185,6 +194,7 @@ impl App {
             Some(Modal::SprintEditForm) => self.key_sprint_edit_form(code),
             Some(Modal::PendingCloseSprint) => self.key_pending_close_sprint(code),
             Some(Modal::SprintHistory) => self.key_sprint_history(code),
+            Some(Modal::EventPrompt) => self.key_event_prompt(code),
             None => self.key_board(code, modifiers),
         }
     }
@@ -525,10 +535,20 @@ impl App {
             }
             return;
         }
+        if view.existing.is_some() {
+            if let Some(answer) = ExistingDocument::from_key(code) {
+                view.existing = None;
+                match answer {
+                    ExistingDocument::Overwrite => self.write_sprint_review(true),
+                    ExistingDocument::Keep => self.keep_sprint_review(),
+                    ExistingDocument::Undecided => {}
+                }
+            }
+            return;
+        }
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('I') => {
-                self.view.sprint_review = None;
-                self.view.info("sprint review closed".to_string());
+                self.finish_sprint_review("sprint review closed".to_string(), None);
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
                 view.scroll = view.scroll.saturating_sub(3);
@@ -538,7 +558,7 @@ impl App {
             }
             KeyCode::Home => view.scroll = 0,
             KeyCode::Char('a') => view.feedback_input = Some(String::new()),
-            KeyCode::Char('w') => self.write_sprint_review(),
+            KeyCode::Char('w') => self.write_sprint_review(false),
             KeyCode::Char('r') => self.refresh_sprint_review(None),
             _ => {}
         }

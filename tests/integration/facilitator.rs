@@ -132,20 +132,37 @@ fn m12_review_and_retro_record_when_they_were_held() {
     assert!(current["sprint"]["review_held_at"].is_null());
     assert!(current["sprint"]["retro_held_at"].is_null());
 
-    let review = scrum(&state, &config, &project, &["sprint", "review", "--print"]);
-    assert!(review.status.success(), "{review:?}");
+    let held = || {
+        let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+        ["review_held_at", "retro_held_at"].map(|field| current["sprint"][field].is_string())
+    };
+    let review_path = temp.path().join("review.md");
+    let review_out = review_path.to_str().unwrap();
     let retro_path = temp.path().join("retro.md");
-    let retro = scrum(
-        &state,
-        &config,
-        &project,
-        &["retro", "write", "--out", retro_path.to_str().unwrap()],
-    );
-    assert!(retro.status.success(), "{retro:?}");
+    let retro_out = retro_path.to_str().unwrap();
 
-    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
-    assert!(current["sprint"]["review_held_at"].is_string(), "{current}");
-    assert!(current["sprint"]["retro_held_at"].is_string(), "{current}");
+    // Neither printing nor finding a document there already holds the event.
+    let printed = scrum(&state, &config, &project, &["sprint", "review", "--print"]);
+    assert!(printed.status.success(), "{printed:?}");
+    assert!(String::from_utf8_lossy(&printed.stdout).contains("# Sprint Review · s1"));
+    fs::write(&review_path, "by hand").expect("review");
+    fs::write(&retro_path, "by hand").expect("retro");
+    let review = ["sprint", "review", "--out", review_out];
+    scrum(&state, &config, &project, &review);
+    let retro = ["retro", "write", "--out", retro_out];
+    assert!(!scrum(&state, &config, &project, &retro).status.success());
+    assert_eq!(held(), [false, false]);
+    for path in [&review_path, &retro_path] {
+        assert_eq!(fs::read_to_string(path).unwrap(), "by hand");
+        fs::remove_file(path).expect("remove");
+    }
+
+    let output = scrum(&state, &config, &project, &review);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(held(), [true, false]);
+    let output = scrum(&state, &config, &project, &retro);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(held(), [true, true]);
 }
 
 #[test]

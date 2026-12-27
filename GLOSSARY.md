@@ -74,3 +74,17 @@ _Avoid_: Blocked by agent, agent blocked
 **Escalation**:
 A **Facilitator** notice that brings an **Impediment** or a **Waiting for Approval** to the human after it has lasted past its threshold.
 _Avoid_: Alert, nudge
+
+### Inspection
+
+**Held**:
+What a Sprint Review or Retrospective is once the human has written its document or decided to keep the one there is. Printing or drafting one does not count.
+_Avoid_: Done, finished
+
+**Retro Draft**:
+The planner's proposal of what to note in a Retrospective. It becomes part of the document only after the human has edited it.
+_Avoid_: Generated retro, AI summary
+
+**Action Item**:
+An improvement the human chose in a Retrospective and put into the Product Backlog. What a **Retro Draft** proposes is not one yet.
+_Avoid_: Suggestion, todo

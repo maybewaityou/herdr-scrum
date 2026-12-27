@@ -36,7 +36,7 @@ pub enum Command {
     Standup(StandupArgs),
     /// Record snapshots and render sprint burndown reports
     Report(ReportArgs),
-    /// Generate a sprint retrospective template
+    /// Hold a Sprint Retrospective and track its action items
     Retro(RetroArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
@@ -989,7 +989,7 @@ pub struct RetroArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum RetroCommand {
-    /// Write a Markdown retrospective template for a sprint
+    /// Write a sprint's Retrospective: its data and the notes on it
     Write(RetroWriteArgs),
     /// Record a retrospective action item as an `improvement` backlog item
     AddAction(RetroAddActionArgs),
@@ -1008,7 +1008,11 @@ pub struct RetroAddActionArgs {
     pub sprint: Option<String>,
 
     /// Priority, 1 (highest) to 5 (lowest)
-    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(1..=5))]
+    #[arg(
+        long,
+        default_value_t = crate::service::retro::ACTION_PRIORITY,
+        value_parser = clap::value_parser!(u8).range(1..=5)
+    )]
     pub priority: u8,
 
     #[arg(long)]
@@ -1041,6 +1045,17 @@ pub struct RetroWriteArgs {
     /// Output path (default: `docs/retro/<sprint-name>.md` in the repository)
     #[arg(long)]
     pub out: Option<String>,
+
+    /// Let the planner draft the notes, then edit them in $VISUAL / $EDITOR
+    /// before anything is written. Without a terminal, or with --json, the
+    /// draft is only printed
+    #[arg(long)]
+    pub draft: bool,
+
+    /// Take the notes from this Markdown file (`-` for stdin), in the format
+    /// that --draft prints. Actions marked `[x]` go to the Product Backlog
+    #[arg(long, value_name = "FILE", conflicts_with = "draft")]
+    pub from: Option<String>,
 
     /// Overwrite an existing file
     #[arg(long)]
@@ -1259,7 +1274,8 @@ pub struct SprintReviewArgs {
     #[arg(long)]
     pub out: Option<String>,
 
-    /// Print the Markdown instead of writing a file
+    /// Print the Markdown instead of writing a file; the review does not count
+    /// as held then
     #[arg(long, conflicts_with = "out")]
     pub print: bool,
 

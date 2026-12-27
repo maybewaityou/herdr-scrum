@@ -4,20 +4,27 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
 
-use super::finalize::shell_quote;
+use super::finalize::{git, shell_quote};
 use super::start::{expand_prompt_template, worktree_branch};
 use super::worktree::{item_worktree_path, local_branch_exists, started_base_branch};
 use crate::config::Config;
-use crate::domain::{Board, Item};
+use crate::domain::{Board, EventKind, Item, ItemFinalize, Status};
 use crate::herdr::Herdr;
+use crate::store::Store;
 
 /// Tells `scripts/show-diff.sh` what to run.
 const COMMAND_VARIABLE: &str = "HERDR_SCRUM_DIFF_COMMAND";
 
 /// Run `[ui] diff_command` for `item` in a pane that gives the board back when
 /// it closes.
-pub fn show_diff(herdr: &Herdr, board: &Board, item: &Item, config: &Config) -> anyhow::Result<()> {
-    let (cwd, command) = diff_command(board, item, config)?;
+pub fn show_diff(
+    herdr: &Herdr,
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    config: &Config,
+) -> anyhow::Result<()> {
+    let (cwd, command) = diff_command(store, board, item, config)?;
     herdr
         .plugin_pane_open("diff", &cwd, &[(COMMAND_VARIABLE, &command)])
         .context("open the diff pane")?;
@@ -26,20 +33,32 @@ pub fn show_diff(herdr: &Herdr, board: &Board, item: &Item, config: &Config) -> 
 
 /// The shell command for `item`, and where to run it: in the item's worktree,
 /// or in the main checkout once that is gone.
-fn diff_command(board: &Board, item: &Item, config: &Config) -> anyhow::Result<(PathBuf, String)> {
+fn diff_command(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    config: &Config,
+) -> anyhow::Result<(PathBuf, String)> {
     let repo = board
         .repo_root
         .as_deref()
         .map(Path::new)
         .ok_or_else(|| anyhow!("board {} has no repository", board.slug))?;
-    let branch = worktree_branch(board, item);
-    if !local_branch_exists(repo, &branch) {
-        return Err(anyhow!(
-            "{} has no branch {branch}; only items started in worktree mode have changes of their own",
-            item.key
-        ));
-    }
-    let base = started_base_branch(repo, item, config.base_branch_for(&board.slug).as_deref())?;
+    let (base, branch) = match merged_commits(store, repo, item)? {
+        Some(commits) => commits,
+        None => {
+            let branch = worktree_branch(board, item);
+            if !local_branch_exists(repo, &branch) {
+                return Err(anyhow!(
+                    "{} has no branch {branch}; only items started in worktree mode have changes of their own",
+                    item.key
+                ));
+            }
+            let configured = config.base_branch_for(&board.slug);
+            let base = started_base_branch(repo, item, configured.as_deref())?;
+            (base, branch)
+        }
+    };
 
     let template = config.ui.diff_command();
     // Git lists a worktree until it is pruned, even if its directory is gone.
@@ -65,6 +84,60 @@ fn diff_command(board: &Board, item: &Item, config: &Config) -> anyhow::Result<(
     Ok((cwd, command))
 }
 
+/// The two commits that the merge of a Done item joined: the Base Branch before
+/// it, and the item's work. `None` if the item is not Done or was not merged.
+///
+/// The Base Branch contains the item's branch by then, and the branch is usually
+/// gone, so comparing those two would show nothing.
+fn merged_commits(
+    store: &Store,
+    repo: &Path,
+    item: &Item,
+) -> anyhow::Result<Option<(String, String)>> {
+    // An item that was reopened may have been accepted without a merge since.
+    let events = store.events_for_item(item.id)?;
+    let accepted = events
+        .iter()
+        .rfind(|event| event.to_status == Some(Status::Done));
+    if item.status != Status::Done || !accepted.is_some_and(|event| event.is(EventKind::Finalized))
+    {
+        return Ok(None);
+    }
+    let Some(ItemFinalize {
+        head_ref: Some(branch),
+        merge_commit: Some(commit),
+        ..
+    }) = store.current_finalize(item.id)?
+    else {
+        return Ok(None);
+    };
+
+    // The recorded commit is the tip of the Base Branch, which is not always the
+    // item's merge: a human may have merged it earlier, and after a fast-forward
+    // it is the item's last commit, maybe a merge of the Base Branch. Git quotes
+    // the branch that was merged, but not the one it was merged into.
+    let named = format!("--grep='{branch}'");
+    let search = [
+        "rev-list",
+        "--max-count=1",
+        "--parents",
+        "--first-parent",
+        "--merges",
+        "--fixed-strings",
+        &named,
+        &commit,
+    ];
+    let found = git(repo, &search)?;
+    let found = String::from_utf8_lossy(&found);
+    match found.split_whitespace().collect::<Vec<_>>()[..] {
+        [_, base, work] => Ok(Some((base.to_string(), work.to_string()))),
+        _ => Err(anyhow!(
+            "{} was merged without a merge commit, so its changes cannot be told from others",
+            item.key
+        )),
+    }
+}
+
 /// `text` as one word of a shell command. It is quoted only if it has to be, so
 /// that a placeholder usually works inside the user's own quotes as well.
 fn shell_word(text: &str) -> String {
@@ -82,11 +155,12 @@ mod tests {
     use std::process::Command;
 
     use crate::domain::{ItemKind, NewItem};
-    use crate::store::Store;
+    use crate::store::NewFinalize;
 
     /// S-1 of a board on a repository whose `main` has one commit.
     struct Desk {
         root: tempfile::TempDir,
+        store: Store,
         board: Board,
         item: Item,
         config: Config,
@@ -122,6 +196,7 @@ mod tests {
             let item = store.create_item(board.id, &new, None).expect("item");
             let desk = Self {
                 root,
+                store,
                 board,
                 item,
                 config: Config::default(),
@@ -154,10 +229,78 @@ mod tests {
             path.canonicalize().expect("worktree")
         }
 
+        /// Start the item, commit `work.txt` on its branch and merge that into
+        /// `main`, which has got `theirs.txt` in the meantime.
+        fn merge(&self, args: &[&str]) {
+            let worktree = self.start();
+            std::fs::write(worktree.join("work.txt"), "mine\n").expect("work");
+            let worktree = worktree.to_str().expect("utf-8");
+            self.git(&["-C", worktree, "add", "."]);
+            self.git(&["-C", worktree, "commit", "-q", "-m", "work"]);
+            self.commit("theirs.txt");
+            self.git(&["-C", worktree, "merge", "-q", "main"]);
+            self.git(&[&["merge", "-q"], args, &["scrum/demo/s-1"]].concat());
+            self.git(&["worktree", "remove", worktree]);
+            self.git(&["branch", "-q", "-D", "scrum/demo/s-1"]);
+        }
+
+        /// Commit `file` on `main`.
+        fn commit(&self, file: &str) {
+            std::fs::write(self.repo().join(file), "theirs\n").expect("write");
+            self.git(&["add", "."]);
+            self.git(&["commit", "-q", "-m", file]);
+        }
+
+        /// Move the item from Review to Done with the tip of `main` as its merge.
+        fn finalize(&mut self) {
+            for status in [Status::Ready, Status::InProgress, Status::Review] {
+                self.move_to(status);
+            }
+            let tip = git(&self.repo(), &["rev-parse", "main"]).expect("tip");
+            let tip = String::from_utf8(tip).expect("utf-8");
+            let round = NewFinalize {
+                board_id: self.board.id,
+                key: "S-1",
+                agent: "finalize-s-1",
+                pane_id: None,
+                workspace_id: None,
+                tab_id: None,
+                token: "token",
+                base_ref: Some("main"),
+                head_ref: Some("scrum/demo/s-1"),
+                worktree_path: None,
+                source_checkout: None,
+            };
+            self.store.start_finalize(round).expect("start");
+            self.item = self
+                .store
+                .finish_finalize(self.board.id, "S-1", "token", None, Some(tip.trim()))
+                .expect("finish")
+                .item;
+        }
+
+        fn move_to(&mut self, status: Status) {
+            let moved = self.store.move_item(self.board.id, "S-1", status);
+            self.item = moved.expect("move");
+        }
+
+        /// Names of the files in the default diff.
+        fn changed_files(&self) -> Result<String, String> {
+            let (cwd, command) = self.command("git diff --name-only {base}...{branch}")?;
+            let output = Command::new("sh")
+                .args(["-c", &command])
+                .current_dir(cwd)
+                .output()
+                .expect("run");
+            assert!(output.status.success(), "{command}: {output:?}");
+            Ok(String::from_utf8(output.stdout).expect("utf-8"))
+        }
+
         fn command(&self, template: &str) -> Result<(PathBuf, String), String> {
             let mut config = self.config.clone();
             config.ui.diff_command = Some(template.to_string());
-            diff_command(&self.board, &self.item, &config).map_err(|error| error.to_string())
+            diff_command(&self.store, &self.board, &self.item, &config)
+                .map_err(|error| error.to_string())
         }
     }
 
@@ -167,12 +310,14 @@ mod tests {
         let worktree = desk.start();
 
         // No recorded base: what a start would use now.
-        let (cwd, command) = diff_command(&desk.board, &desk.item, &desk.config).expect("command");
+        let (cwd, command) =
+            diff_command(&desk.store, &desk.board, &desk.item, &desk.config).expect("command");
         assert_eq!(cwd.canonicalize().expect("cwd"), worktree);
         assert_eq!(command, "git diff main...scrum/demo/s-1");
 
         desk.item.base_branch = Some("develop".to_string());
-        let (_, command) = diff_command(&desk.board, &desk.item, &desk.config).expect("command");
+        let (_, command) =
+            diff_command(&desk.store, &desk.board, &desk.item, &desk.config).expect("command");
         assert_eq!(command, "git diff develop...scrum/demo/s-1");
     }
 
@@ -219,5 +364,60 @@ mod tests {
 
         let error = desk.command("tool {worktree}").expect_err("no worktree");
         assert!(error.contains("no worktree any more"), "{error}");
+    }
+
+    #[test]
+    fn a_done_item_shows_what_its_merge_brought_in() {
+        let mut desk = Desk::new();
+        desk.merge(&["--no-ff"]);
+        desk.finalize();
+
+        assert_eq!(desk.changed_files().as_deref(), Ok("work.txt\n"));
+        let error = desk.command("tool {worktree}").expect_err("no worktree");
+        assert!(error.contains("no worktree any more"), "{error}");
+    }
+
+    /// The finalizer then finds the work merged already and records whatever is
+    /// the tip of the Base Branch.
+    #[test]
+    fn a_merge_by_hand_is_found_behind_later_commits() {
+        let mut desk = Desk::new();
+        desk.merge(&["--no-ff"]);
+        desk.commit("later.txt");
+        desk.finalize();
+
+        assert_eq!(desk.changed_files().as_deref(), Ok("work.txt\n"));
+    }
+
+    /// The recorded commit is the one that merged `main` into the item's branch.
+    /// Its parents would show what others have done.
+    #[test]
+    fn a_fast_forward_does_not_pass_off_other_changes_as_the_items() {
+        let mut desk = Desk::new();
+        desk.merge(&["--ff-only"]);
+        desk.finalize();
+
+        let error = desk.changed_files().expect_err("no merge commit");
+        assert!(error.contains("without a merge commit"), "{error}");
+    }
+
+    #[test]
+    fn a_reopened_item_shows_its_new_branch() {
+        let mut desk = Desk::new();
+        desk.merge(&["--no-ff"]);
+        desk.finalize();
+        desk.move_to(Status::InProgress);
+        let error = desk.changed_files().expect_err("not started again");
+        assert!(error.contains("no branch scrum/demo/s-1"), "{error}");
+
+        let new_branch = "git diff main...scrum/demo/s-1";
+        desk.start();
+        let command = |desk: &Desk| desk.command("git diff {base}...{branch}").expect("command");
+        assert_eq!(command(&desk).1, new_branch);
+
+        // Accepted without a merge this time.
+        desk.move_to(Status::Review);
+        desk.move_to(Status::Done);
+        assert_eq!(command(&desk).1, new_branch);
     }
 }

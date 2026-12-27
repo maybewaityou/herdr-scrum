@@ -295,10 +295,35 @@ impl Store {
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
+        self.apply_agent_states_where(board_id, updates, |_| true)
+    }
+
+    /// Like `apply_agent_states`, but only for those of the items `keys` that
+    /// wait for their agent to start working.
+    pub fn apply_agent_states_to_waiting(
+        &mut self,
+        board_id: i64,
+        keys: &[&str],
+        updates: &[AgentStateUpdate],
+    ) -> Result<Vec<AgentSyncChange>, StoreError> {
+        self.apply_agent_states_where(board_id, updates, |item| {
+            item.awaiting_agent_work && keys.contains(&item.key.as_str())
+        })
+    }
+
+    fn apply_agent_states_where(
+        &mut self,
+        board_id: i64,
+        updates: &[AgentStateUpdate],
+        included: impl Fn(&Item) -> bool,
+    ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
         let now = Timestamp::now();
         let mut changes = Vec::new();
         for item in linked_items(&tx, board_id)? {
+            if !included(&item) {
+                continue;
+            }
             let agent = find_agent_update(&item, updates).map(|update| &update.status);
             let decision = agent_sync_transition(&item, agent, now);
             if decision.resume_work {

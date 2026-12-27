@@ -64,6 +64,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
   the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
   gives `D` to another action, that entry is ignored now; choose another character.
+  For a Done item that the finalizer merged, it shows what the merge brought in.
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
   `[boards.<slug>.review]`. It is off by default. An item that is moved to Review
   explicitly, normally with a Completion Report, has its Definition of Done checks
@@ -79,8 +80,29 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the command, its exit code and the end of its output.
 - `item focus KEY` jumps in Herdr to whoever is working on the item, as `f` does
   in the TUI.
+- When a sprint closes while the TUI is open, with `X`, from the CLI or because it
+  was overdue, the board asks whether to hold its Sprint Review now, and then its
+  Retrospective. Both can be skipped; `I` and `T` open them later.
+- `T` in the TUI opens the Retrospective: the sprint's data, what was returned
+  from Review or blocked, the time in each stage, and your notes. `d` has the
+  planner backend draft the notes from the board's records, `e` opens them in
+  `$EDITOR` and `w` writes the document. A draft has to go through the editor
+  before it can be written, and only the actions you select become `improvement`
+  items in the Product Backlog.
+- `retro write --draft` does the same in the CLI. Without a terminal, or with
+  `--json`, it only prints the draft. `retro write --from FILE` (`-` for stdin)
+  takes edited notes; actions marked `[x]` go into the Product Backlog.
+- The Retrospective document has new sections: *Rework* with the reasons, *Time in
+  each stage*, and the unfinished items that went back to the Product Backlog,
+  whose impediments used to be missing.
 
 ### Changed
+
+- `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
+  started, instead of always the active or last closed one. `T` does the same.
+- `T` on the board is now taken by the new `retro` action. If you had bound
+  another action to `T` under `[keys]`, that binding is ignored until you also
+  bind `retro` to a free key.
 
 - `sync --watch` reports every change that agents caused since its previous poll,
   not only those it made itself, because the event hook usually gets there first.
@@ -136,6 +158,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Writing the Sprint Review with `w` in the TUI now records that it was held, so
+  the Facilitator stops reminding you, and no longer replaces an existing document
+  without asking.
+- `sprint review` no longer counts as held when it only prints the review
+  (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
 - `f` without a selected item no longer claims that the item has no agent.
 - The Base Branch only gets work that passed its tests. The finalizer used to
@@ -149,6 +176,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   only change when it is on the Base Branch, by a fast-forward. If that would
   overwrite uncommitted or ignored files, nothing moves and the item stays in
   Review with the reason.
+- Accepting an item deletes its local branch once the branch is merged and the
+  worktree removed, whatever the main checkout is on. Branches used to pile up, and
+  an item that was reopened went on from its old one, behind the Base Branch. A
+  branch that got another commit since its tests, or that is checked out in another
+  worktree, stays and causes only a warning. An item that gets to Done without a
+  merge keeps its branch. Branches of items accepted earlier stay as well;
+  `git branch --merged main --list 'scrum/*'` lists them.
+- An item whose branch is also checked out in another worktree can be accepted. The
+  finalize failed after the merge had been prepared.
 - Accepting an item no longer merges commits that are not its own. Worktrees were
   cut from whatever the main checkout was on, but merged into `base_branch`. Now
   a start settles the Base Branch (the board's `base_branch`, the global one, then
@@ -169,6 +205,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the meantime; the reason was lost.
 - An item whose agent ran `item unblock` itself no longer stays In Progress after
   the agent stops, if no sync had seen the agent work in between.
+- An item handed back to an agent that is already working no longer stays In
+  Progress, without a notification, after the agent stops while the board is
+  closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
+  what the agent is doing, as do the same actions in the TUI. If it is Waiting for
+  Approval, the item shows as Blocked at once and the command says so.
 
 ## [0.3.0] - 2026-12-26
 

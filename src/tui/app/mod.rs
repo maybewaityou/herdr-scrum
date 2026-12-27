@@ -16,6 +16,7 @@ use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
 use crate::service::auto_review;
 use crate::service::moves;
+use crate::service::retro::RetroDraft;
 use crate::service::{
     PreparationStep, ReworkOutcome, StartOutcome, agent_status_by_pane, cleanup_finished_rounds,
     clear_item_badges, refresh_changed_badges, refresh_workspace_summary, release_managed_tab,
@@ -33,6 +34,7 @@ mod keymap;
 mod keys;
 mod planner;
 mod reports;
+mod retro;
 mod rework;
 mod sprints;
 mod view;
@@ -51,8 +53,8 @@ pub use self::forms::{
 pub use self::forms::DropdownTarget;
 pub use self::view::{
     BoardView, BurndownView, CfdView, ChatRole, ItemDetailView, Modal, PlannerPreview,
-    PromptPreview, SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup,
-    SwimlaneView,
+    PromptPreview, RetroView, SprintEventPrompt, SprintHistory, SprintReviewView, SprintView,
+    StandupView, SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -60,6 +62,7 @@ use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
 use self::keymap::Keymap;
 use self::rework::ReworkDraft;
+use self::view::RetroWork;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnKind {
@@ -117,6 +120,10 @@ enum WorkerUpdate {
     Reworked {
         key: String,
         result: Result<Box<ReworkOutcome>, String>,
+    },
+    RetroDrafted {
+        sprint_id: i64,
+        result: Result<RetroDraft, String>,
     },
 }
 
@@ -177,6 +184,9 @@ pub struct App {
     start_report: StartReport,
     /// Item key -> the reason of a Rework that is under way or failed.
     rework_drafts: HashMap<String, ReworkDraft>,
+    /// Sprint id -> work on its Retrospective that is not in the document yet,
+    /// while the overlay is closed.
+    retro_work: HashMap<i64, RetroWork>,
     /// Review/finalize state captured when the detail overlay was opened.
     /// A reload that changes it refreshes the overlay once, so an async
     /// `finalized` / `finalize failed` verdict appears without pressing `r`.
@@ -238,6 +248,7 @@ impl App {
             pending_failed: false,
             start_report: StartReport::default(),
             rework_drafts: HashMap::new(),
+            retro_work: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,
@@ -408,6 +419,7 @@ impl App {
                         clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
                         release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
                     }
+                    self.ask_about_events(&summary.sprint);
                 }
                 self.pending_status = Some(outcome.message());
             }
@@ -417,7 +429,13 @@ impl App {
         }
 
         match self.store.current_sprint(self.board.id) {
-            Ok(sprint) => self.view.sprint = sprint,
+            Ok(sprint) => {
+                let before = std::mem::replace(&mut self.view.sprint, sprint);
+                let active = self.view.sprint.as_ref().map(|sprint| sprint.id);
+                if let Some(before) = before.filter(|before| Some(before.id) != active) {
+                    self.ask_if_closed(before.id);
+                }
+            }
             Err(error) => problems.push(format!("sprint: {error}")),
         }
 
@@ -781,6 +799,7 @@ mod tests {
             pending_failed: false,
             start_report: StartReport::default(),
             rework_drafts: HashMap::new(),
+            retro_work: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             db_mtime: None,

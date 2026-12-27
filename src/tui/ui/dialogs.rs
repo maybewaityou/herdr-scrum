@@ -11,10 +11,12 @@ use ratatui::widgets::{
 use super::i18n::{Locale, fill, locale, status_label, tr};
 use super::theme::accent;
 use super::{active_style, centered_rect, centered_rect_fixed};
-use crate::domain::{CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome, Sprint};
+use crate::domain::{
+    CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome, ScrumEvent, Sprint,
+};
 use crate::tui::app::{
-    BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview, SprintHistory,
-    SprintView,
+    BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview,
+    SprintEventPrompt, SprintHistory, SprintView,
 };
 
 pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
@@ -234,6 +236,60 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
             .title(format!(" {} ", tr("Close sprint"))),
     );
     frame.render_widget(text, popup);
+}
+
+/// Asks about the Sprint Review and then about the Retrospective of a sprint
+/// that has closed.
+pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, area: Rect) {
+    let name = std::slice::from_ref(&prompt.sprint.name);
+    let mut lines = Vec::new();
+    if let Some(path) = &prompt.wrote {
+        lines.push(Line::from(fill("wrote {}", std::slice::from_ref(path))));
+        lines.push(Line::from(""));
+    }
+    let (title, choices) = match prompt.event {
+        ScrumEvent::SprintReview => {
+            lines.push(Line::from(fill(
+                "{} is closed. Hold its Sprint Review now?",
+                name,
+            )));
+            lines.push(Line::from(tr(
+                "It covers the Increment, and feedback goes into the Product Backlog.",
+            )));
+            (
+                "Sprint Review",
+                "[y] Sprint Review   [s] skip to the Retrospective   [n] later",
+            )
+        }
+        ScrumEvent::Retrospective => {
+            lines.push(Line::from(fill(
+                "Go on with the Retrospective of {}?",
+                name,
+            )));
+            lines.push(Line::from(tr(
+                "It covers what was returned or blocked, and the time in each stage.",
+            )));
+            ("Retrospective", "[y] Retrospective   [n] later")
+        }
+    };
+    lines.push(Line::from(Span::styled(
+        tr("I and T open them at any time."),
+        Style::default().fg(Color::DarkGray),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(tr(choices)));
+
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let width = area.width.saturating_sub(4).min(76);
+    let rows = text.line_count(width.saturating_sub(2).max(1));
+    let height = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
+    let popup = centered_rect_fixed(width, height, area);
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr(title)));
+    frame.render_widget(text.block(block), popup);
 }
 
 pub(super) fn draw_sprint_history(

@@ -312,6 +312,11 @@ Illegal moves fail with exit code 1 and
 Always use `item block` / `item unblock` for the blocked state so the reason
 and note are recorded as events.
 
+`item move <key> in-progress` and `item unblock` hand the item back to its linked
+agent. If that agent is Waiting for Approval, the item ends up `blocked` with
+`blocked_by: "agent"`, and a warning on stderr says so. Check `status` in the
+`--json` output instead of assuming `in_progress`.
+
 ## Sprint commands
 
 | Command | Purpose |
@@ -453,7 +458,7 @@ in one SQLite transaction.
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
 | `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status |
 | `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
-| `retro write [--sprint NAME] [--out FILE] [--force] [--edit] [--json]` | Write a retrospective Markdown template |
+| `retro write [--sprint NAME] [--draft\|--from FILE] [--out FILE] [--force] [--edit] [--json]` | Write a sprint's Retrospective; `--draft` lets the planner draft the notes |
 | `retro add-action [--sprint NAME] TEXT [--priority N] [--points N] [--accept TEXT] [--json]` | Record a retrospective action as an `improvement` backlog item |
 | `retro actions [--all] [--json]` | List retrospective action items (open by default) |
 | `sprint review [--sprint NAME] [--feedback TEXT ...] [--out FILE\|--print] [--force] [--json]` | Sprint Review: write the Increment summary and add feedback to the backlog |
@@ -522,12 +527,25 @@ names such as `../secret` fail rather than escaping the directory:
 
 `retro write` writes `docs/retro/<sprint-name>.md` (or `--out`) with sprint
 dates, goal, capacity, committed points, velocity, remaining points at close,
-completed items and empty reflection sections. Defaults to the active sprint,
+completed and returned items, every Rework and Impediment, the time in each
+stage, and sections for the human's notes. Defaults to the active sprint,
 then the most recently closed one; `--sprint NAME` selects explicitly.
-Existing files are kept unless `--force`; `--edit` opens `$VISUAL`/`$EDITOR`
+If the file exists it fails unless `--force`; `--edit` opens `$VISUAL`/`$EDITOR`
 and requires a terminal. The file is written even if `--edit` is rejected for
 a missing terminal. It lists open action items from earlier retrospectives
 and this sprint's own actions.
+
+`retro write --draft` has the planner backend draft the notes, which can take
+minutes. Without a terminal, or with `--json`, it only prints them and writes
+nothing (`written: false`, `draft`, `markdown`). The conclusions are the human's:
+show them the draft, let them change it and choose the actions, then pass the
+result with `retro write --from FILE` (`-` for stdin). Actions marked `[x]` become
+`improvement` items in the Product Backlog; the JSON result lists them under
+`actions`. Never mark an action yourself.
+
+Writing either document records that the event was held, which stops the
+Facilitator's reminders. `retro write --draft` without a terminal and
+`sprint review --print` do not, and neither does a document that is kept.
 
 `retro add-action` and `sprint review --feedback` write to the Product
 Backlog, so run them only when the user asks. `sprint review --print --json`
@@ -694,15 +712,18 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
    on other branches are not touched. `--squash` and `--no-commit` fail too;
 4. removes the worktree with `git worktree remove <path>`;
 5. clears the item link and moves Review -> Done;
-6. closes the implementation workspace/tab. A removed worktree's workspace is
+6. deletes the item's local branch, whatever the main checkout is on. If the branch
+   has commits newer than the merged one or is checked out in another worktree, it
+   stays and `finish` only warns (`--json`: `.warnings`);
+7. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
-and its workspace open. `item move <key> done --force` skips the gate; bulk Done
-is rejected while it is enabled. `review.auto_done` also routes through the
-finalizer instead of moving Done directly. `sync` / TUI reload cancels a pending
-finalize whose agent exited.
+and its workspace open. `item move <key> done --force` skips the gate and keeps the
+item's worktree and branch; bulk Done is rejected while it is enabled.
+`review.auto_done` also routes through the finalizer instead of moving Done
+directly. `sync` / TUI reload cancels a pending finalize whose agent exited.
 
 ### `sync`
 

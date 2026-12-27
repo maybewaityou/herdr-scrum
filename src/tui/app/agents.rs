@@ -87,6 +87,9 @@ impl App {
             match self.start_rx.try_recv() {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
+                Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
+                    self.finish_retro_draft(sprint_id, result);
+                }
                 Ok(WorkerUpdate::Finished(result)) => {
                     self.starting.remove(&result.key);
                     self.view.pending.remove(&result.key);

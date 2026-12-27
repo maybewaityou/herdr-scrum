@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::common::{
     close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
-    item_in_review_with_fake, review_token_from_log, scrum_json, scrum_json_with_fake,
-    scrum_with_fake, write_config,
+    item_in_review_with_fake, make_executable, review_token_from_log, scrum_json,
+    scrum_json_with_fake, scrum_with_fake, write_config,
 };
 
 #[test]
@@ -347,6 +347,138 @@ impl WorktreeItem {
             .expect("git worktree list");
         self.checkout.exists() || String::from_utf8_lossy(&listed.stdout).contains(Self::BRANCH)
     }
+
+    fn branch_exists(&self) -> bool {
+        !git(&self.project, &["branch", "--list", Self::BRANCH]).is_empty()
+    }
+}
+
+#[test]
+fn an_accepted_items_branch_is_deleted_wherever_the_main_checkout_is() {
+    for elsewhere in [false, true] {
+        let item = WorktreeItem::in_review_with(WorktreeItem::CONFIG, |project| {
+            if elsewhere {
+                commit_on_other_branch(project);
+            }
+            // The item joins the sprint that is active when it is created.
+            let state = project.with_file_name("state");
+            let config = project.with_file_name("config");
+            scrum_json(&state, &config, project, &["sprint", "start", "--json"]);
+        });
+        item.accept_and_merge();
+
+        let output = item.finish();
+
+        assert_eq!(item.status(), "done");
+        assert!(!item.branch_exists());
+        assert_eq!(new_commits(&item.project, "main^1", "main"), "feature");
+        let printed: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(printed["warnings"], serde_json::json!([]));
+        let review = item.run(&["sprint", "review", "--print"]);
+        let review = String::from_utf8_lossy(&review.stdout);
+        let merged = format!(
+            "merged `{}` @ `{}`",
+            WorktreeItem::BRANCH,
+            &item.tip("main")[..12]
+        );
+        assert!(review.contains(&merged), "{review}");
+    }
+}
+
+/// It used to go on from the old branch, which lacks what was merged since.
+#[test]
+fn a_reopened_item_starts_from_the_current_base_branch() {
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    item.finish();
+    item.commit_on_main("later.txt");
+    // The real Herdr asks Git, which does not list a removed worktree.
+    fs::remove_file(item.checkout.with_file_name("worktree_path")).expect("forget it");
+
+    item.json(&["item", "move", "S-1", "in-progress", "--json"]);
+    item.json(&["item", "move", "S-1", "ready", "--json"]);
+    item.json(&["item", "start", "S-1", "--json"]);
+
+    assert_eq!(item.tip(WorktreeItem::BRANCH), item.tip("main"));
+    assert!(item.checkout.join("later.txt").exists());
+}
+
+/// Done stands, because the work is merged. Only the branch stays.
+#[test]
+fn a_branch_that_cannot_be_deleted_is_only_a_warning() {
+    // It got a commit after the merge, but before the worktree was removed.
+    let late_commit = |item: &WorktreeItem| {
+        let hook = item.project.join(".git/hooks/post-merge");
+        let script = format!(
+            "#!/bin/sh\n\
+             [ \"$(git symbolic-ref --quiet --short HEAD)\" = main ] || exit 0\n\
+             late=$(git commit-tree -p {branch} -m late {branch}^{{tree}}) &&\n\
+             git update-ref refs/heads/{branch} \"$late\"\n",
+            branch = WorktreeItem::BRANCH
+        );
+        fs::create_dir_all(hook.parent().unwrap()).expect("hooks");
+        fs::write(&hook, script).expect("hook");
+        make_executable(&hook);
+    };
+    let second_checkout = |item: &WorktreeItem| {
+        let path = item.project.with_file_name("second");
+        let path = path.to_str().expect("utf-8");
+        let add = ["worktree", "add", "--quiet", "--force", path];
+        git_run(&item.project, &[&add[..], &[WorktreeItem::BRANCH]].concat());
+        // Herdr may list it before the item's own.
+        let entry = serde_json::json!({
+            "path": path, "branch": WorktreeItem::BRANCH, "is_linked_worktree": true,
+        });
+        let listed = item.checkout.with_file_name("earlier_worktrees");
+        fs::write(listed, format!("{entry},")).expect("list it");
+    };
+    for changed in [true, false] {
+        let item = WorktreeItem::in_review();
+        item.accept_and_merge();
+        let work = item.tip(WorktreeItem::BRANCH);
+        let reason = if changed {
+            late_commit(&item);
+            "it has changed since"
+        } else {
+            second_checkout(&item);
+            "it is checked out in"
+        };
+
+        let output = item.finish();
+
+        assert_eq!(item.status(), "done", "{output:?}");
+        assert!(!item.checkout.exists());
+        let printed: Value = serde_json::from_slice(&output.stdout).expect("json");
+        let warning = printed["warnings"][0].as_str().expect("a warning");
+        assert!(warning.contains(reason), "{warning}");
+        assert!(item.branch_exists());
+        assert_eq!(item.tip("main^2"), work);
+        if changed {
+            let log = ["log", "-1", "--format=%s", WorktreeItem::BRANCH];
+            assert_eq!(git(&item.project, &log), "late");
+        } else {
+            let second = item.project.with_file_name("second");
+            assert!(second.join("work.txt").exists(), "not the item's checkout");
+        }
+    }
+}
+
+#[test]
+fn done_without_a_merge_keeps_the_branch() {
+    let forced = WorktreeItem::in_review();
+    forced.json(&["item", "move", "S-1", "done", "--force", "--json"]);
+
+    let no_finalizer = WorktreeItem::in_review_with("workspace_mode = \"worktree\"\n", |_| {});
+    no_finalizer.json(&["item", "move", "S-1", "done", "--json"]);
+
+    for item in [forced, no_finalizer] {
+        assert_eq!(item.status(), "done");
+        assert!(item.branch_exists());
+        assert_eq!(
+            new_commits(&item.project, "main", WorktreeItem::BRANCH),
+            "feature"
+        );
+    }
 }
 
 #[test]
@@ -629,28 +761,31 @@ fn merge_args_shape_the_merge_into_the_base_branch() {
         let item = WorktreeItem::in_review_with(&settings(args), |_| {});
         let main = item.tip("main");
         item.accept_and_merge();
+        let work = item.tip(WorktreeItem::BRANCH);
         item.finish();
-        (item, main)
+        (item, main, work)
     };
 
-    let (item, main) = merged(r#"["--no-ff", "--log"]"#);
+    let (item, main, work) = merged(r#"["--no-ff", "--log"]"#);
     assert_eq!(item.status(), "done");
     assert_eq!(item.tip("main^1"), main);
-    assert_eq!(item.tip("main^2"), item.tip(WorktreeItem::BRANCH));
+    assert_eq!(item.tip("main^2"), work);
     assert_eq!(item.finalize()["merge_commit"], item.tip("main"));
     let message = git(&item.project, &["log", "-1", "--format=%B", "main"]);
     let title = format!("Merge branch '{}'\n", WorktreeItem::BRANCH);
     assert!(message.starts_with(&title), "{message}");
     assert!(message.contains("  feature"), "no --log: {message}");
 
-    let (item, _) = merged(r#"["--ff-only"]"#);
+    let (item, _, work) = merged(r#"["--ff-only"]"#);
     assert_eq!(item.status(), "done");
-    assert_eq!(item.tip("main"), item.tip(WorktreeItem::BRANCH));
+    assert_eq!(item.tip("main"), work);
+    assert!(!item.branch_exists());
 
     // These do not merge the branch, so it would look unmerged forever.
     for args in [r#"["--squash"]"#, r#"["--no-ff", "--no-commit"]"#] {
-        let (item, main) = merged(args);
+        let (item, main, _) = merged(args);
         assert_eq!(item.status(), "review", "{args}");
+        assert!(item.branch_exists(), "{args}");
         assert_eq!(item.tip("main"), main, "{args}");
         let reason = item.finalize()["note"].to_string();
         assert!(reason.contains("check [finalize] merge_args"), "{reason}");
