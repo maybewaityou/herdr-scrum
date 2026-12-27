@@ -10,7 +10,7 @@ use super::view::{BoardColumn, BoardView};
 use crate::config::{Config, TEST_HERDR_BIN};
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
 use crate::herdr::Herdr;
-use crate::service::StartOutcome;
+use crate::service::{EditedText, StartOutcome};
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::test_script::write_script;
 
@@ -187,6 +187,14 @@ pub(super) fn sample_new_item(title: &str) -> NewItem {
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+    }
+}
+
+/// What an editor that did not fail leaves.
+pub(super) fn edited(text: &str) -> EditedText {
+    EditedText {
+        text: text.to_string(),
+        failure: None,
     }
 }
 

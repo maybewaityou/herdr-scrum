@@ -103,7 +103,8 @@ the item out of the sprint.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
-`vi`; agents must never do that.
+`vi`; agents must never do that. What the human wrote there and could not save is kept in
+`unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
 
 ### `item start`
 
@@ -564,7 +565,8 @@ nothing (`written: false`, `draft`, `markdown`). The conclusions are the human's
 show them the draft, let them change it and choose the actions, then pass the
 result with `retro write --from FILE` (`-` for stdin). Actions marked `[x]` become
 `improvement` items in the Product Backlog; the JSON result lists them under
-`actions`. Never mark an action yourself.
+`actions`. Never mark an action yourself. In a terminal, notes that were not written are
+kept, and the next `retro write --draft` goes on from them.
 
 Writing either document records that the event was held, which stops the
 Facilitator's reminders. `retro write --draft` without a terminal and

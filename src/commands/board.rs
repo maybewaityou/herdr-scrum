@@ -169,7 +169,7 @@ fn run_loop(
                     resume_terminal(terminal, mouse)?;
                     match result {
                         Ok(item) => app.view.info(status_text!("{} updated", item.key)),
-                        Err(error) => app.view.error(status_text!("edit: {}", error)),
+                        Err(error) => app.edit_failed(&error),
                     }
                     app.reload_requested = true;
                 }
@@ -179,11 +179,10 @@ fn run_loop(
                     let result = edit_text_interactive(&request.initial);
                     resume_terminal(terminal, mouse)?;
                     match result {
-                        Ok(text) => {
-                            app.apply_long_text(request.target, text);
-                            app.view.info(status_text!("long text updated"));
-                        }
-                        Err(error) => app.view.error(status_text!("text edit: {}", error)),
+                        Ok(edited) => app.apply_long_text(request.target, edited),
+                        Err(error) => app
+                            .view
+                            .error(status_text!("text edit: {}", format_args!("{error:#}"))),
                     }
                 }
                 if app.reload_requested {
