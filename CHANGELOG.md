@@ -255,6 +255,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `f` and `p` while it is worked on, `s` in Ready, and the keys for marked items
   while there are any. It shows the keys set under `[keys]`. In a narrow window the
   hints that help least go first; `?` and `q` always stay.
+- Long columns in the TUI are easier to move through. A column only scrolls when the
+  selected card would leave the screen, up as well as down; it used to keep the card at
+  the bottom, so that you never saw what comes next above it. Its lower border says how
+  many items are out of sight: `↑ 2  ↓ 13`. A column that you leave with `h` or `l`
+  keeps its place, and its item is selected again when you return, or one near it if the
+  item has left the column.
 - While a form, a dialog or another overlay of the TUI is open, the footer shows its keys
   in place of those of the board, which do nothing then or something else. The burndown,
   the cumulative flow, the swimlanes (`g` changes the grouping), the lists in forms and
@@ -338,6 +344,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The forms for a message to an agent, a block reason and an unblock note grow with their
   text and wrap it, and so does the input of the sprint planner. They used to cut off what
   did not fit into one line. The planner's conversation shows line breaks.
+- A refresh of the TUI no longer moves the selection to another item, or a scrolled
+  column to other cards, when items above them come, go or change places.
 - The TUI filter ignores blanks at its start and end.
 - An agent that has a question of its own at its start, as Codex does the first time it
   runs in a repository, no longer gets its brief typed into that question, where the
