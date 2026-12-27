@@ -262,8 +262,8 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    clear_item_badges(&herdr, &self.store, &before, self.config.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, &before, self.config.workspace_mode());
+                    clear_item_badges(&herdr, &self.store, &before, self.workspace_mode());
+                    release_managed_tab(&herdr, &self.store, &before, self.workspace_mode());
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()
                         || item.pane_id.is_some()
@@ -279,12 +279,7 @@ impl App {
                 }
             }
         }
-        refresh_workspace_summary(
-            &herdr,
-            &self.store,
-            &self.board,
-            self.config.workspace_mode(),
-        );
+        refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
         self.view.marked.clear();
         let mut message = match (archived, restored) {
             (archived, 0) => format!("archived {archived} item(s)"),

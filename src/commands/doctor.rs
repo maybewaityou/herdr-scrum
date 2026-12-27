@@ -38,6 +38,7 @@ pub fn run() -> anyhow::Result<()> {
             report_dod(config);
             report_dor(&config.dor);
             report_facilitator(config);
+            report_unknown_boards(config);
         }
         Err(error) => println!("config: ERROR {error}"),
     }
@@ -110,11 +111,6 @@ fn report_dod(config: &config::Config) {
         sections.push((format!("boards.{slug}.dod"), dod));
     }
 
-    let known_boards: Vec<String> = Store::open_default()
-        .and_then(|store| store.list_boards())
-        .map(|boards| boards.into_iter().map(|board| board.slug).collect())
-        .unwrap_or_default();
-
     for (name, dod) in sections {
         if dod.is_empty() && name == "dod" {
             println!("definition of done: not configured");
@@ -136,10 +132,22 @@ fn report_dod(config: &config::Config) {
             println!("[{name}]: WARNING {}", problems.join("; "));
         }
     }
-    for slug in config.boards.keys() {
-        if !known_boards.is_empty() && !known_boards.iter().any(|known| known == slug) {
-            println!("[boards.{slug}]: WARNING no board with this slug exists");
-        }
+}
+
+/// Point out overrides that apply to no board, for example after a typo.
+fn report_unknown_boards(config: &config::Config) {
+    // A database that cannot be read is reported on its own line.
+    let Ok(boards) = Store::open_default().and_then(|store| store.list_boards()) else {
+        return;
+    };
+    let mut unknown: Vec<&String> = config
+        .boards
+        .keys()
+        .filter(|slug| !boards.iter().any(|board| &board.slug == *slug))
+        .collect();
+    unknown.sort();
+    for slug in unknown {
+        println!("[boards.{slug}]: WARNING no board with this slug exists");
     }
 }
 

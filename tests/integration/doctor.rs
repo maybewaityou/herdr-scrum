@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-use crate::common::fixture;
+use crate::common::{fake_herdr, fixture, scrum_json, scrum_with_fake, write_config};
 
 #[test]
 fn doctor_reads_herdr_state_through_a_fake_binary() {
@@ -79,4 +79,35 @@ fn doctor_reports_a_broken_config_and_an_old_herdr() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("config: ERROR"), "stdout: {stdout}");
     assert!(stdout.contains("requires >= 0.9.5"), "stdout: {stdout}");
+}
+
+#[test]
+fn doctor_names_overrides_for_boards_that_do_not_exist() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    write_config(
+        &config,
+        "[boards.demo-project]\nworkspace_mode = \"worktree\"\n\
+         [boards.demo-projet.worktree]\nbase_branch = \"develop\"\n",
+    );
+    let (herdr, log) = fake_herdr(temp.path());
+    let doctor = || {
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &["doctor"]);
+        assert!(output.status.success(), "doctor failed: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let unknown = |slug: &str| format!("[boards.{slug}]: WARNING no board with this slug exists");
+
+    // Without any board, every override is still without effect.
+    let stdout = doctor();
+    assert!(stdout.contains(&unknown("demo-project")), "{stdout}");
+    assert!(stdout.contains(&unknown("demo-projet")), "{stdout}");
+
+    scrum_json(&state, &config, &project, &["item", "new", "x", "--json"]);
+    let stdout = doctor();
+    assert!(!stdout.contains(&unknown("demo-project")), "{stdout}");
+    assert!(stdout.contains(&unknown("demo-projet")), "{stdout}");
 }

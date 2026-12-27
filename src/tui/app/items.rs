@@ -251,12 +251,7 @@ impl App {
             agent.as_deref(),
         ) {
             Ok(item) => {
-                refresh_item_badges(
-                    &Herdr::new(),
-                    &self.store,
-                    &item,
-                    self.config.workspace_mode(),
-                );
+                refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
                 self.view.info(format!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.pending_select = Some(item.key);
@@ -328,12 +323,7 @@ impl App {
 
         match result {
             Ok(item) => {
-                refresh_item_badges(
-                    &Herdr::new(),
-                    &self.store,
-                    &item,
-                    self.config.workspace_mode(),
-                );
+                refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
                 self.view.info(match form.action {
                     NoteAction::Block => format!("{} blocked", item.key),
                     NoteAction::Unblock => format!("{} unblocked", item.key),

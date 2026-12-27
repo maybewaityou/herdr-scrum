@@ -137,7 +137,8 @@ pub struct Config {
     /// Language used for agent briefs and replies: `en` (default), `zh`, or
     /// any free-form language name. Independent of `[ui] locale`.
     pub agent_language: Option<String>,
-    /// `"shared"` (default), `"per-item"` or `"worktree"`.
+    /// `"shared"` (default), `"per-item"` or `"worktree"`. Read it through
+    /// [`Config::workspace_mode_for`], which applies the board's override.
     pub workspace_mode: Option<String>,
     /// Native arguments passed to the agent binary, keyed by Herdr agent kind.
     ///
@@ -152,9 +153,14 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     /// Task brief template used by `item start`.
     pub start: StartConfig,
-    /// Agent review policy for items in Review.
+    /// The branch an item's work is merged into. Read it through
+    /// [`Config::base_branch_for`].
+    pub worktree: WorktreeConfig,
+    /// Agent review policy for items in Review. Read it through
+    /// [`Config::review_for`].
     pub review: ReviewConfig,
     /// Merge and cleanup policy applied when an item moves Review -> Done.
+    /// Read it through [`Config::finalize_for`].
     pub finalize: FinalizeConfig,
     /// Soft WIP limits shown as warnings; they never block a move.
     pub wip_limits: WipLimitsConfig,
@@ -180,6 +186,9 @@ pub struct Config {
     /// ```toml
     /// [boards.my-repo.dod]
     /// items = [{ text = "Docs updated" }]
+    ///
+    /// [boards.my-repo.worktree]
+    /// base_branch = "develop"
     /// ```
     pub boards: HashMap<String, BoardOverrides>,
 }
@@ -264,7 +273,7 @@ impl SprintConfig {
 
 /// Sprint Review options.
 ///
-/// `tag = true` tags the base branch (`[finalize] base_branch`, else the
+/// `tag = true` tags the base branch (`[worktree] base_branch`, else the
 /// repository's current branch) as `<tag_prefix><sprint>` when a sprint
 /// closes, anchoring the Increment.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -286,9 +295,17 @@ impl SprintReviewConfig {
 }
 
 /// Settings that one board may override.
+///
+/// `dod` and `dor` replace the global section as a whole. `worktree`,
+/// `review`, `finalize` and `facilitator` are merged field by field, so an
+/// override only needs the fields that differ.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct BoardOverrides {
+    pub workspace_mode: Option<String>,
+    pub worktree: WorktreeConfig,
+    pub review: ReviewConfig,
+    pub finalize: FinalizeConfig,
     pub dod: Option<DodConfig>,
     pub dor: Option<DorConfig>,
     /// Merged field by field over the global `[facilitator]`.
@@ -582,67 +599,81 @@ pub struct StartConfig {
 /// human accepts it. Enabling it lets an approved verdict move Review -> Done
 /// directly. Rejections never change the status; the reviewer's note stays for
 /// a human to act on.
+///
+/// Every field is optional so `[boards.<slug>.review]` can override single
+/// settings; [`Config::review_for`] resolves the defaults.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReviewConfig {
     /// Herdr agent kind pre-selected by the TUI review form and
     /// `item review start`.
     pub agent: Option<String>,
+    /// Default `false`.
+    pub auto_done: Option<bool>,
+}
+
+/// The review policy in effect for one board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSettings {
+    /// Default reviewer kind: `[review] agent`, then `default_agent_kind`,
+    /// then `claude`. An explicit `--agent` on the CLI or the TUI dropdown
+    /// overrides it.
+    pub agent: String,
     pub auto_done: bool,
 }
 
-impl ReviewConfig {
-    /// The configured reviewer kind, or `None` when unset/blank.
-    pub fn agent(&self) -> Option<&str> {
-        self.agent
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    }
+/// Settings for the Git side of an item's work.
+///
+/// `base_branch` is the branch the work is merged into. It used to live in
+/// `[finalize]`, which still works as an alias; [`Config::base_branch_for`]
+/// decides between the two.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorktreeConfig {
+    /// Local branch. Default: the source checkout's HEAD branch.
+    pub base_branch: Option<String>,
 }
 
 /// What happens when an item is accepted from Review into Done.
 ///
 /// With `agent` unset the move is immediate, as before. When it is set, the
 /// transition starts a finalizer agent instead: the agent merges the item's
-/// worktree branch into `base_branch` (default: the source checkout's current
-/// branch) using `merge_args` (default `--no-ff`), then calls
-/// `item finalize finish`. That command verifies the merge, removes the Git
-/// worktree, moves the item to Done, and closes the implementation
-/// workspace/tab/agent last. `item move ... done --force` bypasses this gate.
+/// worktree branch into the base branch (see [`Config::base_branch_for`])
+/// using `merge_args` (default `--no-ff`), then calls `item finalize finish`.
+/// That command verifies the merge, removes the Git worktree, moves the item
+/// to Done, and closes the implementation workspace/tab/agent last.
+/// `item move ... done --force` bypasses this gate.
+///
+/// Every field is optional so `[boards.<slug>.finalize]` can override single
+/// settings; [`Config::finalize_for`] resolves the defaults.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct FinalizeConfig {
-    /// Herdr agent kind (same names as the Start dropdown). Empty disables.
+    /// Herdr agent kind (same names as the Start dropdown). Empty disables,
+    /// also for a single board while the global section sets one.
     pub agent: Option<String>,
-    /// Local branch to merge into. Default: the source checkout's HEAD branch.
+    /// Former place of `[worktree] base_branch`, kept as an alias.
     pub base_branch: Option<String>,
     /// Arguments passed to `git merge`. Default: `["--no-ff"]`.
     pub merge_args: Option<Vec<String>>,
 }
 
-impl FinalizeConfig {
-    /// The configured finalizer kind, or `None` when the gate is disabled.
-    pub fn agent(&self) -> Option<&str> {
-        self.agent
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    }
+/// The finalize policy in effect for one board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalizeSettings {
+    /// Finalizer kind; `None` when the gate is disabled.
+    pub agent: Option<String>,
+    /// Branch to merge into; `None` means the source checkout's current one.
+    pub base_branch: Option<String>,
+    pub merge_args: Vec<String>,
+}
 
-    pub fn base_branch(&self) -> Option<&str> {
-        self.base_branch
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    }
-
-    pub fn merge_args(&self) -> Vec<String> {
-        self.merge_args
-            .clone()
-            .filter(|args| !args.is_empty())
-            .unwrap_or_else(|| vec!["--no-ff".to_string()])
-    }
+/// A setting with surrounding blanks removed; blank counts as unset.
+fn non_blank(value: Option<&String>) -> Option<String> {
+    value
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 /// Desktop notifications sent by `sync` when an item reaches Review or Blocked.
@@ -971,11 +1002,70 @@ impl Config {
         self.agent_args.get(kind).cloned().unwrap_or_default()
     }
 
-    pub fn workspace_mode(&self) -> WorkspaceMode {
-        self.workspace_mode
-            .as_deref()
+    /// Workspace mode for a board: `[boards.<slug>] workspace_mode`, else the
+    /// global one.
+    pub fn workspace_mode_for(&self, board_slug: &str) -> WorkspaceMode {
+        self.boards
+            .get(board_slug)
+            .and_then(|overrides| overrides.workspace_mode.as_deref())
+            .or(self.workspace_mode.as_deref())
             .map(WorkspaceMode::parse)
             .unwrap_or_default()
+    }
+
+    /// The configured base branch of a board, or `None` for the source
+    /// checkout's current branch.
+    ///
+    /// The board's sections win over the global ones, and in each of the two
+    /// `[worktree]` wins over its alias in `[finalize]`. The first one written
+    /// decides, so a board can set `""` to go back to the default.
+    pub fn base_branch_for(&self, board_slug: &str) -> Option<String> {
+        let board = self.boards.get(board_slug);
+        non_blank(
+            board
+                .and_then(|board| board.worktree.base_branch.as_ref())
+                .or_else(|| board.and_then(|board| board.finalize.base_branch.as_ref()))
+                .or(self.worktree.base_branch.as_ref())
+                .or(self.finalize.base_branch.as_ref()),
+        )
+    }
+
+    /// Review policy for a board: `[boards.<slug>.review]` merged field by
+    /// field over `[review]`, then the defaults.
+    pub fn review_for(&self, board_slug: &str) -> ReviewSettings {
+        let board = self.boards.get(board_slug).map(|board| &board.review);
+        ReviewSettings {
+            agent: non_blank(
+                board
+                    .and_then(|board| board.agent.as_ref())
+                    .or(self.review.agent.as_ref()),
+            )
+            .or_else(|| self.default_agent_kind.clone())
+            .unwrap_or_else(|| "claude".to_string()),
+            auto_done: board
+                .and_then(|board| board.auto_done)
+                .or(self.review.auto_done)
+                .unwrap_or(false),
+        }
+    }
+
+    /// Finalize policy for a board: `[boards.<slug>.finalize]` merged field by
+    /// field over `[finalize]`, then the defaults.
+    pub fn finalize_for(&self, board_slug: &str) -> FinalizeSettings {
+        let board = self.boards.get(board_slug).map(|board| &board.finalize);
+        FinalizeSettings {
+            agent: non_blank(
+                board
+                    .and_then(|board| board.agent.as_ref())
+                    .or(self.finalize.agent.as_ref()),
+            ),
+            base_branch: self.base_branch_for(board_slug),
+            merge_args: board
+                .and_then(|board| board.merge_args.clone())
+                .or_else(|| self.finalize.merge_args.clone())
+                .filter(|args| !args.is_empty())
+                .unwrap_or_else(|| vec!["--no-ff".to_string()]),
+        }
     }
 
     /// Language used for built-in agent briefs and expected agent replies.
@@ -983,9 +1073,6 @@ impl Config {
         AgentLanguage::parse(self.agent_language.as_deref())
     }
 
-    /// Reviewer kind for a review round: `[review] agent`, then
-    /// `default_agent_kind`, then `claude`. An explicit `--agent` on the CLI
-    /// or the TUI dropdown overrides this default.
     /// Definition of Done for a board: its `[boards.<slug>.dod]` override,
     /// else the global `[dod]`.
     pub fn dod_for(&self, board_slug: &str) -> &DodConfig {
@@ -1014,14 +1101,6 @@ impl Config {
             .get(board_slug)
             .and_then(|overrides| overrides.dor.as_ref())
             .unwrap_or(&self.dor)
-    }
-
-    pub fn review_agent_kind(&self) -> String {
-        self.review
-            .agent()
-            .map(str::to_string)
-            .or_else(|| self.default_agent_kind.clone())
-            .unwrap_or_else(|| "claude".to_string())
     }
 }
 
@@ -1442,7 +1521,7 @@ mod tests {
     fn load_from_treats_a_missing_file_as_defaults() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
-        assert_eq!(config.workspace_mode(), WorkspaceMode::Shared);
+        assert_eq!(config.workspace_mode_for("any"), WorkspaceMode::Shared);
     }
 
     #[test]
@@ -1463,10 +1542,134 @@ mod tests {
     }
 
     #[test]
+    fn workspace_mode_can_be_set_per_board() {
+        let config: Config = toml::from_str(
+            r#"
+            workspace_mode = "worktree"
+
+            [boards.docs]
+            workspace_mode = "shared"
+
+            [boards.api.worktree]
+            base_branch = "develop"
+            "#,
+        )
+        .expect("config");
+        assert_eq!(config.workspace_mode_for("docs"), WorkspaceMode::Shared);
+        assert_eq!(config.workspace_mode_for("api"), WorkspaceMode::Worktree);
+        assert_eq!(config.workspace_mode_for("other"), WorkspaceMode::Worktree);
+    }
+
+    #[test]
+    fn base_branch_prefers_the_board_then_the_worktree_section() {
+        let base = |toml: &str| {
+            toml::from_str::<Config>(toml)
+                .expect("config")
+                .base_branch_for("demo")
+        };
+        let global_alias = "[finalize]\nbase_branch = \"old\"\n";
+        let global = "[worktree]\nbase_branch = \"main\"\n";
+        let board_alias = "[boards.demo.finalize]\nbase_branch = \"board-old\"\n";
+        let board = "[boards.demo.worktree]\nbase_branch = \" develop \"\n";
+
+        assert_eq!(base(""), None);
+        assert_eq!(base(global_alias).as_deref(), Some("old"));
+        assert_eq!(
+            base(&format!("{global_alias}{global}")).as_deref(),
+            Some("main"),
+            "[worktree] wins over its alias"
+        );
+        assert_eq!(
+            base(&format!("{global}{board_alias}")).as_deref(),
+            Some("board-old"),
+            "a board's alias wins over the global section"
+        );
+        assert_eq!(
+            base(&format!("{global_alias}{global}{board_alias}{board}")).as_deref(),
+            Some("develop")
+        );
+        assert_eq!(
+            base(&format!(
+                "{global}[boards.demo.worktree]\nbase_branch = \"\"\n"
+            )),
+            None,
+            "a board can go back to the current branch"
+        );
+        assert_eq!(
+            base(&format!(
+                "{global}[boards.other.worktree]\nbase_branch = \"develop\"\n"
+            ))
+            .as_deref(),
+            Some("main"),
+            "another board's override does not apply"
+        );
+    }
+
+    #[test]
+    fn review_and_finalize_board_overrides_merge_field_by_field() {
+        let config: Config = toml::from_str(
+            r#"
+            [review]
+            agent = "codex"
+            auto_done = true
+
+            [finalize]
+            agent = "claude"
+            base_branch = "main"
+            merge_args = ["--no-ff", "--log"]
+
+            [boards.docs.review]
+            auto_done = false
+
+            [boards.docs.finalize]
+            merge_args = ["--ff-only"]
+
+            [boards.quiet.review]
+            agent = "pi"
+
+            [boards.quiet.finalize]
+            agent = ""
+            "#,
+        )
+        .expect("config");
+
+        let docs = config.review_for("docs");
+        assert_eq!(docs.agent, "codex", "an unset field is inherited");
+        assert!(!docs.auto_done, "a board can turn auto_done off again");
+        let docs = config.finalize_for("docs");
+        assert_eq!(docs.agent.as_deref(), Some("claude"));
+        assert_eq!(docs.base_branch.as_deref(), Some("main"));
+        assert_eq!(docs.merge_args, vec!["--ff-only"]);
+
+        let quiet = config.review_for("quiet");
+        assert_eq!(quiet.agent, "pi");
+        assert!(quiet.auto_done);
+        let quiet = config.finalize_for("quiet");
+        assert_eq!(quiet.agent, None, "an empty agent disables the gate");
+        assert_eq!(quiet.merge_args, vec!["--no-ff", "--log"]);
+
+        let other = config.finalize_for("other");
+        assert_eq!(other.agent.as_deref(), Some("claude"));
+        assert_eq!(other.merge_args, vec!["--no-ff", "--log"]);
+    }
+
+    #[test]
+    fn board_overrides_reject_unknown_keys() {
+        for body in [
+            "[boards.demo]\nworkspace_modee = \"shared\"\n",
+            "[boards.demo.worktree]\nbranch = \"main\"\n",
+            "[boards.demo.review]\nautodone = true\n",
+        ] {
+            assert!(toml::from_str::<Config>(body).is_err(), "{body}");
+        }
+    }
+
+    #[test]
     fn finalize_defaults_to_disabled_and_parses() {
-        let defaults = Config::default();
-        assert!(defaults.finalize.agent().is_none());
-        assert_eq!(defaults.finalize.merge_args(), vec!["--no-ff"]);
+        let defaults = Config::default().finalize_for("any");
+        assert!(defaults.agent.is_none());
+        assert!(defaults.base_branch.is_none());
+        assert_eq!(defaults.merge_args, vec!["--no-ff"]);
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -1476,9 +1679,10 @@ mod tests {
         )
         .expect("write");
         let config = Config::load_from(&path).expect("config");
-        assert_eq!(config.finalize.agent(), Some("codex"));
-        assert_eq!(config.finalize.base_branch.as_deref(), Some("main"));
-        assert_eq!(config.finalize.merge_args(), vec!["--squash"]);
+        let finalize = config.finalize_for("any");
+        assert_eq!(finalize.agent.as_deref(), Some("codex"));
+        assert_eq!(finalize.base_branch.as_deref(), Some("main"));
+        assert_eq!(finalize.merge_args, vec!["--squash"]);
     }
 
     #[test]
@@ -1524,40 +1728,38 @@ mod tests {
 
     #[test]
     fn review_auto_done_defaults_off_and_parses() {
-        assert!(!Config::default().review.auto_done);
+        assert!(!Config::default().review_for("any").auto_done);
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[review]\nauto_done = true\n").expect("write");
         let config = Config::load_from(&path).expect("config");
-        assert!(config.review.auto_done);
+        assert!(config.review_for("any").auto_done);
     }
 
     #[test]
-    fn review_agent_defaults_to_none_and_parses() {
-        assert!(Config::default().review.agent().is_none());
-        assert!(Config::default().review_agent_kind() == "claude");
+    fn review_agent_defaults_to_claude_and_parses() {
+        assert_eq!(Config::default().review_for("any").agent, "claude");
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[review]\nagent = \"  codex  \"\n").expect("write");
         let config = Config::load_from(&path).expect("config");
-        assert_eq!(config.review.agent(), Some("codex"));
-        assert_eq!(config.review_agent_kind(), "codex");
+        assert_eq!(config.review_for("any").agent, "codex");
     }
 
     #[test]
     fn review_agent_falls_back_to_the_default_agent_kind() {
         let config: Config = toml::from_str("default_agent_kind = \"pi\"\n").expect("config");
-        assert_eq!(config.review_agent_kind(), "pi");
+        assert_eq!(config.review_for("any").agent, "pi");
 
         let config: Config =
             toml::from_str("default_agent_kind = \"pi\"\n[review]\nagent = \"claude\"\n")
                 .expect("config");
-        assert_eq!(config.review_agent_kind(), "claude");
+        assert_eq!(config.review_for("any").agent, "claude");
 
         let config: Config = toml::from_str("[review]\nagent = \"   \"\n").expect("config");
-        assert_eq!(config.review_agent_kind(), "claude");
+        assert_eq!(config.review_for("any").agent, "claude");
     }
 
     #[test]

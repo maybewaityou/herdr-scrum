@@ -60,7 +60,7 @@ impl App {
                 let herdr = Herdr::new();
                 let existing = self.store.get_item(self.board.id, &item_key).ok().flatten();
                 if let Some(item) = existing.as_ref() {
-                    clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
+                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
                 }
                 match self.store.unlink_item(self.board.id, &item_key) {
                     Ok(item) => {
@@ -69,14 +69,14 @@ impl App {
                                 &herdr,
                                 &self.store,
                                 existing,
-                                self.config.workspace_mode(),
+                                self.workspace_mode(),
                             );
                         }
                         refresh_workspace_summary(
                             &herdr,
                             &self.store,
                             &self.board,
-                            self.config.workspace_mode(),
+                            self.workspace_mode(),
                         );
                         self.view.info(format!("{} unlinked", item.key));
                         self.pending_select = Some(item.key);

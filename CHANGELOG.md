@@ -6,6 +6,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Boards can have their own `workspace_mode`, `[worktree]`, `[review]` and
+  `[finalize]` settings under `[boards.<slug>]`. The sections are merged field
+  by field over the global ones, and an empty string goes back to the default,
+  so `agent = ""` in `[boards.<slug>.finalize]` turns the gate off for one board.
+
 ### Changed
 
 - A debug build (`cargo run`) no longer opens the default database, where the
@@ -13,6 +20,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   release may not support. Without `HERDR_PLUGIN_STATE_DIR` it stops with an
   error that shows how to use a temporary directory. Release builds behave as
   before.
+- `base_branch` moved from `[finalize]` to the new `[worktree]` section. The old
+  place still works; if both are set, `[worktree]` wins.
+
+### Fixed
+
+- `doctor` also warns about overrides for unknown boards while the database has
+  no board at all.
 
 ## [0.3.0] - 2026-12-26
 

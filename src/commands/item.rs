@@ -104,7 +104,12 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     let (updated, children) = refine::apply_refinement(&mut store, &board, &item, &refinement)?;
-    refresh_item_badges(&Herdr::new(), &store, &updated, ctx.config.workspace_mode());
+    refresh_item_badges(
+        &Herdr::new(),
+        &store,
+        &updated,
+        ctx.config.workspace_mode_for(&board.slug),
+    );
     if args.json {
         println!(
             "{}",
@@ -619,7 +624,7 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .agent
         .or(config.default_agent_kind.clone())
         .unwrap_or_else(|| "claude".to_string());
-    let workspace_mode = config.workspace_mode();
+    let workspace_mode = config.workspace_mode_for(&board.slug);
     let agent_args = if args.agent_args.is_empty() {
         config.agent_args_for(&agent_kind)
     } else {
@@ -799,7 +804,12 @@ fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         args.tab.as_deref(),
         args.agent.as_deref(),
     )?;
-    refresh_item_badges(&Herdr::new(), &store, &item, ctx.config.workspace_mode());
+    refresh_item_badges(
+        &Herdr::new(),
+        &store,
+        &item,
+        ctx.config.workspace_mode_for(&board.slug),
+    );
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -824,11 +834,12 @@ fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let herdr = Herdr::new();
-    clear_item_badges(&herdr, &store, &existing, ctx.config.workspace_mode());
+    let mode = ctx.config.workspace_mode_for(&board.slug);
+    clear_item_badges(&herdr, &store, &existing, mode);
 
     let item = store.unlink_item(board.id, &args.key)?;
-    release_managed_tab(&herdr, &store, &existing, ctx.config.workspace_mode());
-    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
+    release_managed_tab(&herdr, &store, &existing, mode);
+    refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -950,7 +961,12 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         updated
     };
 
-    refresh_item_badges(&Herdr::new(), &store, &updated, ctx.config.workspace_mode());
+    refresh_item_badges(
+        &Herdr::new(),
+        &store,
+        &updated,
+        ctx.config.workspace_mode_for(&board.slug),
+    );
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&updated)?);
@@ -966,8 +982,9 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let board = resolve_board(&mut store, ctx)?.board;
     let item = store.block_item(board.id, &args.key, args.reason.as_deref())?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &store, &item, ctx.config.workspace_mode());
-    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
+    let mode = ctx.config.workspace_mode_for(&board.slug);
+    refresh_item_badges(&herdr, &store, &item, mode);
+    refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);
@@ -995,9 +1012,10 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if !args.copy {
         let herdr = Herdr::new();
-        clear_item_badges(&herdr, &store, &source_item, ctx.config.workspace_mode());
-        release_managed_tab(&herdr, &store, &source_item, ctx.config.workspace_mode());
-        refresh_workspace_summary(&herdr, &store, &source_board, ctx.config.workspace_mode());
+        let mode = ctx.config.workspace_mode_for(&source_board.slug);
+        clear_item_badges(&herdr, &store, &source_item, mode);
+        release_managed_tab(&herdr, &store, &source_item, mode);
+        refresh_workspace_summary(&herdr, &store, &source_board, mode);
     }
 
     if args.json {
@@ -1068,8 +1086,9 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         // Archive behaves like returning work to the backlog: release the
         // managed tab/badges so an agent does not keep running unnoticed.
         let herdr = Herdr::new();
-        clear_item_badges(&herdr, &store, &item, ctx.config.workspace_mode());
-        release_managed_tab(&herdr, &store, &item, ctx.config.workspace_mode());
+        let mode = ctx.config.workspace_mode_for(&board.slug);
+        clear_item_badges(&herdr, &store, &item, mode);
+        release_managed_tab(&herdr, &store, &item, mode);
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
@@ -1077,7 +1096,7 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         {
             item = store.unlink_item(board.id, &item.key)?;
         }
-        refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
+        refresh_workspace_summary(&herdr, &store, &board, mode);
     }
 
     if args.json {
@@ -1122,8 +1141,9 @@ fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let board = resolve_board(&mut store, ctx)?.board;
     let item = store.unblock_item(board.id, &args.key, args.note.as_deref())?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &store, &item, ctx.config.workspace_mode());
-    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
+    let mode = ctx.config.workspace_mode_for(&board.slug);
+    refresh_item_badges(&herdr, &store, &item, mode);
+    refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&item)?);

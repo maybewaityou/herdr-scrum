@@ -30,9 +30,10 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let config = ctx.config;
+    let settings = config.finalize_for(&board.slug);
     let agent_kind = args
         .agent
-        .or_else(|| config.finalize.agent().map(str::to_string))
+        .or_else(|| settings.agent.clone())
         .ok_or_else(|| {
             anyhow!(
                 "finalize is disabled; set [finalize] agent in the plugin config, or pass --agent"
@@ -48,7 +49,7 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &mut store,
         &board,
         &item,
-        &config.finalize,
+        &settings,
         &FinalizeOptions {
             agent_kind,
             agent_args,
@@ -111,8 +112,9 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let outcome = finish_finalize(&mut store, &board, &item, &args.token, args.note.as_deref())
         .context("finish finalize")?;
     let herdr = Herdr::new();
-    refresh_item_badges(&herdr, &store, &outcome.item, ctx.config.workspace_mode());
-    refresh_workspace_summary(&herdr, &store, &board, ctx.config.workspace_mode());
+    let mode = ctx.config.workspace_mode_for(&board.slug);
+    refresh_item_badges(&herdr, &store, &outcome.item, mode);
+    refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);

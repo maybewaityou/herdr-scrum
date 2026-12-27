@@ -225,15 +225,10 @@ impl App {
             Ok(summary) => {
                 let herdr = Herdr::new();
                 for item in &summary.carryover {
-                    clear_item_badges(&herdr, &self.store, item, self.config.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, item, self.config.workspace_mode());
+                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
+                    release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
                 }
-                refresh_workspace_summary(
-                    &herdr,
-                    &self.store,
-                    &self.board,
-                    self.config.workspace_mode(),
-                );
+                refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
                 self.view.pending_close_sprint = None;
                 let mut message = format!(

@@ -4,7 +4,7 @@ use std::process::Command;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, FinalizeConfig};
+use crate::config::{AgentLanguage, FinalizeSettings};
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::start::{
@@ -63,7 +63,7 @@ pub fn finalize_target(
     herdr: &Herdr,
     board: &Board,
     item: &Item,
-    config: &FinalizeConfig,
+    settings: &FinalizeSettings,
 ) -> anyhow::Result<Option<FinalizeTarget>> {
     let has_link = item.workspace_id.is_some()
         || item.pane_id.is_some()
@@ -98,13 +98,13 @@ pub fn finalize_target(
         .unwrap_or_else(|| repo_root.clone());
 
     let base_ref = match &worktree {
-        Some(_) => match config.base_branch() {
-            Some(base) => Some(base.to_string()),
+        Some(_) => match &settings.base_branch {
+            Some(base) => Some(base.clone()),
             None => Some(git_current_branch(&source).with_context(|| {
-                "resolve the merge base; set [finalize] base_branch if the source checkout is detached"
+                "resolve the merge base; set [worktree] base_branch if the source checkout is detached"
             })?),
         },
-        None => config.base_branch().map(str::to_string),
+        None => settings.base_branch.clone(),
     };
 
     Ok(Some(FinalizeTarget {
@@ -125,7 +125,7 @@ pub fn request_finalize(
     store: &mut Store,
     board: &Board,
     item: &Item,
-    config: &FinalizeConfig,
+    settings: &FinalizeSettings,
     options: &FinalizeOptions,
 ) -> anyhow::Result<Option<StartOutcome>> {
     if item.status != Status::Review {
@@ -136,7 +136,7 @@ pub fn request_finalize(
         ));
     }
     let herdr = Herdr::new();
-    let Some(target) = finalize_target(&herdr, board, item, config)? else {
+    let Some(target) = finalize_target(&herdr, board, item, settings)? else {
         return Ok(None);
     };
 
@@ -163,7 +163,7 @@ pub fn request_finalize(
     let label = format!("{} · finalize", item_label(item));
     let token = agent_token();
     let agent = unique_agent_name(&agent_name_base("finalize", board, item), &herdr)?;
-    let prompt = build_finalize_prompt(board, item, &target, config, &token, &options.language);
+    let prompt = build_finalize_prompt(board, item, &target, settings, &token, &options.language);
 
     if options.dry_run {
         return Ok(Some(StartOutcome {
@@ -461,7 +461,7 @@ fn build_finalize_prompt(
     board: &Board,
     item: &Item,
     target: &FinalizeTarget,
-    config: &FinalizeConfig,
+    settings: &FinalizeSettings,
     token: &str,
     language: &AgentLanguage,
 ) -> String {
@@ -479,7 +479,7 @@ fn build_finalize_prompt(
         target.worktree_path().as_deref(),
     ) {
         (Some(branch), Some(base), worktree) => {
-            let args = config.merge_args().join(" ");
+            let args = settings.merge_args.join(" ");
             let worktree = worktree.unwrap_or(if language.is_chinese() {
                 "（未报告）"
             } else {
@@ -615,7 +615,7 @@ fn git_current_branch(repo: &Path) -> anyhow::Result<String> {
     let branch = String::from_utf8_lossy(&output).trim().to_string();
     if branch.is_empty() || branch == "HEAD" {
         return Err(anyhow!(
-            "the source checkout {} is detached; set [finalize] base_branch",
+            "the source checkout {} is detached; set [worktree] base_branch",
             repo.display()
         ));
     }

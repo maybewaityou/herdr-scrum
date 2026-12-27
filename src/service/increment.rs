@@ -422,7 +422,7 @@ fn existing_tag(repo: &Path, tag: &str) -> Option<String> {
 /// Tag the Increment on the base branch when a sprint closes.
 ///
 /// Returns the tag name, or `None` when tagging is disabled. The base branch is
-/// `[finalize] base_branch`, else the repository's current branch.
+/// the board's configured one, else the repository's current branch.
 pub fn tag_increment(
     config: &Config,
     board: &Board,
@@ -437,8 +437,8 @@ pub fn tag_increment(
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .ok_or_else(|| anyhow!("board {} has no repository to tag", board.slug))?;
-    let base = match config.finalize.base_branch() {
-        Some(base) => base.to_string(),
+    let base = match config.base_branch_for(&board.slug) {
+        Some(base) => base,
         None => git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])?,
     };
     let tag = tag_name(&config.sprint_review, sprint);
