@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{fake_herdr, git, git_init, list_agent, make_executable, write_config};
+use crate::common::{fake_herdr, git, git_init, list_agent, write_config, write_script};
 
 pub const AUTO: &str = "[review]\nauto = true\n";
 pub const PANE: &str = "w1:p1";
@@ -61,15 +61,13 @@ impl Board {
     /// Notifications are appended to a file; see [`Board::notifications`].
     pub fn configure(&self, config: &str) {
         let script = self.temp.path().join("notify.sh");
-        fs::write(
+        write_script(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
                 self.temp.path().join("notifications").display()
             ),
-        )
-        .expect("write notifier");
-        make_executable(&script);
+        );
         let notifications = format!(
             "[notifications]\nenabled = true\ncommand = \"{}\"\n",
             script.display()

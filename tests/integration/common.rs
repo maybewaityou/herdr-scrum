@@ -2,11 +2,14 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+
+#[path = "../../src/test_script.rs"]
+mod test_script;
+pub use test_script::write_script;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
@@ -375,17 +378,10 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-pub fn make_executable(script: &Path) {
-    let mut permissions = fs::metadata(script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(script, permissions).expect("chmod");
-}
-
 pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     let script = dir.join("herdr");
     let log = dir.join("herdr.log");
-    fs::write(&script, FAKE_HERDR).expect("write fake herdr");
-    make_executable(&script);
+    write_script(&script, FAKE_HERDR);
     (script, log)
 }
 
@@ -678,11 +674,9 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
     let script = dir.join("fake-planner");
     let reply_file = dir.join("fake-planner-reply.json");
     fs::write(&reply_file, reply).expect("reply");
-    fs::write(
+    write_script(
         &script,
         format!("#!/bin/sh\ncat '{}'\n", reply_file.display()),
-    )
-    .expect("script");
-    make_executable(&script);
+    );
     script
 }

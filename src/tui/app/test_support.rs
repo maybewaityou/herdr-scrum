@@ -1,7 +1,6 @@
 //! Fixtures shared by the store tests.
 
 use std::collections::HashMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::mpsc::{self};
 use std::time::Instant;
@@ -13,6 +12,7 @@ use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
 use crate::herdr::Herdr;
 use crate::service::StartOutcome;
 use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::test_script::write_script;
 
 pub(super) fn status_columns(statuses: &[Status]) -> Vec<BoardColumn> {
     statuses.iter().copied().map(BoardColumn::Status).collect()
@@ -68,8 +68,7 @@ pub(super) fn herdr_listing(dir: &Path, pane: &str, status: &str) -> Herdr {
 /// on.
 pub(super) fn herdr_running(dir: &Path, script: &str) -> Herdr {
     let path = dir.join("herdr");
-    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("write herdr");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    write_script(&path, format!("#!/bin/sh\n{script}\n"));
     TEST_HERDR_BIN.set(path.to_string_lossy().into_owned());
     Herdr::new()
 }

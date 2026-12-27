@@ -565,7 +565,6 @@ impl App {
 mod tests {
     use super::*;
 
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -573,6 +572,7 @@ mod tests {
 
     use crate::domain::{Completion, Status};
     use crate::store::Store;
+    use crate::test_script::write_script;
     use crate::tui::app::keymap::KeyAction;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::SprintView;
@@ -668,8 +668,7 @@ mod tests {
         let sent = dir.path().join("sent");
         let notifier = dir.path().join("notify.sh");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
-        std::fs::write(&notifier, script).expect("write notifier");
-        std::fs::set_permissions(&notifier, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        write_script(&notifier, script);
         let open = || {
             let mut app = test_app();
             app.store = Store::open(&path).expect("store");
