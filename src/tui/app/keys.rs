@@ -12,7 +12,7 @@ use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
 use super::view::{ChatRole, Modal};
-use crate::tui::ui;
+use crate::tui::ui::{self, status_text};
 
 impl App {
     /// Wheel navigation and click-to-select while no modal is open.
@@ -109,18 +109,18 @@ impl App {
             KeyAction::ToggleCancelled => {
                 self.view.toggle_cancelled();
                 self.view.info(if self.view.show_cancelled {
-                    ui::tr("cancelled column shown").to_string()
+                    status_text!("cancelled column shown")
                 } else {
-                    ui::tr("cancelled column hidden").to_string()
+                    status_text!("cancelled column hidden")
                 });
             }
             KeyAction::ToggleDetails => self.view.toggle_details(),
             KeyAction::ToggleArchived => {
                 self.view.toggle_archived();
                 self.view.info(if self.view.show_archived {
-                    ui::tr("archived column shown").to_string()
+                    status_text!("archived column shown")
                 } else {
-                    ui::tr("archived column hidden").to_string()
+                    status_text!("archived column hidden")
                 });
                 // Hiding the column makes archived cards unreachable, so drop
                 // their marks; otherwise the batch actions would see ghosts.
@@ -144,11 +144,15 @@ impl App {
             KeyAction::Swimlane => self.open_swimlane(),
             KeyAction::SprintReview => match self.sprint_for_event() {
                 Ok(sprint) => self.open_sprint_review(&sprint, false),
-                Err(error) => self.view.error(format!("sprint review: {error:#}")),
+                Err(error) => self
+                    .view
+                    .error(status_text!("sprint review: {}", format_args!("{error:#}"))),
             },
             KeyAction::Retro => match self.sprint_for_event() {
                 Ok(sprint) => self.open_retro(&sprint),
-                Err(error) => self.view.error(format!("retro: {error:#}")),
+                Err(error) => self
+                    .view
+                    .error(status_text!("retro: {}", format_args!("{error:#}"))),
             },
         }
     }
@@ -160,7 +164,7 @@ impl App {
             return;
         }
         // What the last action came to has been read by now.
-        self.view.info("");
+        self.view.clear_status();
         // The topmost open overlay owns every key; see `BoardView::open_modals`.
         match self.view.active_modal() {
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),
@@ -276,7 +280,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.view.burndown = None;
-                self.view.info(ui::tr("burndown closed").to_string());
+                self.view.info(status_text!("burndown closed"));
             }
             _ => {}
         }
@@ -286,7 +290,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.view.cfd = None;
-                self.view.info(ui::tr("cfd closed").to_string());
+                self.view.info(status_text!("cfd closed"));
             }
             _ => {}
         }
@@ -296,7 +300,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.view.swimlane = None;
-                self.view.info(ui::tr("swimlane closed").to_string());
+                self.view.info(status_text!("swimlane closed"));
             }
             KeyCode::Char('g') => {
                 if let Some(swimlane) = self.view.swimlane.as_mut() {
@@ -311,7 +315,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t') => {
                 self.view.standup = None;
-                self.view.info("standup closed".to_string());
+                self.view.info(status_text!("standup closed"));
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => self.scroll_standup(-3),
             KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => self.scroll_standup(3),
@@ -332,7 +336,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
                 self.view.item_detail = None;
-                self.view.info("details closed".to_string());
+                self.view.info(status_text!("details closed"));
             }
             KeyCode::Up | KeyCode::Char('k') => self.scroll_item_detail(-1),
             KeyCode::Down | KeyCode::Char('j') => self.scroll_item_detail(1),
@@ -369,7 +373,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
                 self.view.prompt_preview = None;
-                self.view.info("dry run preview closed".to_string());
+                self.view.info(status_text!("dry run preview closed"));
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
                 preview.scroll = preview.scroll.saturating_sub(3);
@@ -386,7 +390,7 @@ impl App {
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('V') => {
                 self.view.sprint_history = None;
-                self.view.info(ui::tr("sprint history closed").to_string());
+                self.view.info(status_text!("sprint history closed"));
             }
             KeyCode::Up | KeyCode::Char('k') => self.select_sprint_view(-1),
             KeyCode::Down | KeyCode::Char('j') => self.select_sprint_view(1),
@@ -429,7 +433,7 @@ impl App {
         match code {
             KeyCode::Esc if !self.view.marked.is_empty() => {
                 self.view.marked.clear();
-                self.view.info(ui::tr("selection cleared").to_string());
+                self.view.info(status_text!("selection cleared"));
             }
             KeyCode::Esc if !self.view.filter.is_empty() => self.view.clear_filter(),
             KeyCode::Esc => self.should_quit = true,
@@ -473,9 +477,9 @@ impl App {
     /// Block item mutations while a closed sprint is being browsed.
     pub(super) fn guard_read_only(&mut self) -> bool {
         if self.view.read_only() {
-            self.view.error(
-                ui::tr("historical sprint is read-only · V → All items to edit").to_string(),
-            );
+            self.view.error(status_text!(
+                "historical sprint is read-only · V → All items to edit"
+            ));
             return true;
         }
         false
@@ -489,7 +493,7 @@ impl App {
         if item.archived_at.is_none() {
             return false;
         }
-        self.view.error(format!(
+        self.view.error(status_text!(
             "{} is archived; restore it first (Space · A)",
             item.key
         ));
@@ -531,7 +535,7 @@ impl App {
         }
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('I') => {
-                self.finish_sprint_review("sprint review closed".to_string(), None);
+                self.finish_sprint_review(status_text!("sprint review closed"), None);
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
                 view.scroll = view.scroll.saturating_sub(3);

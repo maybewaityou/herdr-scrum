@@ -101,7 +101,7 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
             Span::raw(format!("{input}▏")),
         ]),
         (None, message) => Line::from(Span::styled(
-            message.clone().unwrap_or_default(),
+            message.as_deref().unwrap_or_default().to_string(),
             Style::default().fg(Color::Yellow),
         )),
     };
@@ -277,7 +277,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
     let offset = standup.scroll.min(max_scroll);
     frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
 
-    let message = standup.message.clone().unwrap_or_default();
+    let message = standup.message.as_deref().unwrap_or_default();
     frame.render_widget(
         Paragraph::new(message)
             .style(Style::default().fg(Color::Yellow))

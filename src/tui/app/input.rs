@@ -78,7 +78,7 @@ impl App {
         input.paste(pasted);
 
         // The rest is what a typed character does, too.
-        self.view.info("");
+        self.view.clear_status();
         match self.view.active_modal() {
             Some(Modal::ReworkForm) => {
                 if let Some(form) = &self.view.rework_form {
@@ -149,6 +149,7 @@ mod tests {
     };
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardView, PlannerPreview};
+    use crate::tui::ui::StatusText;
 
     /// Two lines as a terminal sends them, full of shortcuts: `X` closes the
     /// sprint, `y` confirms, `q` quits.
@@ -247,7 +248,7 @@ mod tests {
     fn check(open: impl Fn(&mut BoardView), text: fn(&mut BoardView) -> &mut String, holds: &str) {
         let mut app = app();
         open(&mut app.view);
-        app.view.info("");
+        app.view.clear_status();
         assert_eq!(text(&mut app.view), "");
         let before = state(&app);
 
@@ -509,7 +510,8 @@ mod tests {
         for (place, open) in places {
             let mut app = app();
             open(&mut app);
-            app.view.info("what the last action came to");
+            app.view
+                .info(StatusText::verbatim("what the last action came to"));
             let before = state(&app);
             app.handle_paste(PASTED);
             assert_eq!(state(&app), before, "{place}");

@@ -15,7 +15,7 @@ use crate::service::increment::{
 use crate::service::sprint_events::{DocumentOutcome, write_document};
 use crate::service::{attach_sprint_goal, build_standup_report, render_standup_markdown};
 use crate::store::{ItemFilter, SprintFilter, StoreError};
-use crate::tui::ui;
+use crate::tui::ui::{StatusText, status_text};
 
 impl App {
     pub(super) fn open_burndown(&mut self) {
@@ -24,17 +24,16 @@ impl App {
             Ok(None) => match self.store.last_closed_sprint(self.board.id) {
                 Ok(Some(sprint)) => sprint,
                 Ok(None) => {
-                    self.view
-                        .error(ui::tr("no active or closed sprint").to_string());
+                    self.view.error(status_text!("no active or closed sprint"));
                     return;
                 }
                 Err(error) => {
-                    self.view.error(format!("burndown: {error}"));
+                    self.view.error(status_text!("burndown: {}", error));
                     return;
                 }
             },
             Err(error) => {
-                self.view.error(format!("burndown: {error}"));
+                self.view.error(status_text!("burndown: {}", error));
                 return;
             }
         };
@@ -43,7 +42,7 @@ impl App {
             Ok(snapshots) => {
                 self.view.burndown = Some(BurndownView { sprint, snapshots });
             }
-            Err(error) => self.view.error(format!("burndown: {error}")),
+            Err(error) => self.view.error(status_text!("burndown: {}", error)),
         }
     }
 
@@ -53,17 +52,16 @@ impl App {
             Ok(None) => match self.store.last_closed_sprint(self.board.id) {
                 Ok(Some(sprint)) => sprint,
                 Ok(None) => {
-                    self.view
-                        .error(ui::tr("no active or closed sprint").to_string());
+                    self.view.error(status_text!("no active or closed sprint"));
                     return;
                 }
                 Err(error) => {
-                    self.view.error(format!("cfd: {error}"));
+                    self.view.error(status_text!("cfd: {}", error));
                     return;
                 }
             },
             Err(error) => {
-                self.view.error(format!("cfd: {error}"));
+                self.view.error(status_text!("cfd: {}", error));
                 return;
             }
         };
@@ -72,7 +70,7 @@ impl App {
             Ok(points) => {
                 self.view.cfd = Some(CfdView { sprint, points });
             }
-            Err(error) => self.view.error(format!("cfd: {error}")),
+            Err(error) => self.view.error(status_text!("cfd: {}", error)),
         }
     }
 
@@ -88,7 +86,7 @@ impl App {
             Ok(standup) => {
                 self.view.standup = Some(standup);
             }
-            Err(error) => self.view.error(format!("standup: {error}")),
+            Err(error) => self.view.error(status_text!("standup: {}", error)),
         }
     }
 
@@ -130,12 +128,12 @@ impl App {
     pub(super) fn refresh_standup(&mut self) {
         match self.standup_snapshot() {
             Ok(mut standup) => {
-                standup.message = Some("standup refreshed".to_string());
+                standup.message = Some(status_text!("standup refreshed"));
                 self.view.standup = Some(standup);
             }
             Err(error) => {
                 if let Some(standup) = &mut self.view.standup {
-                    standup.message = Some(format!("refresh: {error}"));
+                    standup.message = Some(status_text!("refresh: {}", error));
                 }
             }
         }
@@ -152,11 +150,11 @@ impl App {
     /// Rendering clamps the scroll offset, so End can simply ask for u16::MAX.
     pub(super) fn open_item_detail(&mut self) {
         let Some(item) = self.view.selected_item().cloned() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         if let Err(error) = self.ensure_selected_events() {
-            self.view.error(format!("events: {error}"));
+            self.view.error(status_text!("events: {}", error));
         }
         let events = self.view.events.get(&item.id).cloned().unwrap_or_default();
         let stamp = self.detail_stamp_for(item.id);
@@ -260,18 +258,19 @@ impl App {
         let item = match self.store.get_item(self.board.id, &key) {
             Ok(Some(item)) => item,
             Ok(None) => {
-                self.view.error(format!("{key} is no longer available"));
+                self.view
+                    .error(status_text!("{} is no longer available", key));
                 return;
             }
             Err(error) => {
-                self.view.error(format!("refresh: {error}"));
+                self.view.error(status_text!("refresh: {}", error));
                 return;
             }
         };
         let events = match self.store.events_for_item(item.id) {
             Ok(events) => events,
             Err(error) => {
-                self.view.error(format!("refresh: {error}"));
+                self.view.error(status_text!("refresh: {}", error));
                 return;
             }
         };
@@ -282,7 +281,7 @@ impl App {
         }
         self.detail_stamp = Some(self.detail_stamp_for(item_id));
         if !quiet {
-            self.view.info("details refreshed".to_string());
+            self.view.info(status_text!("details refreshed"));
         }
     }
 
@@ -306,7 +305,9 @@ impl App {
                     message: None,
                 });
             }
-            Err(error) => self.view.error(format!("sprint review: {error:#}")),
+            Err(error) => self
+                .view
+                .error(status_text!("sprint review: {}", format_args!("{error:#}"))),
         }
     }
 
@@ -319,14 +320,14 @@ impl App {
         let message = match result {
             Ok(item) => {
                 self.reload_requested = true;
-                format!("{} added to the Product Backlog", item.key)
+                status_text!("{} added to the Product Backlog", item.key)
             }
-            Err(error) => format!("feedback: {error:#}"),
+            Err(error) => status_text!("feedback: {}", format_args!("{error:#}")),
         };
         self.refresh_sprint_review(Some(message));
     }
 
-    pub(super) fn refresh_sprint_review(&mut self, message: Option<String>) {
+    pub(super) fn refresh_sprint_review(&mut self, message: Option<StatusText>) {
         let Some(view) = &self.view.sprint_review else {
             return;
         };
@@ -335,9 +336,12 @@ impl App {
             match snapshot {
                 Ok(review) => {
                     view.review = review;
-                    view.message = message.or_else(|| Some("sprint review refreshed".to_string()));
+                    view.message =
+                        message.or_else(|| Some(status_text!("sprint review refreshed")));
                 }
-                Err(error) => view.message = Some(format!("refresh: {error:#}")),
+                Err(error) => {
+                    view.message = Some(status_text!("refresh: {}", format_args!("{error:#}")));
+                }
             }
         }
     }
@@ -348,8 +352,9 @@ impl App {
         };
         let review = &view.review;
         let Some(path) = review_doc_path(&self.board, &review.sprint) else {
-            view.message =
-                Some(ui::tr("not written: the board has no repository root").to_string());
+            view.message = Some(status_text!(
+                "not written: the board has no repository root"
+            ));
             return;
         };
         let outcome = write_document(
@@ -363,7 +368,7 @@ impl App {
         let shown = self.shown_path(&path);
         match outcome {
             Ok(DocumentOutcome::Written) => {
-                let message = ui::fill("wrote {}", std::slice::from_ref(&shown));
+                let message = status_text!("wrote {}", shown);
                 self.after_sprint_review(message, Some(shown));
             }
             Ok(DocumentOutcome::Kept) => {
@@ -373,7 +378,7 @@ impl App {
             }
             Err(error) => {
                 if let Some(view) = &mut self.view.sprint_review {
-                    view.message = Some(format!("write: {error:#}"));
+                    view.message = Some(status_text!("write: {}", format_args!("{error:#}")));
                 }
             }
         }
@@ -389,16 +394,16 @@ impl App {
             .record_scrum_event_held(sprint_id, ScrumEvent::SprintReview)
         {
             Ok(()) => {
-                let message = ui::tr("the document stays as it is and counts as held");
-                self.after_sprint_review(message.to_string(), None);
+                let message = status_text!("the document stays as it is and counts as held");
+                self.after_sprint_review(message, None);
             }
-            Err(error) => view.message = Some(format!("write: {error}")),
+            Err(error) => view.message = Some(status_text!("write: {}", error)),
         }
     }
 
     /// The Sprint Review was held. After the end of a sprint the Retrospective
     /// is next; otherwise the overlay stays open.
-    fn after_sprint_review(&mut self, message: String, wrote: Option<String>) {
+    fn after_sprint_review(&mut self, message: StatusText, wrote: Option<String>) {
         match &mut self.view.sprint_review {
             Some(view) if !view.retro_next => view.message = Some(message),
             _ => self.finish_sprint_review(message, wrote),
@@ -406,7 +411,7 @@ impl App {
     }
 
     /// Close the overlay, and go on to the Retrospective if that is next.
-    pub(super) fn finish_sprint_review(&mut self, message: String, wrote: Option<String>) {
+    pub(super) fn finish_sprint_review(&mut self, message: StatusText, wrote: Option<String>) {
         if let Some(view) = self.view.sprint_review.take() {
             self.view.info(message);
             if view.retro_next {
@@ -434,8 +439,8 @@ impl App {
         ));
 
         let message = match std::fs::write(&path, markdown) {
-            Ok(()) => format!("wrote {}", path.display()),
-            Err(error) => format!("write: {error}"),
+            Ok(()) => status_text!("wrote {}", path.display()),
+            Err(error) => status_text!("write: {}", error),
         };
         if let Some(standup) = &mut self.view.standup {
             standup.message = Some(message);

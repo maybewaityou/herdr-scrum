@@ -14,6 +14,7 @@ use crate::domain::{
 use crate::service::retro::build_retro;
 use crate::store::Store;
 use crate::tui::app::{BoardView, RetroView};
+use crate::tui::ui::StatusText;
 
 pub(super) fn sample_view() -> BoardView {
     let item = Item {
@@ -52,7 +53,7 @@ pub(super) fn sample_view() -> BoardView {
     BoardView {
         board_name: "demo".to_string(),
         items: vec![item],
-        status: "1 items".to_string(),
+        status: StatusText::verbatim("1 items"),
         herdr_version: "herdr 0.9.5".to_string(),
         ..BoardView::default()
     }

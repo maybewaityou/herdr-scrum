@@ -17,6 +17,7 @@ use crate::domain::{
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{SprintPlan, StandupReport};
+use crate::tui::ui::StatusText;
 
 /// Which slice of items the board is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,7 +117,7 @@ pub struct SprintReviewView {
     pub existing: Option<String>,
     /// The sprint just closed, so the Retrospective comes next.
     pub retro_next: bool,
-    pub message: Option<String>,
+    pub message: Option<StatusText>,
 }
 
 /// Asked once a sprint has closed: whether to hold its Sprint Review or its
@@ -155,7 +156,7 @@ pub struct RetroView {
     pub show_action: Cell<bool>,
     /// The document that exists already, while the human decides about it.
     pub existing: Option<String>,
-    pub message: Option<String>,
+    pub message: Option<StatusText>,
 }
 
 impl RetroView {
@@ -190,7 +191,7 @@ pub struct StandupView {
     pub report: StandupReport,
     pub scroll: u16,
     /// Feedback from `w` (or a failed refresh), shown in the overlay footer.
-    pub message: Option<String>,
+    pub message: Option<StatusText>,
 }
 
 /// Burndown overlay for the active (or last closed) sprint.
@@ -399,12 +400,12 @@ pub struct BoardView {
     pub help_scroll: u16,
     /// What the last action came to; empty from the next key on. A reload
     /// leaves it alone.
-    pub status: String,
+    pub status: StatusText,
     /// Whether `status` is an error, so the header can colour it.
     pub status_is_error: bool,
     /// What the last reload has to say: its problems, or else the columns over
     /// their WIP limit.
-    pub notice: String,
+    pub notice: StatusText,
     pub notice_is_error: bool,
     /// The plugin was updated while this board was open, which still runs the
     /// version before.
@@ -514,18 +515,22 @@ impl BoardView {
     pub const FAILURE_LINES: usize = 10;
 
     /// Show an informational status line (default colour).
-    pub fn info(&mut self, message: impl Into<String>) {
-        self.set_status(message.into(), false);
+    pub fn info(&mut self, text: StatusText) {
+        self.set_status(text, false);
     }
 
     /// Show an error status line (rendered in a warning colour).
-    pub fn error(&mut self, message: impl Into<String>) {
-        self.set_status(message.into(), true);
+    pub fn error(&mut self, text: StatusText) {
+        self.set_status(text, true);
     }
 
-    pub(super) fn set_status(&mut self, message: String, is_error: bool) {
-        self.status = message;
+    pub(super) fn set_status(&mut self, text: StatusText, is_error: bool) {
+        self.status = text;
         self.status_is_error = is_error;
+    }
+
+    pub(super) fn clear_status(&mut self) {
+        self.set_status(StatusText::default(), false);
     }
 
     /// The views to choose from, in the order they are listed.

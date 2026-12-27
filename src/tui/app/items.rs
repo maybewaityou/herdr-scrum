@@ -8,7 +8,7 @@ use super::{App, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{FocusError, focus_item, refresh_item_badges, show_diff, unblock_item};
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 /// Moves with blocking semantics reuse the block/unblock note prompts, so a
 /// `m` into Blocked asks for a reason and `m` back to In Progress asks for a
@@ -53,14 +53,14 @@ impl App {
         self.view.new_item = Some(NewItemForm::default());
         self.view.dropdown = None;
         self.long_text_request = None;
-        self.view.info("new item: type a title".to_string());
+        self.view.info(status_text!("new item: type a title"));
     }
 
     pub(super) fn open_rename_form(&mut self) {
         self.view.rename_form = Some(RenameForm {
             text: self.board.name.clone(),
         });
-        self.view.info("rename board: type a name".to_string());
+        self.view.info(status_text!("rename board: type a name"));
     }
 
     pub(super) fn submit_rename(&mut self) {
@@ -69,7 +69,7 @@ impl App {
         };
         let name = form.text.trim().to_string();
         if name.is_empty() {
-            self.view.error("rename: name is required".to_string());
+            self.view.error(status_text!("rename: name is required"));
             return;
         }
 
@@ -78,9 +78,10 @@ impl App {
                 self.board = board.clone();
                 self.view.board_name = board.name.clone();
                 self.view.rename_form = None;
-                self.view.info(format!("board renamed to {}", board.name));
+                self.view
+                    .info(status_text!("board renamed to {}", board.name));
             }
-            Err(error) => self.view.error(format!("rename: {error}")),
+            Err(error) => self.view.error(status_text!("rename: {}", error)),
         }
     }
 
@@ -107,7 +108,7 @@ impl App {
         };
         let title = form.title.trim().to_string();
         if title.is_empty() {
-            self.view.error("new item: title is required".to_string());
+            self.view.error(status_text!("new item: title is required"));
             return;
         }
 
@@ -117,7 +118,7 @@ impl App {
                 Ok(points) if points <= 100 => Some(points),
                 _ => {
                     self.view
-                        .error("new item: points must be 0..=100".to_string());
+                        .error(status_text!("new item: points must be 0..=100"));
                     return;
                 }
             },
@@ -136,7 +137,7 @@ impl App {
             SprintChoice::Current => match current_sprint {
                 Some(sprint) => Some(sprint.id),
                 None => {
-                    self.view.error("new item: no active sprint".to_string());
+                    self.view.error(status_text!("new item: no active sprint"));
                     return;
                 }
             },
@@ -166,11 +167,11 @@ impl App {
                 self.view.new_item = None;
                 self.view.clear_filter();
                 self.view
-                    .info(format!("created {} {}", item.key, item.title));
+                    .info(status_text!("created {} {}", item.key, item.title));
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("create: {error}")),
+            Err(error) => self.view.error(status_text!("create: {}", error)),
         }
     }
 
@@ -195,7 +196,7 @@ impl App {
     pub(super) fn select_next_turn(&mut self) {
         let turns: Vec<&String> = self.view.turns().collect();
         if turns.is_empty() {
-            self.view.info(ui::tr("no item needs you now"));
+            self.view.info(status_text!("no item needs you now"));
             return;
         }
         let is_loaded = |key: &String| self.view.items.iter().any(|item| &item.key == key);
@@ -205,7 +206,7 @@ impl App {
             let selected = self.view.selected_item().map(|item| item.key.clone());
             self.view.sprint_view = SprintView::CurrentWork;
             if let Err(error) = self.load_items() {
-                self.view.error(format!("view: {error}"));
+                self.view.error(status_text!("view: {}", error));
                 return;
             }
             if let Some(key) = selected {
@@ -214,23 +215,24 @@ impl App {
             // The cards show more than the items.
             self.reload_requested = true;
             let label = ui::sprint_view_label(&self.view);
-            notes.push(ui::fill("viewing: {}", &[label]));
+            notes.push(status_text!("viewing: {}", label));
         }
 
         let Some(item) = self.view.next_turn() else {
             // `[ui] columns` leaves out the columns of all of them.
-            self.view
-                .info(ui::tr("what needs you is in a column that is not shown"));
+            self.view.info(status_text!(
+                "what needs you is in a column that is not shown"
+            ));
             return;
         };
         let key = item.key.clone();
         if !self.view.matches_filter(item) {
             self.view.clear_filter();
-            notes.push(ui::fill("filter cleared to show {}", &[&key]));
+            notes.push(status_text!("filter cleared to show {}", key));
         }
         self.select_item(&key);
         self.view.clamp_details_scroll();
-        self.view.info(notes.join("  ·  "));
+        self.view.info(StatusText::joined(&notes, "  ·  "));
     }
 
     pub(super) fn request_edit(&mut self) {
@@ -238,7 +240,7 @@ impl App {
             return;
         }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         self.edit_requested = Some(key);
@@ -249,7 +251,7 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         self.view.link_form = Some(LinkForm {
@@ -267,7 +269,7 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         let has_link = item.workspace_id.is_some()
@@ -276,7 +278,7 @@ impl App {
             || item.agent_name.is_some();
         if !has_link {
             self.view
-                .error(format!("{} has no link to clear", item.key));
+                .error(status_text!("{} has no link to clear", item.key));
             return;
         }
         self.view.pending_unlink = Some(item.key.clone());
@@ -292,7 +294,7 @@ impl App {
         let agent = clean_option(&form.agent);
         if workspace.is_none() && tab.is_none() && pane.is_none() && agent.is_none() {
             self.view
-                .error("link: provide at least one field".to_string());
+                .error(status_text!("link: provide at least one field"));
             return;
         }
 
@@ -306,12 +308,12 @@ impl App {
         ) {
             Ok(item) => {
                 refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
-                self.view.info(format!("{} link updated", item.key));
+                self.view.info(status_text!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("link: {error}")),
+            Err(error) => self.view.error(status_text!("link: {}", error)),
         }
     }
 
@@ -324,7 +326,7 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
 
@@ -332,23 +334,25 @@ impl App {
         let prompt = match action {
             NoteAction::Block => {
                 if !can_transition(status, Status::Blocked) {
-                    self.view.error(format!(
-                        "{key} is {}; only In Progress or Review can be blocked",
+                    self.view.error(status_text!(
+                        "{} is {}; only In Progress or Review can be blocked",
+                        key,
                         ui::status_label(status)
                     ));
                     return;
                 }
-                "block: type a reason"
+                status_text!("block: type a reason")
             }
             NoteAction::Unblock => {
                 if status != Status::Blocked {
-                    self.view.error(format!(
-                        "{key} is {}; only Blocked items can be unblocked",
+                    self.view.error(status_text!(
+                        "{} is {}; only Blocked items can be unblocked",
+                        key,
                         ui::status_label(status)
                     ));
                     return;
                 }
-                "unblock: type a note"
+                status_text!("unblock: type a note")
             }
         };
         self.view.note_form = Some(NoteForm {
@@ -371,7 +375,7 @@ impl App {
                 .block_item(self.board.id, key, note.as_deref(), None)
                 .map(|item| {
                     refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
-                    format!("{key} blocked")
+                    status_text!("{} blocked", key)
                 })
                 .map_err(anyhow::Error::from),
             NoteAction::Unblock => unblock_item(
@@ -383,9 +387,9 @@ impl App {
                 None,
             )
             .map(|outcome| {
-                let mut message = format!("{key} unblocked");
-                for warning in &outcome.warnings {
-                    message.push_str(&format!(" · {warning}"));
+                let mut message = status_text!("{} unblocked", key);
+                for warning in outcome.warnings {
+                    message.push(StatusText::verbatim(warning));
                 }
                 message
             }),
@@ -399,27 +403,26 @@ impl App {
                 self.reload_requested = true;
             }
             Err(error) => {
-                let action = match form.action {
-                    NoteAction::Block => "block",
-                    NoteAction::Unblock => "unblock",
-                };
-                self.view.error(format!("{action}: {error}"));
+                self.view.error(match form.action {
+                    NoteAction::Block => status_text!("block: {}", error),
+                    NoteAction::Unblock => status_text!("unblock: {}", error),
+                });
             }
         }
     }
 
     pub(super) fn focus_selected_item(&mut self) {
         let Some(item) = self.view.selected_item() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
 
         match focus_item(&self.store, &Herdr::new(), &self.board, &item.key) {
-            Ok(focused) => self.view.info(ui::translate(&focused.message())),
+            Ok(focused) => self.view.info(StatusText::from(&focused.message())),
             Err(FocusError::Nowhere(reason)) => {
-                self.view.error(ui::translate(&reason.message()));
+                self.view.error(StatusText::from(&reason.message()));
             }
-            Err(error) => self.view.error(format!("focus: {error}")),
+            Err(error) => self.view.error(status_text!("focus: {}", error)),
         }
     }
 
@@ -427,14 +430,16 @@ impl App {
     /// items and in a closed sprint.
     pub(super) fn show_selected_diff(&mut self) {
         let Some(item) = self.view.selected_item().cloned() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         match show_diff(&Herdr::new(), &self.store, &self.board, &item, &self.config) {
             Ok(()) => self
                 .view
-                .info(format!("{}: {}", item.key, ui::tr("diff opened in a pane"))),
-            Err(error) => self.view.error(format!("diff: {error:#}")),
+                .info(status_text!("{}: diff opened in a pane", item.key)),
+            Err(error) => self
+                .view
+                .error(status_text!("diff: {}", format_args!("{error:#}"))),
         }
     }
 }

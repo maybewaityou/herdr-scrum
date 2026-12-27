@@ -10,7 +10,7 @@ use crate::service::{
     release_managed_tab,
 };
 use crate::store::ReorderTarget;
-use crate::tui::ui;
+use crate::tui::ui::{self, StatusText, status_text};
 
 /// Last single-item move, used by Ctrl-Z.
 #[derive(Debug, Clone)]
@@ -26,7 +26,7 @@ impl App {
             return;
         }
         let Some(item) = self.view.selected_item().cloned() else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
 
@@ -54,11 +54,14 @@ impl App {
         };
 
         let Some(neighbor_key) = neighbor_key else {
-            self.view.info(format!(
-                "{} is already at the {} of its priority group",
-                item.key,
-                if down { "bottom" } else { "top" }
-            ));
+            self.view.info(if down {
+                status_text!(
+                    "{} is already at the bottom of its priority group",
+                    item.key
+                )
+            } else {
+                status_text!("{} is already at the top of its priority group", item.key)
+            });
             return;
         };
 
@@ -69,12 +72,15 @@ impl App {
         };
         match self.store.reorder_item(self.board.id, &item.key, target) {
             Ok(updated) => {
-                self.view
-                    .info(format!("{} moved (rank {})", updated.key, updated.rank));
+                self.view.info(status_text!(
+                    "{} moved (rank {})",
+                    updated.key,
+                    updated.rank
+                ));
                 self.pending_select = Some(updated.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("rank: {error}")),
+            Err(error) => self.view.error(status_text!("rank: {}", error)),
         }
     }
 
@@ -83,7 +89,7 @@ impl App {
             return;
         }
         let Some(key) = self.view.selected_item().map(|item| item.key.clone()) else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         // The header counts the marks and the footer has the keys for them.
@@ -96,7 +102,7 @@ impl App {
         let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
         keys.sort();
         if keys.is_empty() {
-            self.view.error(ui::tr("no items marked").to_string());
+            self.view.error(status_text!("no items marked"));
             return;
         }
 
@@ -105,12 +111,13 @@ impl App {
             .filter_map(|key| self.view.items.iter().find(|item| &item.key == key))
             .collect();
         if items.len() != keys.len() {
-            self.view
-                .error(ui::tr("some marked items are not visible; reload with r").to_string());
+            self.view.error(status_text!(
+                "some marked items are not visible; reload with r"
+            ));
             return;
         }
         if let Some(archived) = items.iter().find(|item| item.archived_at.is_some()) {
-            self.view.error(format!(
+            self.view.error(status_text!(
                 "{} is archived; restore it first (Space · A)",
                 archived.key
             ));
@@ -133,8 +140,9 @@ impl App {
         }
         let options = options.unwrap_or_default();
         if options.is_empty() {
-            self.view
-                .error(ui::tr("the marked items have no legal move in common").to_string());
+            self.view.error(status_text!(
+                "the marked items have no legal move in common"
+            ));
             return;
         }
 
@@ -148,9 +156,9 @@ impl App {
     pub(super) fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {
         let config = self.config.clone();
         if target == Status::Done && moves::done_gate_runs_checks(&config, &self.board) {
-            self.view.error(ui::tr(
+            self.view.error(status_text!(
                 "batch Done is disabled while Definition of Done checks are enabled; \
-                 accept Review items one at a time (or use the CLI)",
+                 accept Review items one at a time (or use the CLI)"
             ));
             return;
         }
@@ -166,23 +174,23 @@ impl App {
                 self.last_move = None;
                 self.view.marked.clear();
                 self.pending_select = outcome.items.first().map(|item| item.key.clone());
-                let mut message = format!(
+                let mut message = status_text!(
                     "moved {} item(s) to {}",
                     outcome.items.len(),
                     ui::status_label(target)
                 );
                 if !outcome.warnings.is_empty() {
-                    message.push_str(&format!(" · {}", outcome.warnings.join("; ")));
+                    message.push(StatusText::verbatim(outcome.warnings.join("; ")));
                 }
                 for notice in &outcome.review_notices {
-                    message.push_str(&format!(" · {notice}"));
+                    message.push(StatusText::verbatim(notice.to_string()));
                 }
                 self.view.info(message);
                 self.reload_requested = true;
             }
             Err(error) => {
                 let why = self.explain(&error);
-                self.view.error(format!("batch move: {why}"));
+                self.view.error(status_text!("batch move: {}", why));
             }
         }
     }
@@ -199,7 +207,7 @@ impl App {
         keys.sort();
         if keys.is_empty() {
             self.view
-                .error(ui::tr("mark items with Space before archiving").to_string());
+                .error(status_text!("mark items with Space before archiving"));
             return;
         }
 
@@ -239,7 +247,7 @@ impl App {
                         restored += 1;
                     }
                     Err(error) => {
-                        self.view.error(format!("restore {key}: {error}"));
+                        self.view.error(status_text!("restore {}: {}", key, error));
                         return;
                     }
                 }
@@ -259,23 +267,24 @@ impl App {
                     archived += 1;
                 }
                 Err(error) => {
-                    self.view.error(format!("archive {key}: {error}"));
+                    self.view.error(status_text!("archive {}: {}", key, error));
                     return;
                 }
             }
         }
         refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
         self.view.marked.clear();
-        let mut message = match (archived, restored) {
-            (archived, 0) => format!("archived {archived} item(s)"),
-            (0, restored) => format!("restored {restored} item(s)"),
-            (archived, restored) => {
-                format!("archived {archived} item(s) · restored {restored} item(s)")
-            }
-        };
+        let mut message = StatusText::default();
+        if archived > 0 || restored == 0 {
+            message.push(status_text!("archived {} item(s)", archived));
+        }
+        if restored > 0 {
+            message.push(status_text!("restored {} item(s)", restored));
+        }
         if restored_from_closed > 0 {
-            message.push_str(&format!(
-                " · {restored_from_closed} from closed sprint(s) returned to the backlog"
+            message.push(status_text!(
+                "{} from closed sprint(s) returned to the backlog",
+                restored_from_closed
             ));
         }
         self.view.info(message);
@@ -306,7 +315,7 @@ impl App {
 
     pub(super) fn undo_last_move(&mut self) {
         let Some(undo) = self.last_move.clone() else {
-            self.view.info(ui::tr("nothing to undo").to_string());
+            self.view.info(status_text!("nothing to undo"));
             return;
         };
         if self.guard_read_only() {
@@ -321,7 +330,7 @@ impl App {
                     Ok(Some(item)) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
-                        self.view.info(format!(
+                        self.view.info(status_text!(
                             "undid {} -> {}",
                             item.key,
                             ui::status_label(item.status)
@@ -329,18 +338,18 @@ impl App {
                         self.reload_requested = true;
                     }
                     Ok(None) => self.reload_requested = true,
-                    Err(error) => self.view.error(format!("undo: {error}")),
+                    Err(error) => self.view.error(status_text!("undo: {}", error)),
                 }
             }
-            Ok(Some(item)) => self.view.info(format!(
+            Ok(Some(item)) => self.view.info(status_text!(
                 "cannot undo: {} is now {}",
                 item.key,
                 ui::status_label(item.status)
             )),
             Ok(None) => self
                 .view
-                .error(format!("cannot undo: {} no longer exists", undo.key)),
-            Err(error) => self.view.error(format!("undo: {error}")),
+                .error(status_text!("cannot undo: {} no longer exists", undo.key)),
+            Err(error) => self.view.error(status_text!("undo: {}", error)),
         }
     }
 
@@ -357,13 +366,13 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
         let options = allowed_transitions(from);
         if options.is_empty() {
             self.view
-                .error(format!("{} has no available transitions", key));
+                .error(status_text!("{} has no available transitions", key));
             return;
         }
         self.view.move_picker = Some(MovePicker {
@@ -383,7 +392,7 @@ impl App {
             .selected_item()
             .map(|item| (item.key.clone(), item.status))
         else {
-            self.view.error(ui::tr("no item selected").to_string());
+            self.view.error(status_text!("no item selected"));
             return;
         };
 
@@ -391,7 +400,7 @@ impl App {
             self.view.pending_done = Some(key);
             self.view.done_scroll.set(0);
         } else {
-            self.view.error(format!(
+            self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
                 key,
                 ui::status_label(status)
