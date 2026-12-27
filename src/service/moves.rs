@@ -14,7 +14,7 @@ use anyhow::anyhow;
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, Message, Status};
 use crate::herdr::Herdr;
-use crate::store::{Store, StoreError};
+use crate::store::{NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
@@ -193,18 +193,21 @@ pub fn report_completion(
     board: &Board,
     config: &Config,
     key: &str,
-    summary: &str,
+    report: NewReport<'_>,
     options: MoveOptions,
     caller_pane: Option<&str>,
 ) -> anyhow::Result<MoveOutcome> {
-    let summary = summary.trim();
-    if summary.is_empty() {
+    let report = NewReport {
+        summary: report.summary.trim(),
+        ..report
+    };
+    if report.summary.is_empty() {
         return Err(anyhow!("a Completion Report needs a summary"));
     }
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let after = store.report_completion(board.id, key, summary, caller_pane)?;
+    let after = store.report_completion(board.id, key, report, caller_pane)?;
     let mut outcome = MoveOutcome::default();
     // Also when it already is in Review: the agent went on and reports again.
     request_auto_review(store, board, config, &after, &mut outcome);

@@ -12,7 +12,7 @@ use super::i18n::tr;
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
 use super::{centered_rect_fixed, clear_popup, keep_in_range, padded};
-use crate::domain::{Item, Sprint, Status};
+use crate::domain::{FollowUp, Item, Sprint, Status};
 use crate::service::ScopeChange;
 use crate::tui::app::{BoardView, KeyAction, Modal};
 
@@ -62,6 +62,9 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     }
     if !view.read_only() {
         hints.push(hint(view, KeyAction::NewItem, "New"));
+    }
+    if view.follow_ups.iter().any(FollowUp::is_open) {
+        hints.push(hint(view, KeyAction::FollowUps, "Follow-ups"));
     }
     hints.push(hint(view, KeyAction::Filter, "Filter"));
     hints.push(("hjkl".to_string(), "Navigate"));
@@ -272,6 +275,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("W", "swimlanes by kind/label/agent"),
             ("I", "sprint review: increment + feedback"),
             ("T", "retrospective: what happened + your notes"),
+            ("O", "follow-ups: what agents left for later"),
             ("G", "requirements → sprint planner"),
         ],
     },
@@ -334,6 +338,17 @@ const HELP_SECTIONS: &[HelpSection] = &[
             ("w", "write docs/retro, counts as held"),
             ("r", "refresh"),
             ("Esc / q / T", "close"),
+        ],
+    },
+    HelpSection {
+        title: "Follow-ups (O)",
+        keys: &[
+            ("j / k  ↑ / ↓", "choose"),
+            ("PgUp / PgDn", "scroll"),
+            ("n", "make it an item in the Product Backlog"),
+            ("x", "dismiss it"),
+            ("a", "show all / only the open ones"),
+            ("Esc / q / O", "close"),
         ],
     },
     HelpSection {
@@ -531,6 +546,23 @@ mod tests {
             let row = cells.iter().map(|row| row.concat());
             let mut row = row.filter(|row| row.contains(help));
             assert!(row.next().is_some_and(|row| row.contains("  y  ")));
+        }
+    }
+
+    #[test]
+    fn the_footer_has_the_key_for_open_follow_ups() {
+        for (locale, hint) in [(Locale::En, "Follow-ups"), (Locale::Zh, "遗留事项")] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::Done);
+            view.follow_ups = follow_ups();
+            let line = footer(&view, 200);
+            assert!(line.contains(&format!("  • O {hint}  • ")), "{line}");
+            // Nobody waits for the human because of them.
+            assert_eq!(view.turns().count(), 0);
+
+            // The others are dealt with.
+            view.follow_ups.remove(0);
+            assert!(!footer(&view, 200).contains(hint));
         }
     }
 

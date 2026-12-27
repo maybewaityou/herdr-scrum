@@ -243,6 +243,10 @@ translations! {
         // Footer
         "Navigate" => "导航",
         "Your turn" => "轮到你",
+        "New item from it" => "转为工作项",
+        "Dismiss" => "不处理",
+        "Show all" => "显示全部",
+        "Open only" => "只看未处理",
         "Details" => "详情",
         "Full details" => "完整详情",
         "New" => "新建",
@@ -544,6 +548,12 @@ translations! {
         "retrospective: what happened + your notes" => "回顾:冲刺数据与你的笔记",
         "Sprint Review (I)" => "冲刺评审 (I)",
         "Retrospective (T)" => "回顾 (T)",
+        "follow-ups: what agents left for later" => "遗留事项:Agent 留待以后处理的内容",
+        "Follow-ups (O)" => "遗留事项 (O)",
+        "choose" => "选择",
+        "make it an item in the Product Backlog" => "转为 Product Backlog 中的工作项",
+        "dismiss it" => "标记为不处理",
+        "show all / only the open ones" => "显示全部 / 只看未处理",
         "add feedback to the Product Backlog" => "把反馈加入 Product Backlog",
         "write docs/review, counts as held" => "写入 docs/review,记为已召开",
         "draft the notes with the planner" => "让规划器起草笔记",
@@ -638,6 +648,7 @@ translations! {
         "blocked by" => "依赖",
         "blocks" => "被依赖",
         "parent" => "父项",
+        "from" => "来源",
         "children" => "子项",
         "due" => "截止日",
         " (overdue)" => "（已超期）",
@@ -721,6 +732,7 @@ translations! {
         }
         "Not done" => "未完成",
         "Feedback" => "反馈",
+        "{} open, {} dealt with." => "{} 条未处理，{} 条已处理。",
         "None recorded. Add it with `sprint review --feedback \"...\"`; \
          each entry becomes a Product Backlog item." => {
             "还没有记录。用 `sprint review --feedback \"...\"` 添加；每条反馈会成为一个 Product Backlog 项。"
@@ -755,6 +767,16 @@ translations! {
         " · escalated {}×" => " · 已升级 {} 次",
         "What went well" => "做得好的地方",
         "What to improve" => "需要改进的地方",
+        // Follow-ups
+        "Follow-ups" | "follow-ups" => "遗留事项",
+        "{} open" => "{} 条未处理",
+        "Developer Agent" => "实现 Agent",
+        "open" => "未处理",
+        "filed as {}" => "已转为 {}",
+        "dismissed" => "不处理",
+        "follow-up #{} of {}" => "遗留事项 #{}，来自 {}",
+        "Agents have not left anything for later." => "Agent 还没有留下要以后处理的内容。",
+        "No follow-up is open." => "没有未处理的遗留事项。",
         // Burndown
         "Burndown" => "燃尽图",
         "Cumulative flow" => "累积流图",
@@ -1138,6 +1160,9 @@ translations! {
         "{} added to the Product Backlog" => "已把 {} 加入 Product Backlog",
         "feedback: {}" => "反馈：{}",
         "retro: {}" => "回顾：{}",
+        "follow-ups: {}" => "遗留事项：{}",
+        "#{} dismissed" => "#{} 已标记为不处理",
+        "#{} is already filed as {}" => "#{} 已经转为 {}",
         "draft failed: {}" => "起草失败：{}",
         "write: {}" => "写入：{}",
         "sprint planner: describe requirements" => "冲刺规划器：请描述需求",
@@ -1213,6 +1238,14 @@ translations! {
         "yes" => "是",
         "no" => "否",
         "empty" => "空",
+        // The guide in place of the cards
+        " No items yet " => " 还没有工作项 ",
+        "Press {} to create an item" => "按 {} 新建工作项",
+        "Press {} to plan a sprint with the planner" => "按 {} 和规划器一起规划冲刺",
+        "Press {} to see all keys" => "按 {} 查看所有按键",
+        " Filter " => " 过滤 ",
+        "No item in this view matches the filter" => "当前视图里没有匹配过滤条件的工作项",
+        "Press {} to clear the filter" => "按 {} 清除过滤",
         "◀ start now ▶" => "◀ 立即开始 ▶",
         "◀ plan only ▶" => "◀ 仅计划 ▶",
     }

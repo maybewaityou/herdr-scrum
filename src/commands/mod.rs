@@ -7,6 +7,7 @@ pub mod context;
 pub mod doctor;
 pub mod export;
 pub mod finalize;
+pub mod follow_up;
 pub mod import;
 pub mod item;
 pub mod plan;

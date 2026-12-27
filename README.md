@@ -10,7 +10,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 > the Facilitator, standup/burndown/velocity/cycle reports, badges, `$EDITOR`
 > editing, dependencies, hierarchy, archiving, bulk moves, due dates,
 > cross-board transfer, import/export, themes, keybindings, localisation,
-> follow-up prompts, background sync and automatic backups are working.
+> prompts to running agents, background sync and automatic backups are working.
 
 ## What it does
 
@@ -32,6 +32,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   accept them. With `auto_done` as well, an approved item is accepted and merged
   without you
 - See what an item changed, with the diff tool of your choice, before you accept it
+- Reviewers and agents leave suggestions and known limitations as follow-ups; you put them
+  into the Product Backlog or dismiss them
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
   the worktree, moves the item to Done, deletes the merged branch, and closes the
@@ -212,6 +214,7 @@ herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 review --summary "Added a retry; tests pass"   # Completion Report
 herdr-scrum item move S-1 review --summary-file -   # read the summary from stdin
+herdr-scrum item move S-1 review --summary "..." --follow-up "Uploads above 1 GB are slow"
 herdr-scrum item check S-1              # run the Definition of Done checks in Review
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
@@ -224,6 +227,11 @@ herdr-scrum item review show S-1
 herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
   --criteria-json '[{"index":1,"met":true,"note":"tested by hand"}]' --token <token>
 herdr-scrum item review cancel S-1
+
+# Follow-ups: what agents left for later (see "Follow-ups" below)
+herdr-scrum follow-up list              # --all includes those you have dealt with
+herdr-scrum follow-up file 3            # put it into the Product Backlog
+herdr-scrum follow-up dismiss 4
 
 # Review -> Done finalization (when [finalize] is configured)
 herdr-scrum item move S-1 done          # starts the finalizer agent, item stays Review
@@ -281,7 +289,7 @@ herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permiss
 herdr-scrum item rework S-1 "The retry has no test."
 herdr-scrum item rework S-1 --from-file -   # read the reason from stdin
 
-# Send a follow-up prompt to the item's linked agent
+# Send a prompt to the item's linked agent
 herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
 herdr-scrum item prompt S-1 --from-file review-notes.md
 # Also record the agent's recent terminal output as an event
@@ -433,6 +441,10 @@ file instead of a chat:
   sprint; append mode requires one.
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's
   `days`.
+
+A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+sprint with the [planner](#sprint-planner) and `?` shows all keys. It names the keys that
+you have set under `[keys]`, and is gone once the board has its first item.
 
 The board opens with the **Current work**: every unfinished item, and the done
 and cancelled items of the active sprint. It follows when a sprint closes or
@@ -891,6 +903,38 @@ it only had a question, answer it; the agent can report from Review as well,
 which removes the mark. When an item goes back to In Progress, its report stays
 in the history only.
 
+### Follow-ups
+
+A Reviewer or a Developer Agent often finds something that is worth handling later but does
+not stand in the way of accepting the item: a suggestion, or a limitation of the solution.
+It records each one as a follow-up:
+
+```bash
+# With the Completion Report
+herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; tests pass" \
+  --follow-up "Uploads above 1 GB are slow" --follow-up "The retries have no limit"
+# With an approval, not with a rejection
+herdr-scrum --board my-repo item review finish S-12 --verdict approved --token <token> \
+  --follow-up "The flag --retry is not in the README"
+```
+
+The built-in briefs say when to do that. What the item has already is not recorded again,
+even if you have dealt with it.
+
+`item show`, the details in the TUI and the Sprint Review show them, with who left them and
+what became of them. You decide about each one; nothing is created by itself:
+
+- `O` in the TUI lists the open ones of the whole board, oldest first. `n` puts the selected
+  one into the Product Backlog, `x` dismisses it, and `a` shows those too that you have dealt
+  with.
+- In the CLI, `follow-up list` shows them with their numbers (`--all`, `--item S-12`), and
+  `follow-up file 3` and `follow-up dismiss 3` do the same as `n` and `x`.
+
+The new item is a task with the label `follow-up`, whose description says where it is from.
+Both items refer to each other, and a follow-up becomes an item only once. One that you
+dismissed can still be filed. No work waits for a follow-up, so it does not count as your
+turn, and you are not notified.
+
 ### Looking at the changes
 
 `D` in the TUI shows what an item has changed, so that you can judge it before you
@@ -1046,9 +1090,9 @@ starts this:
 2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
    check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
    results; with `block` the item goes straight back.
-3. If the Reviewer approves, the item waits in Review for you, with smaller problems as
-   suggestions in the note. If it rejects, the item goes back for [Rework](#rework) with
-   the Reviewer's note, and starts over with the next report. With `auto_done` on, an
+3. If the Reviewer approves, the item waits in Review for you, with what is worth
+   handling later as [follow-ups](#follow-ups). If it rejects, the item goes back for
+   [Rework](#rework) with the Reviewer's note, and starts over with the next report. With `auto_done` on, an
    approved item is [accepted without you](#automatic-acceptance) instead.
 
 It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
@@ -1421,7 +1465,7 @@ single-character actions. Action names: `new_item`, `edit`, `move`, `start`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`,
 `sprint_close`, `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`,
 `toggle_cancelled`, `toggle_archived`, `toggle_details`, `burndown`, `cfd`,
-`swimlane`, `your_turn`, `depend`. A character already used by another action is ignored; arrows, Enter,
+`swimlane`, `your_turn`, `depend`, `follow_ups`. A character already used by another action is ignored; arrows, Enter,
 Esc, Ctrl-* and the detail scroll keys stay fixed.
 
 The board opens without the Details panel, so that the columns have the whole
@@ -1532,9 +1576,9 @@ The brief says what is worth sending the item back for. The reviewer rejects it 
 - in `worktree` mode, the implementation depends on uncommitted changes.
 
 Everything else, such as a rare combination of circumstances, wording or style, does not
-stop an approval. The reviewer puts it into the note of the approval as a suggestion, and
-you decide whether it becomes an item of its own. `item show` and the TUI details show the
-whole note. A limitation that the agent admits in its [Completion
+stop an approval. What of it is worth handling later the reviewer records as a
+[follow-up](#follow-ups), and you decide whether it becomes an item of its own. `item show`
+and the TUI details show it, and the whole note. A limitation that the agent admits in its [Completion
 Report](#completion-report) is judged by the same bar. After a [Rework](#rework) the brief
 lists why the item was returned since it was last accepted, by you or by Automatic Review.
 The reviewer checks these reasons first, and rejects the item if one of yours is not
@@ -1682,6 +1726,7 @@ diff_command = "git diff {base}...{branch}"   # see "Looking at the changes"
 
 [keys]
 your_turn = "y"
+follow_ups = "O"
 new_item = "n"
 move = "m"
 start = "s"
@@ -1703,7 +1748,7 @@ enabled = true
 command = "my-notifier"
 ```
 
-`item prompt` sends a follow-up message to the agent already linked to an item
+`item prompt` sends a message to the agent already linked to an item
 and records a `prompted` event. `--from-file -` reads stdin. It fails when the
 item has no linked agent or its agent is in another Herdr session, and it does
 **not** retry `agent_blocked` or `agent_prompt_stalled`; inspect the pane before
@@ -1818,7 +1863,8 @@ forced past the gate, are listed separately under *Not in the Increment*.
 Each entry shows the merged branch and the base-branch commit recorded by the
 finalize gate. `--feedback "..."` (repeatable) turns each piece of stakeholder
 feedback into a Product Backlog story (`external_ref = review:<sprint>`,
-label `feedback`). The TUI `I` key opens the same review; `a` adds feedback
+label `feedback`). *Follow-ups* lists what agents left for later on the items of the
+sprint and you have not [decided about](#follow-ups). The TUI `I` key opens the same review; `a` adds feedback
 and `w` writes the document, asking first if there is one already. With
 
 ```toml
@@ -1865,7 +1911,8 @@ The `startup` hook reapplies badges to every board after a server restart.
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
 Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
-clears it, and the selected item stays selected.
+clears it, and the selected item stays selected. If no item in the view matches, the board
+says so, with the key that clears the filter.
 
 What you write in the editor is not lost if it cannot be saved: a field is wrong, the
 title is empty, the database refuses it or the editor exits with an error. The message
@@ -1941,6 +1988,8 @@ TUI item actions mirror the CLI:
 | `item list --include-archived` | `H` toggles the Archived column |
 | `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
 | `sprint review` | `I` (`a` add feedback, `w` write the document) |
+| `follow-up list` | `O` (`a` shows all or only the open ones) |
+| `follow-up file` / `follow-up dismiss` | `O`, then `n` / `x` |
 | `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
@@ -1983,8 +2032,8 @@ they are stored in the description with a warning header and truncated at
 8000 characters. Both importers support `--dry-run`, `--json`,
 `--sprint auto|current|backlog` and report imported keys, skipped refs and
 truncated bodies.
-`backup` writes the versioned JSON backup format, including every sprint and
-its item events; `--out` writes a file. `restore` inserts a backup into a
+`backup` writes the versioned JSON backup format, including every sprint, its item
+events and the follow-ups; `--out` writes a file. `restore` inserts a backup into a
 fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`
 overrides the saved repository path, and `--dry-run` validates and prints counts
 without writing. Herdr workspace/pane/tab/agent links are **not** restored — run

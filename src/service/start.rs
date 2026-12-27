@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
+    EventKind, FollowUp, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -19,7 +19,7 @@ use crate::store::{NewAgentLink, NewReview, NewRework, Store};
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
 use super::boot::{Boot, close_waiting, is_waiting};
-use super::completion::{report_instructions, review_section};
+use super::completion::{follow_up_section, report_instructions, review_section};
 use super::dod::{PassedChecks, head};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
@@ -879,6 +879,7 @@ struct ReviewRecord {
     passed: Option<PassedChecks>,
     /// What the item was returned for in the rounds before this one.
     reworks: Vec<Rework>,
+    follow_ups: Vec<FollowUp>,
 }
 
 impl ReviewRecord {
@@ -888,6 +889,7 @@ impl ReviewRecord {
             checks: finished_checks(store, item)?,
             passed: None,
             reworks: reworks_since_acceptance(&store.events_for_item(item.id)?),
+            follow_ups: store.follow_ups_of_item(item.id)?,
         })
     }
 }
@@ -917,6 +919,7 @@ fn build_review_prompt(
     };
     let description = item.description.as_deref().unwrap_or(none);
     let report = review_section(record.completion.as_ref(), language);
+    let follow_ups = follow_up_section(&record.follow_ups, language);
     let checks = match (&record.passed, &record.checks) {
         (Some(passed), _) => passed_section(passed, language),
         (None, Some((round, results))) => {
@@ -959,26 +962,26 @@ fn build_review_prompt(
         (true, false, _) => "审核通过后，工作项仍停留在 Review 等待人工接受。",
         (true, true, true) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，并直接合并到它的基础分支。\
-             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然写成建议。只有你审核的那个提交会被接受，\
+             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然不是驳回的理由。只有你审核的那个提交会被接受，\
              所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
         }
         (true, true, false) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，直接进入 Done。\
-             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然写成建议。只有你审核的那个提交会被接受，\
+             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然不是驳回的理由。只有你审核的那个提交会被接受，\
              所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
         }
         (false, false, _) => "An approval keeps the item in Review for a human to accept.",
         (false, true, true) => {
             "Nobody looks at the item again: once you approve it, it is accepted automatically and \
              merged into its Base Branch. The bar for a rejection stays the same: missing evidence \
-             is still a reason to reject, and what is below the bar is still a suggestion. Only the \
+             is still a reason to reject, and what is below the bar still is not. Only the \
              commit you review is accepted, so leave no changed or new files in the checkout, or a \
              human has to step in."
         }
         (false, true, false) => {
             "Nobody looks at the item again: once you approve it, it is accepted automatically and \
              goes to Done. The bar for a rejection stays the same: missing evidence is still a \
-             reason to reject, and what is below the bar is still a suggestion. Only the commit you \
+             reason to reject, and what is below the bar still is not. Only the commit you \
              review is accepted, so leave no changed or new files in the checkout, or a human has \
              to step in."
         }
@@ -1038,6 +1041,7 @@ fn build_review_prompt(
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
 {report}\n\n\
+{follow_ups}\
 {checks}\
 {reworks}\
 你是一名独立审核者。工作项当前处于 Review 状态。\n\n\
@@ -1077,6 +1081,7 @@ Priority: P{priority}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
 {report}\n\n\
+{follow_ups}\
 {checks}\
 {reworks}\
 You are the independent reviewer. The item is in Review.\n\n\
@@ -1215,10 +1220,11 @@ fn rejection_bar(on_branch: bool, reworks: &[Rework], language: &AgentLanguage) 
 {uncommitted}\
 {unresolved}\
 其他的都达不到门槛：只在罕见的组合下才会出现的问题、措辞、风格、可以更好的写法。\
-不要因为它们驳回：请通过，并把它们作为建议写进通过结论的 `--note`，由人决定要不要另开工作项。\
+不要因为它们驳回，请通过。其中值得以后处理的，在通过的命令后面用 `--follow-up \"...\"` 记下来，每条一个，可以重复使用；\
+由人决定它要不要成为新的工作项，所以每条都要单独能看懂，含有反引号或 `$` 时用单引号。没有值得处理的就不写。\
 一条验收标准或完成定义是否满足，也按这个门槛判断。\n\
 完工报告里写明的限制用同一个门槛判断：写明了不是驳回的理由，达到门槛的也不因为写明了就可以放过。\n\
-驳回时，`--note` 里只写要在返工中解决的问题，不写建议。"
+驳回时，`--note` 里只写要在返工中解决的问题，不写建议，也不能用 `--follow-up`。"
         )
     } else {
         format!(
@@ -1231,12 +1237,15 @@ Every rejection costs another round of Rework, checks and review, so reject only
 {uncommitted}\
 {unresolved}\
 Everything else is below the bar: a problem that only a rare combination of circumstances brings out, \
-wording, style, a better way to write it. Do not reject for those: approve, and put them as \
-suggestions in the `--note` of the approval. A human decides whether they become items of their own. \
+wording, style, a better way to write it. Do not reject for those, approve. Add each one that is worth \
+handling later to the command for the approval with `--follow-up \"...\"`, once for each. A human decides whether it \
+becomes an item of its own, so make each one understandable by itself; use single quotes if it has \
+backticks or `$`. Leave the option out if nothing is worth it. \
 Whether a criterion or a Definition of Done entry is met is judged by the same bar.\n\
 So is a limitation that the Completion Report states: stating it is no reason to reject, and no \
 excuse for what reaches the bar.\n\
-When you reject, put only what the Rework has to resolve in the `--note`, no suggestions."
+When you reject, put only what the Rework has to resolve in the `--note`: no \
+suggestions, and no `--follow-up`."
         )
     }
 }
@@ -2485,13 +2494,14 @@ mod tests {
 
     #[test]
     fn the_review_brief_says_what_is_worth_a_rejection() {
-        for (language, bar, evidence, uncommitted, suggestion, same_bar) in [
+        for (language, bar, evidence, uncommitted, suggestion, not_then, same_bar) in [
             (
                 AgentLanguage::English,
                 "\n\nThe bar for a rejection:\n",
                 "- Evidence for the points above is missing.",
                 "- The implementation depends on uncommitted changes.\n",
-                "suggestions in the `--note` of the approval",
+                "with `--follow-up \"...\"`, once for each",
+                "no suggestions, and no `--follow-up`.",
                 "The bar for a rejection stays the same: missing evidence is still a reason",
             ),
             (
@@ -2499,7 +2509,8 @@ mod tests {
                 "\n\n驳回的门槛：\n",
                 "- 缺少证据，",
                 "- 实现依赖没有提交的改动。\n",
-                "作为建议写进通过结论的 `--note`",
+                "用 `--follow-up \"...\"` 记下来，每条一个",
+                "不写建议，也不能用 `--follow-up`。",
                 "驳回的门槛不变：缺少证据仍然要驳回",
             ),
         ] {
@@ -2527,6 +2538,8 @@ mod tests {
                 for part in [bar, evidence, uncommitted, suggestion] {
                     assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
                 }
+                // Only an approval can leave them.
+                assert!(prompt.contains(not_then), "{prompt}");
                 assert_eq!(prompt.contains(same_bar), auto_done, "{prompt}");
                 assert!(!prompt.contains("any doubt"), "{prompt}");
                 assert!(!prompt.contains("还有疑问"), "{prompt}");

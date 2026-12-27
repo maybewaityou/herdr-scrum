@@ -14,10 +14,10 @@ use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
-    DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState,
-    GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message,
-    ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState,
-    Status, StopCause,
+    DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
+    FollowUpState, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
+    Message, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot,
+    SprintState, Status, StopCause,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -111,6 +111,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.auto_reviews = view.auto_reviews.clone();
     overlay.completions = view.completions.clone();
     overlay.dod = view.dod.clone();
+    overlay.follow_ups = view.follow_ups.clone();
     overlay.item_detail = Some(ItemDetailView {
         events: view.events.get(&item.id).cloned().unwrap_or_default(),
         item,
@@ -281,6 +282,25 @@ fn dod() -> DodStatus {
 fn boards(screens: &mut Screens) {
     screens.board("as it opens", |_| {});
     screens.board("nothing on it", |view| view.items.clear());
+    for closed in [false, true] {
+        screens.board(format!("a new board, sprint closed: {closed}"), |view| {
+            view.items.clear();
+            view.no_items = true;
+            if closed {
+                view.sprints[0].state = SprintState::Closed;
+                view.sprint_view = SprintView::Sprint(1);
+            }
+        });
+    }
+    for typing in [false, true] {
+        screens.board(
+            format!("a filter without a match, typing: {typing}"),
+            |view| {
+                view.filter = "没有".to_string();
+                view.filter_mode = typing;
+            },
+        );
+    }
     screens.board("details without an item", |view| {
         view.items.clear();
         view.show_details = true;
@@ -567,6 +587,15 @@ fn histories(screens: &mut Screens) {
             view.events.insert(1, vec![event]);
         });
     }
+    screens.item("follow-ups", |view| {
+        view.follow_ups = follow_ups();
+        let origin = FollowUp {
+            state: FollowUpState::Filed,
+            filed_as: text("S-1"),
+            ..follow_up(4, "S-2", "重试上传")
+        };
+        view.follow_ups.push(origin);
+    });
 }
 
 fn overlays(screens: &mut Screens) {
@@ -981,6 +1010,7 @@ fn reports(screens: &mut Screens) {
                 title: "再快一点".to_string(),
                 status: Status::Backlog,
             }];
+            review.follow_ups = follow_ups();
             review.tag = text("1.0");
         });
     }
@@ -990,6 +1020,15 @@ fn reports(screens: &mut Screens) {
     screens.overlay(Modal::SprintReview, "a document", |view| {
         view.sprint_review.as_mut().unwrap().existing = text("docs/review/1.md");
     });
+
+    screens.overlay(Modal::FollowUps, "all", |view| {
+        view.follow_ups = follow_ups();
+        view.follow_up_list.as_mut().unwrap().all = true;
+    });
+    screens.overlay(Modal::FollowUps, "none open", |view| {
+        view.follow_ups = follow_ups().split_off(1);
+    });
+    screens.overlay(Modal::FollowUps, "none", |view| view.follow_ups.clear());
 
     for outcome in [None, Some(GoalOutcome::Partial)] {
         screens.overlay(Modal::Retro, &format!("{outcome:?}"), |view| {

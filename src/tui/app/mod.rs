@@ -29,6 +29,7 @@ mod agents;
 #[cfg(test)]
 mod another_session_tests;
 mod dependencies;
+mod follow_ups;
 mod form_keys;
 mod forms;
 mod input;
@@ -53,6 +54,7 @@ mod view;
 #[cfg(test)]
 pub(super) mod test_support;
 
+pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
     MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
@@ -65,7 +67,7 @@ pub use self::forms::{DropdownTarget, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::view::{
     BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Lasted,
-    Modal, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory,
+    Modal, NoCards, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory,
     SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
 };
 
@@ -300,6 +302,8 @@ impl App {
                     .list_items_for_sprint(self.board.id, id, self.view.show_archived)?
             }
         };
+        // The view may lack items that the board has.
+        self.view.no_items = items.is_empty() && !self.store.has_items(self.board.id)?;
         self.view.refresh_items(items);
         self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         let sprint = self.view.viewed_sprint();
@@ -515,6 +519,10 @@ impl App {
         match your_turns(&self.store, &self.board, &self.config) {
             Ok(keys) => self.view.your_turns = keys,
             Err(error) => problems.push(status_text!("your turn: {}", error)),
+        }
+        match self.store.follow_ups(self.board.id) {
+            Ok(follow_ups) => self.view.follow_ups = follow_ups,
+            Err(error) => problems.push(status_text!("follow-ups: {}", error)),
         }
         self.view.completions.clear();
         for item in &self.view.items {
@@ -948,6 +956,72 @@ mod tests {
             .unwrap();
         app.reload();
         assert!(!app.view.marks_sprint(app.view.items_in_column(1)[0]));
+    }
+
+    #[test]
+    fn only_a_board_without_any_item_is_new() {
+        let mut app = test_app();
+        app.reload();
+        assert_eq!(app.view.no_cards(), Some(NoCards::NoItems));
+        app.view.filter = "work".to_string();
+        assert_eq!(app.view.no_cards(), Some(NoCards::NoItems));
+        app.view.filter.clear();
+
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        app.reload();
+        assert_eq!(app.view.no_cards(), Some(NoCards::NoItems));
+        for title in ["work", "more"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), Some(sprint.id))
+                .expect("item");
+        }
+        app.reload();
+        assert_eq!(app.view.no_cards(), None);
+
+        // The view has none of them any more, but the board does.
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        app.store.archive_item(app.board.id, "S-2").unwrap();
+        app.store
+            .close_sprint_with_goal(app.board.id, None, None)
+            .unwrap();
+        app.reload();
+        assert!(app.view.items.is_empty());
+        assert_eq!(app.view.no_cards(), None);
+        app.view.filter = "nomatch".to_string();
+        assert_eq!(app.view.no_cards(), None, "there is nothing to hide");
+    }
+
+    #[test]
+    fn a_filter_without_a_match_is_told_from_a_new_board() {
+        let mut app = test_app();
+        for title in ["first", "second"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        app.reload();
+        for (filter, expected) in [
+            ("first", None),
+            ("nomatch", Some(NoCards::Filtered)),
+            (" ", None),
+        ] {
+            app.view.filter = filter.to_string();
+            assert_eq!(app.view.no_cards(), expected, "{filter:?}");
+            app.reload();
+            assert_eq!(app.view.no_cards(), expected, "{filter:?}");
+        }
+
+        // The filter hides nothing that these columns would show.
+        app.view.filter = "nomatch".to_string();
+        app.view.columns = vec![Status::Review, Status::Done];
+        assert_eq!(app.view.no_cards(), None);
     }
 
     #[test]

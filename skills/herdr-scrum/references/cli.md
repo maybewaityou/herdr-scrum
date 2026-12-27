@@ -56,7 +56,7 @@ Consequences for agents:
 | `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
-| `item move <key> review (--summary TEXT\|--summary-file FILE) [--json]` | Move to Review with a Completion Report |
+| `item move <key> review (--summary TEXT\|--summary-file FILE) [--follow-up TEXT ...] [--json]` | Move to Review with a Completion Report, and leave [follow-ups](#follow-ups) |
 | `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
 | `item rank <key> (--top\|--after KEY) [--json]` | Reorder inside the same status + priority group |
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
@@ -68,7 +68,7 @@ Consequences for agents:
 | `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
 | `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
-| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry |
+| `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
@@ -77,7 +77,7 @@ Consequences for agents:
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
 | `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
 | `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
-| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a follow-up message to the linked agent |
+| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
@@ -260,6 +260,50 @@ file, `-` from stdin; the two flags exclude each other.
 - Only a report since the item last entered In Progress counts. Older ones are
   still in `events`.
 - The review brief contains the current report, or says that there is none.
+
+### Follow-ups
+
+A follow-up is something that is worth handling later but does not stand in the way of
+accepting the item it was found on. Agents leave them; the human decides about them.
+
+| Command | Purpose |
+|---|---|
+| `follow-up list [--all] [--item KEY] [--json]` | The open follow-ups of the board or of one item, oldest first; `--all` includes those that are dealt with (read-only) |
+| `follow-up file <id> [--json]` | **Human-only**: put one into the Product Backlog as an item of its own |
+| `follow-up dismiss <id> [--json]` | **Human-only**: mark one as not to be done |
+
+- `--follow-up TEXT` (repeatable) goes with a Completion Report
+  (`item move <key> review --summary ...`) or with
+  `item review finish --verdict approved`. Without a report, or with a rejection, the
+  command fails and records nothing. `TEXT` may start with `-`.
+- An empty text is ignored, and so is one that the item has already, whatever became of it.
+- `file` returns the new item: a `task` with priority 3 and the label `follow-up`, in the
+  Product Backlog without a sprint. Its title is the first line of the text, and its
+  description says where it is from. It works once; then the command fails and names the
+  item. One that was dismissed can still be filed.
+- The JSON of a follow-up, in `follow-up list` and `follow-up dismiss`:
+
+  ```json
+  {
+    "id": 3,
+    "item": "S-12",
+    "item_title": "Retry uploads",
+    "text": "Uploads above 1 GB are slow",
+    "source": "reviewer",
+    "agent": "review-demo-s-12",
+    "created_at": "2026-12-27T10:00:00Z",
+    "state": "filed",
+    "filed_as": "S-80",
+    "settled_at": "2026-12-28T09:00:00Z"
+  }
+  ```
+
+  `source` is `developer` or `reviewer`, and `state` is `open`, `filed` or `dismissed`.
+  `agent` is `null` if the report did not come from the item's own agent.
+- `item show --json` has those of the item in `follow_ups`, and in `follow_up_of` the one
+  that the item was made of, or `null`. `item review finish --json` has `follow_ups` too.
+- `sprint review --json` has those of the sprint's items in `follow_ups`; the document
+  lists the open ones. Backups carry all of them.
 
 ### Bulk moves and ordering
 
@@ -504,7 +548,7 @@ in one SQLite transaction.
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
-| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history (read-only) |
+| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer; a human decides that |
@@ -593,8 +637,8 @@ Facilitator's reminders. `retro write --draft` without a terminal and
 Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
-bypassing the DoD, with `reason`), `unfinished`, `feedback`, `goal_progress`
-and `tag`.
+bypassing the DoD, with `reason`), `unfinished`, `feedback`,
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
 
 ### Capacity and WIP warnings
 
@@ -763,7 +807,8 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - The brief says what is worth a rejection: a criterion or Definition of Done entry that is
   not met in situations that really occur, a defect with real consequences, broken existing
   behaviour, missing evidence or, in `worktree` mode, a dependency on uncommitted changes.
-  Smaller problems go into the `--note` of an approval as suggestions.
+  Smaller problems that are worth handling later go with an approval as
+  [follow-ups](#follow-ups). The brief lists those that the item has already.
 - After a Rework the brief lists every reason since the item was last accepted
   (`rework_requested` and `auto_rework_requested` events), for the reviewer to check first.
 - `item show` prints the state of the last review with its whole note; with `--json`,
