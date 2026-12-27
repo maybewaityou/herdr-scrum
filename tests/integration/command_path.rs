@@ -340,9 +340,16 @@ exec "$0" "$@"
     ] {
         let temp = user.path(call);
         fs::create_dir(&temp).expect("mkdir");
+        // Other programs use the directory too: Git on macOS may keep a cache there.
+        fs::write(temp.join("cache"), b"\xff\0").expect("write");
         let mut command = user.within_herdr("/bin/sh", &["-c", LEAVE_FILES, scrum]);
         command.args(args).env("TMPDIR", &temp);
-        let output = from_herdr(command).output().expect("run herdr-scrum");
+        let mut command = from_herdr(command);
+        command.stdin(Stdio::null());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = command.spawn().expect("run herdr-scrum");
+        let id = child.id();
+        let output = child.wait_with_output().expect("wait for herdr-scrum");
         assert!(output.status.success(), "{output:?}");
 
         // It has the `PATH` of the shell, so the answer of the shell arrived too.
@@ -351,11 +358,10 @@ exec "$0" "$@"
         assert_eq!(last, call);
         assert!(path.starts_with(&format!("{}:", user.path("tools").display())));
 
-        let left = fs::read_dir(&temp).expect("read the directory");
-        let left: Vec<_> = left
-            .map(|file| fs::read_to_string(file.expect("a file").path()).expect("read"))
-            .collect();
-        assert_eq!(left, ["left behind\n"; 4]);
+        for count in 0..4 {
+            let left = temp.join(format!("herdr-scrum-output-{id}-{count}"));
+            assert_eq!(fs::read_to_string(left).expect("read"), "left behind\n");
+        }
     }
 
     let shown = user.json(&["item", "show", "S-2", "--json"]);
