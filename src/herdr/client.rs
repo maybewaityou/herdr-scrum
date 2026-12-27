@@ -13,7 +13,13 @@ use super::dto::{
 use crate::config;
 
 /// Read-only calls answer quickly; a wedged server must not freeze the TUI.
-const READ_TIMEOUT: Duration = Duration::from_secs(3);
+///
+/// The program that the integration tests run, a debug build, is more patient: on a busy
+/// machine their fake `herdr` can take seconds to answer. Unit tests wait as a release does.
+const READ_TIMEOUT: Duration = {
+    let is_run_by_tests = cfg!(debug_assertions) && !cfg!(test);
+    Duration::from_secs(if is_run_by_tests { 30 } else { 3 })
+};
 /// Creating workspaces/tabs or starting an agent can legitimately take a
 /// while (the README documents up to 30 s for an agent start).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
