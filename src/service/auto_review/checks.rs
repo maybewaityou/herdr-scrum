@@ -262,8 +262,8 @@ pub(in crate::service) fn is_running(store: &Store, round: i64) -> bool {
     Alive::is_held(store, &lock_name(round))
 }
 
-/// For the Done gate: where the checks of an item run right now (such as
-/// ` in tab w1:t2`), `None` when they do not.
+/// Where the checks of an item run right now (such as ` in tab w1:t2`), `None`
+/// when they do not.
 pub(in crate::service) fn running_place(store: &Store, round: &CheckRound) -> Option<String> {
     let runs = round.state == CheckState::Running && is_running(store, round.id);
     runs.then(|| match &round.tab_id {

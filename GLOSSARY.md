@@ -74,7 +74,7 @@ The return of an item from Review to In Progress, with the reasons it was not ac
 _Avoid_: Changes requested, retry, reopen
 
 **Your Turn**:
-When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, or **Automatic Review**, **Automatic Acceptance** or the merge could not finish. The human is notified of each such event once.
+When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance** or the merge could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required
 
 ### Facilitation

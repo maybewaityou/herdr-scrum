@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 28;
+pub const SCHEMA_VERSION: i64 = 29;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -171,6 +171,15 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 28 {
         add_columns(conn, SCHEMA_V28_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 28)?;
+    }
+
+    if version < 29 {
+        add_columns(conn, SCHEMA_V29_COLUMNS)?;
+        conn.execute(
+            &format!("UPDATE item_event AS e SET by_human = 1 WHERE {BY_HUMAN_BEFORE_V29}"),
+            [],
+        )?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -752,3 +761,32 @@ const SCHEMA_V28_COLUMNS: &[(&str, &str, &str)] = &[
     ("item_check", "herdr_socket", "TEXT"),
     ("auto_review", "herdr_socket", "TEXT"),
 ];
+
+/// v29 (M15) records in `item_event.by_human` that the human did what an event is
+/// about, so that it is not their turn because of it. `announced_at` does not tell:
+/// it has only seconds, so an event that they were notified of at once looks the
+/// same. A backup carries it, and a restore of one without it does what the upgrade
+/// does.
+const SCHEMA_V29_COLUMNS: &[(&str, &str, &str)] =
+    &[("item_event", "by_human", "INTEGER NOT NULL DEFAULT 0")];
+
+/// SQL condition: the event `e`, from before v29 or a backup without `by_human`, is
+/// taken to be what the human did.
+///
+/// They knew of that from the start, so `announced_at` is `at`. What somebody else
+/// did has that too if it is from before v25, was restored, or was announced within
+/// the same second. Then it depends on what the event is:
+///
+/// - A block is theirs, so that what they blocked never waits for them. One that the
+///   agent declared is left out with it until the next event.
+/// - A cancelled review is theirs as well. The item waits for what it did before.
+/// - A Completion Report is that of the agent, if one was linked at the time. To be
+///   wrong about it would hide work that waits to be accepted.
+pub const BY_HUMAN_BEFORE_V29: &str = "e.announced_at = e.at AND (
+       e.kind IN ('blocked', 'review_cancelled')
+       OR (e.kind = 'completion_reported' AND NOT COALESCE((
+         SELECT link.kind IN ('started', 'linked') FROM item_event link
+         WHERE link.item_id = e.item_id AND link.id < e.id
+           AND (link.kind IN ('started', 'linked', 'unlinked', 'moved_to_board')
+                OR link.to_status IN ('backlog', 'ready', 'done', 'cancelled'))
+         ORDER BY link.id DESC LIMIT 1), 0)))";

@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::process::Command;
 
 use crate::config::{Config, NotificationsConfig};
 use crate::domain::{Automation, Board};
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 /// What becomes of a notification that this process fails to send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,23 @@ pub fn announce(
     warnings
 }
 
+/// The keys of the items on a board that wait for the human now, by the same rules
+/// but whether or not they were notified, see [`Store::your_turns`].
+pub fn your_turns(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+) -> Result<HashSet<String>, StoreError> {
+    store.your_turns(board.id, automation(board, config))
+}
+
+fn automation(board: &Board, config: &Config) -> Automation {
+    Automation {
+        review: config.review_for(&board.slug).auto,
+        facilitator: config.facilitator_for(&board.slug).enabled,
+    }
+}
+
 fn try_announce(
     store: &Store,
     board: &Board,
@@ -44,11 +62,7 @@ fn try_announce(
     undelivered: Undelivered,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<()> {
-    let review = config.review_for(&board.slug);
-    let by = Automation {
-        review: review.auto,
-        facilitator: config.facilitator_for(&board.slug).enabled,
-    };
+    let by = automation(board, config);
     let title = notification_title(Some(&board.slug));
     for event in store.undecided_turns(board.id, by)? {
         let Some(reason) = event.reason(by) else {

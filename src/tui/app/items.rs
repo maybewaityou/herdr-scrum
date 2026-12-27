@@ -4,7 +4,7 @@ use super::forms::{
     LinkField, LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
     TextEditRequest, TextTarget,
 };
-use super::{App, clean_option};
+use super::{App, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{FocusError, focus_item, refresh_item_badges, show_diff, unblock_item};
@@ -187,6 +187,51 @@ impl App {
                 return;
             }
         }
+    }
+
+    /// Select the next item that is the human's turn, see [`BoardView::next_turn`].
+    /// Whatever keeps it off the board gives way.
+    ///
+    /// [`BoardView::next_turn`]: super::BoardView::next_turn
+    pub(super) fn select_next_turn(&mut self) {
+        let turns: Vec<&String> = self.view.turns().collect();
+        if turns.is_empty() {
+            self.view.info(ui::tr("no item needs you now"));
+            return;
+        }
+        let is_loaded = |key: &String| self.view.items.iter().any(|item| &item.key == key);
+        let mut notes = Vec::new();
+        // The view of a single sprint lacks what is not in it.
+        if !turns.into_iter().all(is_loaded) {
+            let selected = self.view.selected_item().map(|item| item.key.clone());
+            self.view.sprint_view = SprintView::CurrentWork;
+            if let Err(error) = self.load_items() {
+                self.view.error(format!("view: {error}"));
+                return;
+            }
+            if let Some(key) = selected {
+                self.select_item(&key);
+            }
+            // The cards show more than the items.
+            self.reload_requested = true;
+            let label = ui::sprint_view_label(&self.view);
+            notes.push(ui::fill("viewing: {}", &[label]));
+        }
+
+        let Some(item) = self.view.next_turn() else {
+            // `[ui] columns` leaves out the columns of all of them.
+            self.view
+                .info(ui::tr("what needs you is in a column that is not shown"));
+            return;
+        };
+        let key = item.key.clone();
+        if !self.view.matches_filter(item) {
+            self.view.clear_filter();
+            notes.push(ui::fill("filter cleared to show {}", &[&key]));
+        }
+        self.select_item(&key);
+        self.view.clamp_details_scroll();
+        self.view.info(notes.join("  ·  "));
     }
 
     pub(super) fn request_edit(&mut self) {
@@ -402,7 +447,8 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::Status;
-    use crate::service::sync_agents;
+    use crate::service::{sync_agents, your_turns};
+    use crate::tui::app::SpawnKind;
     use crate::tui::app::forms::{NoteAction, RenameForm};
     use crate::tui::app::test_support::*;
 
@@ -471,6 +517,134 @@ mod tests {
             note_action_for_move(Status::InProgress, Status::Review),
             None
         );
+    }
+
+    /// S-1 to S-6: three reported by their agents, in Review with one that the human
+    /// moved there, one that its agent has blocked, and one in progress.
+    fn app_with_turns() -> App {
+        let mut app = test_app();
+        let board = app.board.id;
+        for (number, last) in [
+            (1, "reported"),
+            (2, "moved"),
+            (3, "reported"),
+            (4, "blocked"),
+            (5, "in progress"),
+            (6, "reported"),
+        ] {
+            let new = sample_new_item(&format!("{last} item"));
+            let key = app.store.create_item(board, &new, None).unwrap().key;
+            let pane = format!("w{number}:p1");
+            let caller = Some(pane.as_str());
+            app.store.move_item(board, &key, Status::Ready).unwrap();
+            app.store
+                .start_item_link(board, &key, &format!("w{number}"), &pane, None, "dev")
+                .unwrap();
+            match last {
+                "reported" => app.store.report_completion(board, &key, "done", caller),
+                "moved" => app.store.move_item(board, &key, Status::Review),
+                "blocked" => app.store.block_item(board, &key, None, caller),
+                _ => continue,
+            }
+            .unwrap();
+        }
+        app.load_items().unwrap();
+        app.view.your_turns = your_turns(&app.store, &app.board, &app.config).unwrap();
+        app
+    }
+
+    /// The item that is selected after `y`.
+    fn next_turn(app: &mut App) -> String {
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+        let selected = app.view.selected_item().expect("a selected item");
+        selected.key.clone()
+    }
+
+    #[test]
+    fn y_goes_around_the_items_that_wait_for_the_human() {
+        let mut app = app_with_turns();
+        assert_eq!(app.view.turns().count(), 4);
+        // From an empty column, then on to the next one and back to the start.
+        for expected in ["S-4", "S-1", "S-3", "S-6", "S-4", "S-1"] {
+            assert_eq!(next_turn(&mut app), expected);
+            assert_eq!(app.view.status, "");
+        }
+        // On from an item that is not one of them.
+        app.select_item("S-2");
+        assert_eq!(next_turn(&mut app), "S-3");
+        app.select_item("S-5");
+        assert_eq!(next_turn(&mut app), "S-4");
+
+        // The human is at two of them.
+        for key in ["S-1", "S-3"] {
+            app.view
+                .pending
+                .insert(key.to_string(), SpawnKind::Finalize.into());
+        }
+        for expected in ["S-6", "S-4"] {
+            assert_eq!(next_turn(&mut app), expected);
+        }
+        app.view.your_turns.remove("S-6");
+        assert_eq!(next_turn(&mut app), "S-4", "there is no other");
+    }
+
+    #[test]
+    fn y_says_so_when_nothing_waits_for_the_human() {
+        let mut app = app_with_turns();
+        app.select_item("S-5");
+        app.view.filter = "progress".to_string();
+        app.view.clamp_selection();
+        app.view.your_turns.clear();
+        assert_eq!(next_turn(&mut app), "S-5");
+        assert_eq!(app.view.status, "no item needs you now");
+        assert!(!app.view.status_is_error);
+        assert_eq!(app.view.filter, "progress");
+    }
+
+    #[test]
+    fn y_clears_a_filter_only_if_it_hides_the_next_item() {
+        let mut app = app_with_turns();
+        app.view.filter = "reported".to_string();
+        app.select_item("S-1");
+        assert_eq!(next_turn(&mut app), "S-3");
+        assert_eq!(next_turn(&mut app), "S-6");
+        assert_eq!(app.view.filter, "reported");
+        assert_eq!(app.view.status, "");
+        assert_eq!(next_turn(&mut app), "S-4");
+        assert_eq!(app.view.filter, "");
+        assert_eq!(app.view.status, "filter cleared to show S-4");
+
+        // Nothing is selected, because nothing matches.
+        app.view.filter = "nomatch".to_string();
+        app.view.clamp_selection();
+        assert!(app.view.selected_item().is_none());
+        assert_eq!(next_turn(&mut app), "S-4");
+        assert_eq!(app.view.filter, "");
+    }
+
+    #[test]
+    fn y_leaves_the_view_of_a_sprint_that_lacks_an_item() {
+        let mut app = app_with_turns();
+        let board = app.board.id;
+        let sprint = app.store.start_sprint(board, "s1", 7, None).unwrap();
+        app.view.sprint_view = SprintView::Sprint(sprint.id);
+        app.load_items().unwrap();
+        assert!(app.view.items.is_empty());
+
+        assert_eq!(next_turn(&mut app), "S-4");
+        assert_eq!(app.view.sprint_view, SprintView::CurrentWork);
+        assert_eq!(app.view.status, "viewing: Current work");
+        assert!(app.reload_requested, "the cards need more than the items");
+
+        // Not every column has to be on the board.
+        app.view.columns = vec![Status::Ready, Status::Review];
+        app.view.selected_col = 0;
+        assert_eq!(next_turn(&mut app), "S-1");
+        app.view.columns = vec![Status::InProgress];
+        app.view.selected_col = 0;
+        assert_eq!(next_turn(&mut app), "S-5");
+        let hidden = "what needs you is in a column that is not shown";
+        assert_eq!(app.view.status, hidden);
     }
 
     #[test]

@@ -148,10 +148,10 @@ impl App {
     pub(super) fn submit_batch_move(&mut self, keys: Vec<String>, target: Status) {
         let config = self.config.clone();
         if target == Status::Done && moves::done_gate_runs_checks(&config, &self.board) {
-            self.view.error(
-                "batch Done is disabled while Definition of Done checks are enabled; accept Review items one at a time (or use the CLI)"
-                    .to_string(),
-            );
+            self.view.error(ui::tr(
+                "batch Done is disabled while Definition of Done checks are enabled; \
+                 accept Review items one at a time (or use the CLI)",
+            ));
             return;
         }
         match move_many(
@@ -180,7 +180,10 @@ impl App {
                 self.view.info(message);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(format!("batch move: {error:#}")),
+            Err(error) => {
+                let why = self.explain(&error);
+                self.view.error(format!("batch move: {why}"));
+            }
         }
     }
 

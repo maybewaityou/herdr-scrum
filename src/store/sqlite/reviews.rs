@@ -11,7 +11,7 @@ use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
-use super::turns::mark_known;
+use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     EntryVerdict, EventKind, Item, ItemReview, ReviewState, ReviewVerdict, Status,
@@ -392,7 +392,7 @@ impl Store {
             ],
         )?;
         if caller_pane.is_none() || caller_pane != review.reviewer_pane.as_deref() {
-            mark_known(&tx, tx.last_insert_rowid())?;
+            mark_own(&tx, tx.last_insert_rowid())?;
         }
         tx.commit()?;
 
@@ -416,8 +416,8 @@ impl Store {
                  FROM item_review WHERE id = ?3",
                 params![now, note, id],
             )?;
-            // Whoever wanted it gets the error.
-            mark_known(&tx, tx.last_insert_rowid())?;
+            // Whoever wanted it gets the error, and the item is where it was before.
+            mark_own(&tx, tx.last_insert_rowid())?;
         }
         tx.commit()?;
         Ok(())

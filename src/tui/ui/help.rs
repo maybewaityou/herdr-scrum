@@ -17,10 +17,7 @@ use crate::tui::app::{BoardView, KeyAction, Modal};
 pub(super) type Hint = (String, &'static str);
 
 pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
-    match view.keymap.get(action) {
-        ' ' => "Space".to_string(),
-        character => character.to_string(),
-    }
+    view.keymap.label(action)
 }
 
 fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {
@@ -51,6 +48,11 @@ fn hints(view: &BoardView) -> Vec<Hint> {
             own.retain(|(action, _)| !matches!(action, KeyAction::Start | KeyAction::Move));
         }
         hints.extend(own.into_iter().map(bound));
+    }
+    if view.turns().next().is_some() {
+        hints.push(hint(view, KeyAction::YourTurn, "Your turn"));
+    }
+    if view.selected_item().is_some() {
         hints.push(("⏎".to_string(), "Full details"));
         hints.push(hint(view, KeyAction::ToggleDetails, "Details"));
     }
@@ -200,6 +202,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
         keys: &[
             ("h / l  ← / →", "previous / next column"),
             ("j / k  ↓ / ↑", "next / previous item"),
+            ("y", "next item that is your turn"),
             ("Enter", "full details (read-only)"),
             ("i", "show / hide details"),
             ("J / K  PgDn / PgUp", "scroll details (when shown)"),
@@ -471,6 +474,34 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_has_the_key_for_your_turn_while_something_waits() {
+        for (locale, hint, help) in [
+            (Locale::En, "Your turn", "next item that is your turn"),
+            (Locale::Zh, "轮到你", "下一个轮到你的工作项"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::InProgress);
+            assert!(!footer(&view, 200).contains(hint));
+
+            // Wherever it is, and whatever is selected.
+            view.your_turns.insert("S-9".to_string());
+            let line = footer(&view, 100);
+            assert!(line.contains(&format!("  • y {hint}  • ")), "{line}");
+            view.selected_col = 0;
+            assert!(footer(&view, 80).starts_with(&format!("y {hint}  • ")));
+            let keys = [("your_turn".to_string(), "o".to_string())];
+            view.keymap = Keymap::from_config(&keys.into());
+            assert!(footer(&view, 80).starts_with(&format!("o {hint}  • ")));
+
+            view.help_open = true;
+            let cells = screen_cells(120, 70, |frame| draw(frame, &view));
+            let row = cells.iter().map(|row| row.concat());
+            let mut row = row.filter(|row| row.contains(help));
+            assert!(row.next().is_some_and(|row| row.contains("  y  ")));
+        }
+    }
+
+    #[test]
     fn marks_bring_their_own_keys() {
         let mut view = view_of(Status::Review);
         let mut ready = view.items[0].clone();
@@ -533,7 +564,7 @@ mod tests {
         let mut view = view_of(Status::Review);
         let keys = [
             ("diff", "x"),
-            ("done", "y"),
+            ("done", "a"),
             ("mark", "+"),
             ("filter", " "),
             ("toggle_details", "o"),
@@ -542,7 +573,7 @@ mod tests {
         view.keymap = Keymap::from_config(&keys.into());
         let line = footer(&view, 200);
         assert!(
-            line.starts_with("x Changes  • w Rework  • v Agent review  • y Accept  • "),
+            line.starts_with("x Changes  • w Rework  • v Agent review  • a Accept  • "),
             "{line}"
         );
         assert!(line.contains("Space Filter"), "{line}");

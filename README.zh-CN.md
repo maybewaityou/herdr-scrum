@@ -137,7 +137,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
-#       n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
+#       y 轮到你 · n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board
 
@@ -375,6 +375,16 @@ S-5 ◎  5pt · P1       编号、标记、点数和优先级
 
 标记有三种:`✓` 是已标记的工作项,`⛓` 是还在等其他工作项完成的,`◎` 是服务于冲刺目标的。列太窄时,第一行会缩短成 `5·P1`,或只留优先级;列标题则缩短状态名,保留完整的数量,例如 `进… (12)`。
 
+<a id="your-turn"></a>
+有工作项在等你时,标题栏最前面显示数量,例如 `⚠ 轮到你：3（y）`。它统计整个看板,屏幕外的、被过滤挡住的、不在当前所看冲刺里的都算。按 `y` 按列的顺序选中下一个,到最后一个之后回到第一个。要选的工作项被过滤挡住时,先清除过滤;当前视图里缺少轮到你的工作项时,看板回到**当前工作**。下面这些情况都算:
+
+- 工作项等你接受,或者审核、合并结束了但没有成功;
+- Agent 运行了 `item block`,或没有报告就停下;
+- 自动审核或自动接受停下来,留给你处理;
+- 实现 Agent、审核者或收尾 Agent 处于 Waiting for Approval,从一开始就算。
+
+规则和[通知](#通知)相同,但不需要打开任何设置,而且不管等了多久,你处理之前一直都算。有人正在处理的不算,你自己阻塞或自己移到 Review 的也不算。你取消审核或合并后,工作项和之前一样等你处理。
+
 看板可以不借助 CLI 完成整个冲刺循环:
 
 - `S` 打开冲刺表单:天数、目标和 **start now / plan only** 模式。已有活跃冲刺时表单默认 plan only;在 `[ Start sprint ]` 或 `[ Schedule sprint ]` 上按 Enter 提交
@@ -499,11 +509,11 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 `--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 看板打开时不显示详情面板,整个高度都留给各列。按 `i` 在各列下方显示选中工作项的详情,再按一次隐藏。设置 `[ui] details = true` 后,打开看板就显示。按键只影响当前打开的看板,不会改动配置文件。
 
-页脚显示对选中工作项有用的按键,并以 `[keys]` 里的设置为准:Review 有 `D`、`w`、`v`、`d`,Agent 开始工作后有 `D`、`f`、`p`,Ready 有 `s`。窗口较窄时保留最有用的几个,`?` 和 `q` 一直都在;`?` 列出全部按键及其默认值。表单或其他浮层打开时,页脚改为显示它的按键,关闭它的键一直都在。各列上方的那一行显示操作的结果,或某个按键为什么没有起作用,直到你按下一个键。表单或其他浮层打开期间,后台启动、合并等操作的结果会等浮层关闭后再显示。
+页脚显示对选中工作项有用的按键,并以 `[keys]` 里的设置为准:Review 有 `D`、`w`、`v`、`d`,Agent 开始工作后有 `D`、`f`、`p`,Ready 有 `s`;有[工作项等你](#your-turn)时还有 `y`。窗口较窄时保留最有用的几个,`?` 和 `q` 一直都在;`?` 列出全部按键及其默认值。表单或其他浮层打开时,页脚改为显示它的按键,关闭它的键一直都在。各列上方的那一行显示操作的结果,或某个按键为什么没有起作用,直到你按下一个键。表单或其他浮层打开期间,后台启动、合并等操作的结果会等浮层关闭后再显示。
 
 `[ui] theme = "mono"` 会把 TUI 切换到终端默认配色;默认配色是 Tokyo Night。未知名称回退到默认。`[ui] locale = "zh"` 会本地化 TUI 界面:状态标签、页脚、帮助、表单/详情标签、弹窗标题与提示,以及常用状态行消息。来自 store/CLI 的详细错误文本仍为英文;CLI 输出保持英文,便于 agent 解析。未知语言回退到英文。
 
@@ -658,7 +668,7 @@ fi
 
 [自动审核](#自动审核automatic-review)也这样退回工作项,历史中记为 `auto_rework_requested` 事件。因为[合并失败](#unmerged)而退回时,事件和发给 Agent 的消息都会写明。
 
-还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#finalizer-stopped)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,`--force` 可跳过该检查。
+还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#finalizer-stopped)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,在 CLI 中可用 `--force` 跳过该检查。
 
 在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
 
@@ -684,7 +694,7 @@ enforce = "block"
 
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
-- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
+- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](#path-of-setup-and-checks)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
@@ -713,7 +723,7 @@ enforce = "block"
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
-- 校验正在运行的工作项不能接受,除非加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
+- 校验正在运行的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
 - 你自己用 `item review start` 请的审核者驳回后,由你决定下一步。
 - 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
 
@@ -810,7 +820,7 @@ standup_at = "off"
 
 ### 通知
 
-桌面通知表示:没有你,工作项就无法继续。Agent 或自动审核会接着处理的事(例如报告完工后自动开始审核)不通知,你自己做的事也不通知。通知由两个开关控制:
+桌面通知表示:没有你,工作项就无法继续。Agent 或自动审核会接着处理的事(例如报告完工后自动开始审核)不通知,你自己做的事也不通知。看板的标题栏始终显示[有几项在等你](#your-turn)。通知由两个开关控制:
 
 | 通知什么 | 由哪个开关控制 |
 |---|---|
@@ -870,7 +880,7 @@ require_points = true
 enforce = "warn"                     # off | warn(默认)| block
 ```
 
-未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;`--force` 可绕过并记录 `dor_bypassed` 事件。
+未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;在 CLI 中可用 `--force` 绕过并记录 `dor_bypassed` 事件。
 
 `item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点,并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅)。采纳后验收标准与点数会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
 
@@ -911,6 +921,7 @@ details = false     # true:打开看板就显示详情面板
 diff_command = "git diff {base}...{branch}"   # 见「查看改动」
 
 [keys]
+your_turn = "y"
 new_item = "n"
 move = "m"
 start = "s"
@@ -1039,6 +1050,8 @@ TUI 的工作项操作与 CLI 对应:
 | `report burndown` | `B`(活跃冲刺或最近关闭冲刺的燃尽图) |
 | `report cfd` | `F`(活跃冲刺或最近关闭冲刺的累积流图) |
 | — | `W`(按类型/标签/Agent 分组的泳道图,`g` 切换维度) |
+
+移动、启动、退回返工和接受的规则两边相同。被规则拒绝时,TUI 会说明在看板里能做什么。TUI 没有 `--force`,需要强制时请用 CLI。
 
 启动、评审和收尾都在后台 worker 中执行。确认后卡片会立即显示 `starting…`、
 `reviewing…` 或 `finalizing…`,无需等待 Herdr 创建 tab 或启动 Agent;同一工作项

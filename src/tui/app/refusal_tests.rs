@@ -1,0 +1,292 @@
+//! What the board says when a guard that it shares with the CLI refuses something.
+//! `tests/integration/refusals.rs` has the same cases for the CLI.
+
+use crossterm::event::{KeyCode, KeyModifiers};
+
+use super::agents::accepted;
+use super::test_support::*;
+use super::{App, Keymap};
+use crate::config::Config;
+use crate::domain::{EntryVerdict, ReviewVerdict, Status};
+use crate::service::{MoveOptions, move_one};
+use crate::store::{EntryVerdicts, NewReview};
+use crate::tui::ui;
+
+/// A board whose items S-1, S-2 and so on have these statuses.
+fn board(config: &str, statuses: &[Status]) -> App {
+    let mut app = test_app();
+    app.config = toml::from_str::<Config>(config).expect("config");
+    let on_the_way = [Status::Ready, Status::InProgress, Status::Review];
+    for status in statuses {
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        let steps = on_the_way.iter().position(|step| step == status);
+        for step in &on_the_way[..steps.map_or(0, |at| at + 1)] {
+            app.store
+                .move_item(app.board.id, &item.key, *step)
+                .expect("move");
+        }
+    }
+    load_all_items(&mut app);
+    app
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    app.handle_key(code, KeyModifiers::NONE);
+}
+
+/// What the status line says after `act`, in English and in Chinese.
+fn refused(app: &mut App, act: impl Fn(&mut App)) -> [String; 2] {
+    let show = |app: &mut App| {
+        app.view.status.clear();
+        act(app);
+        let status = app.view.status.clone();
+        assert!(app.view.status_is_error, "{status}");
+        assert!(!status.contains("--force"), "{status}");
+        status
+    };
+    let english = show(app);
+    [english, ui::in_chinese(|| show(app))]
+}
+
+/// Choose `target` in the picker, for the marked items or else for S-1.
+fn move_to(target: Status) -> impl Fn(&mut App) {
+    move |app| {
+        app.select_item("S-1");
+        press(app, KeyCode::Char('m'));
+        let view = &mut app.view;
+        let (options, selected) = match (&mut view.batch_move, &mut view.move_picker) {
+            (Some(picker), _) => (&picker.options, &mut picker.selected),
+            (None, Some(picker)) => (&picker.options, &mut picker.selected),
+            (None, None) => panic!("no picker: {}", view.status),
+        };
+        *selected = options
+            .iter()
+            .position(|status| *status == target)
+            .expect("a legal move");
+        press(app, KeyCode::Enter);
+    }
+}
+
+fn mark(app: &mut App, keys: &[&str]) {
+    app.view.marked = keys.iter().map(|key| key.to_string()).collect();
+}
+
+/// Accept S-1 as the worker behind `d` does, which opens a database of its own.
+fn accept(app: &mut App) {
+    let (board, config) = (app.board.clone(), app.config.clone());
+    let options = MoveOptions {
+        skip_herdr: true,
+        ..MoveOptions::default()
+    };
+    let moved = move_one(
+        &mut app.store,
+        &board,
+        &config,
+        "S-1",
+        Status::Done,
+        options,
+    );
+    let update = accepted("S-1".to_string(), moved, &app.view.keymap);
+    app.start_tx.send(update).expect("send");
+    app.poll_start_results();
+}
+
+#[test]
+fn open_dependencies() {
+    let mut app = board("", &[Status::Ready, Status::Ready]);
+    app.store
+        .add_dependency(app.board.id, "S-1", "S-2")
+        .expect("dependency");
+    let [en, zh] = [
+        "S-1 is blocked by S-2; finish or cancel those first",
+        "S-1 依赖的 S-2 还没有完成；请先完成或取消它们",
+    ];
+
+    let single = refused(&mut app, move_to(Status::InProgress));
+    assert_eq!(single, [format!("move: {en}"), format!("move: {zh}")]);
+
+    let start = |app: &mut App| {
+        app.select_item("S-1");
+        press(app, KeyCode::Char('s'));
+    };
+    assert_eq!(refused(&mut app, start), [en, zh]);
+
+    mark(&mut app, &["S-1", "S-2"]);
+    let batch = refused(&mut app, move_to(Status::InProgress));
+    let prefixed = [format!("batch move: {en}"), format!("batch move: {zh}")];
+    assert_eq!(batch, prefixed);
+    assert_eq!(refused(&mut app, start), [en, zh]);
+}
+
+#[test]
+fn open_dependencies_of_an_item_to_return() {
+    let mut app = board("", &[Status::Review, Status::Ready]);
+    app.store
+        .add_dependency(app.board.id, "S-1", "S-2")
+        .expect("dependency");
+    app.select_item("S-1");
+
+    let rework = refused(&mut app, |app| press(app, KeyCode::Char('w')));
+
+    assert_eq!(
+        rework,
+        [
+            "S-1 is blocked by S-2; finish or cancel those first",
+            "S-1 依赖的 S-2 还没有完成；请先完成或取消它们",
+        ]
+    );
+}
+
+#[test]
+fn the_definition_of_ready() {
+    let rules = "[dor]\nenforce = \"block\"\nrequire_acceptance = true\nmax_points = 2\n";
+    let mut app = board(rules, &[Status::Backlog, Status::Backlog]);
+    let [en, zh] = [
+        "S-1 is not ready: no acceptance criteria, 3 points is above 2; split it; \
+         fix that first (e edits the item)",
+        "S-1 未就绪：没有验收标准, 3 点超过上限 2，请拆分；请先解决这些问题（按 e 编辑工作项）",
+    ];
+
+    let single = refused(&mut app, move_to(Status::Ready));
+    assert_eq!(single, [format!("move: {en}"), format!("move: {zh}")]);
+
+    mark(&mut app, &["S-1", "S-2"]);
+    let batch = refused(&mut app, move_to(Status::Ready));
+    let prefixed = [format!("batch move: {en}"), format!("batch move: {zh}")];
+    assert_eq!(batch, prefixed);
+
+    app.view.keymap = Keymap::from_config(&[("edit".into(), "x".into())].into());
+    let [rebound, _] = refused(&mut app, move_to(Status::Ready));
+    assert!(rebound.contains("(x edits the item)"), "{rebound}");
+}
+
+#[test]
+fn a_failed_check_of_the_definition_of_done() {
+    let checks = r#"
+        [dod]
+        enforce = "block"
+        items = [{ text = "no leftovers", check = "find . -name '{}'; echo nope; exit 1" }]
+    "#;
+    let mut app = board(checks, &[Status::Review]);
+    let repo = tempfile::tempdir().expect("tempdir");
+    app.board.repo_root = Some(repo.path().display().to_string());
+
+    assert_eq!(
+        refused(&mut app, accept),
+        [
+            "finalize: S-1 does not meet the Definition of Done (w returns it for Rework): \
+             no leftovers (`find . -name '{}'; echo nope; exit 1` exit 1): nope",
+            "finalize: S-1 不满足完成定义（按 w 退回返工）：\
+             no leftovers（`find . -name '{}'; echo nope; exit 1` 退出码 1）: nope",
+        ]
+    );
+}
+
+/// Without a check in it, the Definition of Done does not rule a batch out.
+#[test]
+fn an_entry_of_the_definition_of_done_that_the_reviewer_found_unmet() {
+    let entries = "[dod]\nenforce = \"block\"\nitems = [{ text = \"docs updated\" }]\n";
+    let mut app = board(entries, &[Status::Review, Status::Review]);
+    let board = app.board.id;
+    app.store
+        .start_review(NewReview {
+            auto_review: None,
+            board_id: board,
+            key: "S-1",
+            reviewer_agent: "review-demo-s-1",
+            reviewer_pane: None,
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: "t",
+            base_ref: None,
+            head_ref: None,
+            commit: None,
+        })
+        .expect("start review");
+    let unmet = [EntryVerdict {
+        text: "docs updated".to_string(),
+        met: false,
+        note: None,
+    }];
+    let verdicts = EntryVerdicts {
+        dod: &unmet,
+        ..EntryVerdicts::default()
+    };
+    app.store
+        .finish_review(
+            board,
+            "S-1",
+            ReviewVerdict::Rejected,
+            None,
+            "t",
+            false,
+            verdicts,
+        )
+        .expect("reject");
+    mark(&mut app, &["S-1", "S-2"]);
+
+    assert_eq!(
+        refused(&mut app, move_to(Status::Done)),
+        [
+            "batch move: S-1 does not meet the Definition of Done (w returns it for Rework): \
+             docs updated (reviewer marked it unmet)",
+            "batch move: S-1 不满足完成定义（按 w 退回返工）：docs updated（审核者认为未满足）",
+        ]
+    );
+}
+
+#[test]
+fn checks_that_are_running() {
+    let checks = "[dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
+    let mut app = board(checks, &[Status::Review]);
+    let round = app
+        .store
+        .request_check(app.board.id, "S-1", None)
+        .expect("request");
+    assert!(app.store.begin_check(round.id).expect("begin"));
+
+    assert_eq!(
+        refused(&mut app, accept),
+        [
+            "finalize: the DoD checks of S-1 are running; accept it once they are done",
+            "finalize: S-1 的完成定义校验正在运行；请等它们结束后再接受",
+        ]
+    );
+
+    app.store
+        .set_check_tab(round.id, "w1", Some("w1:t2"))
+        .expect("tab");
+    assert_eq!(
+        refused(&mut app, accept),
+        [
+            "finalize: the DoD checks of S-1 are running in tab w1:t2; \
+             wait for them or stop them there, then accept it again",
+            "finalize: S-1 的完成定义校验正在标签页 w1:t2 中运行；\
+             请等它们结束，或到那里停止它们，再重新接受",
+        ]
+    );
+}
+
+#[test]
+fn a_batch_to_done_with_a_finalizer_or_with_checks() {
+    let review = [Status::Review, Status::Review];
+    let mut app = board("[finalize]\nagent = \"codex\"\n", &review);
+    mark(&mut app, &["S-1", "S-2"]);
+    assert_eq!(
+        refused(&mut app, move_to(Status::Done)),
+        [
+            "batch move: bulk Done is disabled while [finalize] is enabled; \
+             accept the items one at a time (d)",
+            "batch move: 启用 [finalize] 时不能批量移到完成；请逐个接受（按 d）",
+        ]
+    );
+
+    let checks = "[dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
+    let mut app = board(checks, &review);
+    mark(&mut app, &["S-1", "S-2"]);
+    let [_, zh] = refused(&mut app, move_to(Status::Done));
+    assert!(zh.contains("请逐个接受"), "{zh}");
+}

@@ -1,7 +1,6 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::{ItemFinalize, Status};
-use crate::service::focus::Message;
+use crate::domain::{ItemFinalize, Message, Status};
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -10,9 +9,13 @@ pub fn status_label(status: Status) -> &'static str {
 
 /// Fill `{}` placeholders in a translated template, left to right.
 pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
-    let mut output = tr(template).to_string();
-    for value in values {
-        output = output.replacen("{}", value.as_ref(), 1);
+    // In one pass: a value, such as a command, may contain `{}` itself.
+    let mut parts = tr(template).split("{}");
+    let mut output = parts.next().unwrap_or_default().to_string();
+    let mut values = values.iter();
+    for part in parts {
+        output.push_str(values.next().map_or("{}", AsRef::as_ref));
+        output.push_str(part);
     }
     output
 }
@@ -54,6 +57,15 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Do something with the TUI in Chinese, for tests outside of the drawing.
+#[cfg(test)]
+pub fn in_chinese<T>(run: impl FnOnce() -> T) -> T {
+    let before = TEST_LOCALE.replace(Some(Locale::Zh));
+    let result = run();
+    TEST_LOCALE.set(before);
+    result
+}
+
 /// Translate a fixed TUI string. Unknown strings fall back to English.
 pub fn tr(text: &'static str) -> &'static str {
     if locale() == Locale::En {
@@ -72,6 +84,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "backlog" => "待办",
         // Footer
         "Navigate" => "导航",
+        "Your turn" => "轮到你",
         "Details" => "详情",
         "Full details" => "完整详情",
         "New" => "新建",
@@ -140,6 +153,7 @@ pub fn tr(text: &'static str) -> &'static str {
         // Help descriptions
         "previous / next column" => "上一列 / 下一列",
         "next / previous item" => "下一项 / 上一项",
+        "next item that is your turn" => "下一个轮到你的工作项",
         "full details (read-only)" => "完整详情(只读)",
         "show / hide details" => "显示 / 隐藏详情",
         "scroll details (when shown)" => "滚动详情(显示时)",
@@ -193,6 +207,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Definition of Done" => "完成定义",
         "Sprint Goal" => "冲刺目标",
         "overdue {}d · X to close" => "已超期 {} 天 · 按 X 关闭",
+        "your turn: {} ({})" => "轮到你：{}（{}）",
         "New version · press {} and reopen the board" => "有新版本 · 按 {} 退出后重新打开看板",
         "New version: {}, then reopen" => "有新版本：按 {} 后重新打开",
         "New: {}, then reopen" => "新版：按 {} 后重开",
@@ -495,6 +510,9 @@ pub fn tr(text: &'static str) -> &'static str {
         "[ Save sprint ]" => "[ 保存冲刺 ]",
         // Status messages
         "no item selected" => "未选择工作项",
+        "no item needs you now" => "现在没有轮到你的工作项",
+        "what needs you is in a column that is not shown" => "轮到你的工作项所在的列没有显示",
+        "filter cleared to show {}" => "已清除过滤，以显示 {}",
         "focused agent {} of {}" => "已跳到 Agent {}（{}）",
         "{}: its agent is not running; focused its tab" => "{} 的 Agent 不在运行；已跳到它的标签页",
         "{}: its agent is not running; focused its workspace" => {
@@ -541,6 +559,40 @@ pub fn tr(text: &'static str) -> &'static str {
         }
         "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
         "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
+        // Refused operations
+        "{} is blocked by {}; finish or cancel those first" => {
+            "{} 依赖的 {} 还没有完成；请先完成或取消它们"
+        }
+        "{} is not ready: {}; fix that first ({} edits the item)" => {
+            "{} 未就绪：{}；请先解决这些问题（按 {} 编辑工作项）"
+        }
+        "{} does not meet the Definition of Done ({} returns it for Rework): {}" => {
+            "{} 不满足完成定义（按 {} 退回返工）：{}"
+        }
+        "the DoD checks of {} are running in tab {}; \
+         wait for them or stop them there, then accept it again" => {
+            "{} 的完成定义校验正在标签页 {} 中运行；请等它们结束，或到那里停止它们，再重新接受"
+        }
+        "the DoD checks of {} are running; accept it once they are done" => {
+            "{} 的完成定义校验正在运行；请等它们结束后再接受"
+        }
+        "bulk Done is disabled while [finalize] is enabled; \
+         accept the items one at a time ({})" => {
+            "启用 [finalize] 时不能批量移到完成；请逐个接受（按 {}）"
+        }
+        "batch Done is disabled while Definition of Done checks are enabled; \
+         accept Review items one at a time (or use the CLI)" => {
+            "启用完成定义校验时不能批量移到完成；请逐个接受（或使用 CLI）"
+        }
+        "no acceptance criteria" => "没有验收标准",
+        "no description" => "没有描述",
+        "not estimated" => "没有估点",
+        "{} points is above {}; split it" => "{} 点超过上限 {}，请拆分",
+        "{} open dependency" | "{} open dependencies" => "{} 个依赖未完成",
+        "{} (reviewer: {})" => "{}（审核者：{}）",
+        "{} (reviewer marked it unmet)" => "{}（审核者认为未满足）",
+        "{} (`{}` exit {}){}" => "{}（`{}` 退出码 {}）{}",
+        "{} (`{}` did not finish){}" => "{}（`{}` 没有运行完）{}",
         // Misc
         "yes" => "是",
         "no" => "否",

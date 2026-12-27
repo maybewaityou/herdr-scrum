@@ -12,7 +12,7 @@ use std::slice;
 use anyhow::anyhow;
 
 use crate::config::{Config, WorkspaceMode};
-use crate::domain::{AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, Status};
+use crate::domain::{AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, Message, Status};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
@@ -21,6 +21,7 @@ use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_work
 use super::dod::Checks;
 use super::finalize::{FinalizeOptions, request_finalize};
 use super::notify::{Undelivered, announce};
+use super::refusal::Refusal;
 use super::start::{StartOutcome, release_managed_tab};
 use super::sync::HandBack;
 use super::worktree::uncommitted_review_warning;
@@ -65,7 +66,7 @@ pub fn move_one(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    guard_blockers(store, board, &before, target, options.force)?;
+    guard_blockers(store, board, &before.key, target, options.force)?;
 
     let mut outcome = MoveOutcome::default();
     if enters_ready(&before, target) {
@@ -286,10 +287,7 @@ pub fn move_many(
     }
     if target == Status::Done && !options.force && config.finalize_for(&board.slug).agent.is_some()
     {
-        return Err(anyhow!(
-            "bulk Done is disabled while [finalize] is enabled; move Review items one at a time, \
-             or pass --force to skip the merge/cleanup gate"
-        ));
+        return Err(Refusal::BulkDone.into());
     }
 
     let mut before = Vec::with_capacity(unique.len());
@@ -297,7 +295,7 @@ pub fn move_many(
         let item = store
             .get_item(board.id, key)?
             .ok_or_else(|| anyhow!("item not found: {key}"))?;
-        guard_blockers(store, board, &item, target, options.force)?;
+        guard_blockers(store, board, &item.key, target, options.force)?;
         before.push(item);
     }
 
@@ -356,7 +354,7 @@ pub fn readiness_problems(
     board: &Board,
     config: &Config,
     item: &Item,
-) -> anyhow::Result<Vec<String>> {
+) -> anyhow::Result<Vec<Message>> {
     let dor = config.dor_for(&board.slug);
     if !dor.is_active() {
         return Ok(Vec::new());
@@ -383,29 +381,25 @@ fn dor_gate(
     if problems.is_empty() {
         return Ok(());
     }
-    let summary = format!("{} is not ready: {}", item.key, problems.join(", "));
+    let note = format!(
+        "moved to Ready with --force; {}",
+        Message::join(&problems, ", ")
+    );
+    let refusal = Refusal::NotReady {
+        key: item.key.clone(),
+        problems,
+    };
     if force {
-        store.record_item_event(
-            board.id,
-            &item.key,
-            EventKind::DorBypassed,
-            Some(&format!(
-                "moved to Ready with --force; {}",
-                problems.join(", ")
-            )),
-        )?;
+        store.record_item_event(board.id, &item.key, EventKind::DorBypassed, Some(&note))?;
         outcome.warnings.push(format!(
-            "{summary} (Definition of Ready bypassed with --force)"
+            "{refusal} (Definition of Ready bypassed with --force)"
         ));
         return Ok(());
     }
     match config.dor_for(&board.slug).enforce {
-        Enforce::Block => Err(anyhow!(
-            "{summary}\nrefine it first (for example `item refine {}`), or pass --force",
-            item.key
-        )),
+        Enforce::Block => Err(refusal.into()),
         Enforce::Warn | Enforce::Off => {
-            outcome.warnings.push(summary);
+            outcome.warnings.push(refusal.to_string());
             Ok(())
         }
     }
@@ -415,29 +409,26 @@ fn accepts_done(item: &Item, target: Status) -> bool {
     target == Status::Done && item.status == Status::Review
 }
 
+/// An item may only go to In Progress once its dependencies are finished.
 pub(crate) fn guard_blockers(
     store: &Store,
     board: &Board,
-    item: &Item,
+    key: &str,
     target: Status,
     force: bool,
 ) -> anyhow::Result<()> {
     if target != Status::InProgress || force {
         return Ok(());
     }
-    let blockers = store.open_blockers(board.id, &item.key)?;
+    let blockers = store.open_blockers(board.id, key)?;
     if blockers.is_empty() {
         return Ok(());
     }
-    Err(anyhow!(
-        "{} is blocked by {}; finish those first or pass --force",
-        item.key,
-        blockers
-            .iter()
-            .map(|item| item.key.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    ))
+    Err(Refusal::OpenDependencies {
+        key: key.to_string(),
+        blockers: blockers.into_iter().map(|item| item.key).collect(),
+    }
+    .into())
 }
 
 /// The Definition of Done gate for Review -> Done.
@@ -473,21 +464,23 @@ fn dod_gate(
     }
 
     if let Some(round) = store.current_check(item.id)?
-        && let Some(place) = auto_review::running_place(store, &round)
+        && auto_review::running_place(store, &round).is_some()
     {
-        return Err(anyhow!(
-            "the DoD checks of {} are running{place}; wait for them or stop them there, \
-             or pass --force to accept without them (recorded)",
-            item.key
-        ));
+        return Err(Refusal::ChecksRunning {
+            key: item.key.clone(),
+            tab: round.tab_id,
+        }
+        .into());
     }
 
-    let mut failures: Vec<String> = Vec::new();
+    let mut failures: Vec<Message> = Vec::new();
     if let Some(review) = store.current_review(item.id)? {
         for verdict in review.dod.iter().filter(|verdict| !verdict.met) {
             failures.push(match &verdict.note {
-                Some(note) => format!("{} (reviewer: {note})", verdict.text),
-                None => format!("{} (reviewer marked it unmet)", verdict.text),
+                Some(note) => {
+                    Message::new("{} (reviewer: {})", [verdict.text.clone(), note.clone()])
+                }
+                None => Message::new("{} (reviewer marked it unmet)", [verdict.text.clone()]),
             });
         }
     }
@@ -522,30 +515,23 @@ fn dod_gate(
     }
     if options.accepting.is_some() && dod.enforce == Enforce::Block {
         // It becomes a notification, which has room for one line.
-        let failures = failures.join("; ");
+        let failures = Message::join(&failures, "; ");
         return Err(anyhow!(AutoReview::DOD_UNMET.replace("{}", &failures)));
     }
-    let summary = format!(
-        "{} does not meet the Definition of Done:\n  - {}",
-        item.key,
-        failures.join("\n  - ")
-    );
+    let refusal = Refusal::DodUnmet {
+        key: item.key.clone(),
+        failures,
+    };
     match dod.enforce {
-        Enforce::Block => Err(anyhow!(
-            "{summary}\nfix the failing entries, or pass --force to accept anyway (recorded)"
-        )),
+        Enforce::Block => Err(refusal.into()),
         Enforce::Warn | Enforce::Off => {
-            outcome.warnings.push(summary);
+            outcome.warnings.push(refusal.to_string());
             Ok(())
         }
     }
 }
 
-fn describe_failure(result: &DodCheckResult) -> String {
-    let status = match result.exit_code {
-        Some(code) => format!("exit {code}"),
-        None => "did not finish".to_string(),
-    };
+fn describe_failure(result: &DodCheckResult) -> Message {
     let detail: Vec<&str> = result
         .output
         .lines()
@@ -553,12 +539,20 @@ fn describe_failure(result: &DodCheckResult) -> String {
         .filter(|line| !line.trim().is_empty())
         .take(3)
         .collect();
-    let mut text = format!("{} (`{}` {status})", result.text, result.command);
-    if !detail.is_empty() {
+    let detail = if detail.is_empty() {
+        String::new()
+    } else {
         let lines: Vec<&str> = detail.into_iter().rev().collect();
-        text.push_str(&format!(": {}", lines.join(" | ")));
+        format!(": {}", lines.join(" | "))
+    };
+    let (text, command) = (result.text.clone(), result.command.clone());
+    match result.exit_code {
+        Some(code) => Message::new(
+            "{} (`{}` exit {}){}",
+            [text, command, code.to_string(), detail],
+        ),
+        None => Message::new("{} (`{}` did not finish){}", [text, command, detail]),
     }
-    text
 }
 
 /// Refresh badges for a moved item and close a shared tab the move released.
