@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
@@ -8,8 +10,8 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::domain::ItemFinalize;
 use crate::herdr::Herdr;
 use crate::service::{
-    FinalizeOptions, finish_finalize, refresh_item_badges, refresh_workspace_summary,
-    request_finalize,
+    FinalizeOptions, close_workspace, finish_finalize, refresh_item_badges,
+    refresh_workspace_summary, request_finalize,
 };
 use crate::store::Store;
 
@@ -142,7 +144,8 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // Nothing may follow this: when the finalizer runs in that workspace, Herdr
     // kills it together with this command.
     if let Some(workspace) = &outcome.worktree_workspace
-        && let Err(error) = herdr.workspace_close(workspace)
+        && let Err(error) =
+            close_workspace(&herdr, workspace, board.repo_root.as_deref().map(Path::new))
     {
         eprintln!("warning: close workspace {workspace}: {error}");
     }

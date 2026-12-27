@@ -1317,6 +1317,18 @@ pub fn state_dir_is_set() -> bool {
     env_path(STATE_DIR).is_some()
 }
 
+/// Held while the pane of a board is opened, moved, or closed around it.
+#[cfg(not(test))]
+pub fn board_pane_lock() -> PathBuf {
+    plugin_state_dir().join("board-pane.lock")
+}
+
+/// Unit tests must not hold up the board of whoever runs them.
+#[cfg(test)]
+pub fn board_pane_lock() -> PathBuf {
+    std::env::temp_dir().join("herdr-scrum-tests-board-pane.lock")
+}
+
 pub fn db_path() -> PathBuf {
     plugin_state_dir().join("scrum.db")
 }

@@ -17,6 +17,7 @@ use crate::herdr::client::HerdrError;
 use crate::store::{NewAgentLink, NewReview, NewRework, Store};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
+use super::board_pane::{close_tab, close_workspace};
 use super::completion::{report_instructions, review_section};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
@@ -332,7 +333,7 @@ fn launch(
         clear_item_badges(&herdr, store, &item, options.workspace_mode);
         if let Some(tab_id) = item.tab_id.as_deref() {
             // Shared mode leaves the tab behind when its agent exits.
-            let _ = herdr.tab_close(tab_id);
+            let _ = close_tab(&herdr, tab_id);
         }
         item = store.unlink_item(board.id, &item.key)?;
     }
@@ -1427,12 +1428,14 @@ pub(crate) fn close_start_target(herdr: &Herdr, target: &StartTarget) {
     match target.cleanup {
         StartCleanup::Tab => {
             if let Some(tab_id) = target.tab_id.as_deref() {
-                let _ = herdr.tab_close(tab_id);
+                let _ = close_tab(herdr, tab_id);
             }
         }
         StartCleanup::Workspace => {
             if !target.workspace_id.is_empty() {
-                let _ = herdr.workspace_close(&target.workspace_id);
+                // Any checkout of the repository leads to its workspace.
+                let checkout = target.worktree_path.as_deref().map(Path::new);
+                let _ = close_workspace(herdr, &target.workspace_id, checkout);
             }
         }
     }
@@ -1600,7 +1603,7 @@ pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item, configured
         return;
     }
     if let Some(tab_id) = item.tab_id.as_deref() {
-        let _ = herdr.tab_close(tab_id);
+        let _ = close_tab(herdr, tab_id);
     }
 }
 

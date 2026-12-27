@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, FinalizeSettings};
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Herdr, WorktreeEntry};
+use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
@@ -675,7 +676,8 @@ fn close_implementation_surfaces(
     if let Some(workspace) = item_workspace
         && Some(workspace) != board_workspace
         && Some(workspace) != finalizer_workspace
-        && let Err(error) = herdr.workspace_close(workspace)
+        && let Err(error) =
+            close_workspace(herdr, workspace, board.repo_root.as_deref().map(Path::new))
     {
         warnings.push(format!("close workspace {workspace}: {error}"));
     }
@@ -685,7 +687,7 @@ fn close_implementation_surfaces(
         && (item_workspace == board_workspace
             || item_workspace.is_none()
             || item_workspace == finalizer_workspace)
-        && let Err(error) = herdr.tab_close(tab)
+        && let Err(error) = close_tab(herdr, tab)
     {
         warnings.push(format!("close tab {tab}: {error}"));
     }

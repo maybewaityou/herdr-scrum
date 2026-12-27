@@ -158,8 +158,13 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-Each board opens in one overlay pane. While it is open, the shortcut returns to
-that pane, even from another tab or workspace, instead of opening a second one.
+Each board opens in one overlay pane, and that pane follows you: while it is open,
+the shortcut brings it to the pane you are in, also in another tab or workspace,
+with everything you have typed or selected. The tab it leaves looks as it did
+before. `q` takes you back to the pane where you pressed the shortcut, and zooms
+it again if it was zoomed. If Herdr cannot move the pane, the shortcut takes you to
+the board instead. When an item's tab or workspace is closed, for example after
+its merge, a board in there moves to a tab of its own first.
 
 ## Commands
 

@@ -482,7 +482,7 @@ in one SQLite transaction.
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
 | `doctor` | Print Herdr/plugin diagnostics (read-only) |
-| `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane |
+| `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |
 
@@ -750,7 +750,8 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
    stays and `finish` only warns (`--json`: `.warnings`);
 7. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
-   finalizer keeps its tab until the next `sync` / TUI reload.
+   finalizer keeps its tab until the next `sync` / TUI reload. A board that is
+   open in there moves to a tab of its own first.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
 and its workspace open. `item move <key> done --force` skips the gate and keeps the

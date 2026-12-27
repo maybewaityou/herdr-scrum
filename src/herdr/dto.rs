@@ -154,6 +154,62 @@ pub struct Pane {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
+pub struct PaneInfo {
+    pub pane: Pane,
+}
+
+/// The panes of one tab.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneLayout {
+    pub workspace_id: String,
+    pub tab_id: String,
+    /// The pane with the focus in this tab, whether or not the tab has it.
+    pub focused_pane_id: String,
+    /// Whether that pane fills the tab.
+    pub zoomed: bool,
+    pub panes: Vec<PaneLayoutPane>,
+}
+
+impl PaneLayout {
+    pub fn has(&self, pane_id: &str) -> bool {
+        self.panes.iter().any(|pane| pane.pane_id == pane_id)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneLayoutPane {
+    pub pane_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneLayoutInfo {
+    pub layout: PaneLayout,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneMoveInfo {
+    pub move_result: PaneMove,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneMove {
+    pub changed: bool,
+    /// Why nothing changed. Herdr does not treat that as an error.
+    pub reason: Option<String>,
+    /// The pane where it is now. In another workspace it has a new id; the old
+    /// one keeps working.
+    pub pane: Pane,
+    /// The tab that the pane has left, unless it was the only pane there.
+    pub source_layout: Option<PaneLayout>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
 pub struct PluginPaneOpened {
     pub plugin_pane: PluginPane,
 }

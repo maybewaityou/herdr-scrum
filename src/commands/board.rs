@@ -12,8 +12,10 @@ use ratatui::backend::CrosstermBackend;
 
 use crate::cli::BoardArgs;
 use crate::commands::context::{Ctx, current_cwd, resolve_board};
-use crate::herdr::Herdr;
-use crate::service::{BoardPane, edit_item_interactive, edit_text_interactive, show_board_pane};
+use crate::herdr::{Herdr, PluginContext, own_pane_id};
+use crate::service::{
+    BoardPane, edit_item_interactive, edit_text_interactive, leave_board_pane, show_board_pane,
+};
 use crate::store::Store;
 use crate::tui::app::App;
 use crate::tui::ui;
@@ -28,6 +30,11 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
+    // It may have been opened in an item's worktree. The board outlives that, and
+    // programs do not run well in a directory that is gone.
+    if let Some(repo) = &board.repo_root {
+        let _ = std::env::set_current_dir(repo);
+    }
     let config = ctx.config;
     crate::tui::ui::set_theme(config.ui.theme());
     crate::tui::ui::set_locale(config.ui.locale());
@@ -58,6 +65,9 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
     let result = run_loop(&mut terminal, &mut app, refresh, mouse);
 
+    if let Some(pane) = own_pane_id() {
+        leave_board_pane(&Herdr::new(), &pane);
+    }
     disable_raw_mode().context("failed to disable raw mode")?;
     execute!(
         terminal.backend_mut(),
@@ -73,9 +83,20 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn show_overlay(ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    match show_board_pane(&Herdr::new(), &board, &current_cwd())? {
+    let pressed_in = PluginContext::from_env()
+        .and_then(|context| context.focused_pane_id)
+        .or_else(own_pane_id);
+    let shown = show_board_pane(&Herdr::new(), &board, &current_cwd(), pressed_in.as_deref())?;
+    match shown {
         BoardPane::Opened(pane) => println!("opened {} in {pane}", board.name),
         BoardPane::Focused(pane) => println!("{} is already open in {pane}", board.name),
+        BoardPane::Moved(pane) => println!("moved {} here, to {pane}", board.name),
+        BoardPane::Visited { pane, why } => {
+            println!(
+                "{} stays in {pane}, because it cannot move: {why}",
+                board.name
+            );
+        }
     }
     Ok(())
 }
