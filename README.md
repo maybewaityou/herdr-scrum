@@ -426,6 +426,21 @@ shows every item. The header names the view.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
+A card shows what you need to scan the board; the details have the rest:
+
+```
+S-5 ◎  5pt · P1       key, marks, points and priority
+  Sync as soon as     title, on at most two lines
+  an agent change…
+  ⚠ needs you         what needs you comes first
+  ● working           status of its agent
+  due 2026-12-31      checks, review, merge, due date
+```
+
+The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
+`◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
+`5·P1` or only the priority.
+
 The board can run the whole sprint loop without the CLI:
 
 - `S` opens the sprint form: days, goal and a **start now / plan only** mode.
