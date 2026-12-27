@@ -434,6 +434,9 @@ Goal, and then the names of the board and the sprint.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
+The Done column has the items completed last on top. The columns before it go by
+priority, and `[` / `]` move an item within its priority.
+
 A card shows what you need to scan the board; the details have the rest:
 
 ```
@@ -1456,7 +1459,8 @@ quits when there is neither.
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
 reorders inside the same status + priority group (`--top` or `--after KEY`),
-and the TUI `[` / `]` keys do the same. `item list` can filter by `--kind`,
+and the TUI `[` / `]` keys do the same, except in Done, which the board sorts by
+completion time. `item list` can filter by `--kind`,
 `--label` (repeatable, all must match), `--priority`, `--text` (key, title,
 description, acceptance, external ref, labels) and `--limit`.
 
@@ -1723,11 +1727,11 @@ items than rows the heights are approximate.
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
 fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
-shows only the number, such as `+5`. Lanes are grouped by item kind by default;
-`g` cycles kind, label and agent. Grouping by label lists an item in each of its
-label lanes. The overlay reads the items currently shown on the board (respecting
-the view and filter), skips archived and cancelled items, and closes with Esc or
-`q`.
+shows only the number, such as `+5`. Done begins with what was completed last, as on
+the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
+agent. Grouping by label lists an item in each of its label lanes. The overlay
+reads the items currently shown on the board (respecting the view and filter),
+skips archived and cancelled items, and closes with Esc or `q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
 Sprint Review now, and once that is written, whether to go on with the
@@ -1872,7 +1876,7 @@ TUI item actions mirror the CLI:
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
-| `item rank` | `[` / `]` (within the same priority group) |
+| `item rank` | `[` / `]` (within the same priority group; not in Done) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |

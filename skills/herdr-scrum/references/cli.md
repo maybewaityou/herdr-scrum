@@ -258,7 +258,8 @@ file, `-` from stdin; the two flags exclude each other.
   `item rank KEY --after OTHER` places it right after `OTHER`; both must have
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
-  the same status + priority group.
+  the same status + priority group, except in Done: the board shows that column
+  with the items completed last on top. `item list` keeps the rank order there.
 
 ### Dependencies: `item depend`
 

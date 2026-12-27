@@ -238,6 +238,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   fill a line before they go on to the next. The agent has a line with its status, such
   as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
   below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
+- The Done column of the TUI has the items completed last on top, and so has Done in the
+  swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
+  and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has

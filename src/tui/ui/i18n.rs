@@ -985,6 +985,9 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "Done is sorted by completion time; its items cannot be reordered" => {
+            "“完成”列按完成时间排序，不能调整其中工作项的顺序"
+        }
         "{} moved (rank {})" => "已移动 {}（排序值 {}）",
         "rank: {}" => "排序：{}",
         "{} has no available transitions" => "{} 没有合法的流转",
