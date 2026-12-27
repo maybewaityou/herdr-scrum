@@ -7,11 +7,13 @@ use anyhow::{Context, anyhow};
 use serde::Serialize;
 
 use crate::config::{AgentLanguage, FinalizeSettings};
-use crate::domain::{Assignment, AutoReview, Board, Item, ItemFinalize, Status, short_commit};
+use crate::domain::{
+    Assignment, AutoReview, Board, DodItem, Item, ItemFinalize, Status, short_commit,
+};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
-use crate::service::dod::changes;
+use crate::service::dod::{PassedChecks, changes};
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
@@ -32,6 +34,8 @@ pub struct FinalizeOptions {
     /// Whether Automatic Review is on, and returns an item that was accepted without a
     /// human if it cannot be merged without a change to it.
     pub returns_unmerged: bool,
+    /// The Definition of Done. What has passed its checks is not tested again.
+    pub dod: Vec<DodItem>,
 }
 
 /// The worktree/source information collected before starting a finalizer.
@@ -176,10 +180,12 @@ pub fn request_finalize(
         Some(id) => store.current_auto_review(item.id)?.filter(|it| it.id == id),
         None => None,
     };
+    let checked = checked_commit(store, item, &target, &options.dod)?;
     let prompt = build_finalize_prompt(
         board,
         item,
         &target,
+        checked.as_deref(),
         &token,
         approved.as_ref(),
         options.returns_unmerged,
@@ -285,6 +291,26 @@ pub fn request_finalize(
         prompt_error: None,
         warning: None,
     }))
+}
+
+/// The commit to merge, if there is nothing left to test: it has passed every check and
+/// contains the Base Branch, so the merge does not change what was checked.
+fn checked_commit(
+    store: &Store,
+    item: &Item,
+    target: &FinalizeTarget,
+    dod: &[DodItem],
+) -> anyhow::Result<Option<String>> {
+    let (Some(worktree), Some(base)) = (&target.worktree, &target.base_ref) else {
+        return Ok(None);
+    };
+    let Some(passed) = PassedChecks::find(store, dod, item, Path::new(&worktree.path))? else {
+        return Ok(None);
+    };
+    let base = format!("refs/heads/{base}");
+    // Without an answer the finalizer tests, and says what is wrong.
+    let is_all = branch_is_merged(&target.repo, &base, &passed.commit).unwrap_or(false);
+    Ok(is_all.then_some(passed.commit))
 }
 
 /// Without its Worktree, the work of an item is not merged and the item goes to
@@ -416,8 +442,9 @@ struct Merged {
 /// Merge `head` into `base`.
 ///
 /// The finalizer has merged `base` into `head` and tested the result in
-/// `checkout`. What `base` gets has to be exactly that, so nothing happens if it
-/// has moved on since, and it only moves once everything else is settled.
+/// `checkout`, unless that is still the commit that had passed its checks. What
+/// `base` gets has to be exactly that, so nothing happens if it has moved on since,
+/// and it only moves once everything else is settled.
 ///
 /// If no human accepted the item, `reviewed` is what a Reviewer approved, and
 /// `head` may not have any other work.
@@ -812,10 +839,12 @@ pub(super) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_finalize_prompt(
     board: &Board,
     item: &Item,
     target: &FinalizeTarget,
+    checked: Option<&str>,
     token: &str,
     approved: Option<&AutoReview>,
     returns_unmerged: bool,
@@ -837,22 +866,52 @@ fn build_finalize_prompt(
         (Some(branch), Some(base), Some(worktree)) => {
             let source = target.source.display();
             let path = shell_quote(worktree);
+            // Its HEAD tells whether anything is new, also what somebody committed on the
+            // branch in the meantime.
+            let steps = match (language.is_chinese(), checked) {
+                (true, None) => format!(
+                    "先在这个目录里合入 `{base}`，再在这个目录里运行测试：\n\
+  git -C {path} merge {base}\n\
+即使显示 Already up to date 也要测试。"
+                ),
+                (true, Some(commit)) => format!(
+                    "提交 {commit} 已经通过完成定义的全部校验，而且 `{base}` 没有新提交。\
+在这个目录里合入 `{base}`，确认仍然如此：\n\
+  git -C {path} merge {base} && git -C {path} rev-parse HEAD\n\
+如果 HEAD 还是上面的提交，要合并的就是已经校验过的内容：不要再测试，直接运行 finish。\
+如果不是，就是有了新提交：先在这个目录里运行测试。"
+                ),
+                (false, None) => format!(
+                    "Bring in `{base}` in that checkout, then run the tests there:\n\
+  git -C {path} merge {base}\n\
+Test even if it says Already up to date. "
+                ),
+                (false, Some(commit)) => format!(
+                    "Commit {commit} has passed every check of the Definition of Done, and `{base}` \
+has nothing new. Bring in `{base}` in that checkout to make sure that this is still so:\n\
+  git -C {path} merge {base} && git -C {path} rev-parse HEAD\n\
+If HEAD is still the commit above, you merge exactly what was checked: do not test it again, and run \
+finish right away. If it is not, there are new commits: run the tests in that checkout first. "
+                ),
+            };
+            let finish = match (language.is_chinese(), checked.is_some()) {
+                (true, false) => "测试通过后，finish 命令",
+                (true, true) => "finish 命令",
+                (false, false) => "Once your tests have passed, the finish command",
+                (false, true) => "The finish command",
+            };
             if language.is_chinese() {
                 format!(
                     "该工作项的改动在分支 `{branch}` 上，检出目录是 {worktree}，要合并到的基础分支是 `{base}`。\n\
-先在这个目录里合入 `{base}`，再在这个目录里运行测试：\n\
-  git -C {path} merge {base}\n\
-即使显示 Already up to date 也要测试。只在这个目录里操作：不要检出、合并到或移动 `{base}`，也不要改动 {source}。\
-测试通过后，finish 命令会把 `{branch}` 合并到 `{base}`。\n\
+{steps}只在这个目录里操作：不要检出、合并到或移动 `{base}`，也不要改动 {source}。\
+{finish}会把 `{branch}` 合并到 `{base}`。\n\
 如果 finish 要求重试（通常是因为 `{base}` 在此期间有了新提交），说明什么都没有改动：按它的提示重新合并和测试，再运行 finish。其他错误都已记录为失败，到此为止即可。"
                 )
             } else {
                 format!(
                     "The item's work is on branch `{branch}`, checked out in {worktree}. Its Base Branch is `{base}`.\n\
-Bring in `{base}` in that checkout, then run the tests there:\n\
-  git -C {path} merge {base}\n\
-Test even if it says Already up to date. Work only in that checkout: do not check out, merge into or \
-move `{base}`, and leave {source} alone. Once your tests have passed, the finish command merges `{branch}` \
+{steps}Work only in that checkout: do not check out, merge into or \
+move `{base}`, and leave {source} alone. {finish} merges `{branch}` \
 into `{base}`.\n\
 If finish asks you to retry, usually because `{base}` has new commits by now, nothing has changed: merge \
 and test again as it says, then run finish again. Any other error is already recorded as a failure, so stop there."
@@ -898,6 +957,19 @@ approved it"
             "- Commit nothing but the merge of the Base Branch: finish refuses commits that no \
 Reviewer has seen. If the tests only pass with a change to the code, record the failure.\n",
         ),
+    };
+
+    let run_tests = match (language.is_chinese(), checked.is_some()) {
+        (true, false) => "合并后运行相关测试或构建命令。没有通过就不要运行 finish。",
+        (true, true) => "有新提交时，合并后运行相关测试或构建命令，没有通过就不要运行 finish。",
+        (false, false) => {
+            "Run the relevant tests or build commands after merging. Never run finish unless they \
+             pass."
+        }
+        (false, true) => {
+            "If there are new commits, run the relevant tests or build commands after merging, and \
+             do not run finish unless they pass."
+        }
     };
 
     let key = &item.key;
@@ -957,7 +1029,7 @@ the item in Review and record why:\n  \
 规则：\n\
 - 只在本地合并。不要推送、不要改写历史、不要强制合并。\n\
 - 如果合并冲突，只在解决方式显然时解决并提交，否则用 `git merge --abort` 撤销并记录失败。\n\
-- 合并后运行相关测试或构建命令。没有通过就不要运行 finish。\n\
+- {run_tests}\n\
 {only_merge}\
 - 不要提交或删除不是你产生的未提交改动，应停止并记录失败。\n\
 - 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
@@ -994,7 +1066,7 @@ Rules:\n\
 - Merge locally only. Do not push, do not rewrite history, and do not force a merge.\n\
 - If the merge conflicts, resolve and commit it only when the resolution is obvious. Otherwise \
 undo it with `git merge --abort` and record the failure.\n\
-- Run the relevant tests or build commands after merging. Never run finish unless they pass.\n\
+- {run_tests}\n\
 {only_merge}\
 - Do not commit or delete uncommitted changes that are not yours. Stop and record the failure.\n\
 - Never print or share the token; use it only in the commands below.\n\n\

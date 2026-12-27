@@ -1062,6 +1062,7 @@ mod tests {
                 head_ref: None,
                 commit: Some("def"),
                 auto_review: None,
+                settled: &[],
             })
             .unwrap();
         assert_eq!(asked.commit.as_deref(), Some("def"));
@@ -1479,6 +1480,7 @@ mod tests {
             head_ref: None,
             commit: None,
             auto_review,
+            settled: &[],
         };
         let refused = store.start_review(review(Some(old.id))).unwrap_err();
         assert!(matches!(refused, StoreError::AutoReviewOver(_)));
