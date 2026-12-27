@@ -1364,7 +1364,8 @@ item, while `m` to In Progress only changes the status. `A` archives all marked 
 releases their managed tabs/badges; on an archived card it restores instead.
 Archiving a card that already entered the flow (Ready, In Progress, Blocked or
 Review) asks for confirmation, because it removes the item from sprint
-accounting. `Esc` clears the selection before it quits.
+accounting. `Esc` clears the marks first, then the filter, one at a time, and only
+quits when there is neither.
 
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
@@ -1598,11 +1599,13 @@ same cumulative flow diagram in the TUI. For a closed sprint whose items have
 since moved away, the rebuild undercounts.
 
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
-statuses, with each cell listing the item keys in that status. Lanes are grouped
-by item kind by default; `g` cycles kind, label and agent. Grouping by label
-lists an item in each of its label lanes. The overlay reads the items currently
-shown on the board (respecting the view and filter), skips archived and
-cancelled items, and closes with Esc or `q`.
+statuses, with each cell listing the item keys in that status. Keys that do not
+fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
+shows only the number, such as `+5`. Lanes are grouped by item kind by default;
+`g` cycles kind, label and agent. Grouping by label lists an item in each of its
+label lanes. The overlay reads the items currently shown on the board (respecting
+the view and filter), skips archived and cancelled items, and closes with Esc or
+`q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
 Sprint Review now, and once that is written, whether to go on with the
@@ -1692,7 +1695,8 @@ The `startup` hook reapplies badges to every board after a server restart.
 `item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
-Enter applies, Esc exits and `c` clears.
+Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
+clears it, and the selected item stays selected.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab

@@ -95,11 +95,7 @@ impl App {
                 self.view.selected_row = 0;
                 self.view.clamp_details_scroll();
             }
-            KeyAction::ClearFilter => {
-                self.view.filter.clear();
-                self.view.clamp_selection();
-                self.view.clamp_details_scroll();
-            }
+            KeyAction::ClearFilter => self.view.clear_filter(),
             KeyAction::Reload => self.reload_requested = true,
             KeyAction::Help => {
                 self.view.help_open = true;
@@ -445,6 +441,7 @@ impl App {
                 self.view.marked.clear();
                 self.view.info(ui::tr("selection cleared").to_string());
             }
+            KeyCode::Esc if !self.view.filter.is_empty() => self.view.clear_filter(),
             KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.undo_last_move()
@@ -569,6 +566,7 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    use crate::tui::app::App;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
@@ -692,5 +690,82 @@ mod tests {
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.marked.is_empty());
         assert!(!app.should_quit);
+    }
+
+    /// Three items in the Backlog, the filter `target` typed and applied. It
+    /// leaves only the last one, `S-3`.
+    fn filtered_app() -> App {
+        let mut app = test_app();
+        for title in ["first", "second", "target"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        load_all_items(&mut app);
+        app.view.selected_col = 0;
+        app.handle_key(KeyCode::Char('/'), KeyModifiers::NONE);
+        for character in "target".chars() {
+            app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(selected_key(&app), Some("S-3"));
+        assert_eq!(app.view.selected_row, 0);
+        app
+    }
+
+    fn selected_key(app: &App) -> Option<&str> {
+        app.view.selected_item().map(|item| item.key.as_str())
+    }
+
+    #[test]
+    fn clearing_the_filter_keeps_the_selected_item() {
+        for key in [KeyCode::Esc, KeyCode::Char('c')] {
+            let mut app = filtered_app();
+            app.handle_key(key, KeyModifiers::NONE);
+            assert!(app.view.filter.is_empty(), "{key:?}");
+            assert!(!app.should_quit, "{key:?}");
+            assert_eq!(app.view.items_in_column(0).len(), 3, "{key:?}");
+            assert_eq!(selected_key(&app), Some("S-3"), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn esc_clears_the_marks_then_the_filter_and_then_quits() {
+        let mut app = filtered_app();
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.marked.is_empty());
+        assert_eq!(app.view.filter, "target");
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.filter.is_empty());
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn esc_while_typing_a_filter_only_ends_the_input() {
+        let mut app = filtered_app();
+        app.handle_key(KeyCode::Char('/'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.view.filter_mode);
+        assert_eq!(app.view.filter, "s");
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn esc_clears_a_filter_that_matches_nothing() {
+        let mut app = filtered_app();
+        app.view.filter = "nomatch".to_string();
+        assert_eq!(selected_key(&app), None);
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.should_quit);
+        assert_eq!(selected_key(&app), Some("S-1"));
     }
 }

@@ -715,6 +715,22 @@ impl BoardView {
                 .any(|label| label.to_ascii_lowercase().contains(&query))
     }
 
+    /// Show all items again. The selected one stays selected, although it is
+    /// usually in another row then.
+    pub fn clear_filter(&mut self) {
+        let selected = self.selected_item().map(|item| item.id);
+        self.filter.clear();
+        if let Some(row) = self
+            .items_in_column(self.selected_col)
+            .iter()
+            .position(|item| Some(item.id) == selected)
+        {
+            self.selected_row = row;
+        }
+        self.clamp_selection();
+        self.clamp_details_scroll();
+    }
+
     pub fn selected_item(&self) -> Option<&Item> {
         self.items_in_column(self.selected_col)
             .get(self.selected_row)

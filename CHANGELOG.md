@@ -327,6 +327,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
+  clears those first, and the filter with the next press. The footer says so. The
+  selected item stays selected, now also when you clear the filter with `c`.
 - `f` without a selected item no longer claims that the item has no agent.
 - The Base Branch only gets work that passed its tests. The finalizer used to
   merge in the main checkout and test afterwards, so a failure left the merge on
@@ -419,6 +422,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
   what the agent is doing, as do the same actions in the TUI. If it is Waiting for
   Approval, the item shows as Blocked at once and the command says so.
+- The swimlanes (`W` in the TUI) no longer cut an item key in the middle, which made
+  `S-22` look like `S-2`. A cell shows only whole keys and counts the rest, as in
+  `S-20 S-21 +3`, or shows only the number if it is too narrow for a key. A long lane
+  name ends in `…` and keeps its number of items, and an emoji in it no longer shifts
+  the columns.
+- The key hints in the overlays of the TUI, the `FIELD` / `VALUE` headings of its forms,
+  `empty` in a column, the secondary text in the details and the borders of the columns
+  that are not selected can be seen in the default theme. They used the terminal's dark
+  gray, which Tokyo Night makes almost as dark as its background. The key hints now have
+  the colour of those in the footer. `theme = "mono"` still uses only the colours of the
+  terminal, with gray instead of dark gray for the text.
 
 ## [0.3.0] - 2026-12-26
 

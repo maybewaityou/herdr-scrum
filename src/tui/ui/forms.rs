@@ -10,6 +10,7 @@ use ratatui::widgets::{
 };
 
 use super::i18n::{fill, tr};
+use super::theme::{hint_text, muted_text};
 use super::{active_style, active_text, centered_rect_fixed};
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -78,7 +79,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
     ];
 
     let table = Table::new(rows, [Constraint::Length(13), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -91,7 +92,7 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, area: R
         Line::from(Span::styled(tr("[ Create item ]"), create_style)),
         Line::from(Span::styled(
             tr("Tab/Shift-Tab field · Enter open/select/edit · Esc cancel"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     ])
     .alignment(Alignment::Center)
@@ -238,7 +239,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
         ),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -251,7 +252,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
         Line::from(Span::styled(tr("[ Start ]"), button_style)),
         Line::from(Span::styled(
             tr("Tab field · Enter open/select/run · Esc cancel"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     ])
     .alignment(Alignment::Center);
@@ -297,7 +298,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
         ),
     ];
     let table = Table::new(rows, [Constraint::Length(12), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -310,7 +311,7 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, area: Rect) {
         Line::from(Span::styled(tr("[ Link ]"), button_style)),
         Line::from(Span::styled(
             tr("Tab cycles fields · Enter next/link · Esc cancel"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     ])
     .alignment(Alignment::Center);
@@ -401,7 +402,7 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
     let writing = form.field == ReworkField::Reason;
     let reason = if form.text.is_empty() {
         let hint = tr("(empty: type the reason, or press Enter to open $EDITOR)");
-        Paragraph::new(Span::styled(hint, Style::default().fg(Color::DarkGray)))
+        Paragraph::new(Span::styled(hint, Style::default().fg(muted_text())))
             .wrap(Wrap { trim: false })
     } else {
         long_text(writing, &form.text)
@@ -451,7 +452,7 @@ pub(super) fn draw_rework_form(frame: &mut Frame, form: &ReworkForm, area: Rect)
         Line::from(Span::styled(tr("[ Return for rework ]"), button_style)),
         Line::from(Span::styled(
             tr("Tab field · Enter edit in $EDITOR/send · ↑/↓ scroll · Esc cancel"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     ])
     .alignment(Alignment::Center);
@@ -520,7 +521,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
         form_row("Mode", mode.to_string(), form.field == SprintField::Mode),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -533,7 +534,7 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, area: Rect)
         Line::from(Span::styled(button, button_style)),
         Line::from(Span::styled(
             tr("Tab field · Space/←/→ toggle mode · Enter next/submit · Esc cancel"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     ])
     .alignment(Alignment::Center);
@@ -573,7 +574,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
         ),
     ];
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(Color::DarkGray)))
+        .header(Row::new(vec!["FIELD", "VALUE"]).style(Style::default().fg(muted_text())))
         .column_spacing(2);
     frame.render_widget(table, chunks[0]);
 
@@ -586,7 +587,7 @@ pub(super) fn draw_sprint_edit_form(frame: &mut Frame, form: &SprintEditForm, ar
         Line::from(Span::styled(tr("[ Save sprint ]"), button_style)),
         Line::from(Span::styled(
             tr("Tab field · Enter next/save · Esc cancel"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         )),
     ])
     .alignment(Alignment::Center);
