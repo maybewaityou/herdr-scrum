@@ -122,23 +122,32 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         .title(fit_line(title, width));
     if view.new_version {
         // In the border, where it takes no room from results and errors.
-        block = block.title_bottom(fit_line(new_version_line(view), width));
+        block = block.title_bottom(new_version_line(view, width));
     }
     let status = Paragraph::new(fit_line(status_line(view), width)).block(block);
     frame.render_widget(status, area);
 }
 
-/// The board does not restart itself: something in it may not be finished.
-fn new_version_line(view: &BoardView) -> Line<'static> {
-    let text = fill(
+/// The board does not restart itself: something in it may not be finished. A narrow
+/// pane gets fewer words, but always the key and what to do after it.
+fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
+    let key = key_label(view, KeyAction::Quit);
+    let style = Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+    let line = |template| {
+        let text = fill(template, &[&key]);
+        Line::from(Span::styled(format!(" {text} "), style))
+    };
+    let shortest = line("New: {}, then reopen");
+    [
         "New version · press {} and reopen the board",
-        &[key_label(view, KeyAction::Quit)],
-    );
-    let style = Style::default().fg(Color::Yellow);
-    Line::from(Span::styled(
-        format!(" {text} "),
-        style.add_modifier(Modifier::BOLD),
-    ))
+        "New version: {}, then reopen",
+    ]
+    .into_iter()
+    .map(line)
+    .find(|line| line.width() <= width)
+    .unwrap_or_else(|| fit_line(shortest, width))
 }
 
 /// What the last action came to, then what is true at the moment. The end is
@@ -690,15 +699,21 @@ mod tests {
 
     #[test]
     fn a_new_version_is_announced_next_to_the_whole_message() {
-        for ((locale, mut view), (whole, cut)) in crowded_views().into_iter().zip([
-            (
-                "New version · press q and reopen the board",
-                "New version · press q and reop…",
-            ),
-            (
-                "有新版本 · 按 q 退出后重新打开看板",
-                "有新版本 · 按 q 退出后重新打",
-            ),
+        for ((locale, mut view), hints) in crowded_views().into_iter().zip([
+            [
+                (120, "New version · press q and reopen the board"),
+                (46, "New version · press q and reopen the board"),
+                (40, "New version: q, then reopen"),
+                (30, "New: q, then reopen"),
+                (24, "New: q, then reopen"),
+            ],
+            [
+                (120, "有新版本 · 按 q 退出后重新打开看板"),
+                (40, "有新版本 · 按 q 退出后重新打开看板"),
+                (30, "有新版本：按 q 后重新打开"),
+                (29, "有新版本：按 q 后重新打开"),
+                (24, "新版：按 q 后重开"),
+            ],
         ]) {
             TEST_LOCALE.set(Some(locale));
             let rows = |view: &BoardView, width| {
@@ -707,7 +722,7 @@ mod tests {
             };
             view.error("merge failed: conflict in src/main.rs");
             view.notice = "agents: herdr timed out".to_string();
-            for (width, hint) in [(120, whole), (60, whole), (34, cut)] {
+            for (width, hint) in hints {
                 view.new_version = false;
                 let [message, border] = rows(&view, width);
                 assert!(!border.contains(['q', '·']), "{border}");
@@ -715,13 +730,19 @@ mod tests {
                 view.new_version = true;
                 let [same, border] = rows(&view, width);
                 assert_eq!(same, message, "the message keeps all of its room");
-                assert!(border.starts_with(&format!("└ {hint}")), "{border}");
+                assert!(border.starts_with(&format!("└ {hint} ")), "{border}");
                 assert!(border.ends_with('┘'), "{border}");
             }
 
-            // The key is the one from the config.
+            // Both steps are there at every width, with the key from the config.
             view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
-            assert!(rows(&view, 60)[1].contains(" Q "));
+            for width in 24..=120 {
+                let [_, border] = rows(&view, width);
+                assert!(border.contains(" Q"), "{width}: {border}");
+                let reopen = ["reopen", "重新打开", "重开"];
+                assert!(reopen.iter().any(|it| border.contains(it)), "{border}");
+                assert!(!border.contains('…'), "{width}: {border}");
+            }
         }
     }
 

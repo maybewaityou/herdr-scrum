@@ -649,6 +649,11 @@ impl HerdrError {
         self.code() == Some("server_not_running")
     }
 
+    /// Herdr does not answer. The next call would have to wait just as long.
+    pub fn is_timeout(&self) -> bool {
+        matches!(self, Self::Timeout { .. })
+    }
+
     pub fn is_not_git(&self) -> bool {
         self.code() == Some("not_git_worktree")
     }

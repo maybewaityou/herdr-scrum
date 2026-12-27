@@ -227,6 +227,8 @@ pub struct PluginSource {
     /// Where Herdr installed the plugin. Each installation and each update gets
     /// a new directory. `None` for a linked checkout.
     pub managed_path: Option<PathBuf>,
+    /// The commit that is installed there.
+    pub resolved_commit: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

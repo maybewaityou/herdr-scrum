@@ -13,7 +13,7 @@ use jiff::ZonedDateTime;
 
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Status};
-use crate::herdr::Herdr;
+use crate::herdr::{Herdr, HerdrError};
 use crate::service::auto_review;
 use crate::service::moves;
 use crate::service::retro::RetroDraft;
@@ -363,17 +363,22 @@ impl App {
             problems.push(problem);
         }
 
-        match sync_agents(&mut self.store, &herdr, std::slice::from_ref(&self.board)) {
+        let synced = sync_agents(&mut self.store, &herdr, std::slice::from_ref(&self.board));
+        let hangs = synced.as_ref().is_err_and(|error| {
+            let error = error.downcast_ref::<HerdrError>();
+            error.is_some_and(HerdrError::is_timeout)
+        });
+        // One more call would hold up the board twice as long if Herdr hangs. If it
+        // cannot say, what was known before still holds.
+        if !hangs
+            && let Some(build) = &mut self.running_build
+            && let Ok(replaced) = build.is_replaced(&herdr)
+        {
+            self.view.new_version = replaced;
+        }
+        match synced {
             Ok(sync) => {
                 self.view.agent_status = agent_status_by_pane(&sync.agents);
-                // Only now that Herdr has answered: if it hangs, one more call would
-                // hold up the board that much longer. If this one fails, what was
-                // known before still holds.
-                if let Some(build) = &self.running_build
-                    && let Ok(replaced) = build.is_replaced(&herdr)
-                {
-                    self.view.new_version = replaced;
-                }
                 for changes in sync.boards {
                     match changes {
                         Ok(changes) => refresh_changed_badges(
@@ -1052,32 +1057,48 @@ mod tests {
         assert!(!app.db_changed(), "one more reload is enough");
     }
 
-    #[test]
-    fn a_reload_notices_that_the_plugin_was_updated() {
-        let dir = tempfile::tempdir().expect("tempdir");
+    /// An app whose Herdr has no agents, and says what [`install`] put there. A file
+    /// called `fails` or `hangs` in `dir` stops it from listing the agents.
+    fn app_with_a_plugin(dir: &Path) -> App {
         let script = r#"cd "$(dirname "$0")"
             echo "$*" >> calls
             case "$*" in
-                "agent list") [ -e down ] && exit 1; echo '{"result":{"agents":[]}}';;
+                "agent list")
+                    [ -e hangs ] && exec sleep 30
+                    [ -e fails ] && exit 1
+                    echo '{"result":{"agents":[]}}';;
                 "plugin list"*) cat plugins.json;;
             esac"#;
-        let (mut app, _) = app_on_disk(dir.path(), script);
-        let plugin = dir.path().join("plugins/maybewaityou.scrum-19b3");
-        let installed = |installation: &str| {
-            let checkout = plugin.join(installation).join("checkout");
-            let build = RunningBuild::in_checkout(&checkout);
-            let list = serde_json::json!({ "result": { "plugins": [{
-                "plugin_root": checkout,
-                "source": { "kind": "github", "managed_path": checkout },
-            }]}});
-            std::fs::write(dir.path().join("plugins.json"), list.to_string()).expect("list");
-            build
-        };
-        app.running_build = Some(installed("7-0"));
+        let (mut app, _) = app_on_disk(dir, script);
+        app.running_build = Some(install(dir, "7-0", "c81e7fd"));
+        app
+    }
+
+    /// Have Herdr install a commit of the plugin.
+    fn install(dir: &Path, installation: &str, commit: &str) -> RunningBuild {
+        let plugin = dir.join("plugins/maybewaityou.scrum-19b3");
+        let checkout = plugin.join(installation).join("checkout");
+        let list = serde_json::json!({ "result": { "plugins": [{
+            "plugin_root": checkout,
+            "source": {
+                "kind": "github", "managed_path": checkout, "resolved_commit": commit,
+            },
+        }]}});
+        std::fs::write(dir.join("plugins.json"), list.to_string()).expect("list");
+        RunningBuild::in_checkout(&checkout)
+    }
+
+    #[test]
+    fn a_reload_notices_that_the_plugin_was_updated() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_a_plugin(dir.path());
         app.reload();
         assert!(!app.view.new_version);
+        install(dir.path(), "8-0", "c81e7fd");
+        app.reload();
+        assert!(!app.view.new_version, "the same version again");
 
-        installed("8-0");
+        install(dir.path(), "9-0", "ebe3750");
         app.report("started S-3 as claude".to_string(), false);
         app.reload();
         assert!(app.view.new_version);
@@ -1090,13 +1111,30 @@ mod tests {
         app.reload();
         assert!(app.view.new_version);
         assert_eq!(app.view.notice, "");
+    }
 
-        // It is not kept waiting twice when Herdr does not answer.
-        std::fs::write(dir.path().join("down"), "").expect("down");
+    #[test]
+    fn an_update_is_noticed_while_the_agents_cannot_be_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_a_plugin(dir.path());
+        std::fs::write(dir.path().join("fails"), "").expect("fails");
+        install(dir.path(), "8-0", "ebe3750");
+        app.reload();
+        assert!(app.view.new_version, "on the first reload");
+        assert!(app.view.notice.contains("agents: "), "{}", app.view.notice);
+        assert!(app.view.notice_is_error);
+    }
+
+    #[test]
+    fn a_herdr_that_hangs_is_waited_for_only_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_a_plugin(dir.path());
+        app.view.new_version = true;
+        std::fs::write(dir.path().join("hangs"), "").expect("hangs");
         std::fs::remove_file(dir.path().join("calls")).expect("calls");
         app.reload();
-        assert!(app.view.new_version);
-        assert!(app.view.notice.contains("agents: "), "{}", app.view.notice);
+        assert!(app.view.new_version, "still known");
+        assert!(app.view.notice.contains("timed out"), "{}", app.view.notice);
         let calls = std::fs::read_to_string(dir.path().join("calls")).expect("calls");
         assert!(!calls.contains("plugin"), "{calls}");
     }
