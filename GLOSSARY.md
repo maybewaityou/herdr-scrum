@@ -32,7 +32,7 @@ An agent, never the item's own **Developer Agent**, that judges an item in Revie
 _Avoid_: Review agent, checker
 
 **Finalizer**:
-The agent that merges an accepted item's work into its **Base Branch**.
+The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there.
 _Avoid_: Merge agent
 
 ### Delivery

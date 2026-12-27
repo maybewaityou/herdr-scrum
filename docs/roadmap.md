@@ -178,8 +178,9 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   `workspace_mode`。`base_branch` 移到新的 `[worktree]` 一节,`[finalize] base_branch` 保留为别名。
 - [x] **固定的 Base Branch**:启动时按「看板配置、全局配置、当前分支」的顺序确定,并记录在工作项上;
   worktree 从它切出,Finalizer 合并回它,之后修改配置不影响已经启动的工作项。
-- [ ] **测试通过后才推进**:在工作项自己的 worktree 里合并并测试,通过后才推进 Base Branch。主检出只在
+- [x] **测试通过后才推进**:在工作项自己的 worktree 里合并并测试,通过后才推进 Base Branch。主检出只在
   正好停在 Base Branch 上时快进一次;会覆盖未提交的改动时放弃推进,工作项留在 Review。
+  Finalizer 把 Base Branch 合入工作项分支并测试,`finish` 再合并回去;期间 Base Branch 有新提交就重来。
 - [ ] **Completion Report**:Agent 用命令报告完工并附上总结,受阻时用 `item block --reason`。没有报告就
   停下的工作项仍进入 Review,但会标明没有报告:停下可能只是在提问。
 - [ ] **worktree 准备**:启动 Agent 之前,按 `.worktreeinclude` 复制被 Git 忽略的文件,再运行

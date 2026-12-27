@@ -54,7 +54,7 @@ Consequences for agents:
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
-| `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: verify merge, clean up, move to Done |
+| `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: merge the tested work, clean up, move to Done |
 | `item finalize fail <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: record a failure and stay in Review |
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
 | `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
@@ -557,7 +557,7 @@ base_branch = "main"      # default: the main checkout's current branch
 
 [finalize]
 agent = "claude"          # unset: Done is immediate
-merge_args = ["--no-ff"]  # default
+merge_args = ["--no-ff"]  # default; for the merge into the Base Branch
 ```
 
 `[finalize] base_branch` is the former name and still works; `[worktree]` wins if
@@ -570,7 +570,8 @@ item (`item show --json` → `.item.base_branch`). Later changes to the setting 
 not affect it, and a restart keeps it while the item's branch exists. The start
 fails if that branch does not exist locally.
 
-The agent merges the item's branch into the recorded Base Branch and then runs:
+In the item's worktree, the agent merges the recorded Base Branch into the item's
+branch, runs the tests and then calls one of these:
 
 ```bash
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>
@@ -579,18 +580,23 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
 
 `finish`:
 
-1. verifies `git merge-base --is-ancestor <branch> <base>`; a squash or
-   cherry-pick fails this check;
-2. removes the worktree with `git worktree remove <path>`; uncommitted changes
-   in it fail this step;
-3. clears the item link and moves Review -> Done;
-4. closes the implementation workspace/tab. A removed worktree's workspace is
+1. checks that the item's branch contains the current tip of the Base Branch. If
+   not, it changes nothing, exits with an error and the round stays pending:
+   merge and test again, then retry with the same token;
+2. fails if the worktree has uncommitted changes;
+3. merges the item's branch into the Base Branch with `git merge <merge_args>`.
+   A checkout on the Base Branch is fast-forwarded; if that would overwrite
+   uncommitted or ignored files, nothing moves and the finalize fails. Checkouts
+   on other branches are not touched. `--squash` and `--no-commit` fail too;
+4. removes the worktree with `git worktree remove <path>`;
+5. clears the item link and moves Review -> Done;
+6. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload.
 
-A failure leaves the item in Review with a `finalize failed` event and its
-workspace open. `item move <key> done --force` skips the gate; bulk Done is
-rejected while it is enabled. `review.auto_done` also routes through the
+A failure leaves the item in Review with a `finalize failed` event that says why,
+and its workspace open. `item move <key> done --force` skips the gate; bulk Done
+is rejected while it is enabled. `review.auto_done` also routes through the
 finalizer instead of moving Done directly. `sync` / TUI reload cancels a pending
 finalize whose agent exited.
 

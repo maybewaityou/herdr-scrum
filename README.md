@@ -24,9 +24,10 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
-- Optional finalize gate on Review → Done: a configured agent merges the
-  worktree branch, then the CLI removes the worktree, moves the item to Done,
-  and closes the implementation workspace/tab/agent.
+- Optional finalize gate on Review → Done: a configured agent tests the
+  worktree branch together with its Base Branch, then the CLI merges it, removes
+  the worktree, moves the item to Done, and closes the implementation
+  workspace/tab/agent.
 - Pane metadata badges per tab, plus a workspace-level summary, so task state
   is visible in the Herdr sidebar
 - CLI with `--json`, so agents can create and move work items too
@@ -574,13 +575,13 @@ auto_done = false   # true: Review -> Done on an approved agent verdict
 # base_branch = "main"  # new worktrees start here and merge back; default: the main checkout's current branch
 
 [finalize]
-# agent = "claude"   # unset: Done is immediate; set: merge/cleanup before Done
-# merge_args = ["--no-ff"]  # default; passed to `git merge`
+# agent = "claude"   # unset: Done is immediate; set: test/merge/cleanup before Done
+# merge_args = ["--no-ff"]  # default; for the `git merge` into the Base Branch
 ```
 
 When `[finalize] agent` is set, the Done gate runs after the human accepts the
 item (or after an `auto_done` approval). The finalizer never bypasses the human
-decision; it only performs the merge and cleanup required by that decision.
+decision; it only performs the tests, merge and cleanup required by that decision.
 
 ### Board overrides
 
@@ -921,18 +922,35 @@ remain in `item review show` history. The TUI uses `v` on a Review card for the 
 review.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
-agent instead of moving it immediately. The agent merges the item's worktree
-branch into the item's Base Branch with `merge_args` (default `--no-ff`), then
-calls `item finalize finish`. An item that an older version started has no
-recorded Base Branch and gets the one a start would use now. The finish command
-verifies the branch is merged, removes the Git worktree, clears the item link,
-moves Review → Done, and closes the implementation workspace/tab/agent last. A failed merge leaves the item in Review with a
-`finalize failed` event and its workspace open. So does a worktree with
-uncommitted changes, which Git refuses to remove. `item move ... done --force`
-bypasses the gate, and bulk Done is rejected while the gate is enabled. The TUI
-`d` confirmation runs the same background flow; cards show `finalizing` /
-`finalize failed`. The finalizer's brief calls `herdr-scrum` by name if that
-leads to the running build, and by its full path otherwise.
+agent instead of moving it immediately. In the item's worktree, the agent merges
+the item's Base Branch into its branch and runs the tests, then calls `item
+finalize finish`. An item that an older version started has no recorded Base
+Branch and gets the one a start would use now. The finish command merges the
+tested work into the Base Branch with `merge_args` (default `--no-ff`), removes
+the Git worktree, clears the item link, moves Review → Done, and closes the
+implementation workspace/tab/agent last.
+
+The Base Branch only moves in that command, after the tests:
+
+- If they fail, or the worktree has uncommitted changes, it stays where it is.
+  The item stays in Review with a `finalize failed` event that says why, and its
+  workspace stays open.
+- If it got new commits since the agent merged it, for example from another
+  accepted item, `finish` changes nothing and has the agent merge and test again.
+- A checkout that is on the Base Branch, usually the main one, is
+  fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
+  moves, they stay as they are and the finalize fails. Checkouts on other
+  branches are not touched.
+
+`merge_args` cannot influence how conflicts are resolved, because the agent does
+that before, on the item's branch. `--squash` and `--no-commit` do not work: the
+item's branch has to be merged for real.
+
+`item move ... done --force` bypasses the gate, and bulk Done is rejected while
+the gate is enabled. The TUI `d` confirmation runs the same background flow;
+cards show `finalizing` / `finalize failed`. The finalizer's brief calls
+`herdr-scrum` by name if that leads to the running build, and by its full path
+otherwise.
 
 `sync --watch` keeps syncing on an interval without the TUI open, so agent
 state still lands in the database when the board is closed. `--notify` (or
