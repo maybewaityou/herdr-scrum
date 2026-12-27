@@ -55,6 +55,8 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 
 每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。[后台定时任务](#后台定时任务)也会跟着更新。卸载插件之前,先用 `herdr-scrum watch uninstall` 移除定时任务。
 
+想确认更新是否生效,运行 `herdr-scrum --version`。它会显示构建时的提交,例如 `herdr-scrum 0.3.0 (6f2e672)`;`doctor` 的第一行也是它。Herdr 安装的是哪个提交,可以用 `herdr plugin list` 查看。源码不带 Git 信息时只显示版本号;调试版本显示 `(debug)`,不显示提交。
+
 ### 退回旧版本
 
 新版本可能会修改数据库的 schema,而旧版本未必能使用改过的数据库。因此新版本的第一条命令会先备份数据库,再升级它。如果备份失败(例如磁盘已满),数据库保持原样,命令会说明原因。

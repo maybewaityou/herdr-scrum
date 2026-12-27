@@ -3,10 +3,13 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use crate::domain::{ItemKind, Status};
 use crate::store::SprintFilter;
 
+/// The version and the commit of this build, such as `0.3.0 (6f2e672)`; see `build.rs`.
+pub const VERSION: &str = env!("HERDR_SCRUM_VERSION");
+
 #[derive(Debug, Parser)]
 #[command(
     name = "herdr-scrum",
-    version,
+    version = VERSION,
     about = "A lightweight Scrum board for agent work"
 )]
 pub struct Cli {

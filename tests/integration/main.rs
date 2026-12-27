@@ -47,5 +47,6 @@ mod sync;
 mod theme;
 mod unmerged;
 mod unsaved;
+mod version;
 mod waiting_at_start;
 mod watch;

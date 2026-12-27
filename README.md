@@ -74,6 +74,12 @@ Every `herdr plugin update` installs into a new directory and then moves this
 link along. The [background timer](#background-timer) follows an update as well.
 Before you uninstall the plugin, remove that timer with `herdr-scrum watch uninstall`.
 
+To see whether an update has arrived, run `herdr-scrum --version`. It shows the commit
+that the build was made from, such as `herdr-scrum 0.3.0 (6f2e672)`, and `doctor` starts
+with the same line. `herdr plugin list` shows the commit that Herdr installed. A build
+from sources without Git information shows only the number, and a debug build shows
+`(debug)` instead of the commit.
+
 ### Going back to an older version
 
 A new version may change the database schema, and an older version may not work

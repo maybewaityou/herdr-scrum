@@ -559,7 +559,8 @@ in one SQLite transaction.
 | `boards rename <name> [--json]` | Rename a board's display name |
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
-| `doctor` | Print Herdr/plugin diagnostics (read-only) |
+| `doctor` | Print Herdr/plugin diagnostics (read-only); the first line is that of `--version` |
+| `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |
