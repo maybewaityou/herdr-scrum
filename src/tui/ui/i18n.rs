@@ -948,8 +948,8 @@ translations! {
         "unblock: {}" => "解除阻塞：{}",
         "{} updated" => "已更新 {}",
         "edit: {}" => "编辑：{}",
-        "{} not saved ({} goes on from your text, Enter shows the file): {} · {}" => {
-            "未保存 {}（按 {} 从你写的内容继续，按 Enter 查看文件位置）：{} · {}"
+        "{} not saved ({} continues, Enter shows more): {} · {}" => {
+            "未保存 {}（按 {} 继续，按 Enter 查看详情）：{} · {}"
         }
         "long text updated" => "已更新长文本",
         "your text is in the form, Enter goes on from it: {}" => {

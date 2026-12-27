@@ -32,12 +32,12 @@ impl App {
         self.long_text_request.take()
     }
 
-    /// Say why the item in the editor was not saved, and how to go on. The path is often
-    /// too long for the status line, but the full details have room for it.
+    /// Say why the item in the editor was not saved, and how to go on. The status line
+    /// loses its end in a narrow pane, but the full details have room for all of it.
     pub fn edit_failed(&mut self, error: &anyhow::Error) {
         self.view.error(match error.downcast_ref::<Unsaved>() {
             Some(unsaved) => status_text!(
-                "{} not saved ({} goes on from your text, Enter shows the file): {} · {}",
+                "{} not saved ({} continues, Enter shows more): {} · {}",
                 unsaved.what,
                 self.view.keymap.label(KeyAction::Edit),
                 unsaved.problem,
@@ -477,12 +477,40 @@ mod tests {
     use super::*;
 
     use crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     use crate::domain::Status;
     use crate::service::{sync_agents, your_turns};
     use crate::tui::app::SpawnKind;
     use crate::tui::app::forms::{NoteAction, RenameForm};
     use crate::tui::app::test_support::*;
+
+    /// The status line is all that shows at first why an item was not saved.
+    #[test]
+    fn a_narrow_pane_shows_which_field_is_wrong_and_how_to_go_on() {
+        let mut app = test_app();
+        app.edit_failed(&anyhow::Error::new(Unsaved {
+            what: "S-100".to_string(),
+            problem: "priority must be a number from 1 to 5, not \"high\"".to_string(),
+            path: "/home/me/.local/state/herdr/unsaved/demo-S-100/S-100.md".into(),
+        }));
+        for (width, expected) in [
+            (
+                80,
+                "S-100 not saved (e continues, Enter shows more): priority must be a",
+            ),
+            (106, "priority must be a number from 1 to 5, not \"high\""),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 28)).expect("terminal");
+            terminal
+                .draw(|frame| ui::draw(frame, &app.view))
+                .expect("draw");
+            let cells = terminal.backend().buffer().content().iter();
+            let shown: String = cells.map(|cell| cell.symbol()).collect();
+            assert!(shown.contains(expected), "{width}: {shown}");
+        }
+    }
 
     #[test]
     fn renaming_the_board_updates_the_header() {

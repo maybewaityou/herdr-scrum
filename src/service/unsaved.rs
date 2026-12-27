@@ -48,12 +48,26 @@ fn place(root: &Path, board: &Board, name: &str) -> (PathBuf, PathBuf) {
     (dir, file)
 }
 
-/// The items with a text that is not saved, by id, and where that is, as a shell
-/// abbreviates it.
-pub fn unsaved_items(root: &Path, board: &Board, items: &[Item]) -> HashMap<i64, String> {
+/// A text that waits to be edited further.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptText {
+    /// Why it was not saved, if that is known.
+    pub problem: Option<String>,
+    /// Where it is, as a shell abbreviates it.
+    pub path: String,
+}
+
+/// The texts of these items that are not saved, by the id of the item.
+pub fn unsaved_items(root: &Path, board: &Board, items: &[Item]) -> HashMap<i64, KeptText> {
     let kept = items.iter().filter_map(|item| {
-        let (_, file) = place(root, board, &item.key);
-        file.exists().then(|| (item.id, below_home(&file)))
+        let (dir, file) = place(root, board, &item.key);
+        file.exists().then(|| {
+            let text = KeptText {
+                problem: About::read(&dir).problem,
+                path: below_home(&file),
+            };
+            (item.id, text)
+        })
     });
     kept.collect()
 }
@@ -69,6 +83,19 @@ struct About {
     before: String,
     /// Why it was not saved. Missing if herdr-scrum ended before it could tell.
     problem: Option<String>,
+}
+
+impl About {
+    fn path(dir: &Path) -> PathBuf {
+        dir.join("about.json")
+    }
+
+    /// Empty if there is nothing to read.
+    fn read(dir: &Path) -> Self {
+        let about = fs::read(Self::path(dir)).ok();
+        let about = about.and_then(|about| serde_json::from_slice(&about).ok());
+        about.unwrap_or_default()
+    }
 }
 
 /// One edit, from opening the editor until the text is saved.
@@ -111,19 +138,14 @@ impl UnsavedText {
 
         let mut edit = Self {
             what: what.to_string(),
+            about: About::read(&dir),
             file,
             dir,
-            about: About::default(),
             kept: None,
             unreadable: false,
             problem_stands: false,
             _lock: lock,
         };
-        if let Ok(about) = fs::read(edit.about_path())
-            && let Ok(about) = serde_json::from_slice(&about)
-        {
-            edit.about = about;
-        }
         match edit.read() {
             Ok(text) if edit.is_written(&text, current) => edit.kept = Some(text),
             Err(error) if error.kind() != ErrorKind::NotFound => edit.unreadable = true,
@@ -238,12 +260,11 @@ impl UnsavedText {
         Ok(text.trim_start_matches(['\r', '\n']).to_string())
     }
 
-    fn about_path(&self) -> PathBuf {
-        self.dir.join("about.json")
-    }
-
     fn write_about(&self) -> anyhow::Result<()> {
-        replace(&self.about_path(), &serde_json::to_string(&self.about)?)
+        replace(
+            &About::path(&self.dir),
+            &serde_json::to_string(&self.about)?,
+        )
     }
 }
 
@@ -317,6 +338,7 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{ItemKind, NewItem};
     use crate::store::Store;
 
     fn board() -> Board {
@@ -377,6 +399,54 @@ mod tests {
         fs::remove_file(seen).unwrap();
         edit.saved();
         assert_eq!(left_in(root.path()), 0);
+    }
+
+    #[test]
+    fn the_board_finds_the_text_of_an_item() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        for title in ["first", "second"] {
+            let new = NewItem {
+                kind: ItemKind::Task,
+                title: title.to_string(),
+                description: None,
+                acceptance: None,
+                priority: 3,
+                points: None,
+                labels: Vec::new(),
+                external_ref: None,
+                workspace_id: None,
+                pane_id: None,
+                tab_id: None,
+                agent_name: None,
+                due_on: None,
+                estimate_minutes: None,
+                spent_minutes: None,
+                goal_item: false,
+            };
+            store.create_item(board.id, &new, None).unwrap();
+        }
+        let items: Vec<Item> = ["S-1", "S-2"]
+            .map(|key| store.get_item(board.id, key).unwrap().unwrap())
+            .into();
+
+        let mut edit = open(root.path(), "old").unwrap();
+        edit.edit("printf new >", "old", None).unwrap();
+        let path = edit.path().display().to_string();
+        let kept = |problem: Option<&str>| {
+            let text = KeptText {
+                problem: problem.map(str::to_string),
+                path: path.clone(),
+            };
+            HashMap::from([(items[0].id, text)])
+        };
+        let found = || unsaved_items(root.path(), &board, &items);
+        assert_eq!(found(), kept(None));
+        edit.keep("old", anyhow!("disk full"));
+        assert_eq!(found(), kept(Some("disk full")));
+        open(root.path(), "old").unwrap().saved();
+        assert!(found().is_empty());
     }
 
     #[test]

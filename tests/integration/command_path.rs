@@ -1,18 +1,18 @@
 //! The `PATH` of the setup and the Definition of Done checks.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{Read, Write};
-use std::os::fd::BorrowedFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, ioctl_tiocsctty, setsid, test_kill_process};
+use rustix::process::{Pid, setsid, test_kill_process};
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, open_terminal, scrum_json, walk_to_review, write_config, write_script,
+    fake_herdr, git_init, in_terminal, open_terminal, scrum_json, walk_to_review, write_config,
+    write_script,
 };
 
 /// The setup and the check run `probe`, which only the user's shell finds.
@@ -142,20 +142,6 @@ fn from_herdr(command: Command) -> Command {
     // SAFETY: `setsid` may be called between fork and exec.
     unsafe {
         command.pre_exec(|| Ok(setsid().map(|_| ())?));
-    }
-    command
-}
-
-/// Have `command` be the first process in `terminal`.
-fn in_terminal(mut command: Command, terminal: &File) -> Command {
-    let handle = || Stdio::from(terminal.try_clone().expect("clone the terminal"));
-    command.stdin(handle()).stdout(handle()).stderr(handle());
-    // SAFETY: both functions may be called between fork and exec, and stdin is open.
-    unsafe {
-        command.pre_exec(|| {
-            setsid()?;
-            Ok(ioctl_tiocsctty(BorrowedFd::borrow_raw(0))?)
-        });
     }
     command
 }

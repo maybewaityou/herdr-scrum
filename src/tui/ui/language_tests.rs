@@ -24,7 +24,7 @@ use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{PreparationStep, StandupItem, parse_plan};
+use crate::service::{KeptText, PreparationStep, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, Modal, NewItemField,
@@ -395,7 +395,11 @@ fn items(screens: &mut Screens) {
         });
     }
     screens.item("unsaved", |view| {
-        view.unsaved.insert(1, "docs/S-1.md".to_string());
+        let kept = KeptText {
+            problem: text("标题为空"),
+            path: "docs/S-1.md".to_string(),
+        };
+        view.unsaved.insert(1, kept);
     });
     screens.item("not ready", |view| {
         let problems = [

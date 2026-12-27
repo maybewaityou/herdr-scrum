@@ -483,11 +483,16 @@ fn check_text(round: &CheckRound) -> String {
     with_detail(round.state.label(), round.detail())
 }
 
-/// Where the text is that could not be saved. The status line has no room for that.
+/// Why a text could not be saved and where it is. The status line often has no room for
+/// all of that.
 fn unsaved_text(view: &BoardView, item: &Item) -> Option<String> {
-    let path = view.unsaved.get(&item.id)?;
+    let kept = view.unsaved.get(&item.id)?;
     let key = view.keymap.label(KeyAction::Edit);
-    Some(fill("{} goes on from your text in {}", &[&key, path]))
+    let way = fill("{} goes on from your text in {}", &[&key, &kept.path]);
+    Some(match &kept.problem {
+        Some(problem) => format!("{problem}\n{way}"),
+        None => way,
+    })
 }
 
 fn auto_review_text(review: &AutoReview) -> String {
@@ -674,6 +679,7 @@ mod tests {
         DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
         Waiting,
     };
+    use crate::service::KeptText;
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill};
@@ -784,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unsaved_text_is_shown_with_its_whole_path() {
+    fn an_unsaved_text_is_shown_with_the_whole_reason_and_path() {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
         let path = format!("~/{}/unsaved/demo-S-1/S-1.md", "state/".repeat(12));
@@ -800,7 +806,11 @@ mod tests {
             rows.collect::<String>()
         };
         assert!(!narrow(&view, false).contains("unsaved"));
-        view.unsaved.insert(1, path.clone());
+        let kept = KeptText {
+            problem: Some("title must not be empty; priority must be a number".to_string()),
+            path: path.clone(),
+        };
+        view.unsaved.insert(1, kept);
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
@@ -810,6 +820,8 @@ mod tests {
             let text = narrow(&view, details);
             assert!(text.contains(&path), "{text}");
             assert!(text.contains("egoesonfromyourtextin"), "{text}");
+            let problem = "titlemustnotbeempty;prioritymustbeanumber";
+            assert!(text.contains(problem), "{text}");
         }
     }
 

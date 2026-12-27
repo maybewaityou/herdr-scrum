@@ -1781,10 +1781,10 @@ What you write in the editor is not lost if it cannot be saved: a field is wrong
 title is empty, the database refuses it or the editor exits with an error. The message
 names the field and the file, which is in `unsaved/` in the state directory. Edit the
 item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
-your text. The full details of the item (`Enter`) show the file until then. To discard
-the text, empty the file. Once it is saved, the file is removed. In the forms of the
-board, your text stays in the form if the editor fails. An empty `$VISUAL` or `$EDITOR`
-counts as not set.
+your text. The full details of the item (`Enter`) show the reason and the file until
+then. To discard the text, empty the file. Once it is saved, the file is removed. In the
+forms of the board, your text stays in the form if the editor fails. An empty `$VISUAL`
+or `$EDITOR` counts as not set.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab

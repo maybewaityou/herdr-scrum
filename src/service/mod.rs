@@ -72,7 +72,7 @@ pub use sync::{
     sync_agents,
 };
 pub use unsaved::{
-    EditedText, Unsaved, UnsavedText, edit_text_interactive, editor_command, run_editor,
+    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, run_editor,
     unsaved_items,
 };
 pub use worktree::uncommitted_review_warning;

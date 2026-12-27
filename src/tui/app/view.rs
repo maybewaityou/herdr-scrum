@@ -17,7 +17,7 @@ use crate::domain::{
     SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{SprintPlan, StandupReport};
+use crate::service::{KeptText, SprintPlan, StandupReport};
 use crate::tui::ui::{StatusText, status_text};
 
 /// Which slice of items the board is showing.
@@ -335,9 +335,8 @@ pub struct BoardView {
     pub your_turns: HashSet<String>,
     /// Definition of Done state per item id (Review and Done items only).
     pub dod: HashMap<i64, DodStatus>,
-    /// Where the text is that the human wrote about an item and that is not saved, per
-    /// item id.
-    pub unsaved: HashMap<i64, String>,
+    /// What the human wrote about an item and is not saved, per item id.
+    pub unsaved: HashMap<i64, KeptText>,
     /// Unmet Definition of Ready rules per Backlog/Ready item id.
     pub not_ready: HashMap<i64, Vec<Message>>,
     /// Item key -> operation currently being spawned in the background.

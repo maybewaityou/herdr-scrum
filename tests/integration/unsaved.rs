@@ -167,14 +167,14 @@ fn an_item_survives_an_editor_that_fails() {
 #[test]
 fn the_board_goes_on_from_an_item_that_was_not_saved() {
     let desk = Desk::new();
-    // Enter opens the full details, which have room for the whole path.
+    // Enter opens the full details, which have room for all of it.
     let board = |editor: &str| {
         let keys = format!("e{CURSOR}\r\x03");
         run_in_terminal(desk.command(&["board"], editor), &keys)
     };
     let output = board(&describe("s/^priority: .*/priority: high/"));
     for part in [
-        "S-1 not saved (e goes on from your text",
+        "S-1 not saved (e continues",
         "priority must be a number from 1 to 5, not \"high\"",
         "Unsaved Text",
     ] {
