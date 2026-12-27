@@ -153,9 +153,7 @@ pub fn request_finalize(
             review.reviewer_agent
         ));
     }
-    if let Some(finalize) = store.current_finalize(item.id)?
-        && finalize.is_pending()
-    {
+    if let Some(finalize) = store.blocking_finalize(item.id)? {
         return Err(anyhow!(
             "{} already has a pending finalize by {}; run `herdr-scrum item finalize show {}`",
             item.key,
@@ -203,7 +201,7 @@ pub fn request_finalize(
     }
 
     if options.auto_review.is_none() {
-        store.take_over_review(item.id)?;
+        store.take_over_item(item.id)?;
     }
 
     // A test command run without a path has to test the item's checkout.
@@ -216,7 +214,7 @@ pub fn request_finalize(
     // "finalizing…" as soon as the tab exists, instead of waiting for herdr to
     // start the agent. Roll the row back if the agent cannot be started.
     let source = target.source.to_string_lossy().to_string();
-    if let Err(error) = store.start_finalize(NewFinalize {
+    let round = store.start_finalize(NewFinalize {
         board_id: board.id,
         key: &item.key,
         agent: &agent,
@@ -229,10 +227,14 @@ pub fn request_finalize(
         worktree_path: worktree_path.as_deref(),
         source_checkout: Some(source.as_str()),
         auto_review: options.auto_review,
-    }) {
-        close_start_target(&herdr, &spawn);
-        return Err(error.into());
-    }
+    });
+    let round = match round {
+        Ok(round) => round,
+        Err(error) => {
+            close_start_target(&herdr, &spawn);
+            return Err(error.into());
+        }
+    };
 
     if let Err(error) = herdr.agent_start(
         &agent,
@@ -254,6 +256,8 @@ pub fn request_finalize(
         close_start_target(&herdr, &spawn);
         return Err(error).with_context(|| format!("send the finalize brief to agent {agent}"));
     }
+    // It is at work. Without this the board only takes longer to notice that it stops.
+    let _ = store.finalizer_is_briefed(round.id);
 
     Ok(Some(StartOutcome {
         key: item.key.clone(),

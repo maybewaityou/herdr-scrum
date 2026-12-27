@@ -9,7 +9,7 @@ use std::fs::File;
 use anyhow::Context;
 
 use crate::config::{self, WorkspaceMode};
-use crate::domain::{Board, Item, Status};
+use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::refresh_item_badges;
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
@@ -29,6 +29,9 @@ pub struct AgentChanges {
     pub aborted_reviews: Vec<String>,
     /// Items whose finalizer disappeared before finishing.
     pub aborted_finalizes: Vec<String>,
+    /// The rounds whose finalizer just stopped without a result, with the keys of
+    /// their items.
+    pub stopped_finalizes: Vec<(String, ItemFinalize)>,
 }
 
 impl AgentChanges {
@@ -36,6 +39,14 @@ impl AgentChanges {
         self.items.is_empty()
             && self.aborted_reviews.is_empty()
             && self.aborted_finalizes.is_empty()
+            && self.stopped_finalizes.is_empty()
+    }
+
+    /// What the human has to know about the finalizers that just stopped.
+    pub fn stopped_finalizers(&self) -> impl Iterator<Item = String> {
+        self.stopped_finalizes
+            .iter()
+            .map(|(key, finalize)| format!("{key} needs you: {}", finalize.stopped_because()))
     }
 }
 
@@ -186,6 +197,7 @@ fn apply(
         // link.
         aborted_reviews: store.abort_stale_reviews(board.id, updates)?,
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
+        stopped_finalizes: store.record_stopped_finalizers(board.id, updates)?,
     })
 }
 

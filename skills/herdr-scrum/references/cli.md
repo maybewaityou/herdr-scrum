@@ -130,7 +130,8 @@ reason and `--from-file`, or neither, is an error.
   human has to answer it (`herdr agent focus <agent>`) before the item can be
   returned.
 - It also fails, and the item stays in Review, if the item is not in Review, has a
-  pending review (see [Agent review](#agent-review) for the exception) or finalize, has
+  pending review or finalize (see [Agent review](#agent-review) and
+  [Done finalize gate](#done-finalize-gate) for the exceptions), has
   open dependencies (`--force` skips this), or if
   the reason cannot be delivered or the new agent does not start.
 
@@ -797,6 +798,17 @@ item's worktree and branch; bulk Done is rejected while it is enabled.
 [Automatic Acceptance](#automatic-acceptance) also goes through the finalizer, which may
 then only add merges with the Base Branch to the reviewed commit. `sync` / TUI reload
 cancels a pending finalize whose agent exited.
+
+If the agent is still there but has ended its turn without `finish` or `fail`, the item
+needs the human:
+
+- `sync` / TUI reload records a `finalize_stopped` event and the human is notified once.
+  An agent that got its brief less than 20 seconds ago is left alone.
+- `item show --json` → `finalize` is `null` or the current round, and `item finalize show
+  --json` has it in `current`. Its `state` is still `pending`, and `stopped_at` is set.
+- `finish` and `fail` still work. When the agent goes on, `stopped_at` is `null` again.
+- `item move <key> done`, `item rework` and `item review start`, which fail while the
+  agent is at work, cancel the round and go on. `finish` and `fail` fail from then on.
 
 ### `sync`
 

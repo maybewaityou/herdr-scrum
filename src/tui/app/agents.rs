@@ -264,15 +264,15 @@ impl App {
                 return;
             }
         }
-        match self.store.current_finalize(item.id) {
-            Ok(Some(finalize)) if finalize.is_pending() => {
+        match self.store.blocking_finalize(item.id) {
+            Ok(Some(finalize)) => {
                 self.view.error(format!(
                     "{key} has a pending finalize by {}; wait for it or cancel it first",
                     finalize.agent
                 ));
                 return;
             }
-            Ok(_) => {}
+            Ok(None) => {}
             Err(error) => {
                 self.view.error(format!("review: {error}"));
                 return;

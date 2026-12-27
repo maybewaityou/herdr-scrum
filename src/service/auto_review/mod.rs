@@ -29,8 +29,8 @@ use super::rework::{failed_checks, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
-    AgentStatus, AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview,
-    ReviewState, ReworkBy, Status, StopCause, automatic_reworks, short_commit,
+    AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview, ReviewState,
+    ReworkBy, Status, StopCause, automatic_reworks, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
@@ -982,8 +982,7 @@ impl<'a> Conductor<'a> {
 /// question, or wait to be told to go on.
 fn has_stopped(round: &ItemReview, review: &AutoReview, agents: &[AgentStateUpdate]) -> bool {
     let agent = agents.iter().find(|agent| agent.is_reviewer_of(round));
-    let idle = agent.is_some_and(|it| matches!(it.status, AgentStatus::Done | AgentStatus::Idle));
-    idle && settles_in(review).is_none()
+    agent.is_some_and(|it| it.status.is_at_rest()) && settles_in(review).is_none()
 }
 
 /// How long the state of a Reviewer says nothing yet: a new one is idle until it
@@ -1020,8 +1019,7 @@ pub fn reviewer_settles_in(
         };
         let agent = agents.iter().find(|agent| agent.is_reviewer_of(&round));
         let pane = agent.map_or(&round.reviewer_pane, |agent| &agent.pane_id);
-        let over =
-            agent.is_none_or(|it| matches!(it.status, AgentStatus::Done | AgentStatus::Idle));
+        let over = agent.is_none_or(|it| it.status.is_at_rest());
         if over && pane.as_deref() == Some(pane_id) {
             longest = longest.max(settles_in(&review));
         }

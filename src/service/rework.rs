@@ -135,7 +135,7 @@ pub fn rework_item(
     };
 
     let recipient = rework_recipient(store, board, &before, options.force)?;
-    store.take_over_review(before.id)?;
+    store.take_over_item(before.id)?;
     match recipient {
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)

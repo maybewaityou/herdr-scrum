@@ -12,8 +12,8 @@ use crate::cli::{
 use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::domain::{
-    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemKind, NewItem, ReviewState,
-    ReworkBy, Status, automatic_acceptance, hanging, short_commit,
+    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemFinalize, ItemKind, NewItem,
+    ReviewState, ReworkBy, Status, automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::auto_review::{self, CheckRun, check_item};
@@ -418,6 +418,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
     let check_round = store.current_check(item.id)?;
     let auto_review = auto_review::current(&store, ctx.config, &board)?.remove(&item.id);
+    let finalize = store.current_finalize(item.id)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
     let verdicts = review.as_ref().map(|review| review.criteria.as_slice());
@@ -439,6 +440,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "check_round": check_round,
             "auto_review": auto_review,
             "automatic_acceptance": automatic_acceptance(&events),
+            "finalize": finalize,
             "dor": dor,
             "events": events,
             "dependencies": {
@@ -543,6 +545,10 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(event) = automatic_acceptance(&events) {
         let grounds = event.note.as_deref().unwrap_or("review approved");
         println!("  accepted:    automatically ({grounds})");
+    }
+    if let Some(finalize) = finalize.filter(ItemFinalize::has_stopped) {
+        let why = finalize.stopped_because();
+        println!("  finalize:    {} ({why})", finalize.label());
     }
     if !dod.is_empty() {
         let commit = dod

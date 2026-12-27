@@ -703,9 +703,7 @@ pub fn request_review(
             review.reviewer_agent
         ));
     }
-    if let Some(finalize) = store.current_finalize(item.id)?
-        && finalize.is_pending()
-    {
+    if let Some(finalize) = store.blocking_finalize(item.id)? {
         return Err(anyhow!(
             "{} has a pending finalize by {}; wait for it or cancel it before reviewing",
             item.key,
@@ -721,7 +719,7 @@ pub fn request_review(
             reviewer_agent
         ));
     }
-    store.take_over_review(item.id)?;
+    store.take_over_item(item.id)?;
 
     let target = create_target(
         store,

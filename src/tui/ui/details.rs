@@ -14,8 +14,8 @@ use super::theme::accent;
 use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
-    AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ItemReview,
-    ReviewState, Status, automatic_acceptance,
+    AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ItemFinalize,
+    ItemReview, ReviewState, Status, automatic_acceptance,
 };
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
@@ -48,6 +48,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let yellow = Style::default().fg(Color::Yellow);
             let text = auto_review_text(review);
             lines.extend(panel_field("auto review:", &text, yellow, width));
+        }
+        if let Some(finalize) = view.stopped_finalize(item) {
+            let yellow = Style::default().fg(Color::Yellow);
+            let text = stopped_finalize_text(finalize);
+            lines.extend(panel_field("finalize:", &text, yellow, width));
         }
         if item.archived_at.is_some() {
             lines.push(Line::from(Span::styled(
@@ -90,7 +95,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
             lines.extend(panel_field("accepted:", &accepted, Style::default(), width));
         }
-        if let Some(finalize) = view.finalizes.get(&item.id)
+        if let Some(finalize) = view.finalize(item.id)
             && finalize.state != FinalizeState::Cancelled
         {
             let note = finalize
@@ -134,8 +139,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(pending) = view.pending.get(&item.key) {
             let already_shown = match pending.kind {
                 SpawnKind::Finalize => view
-                    .finalizes
-                    .get(&item.id)
+                    .finalize(item.id)
                     .is_some_and(|finalize| finalize.state == FinalizeState::Pending),
                 SpawnKind::Review => view
                     .review(item.id)
@@ -353,6 +357,13 @@ pub(super) fn draw_item_detail(
         let text = auto_review_text(review);
         lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
     }
+    if let Some(finalize) = view.stopped_finalize(item) {
+        detail_section(&mut lines, "Finalizer");
+        let blank = Span::raw("  ");
+        let yellow = Style::default().fg(Color::Yellow);
+        let text = stopped_finalize_text(finalize);
+        lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
+    }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
         for text_line in description.lines() {
@@ -550,6 +561,11 @@ fn auto_review_text(review: &AutoReview) -> String {
     with_detail(review.step.label(), detail)
 }
 
+fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
+    let detail = (ItemFinalize::STOPPED, finalize.agent.clone());
+    with_detail(finalize.label(), Some(detail))
+}
+
 /// How the review of an item stands and who does it, and the Reviewer's note.
 fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
@@ -644,6 +660,7 @@ mod tests {
     };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
 
     /// Everything in the panel, as if it were high enough.
@@ -859,6 +876,49 @@ mod tests {
         let overlay = render(&view, 60);
         let at = |text: &str| overlay.find(text).unwrap_or_else(|| panic!("no {text}"));
         assert!(at("Automatic Review") < at("Description"), "{overlay}");
+    }
+
+    #[test]
+    fn a_finalizer_that_stopped_is_explained_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let mut finalize = pending_finalize(1);
+        view.finalizes.insert(1, finalize.clone());
+        let screens = |view: &mut BoardView| {
+            view.item_detail = None;
+            let panel = panel(view);
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: 0,
+            });
+            (panel, render(view, 60))
+        };
+        let (rows, overlay) = screens(&mut view);
+        assert!(rows.concat().contains("finalizing"), "{rows:#?}");
+        assert!(!overlay.contains("needs you"), "{overlay}");
+
+        finalize.stopped_at = Some("2026-12-10T00:05:00Z".to_string());
+        view.finalizes.insert(1, finalize);
+        for (locale, text) in [
+            (
+                Locale::En,
+                "needs you · finalize-s-1 stopped without a result; answer it in its tab",
+            ),
+            (Locale::Zh, "finalize-s-1没有给出结果就停下了"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let (rows, overlay) = screens(&mut view);
+            let squeeze = |text: &str| text.replace(' ', "");
+            // Why it needs the human comes first.
+            assert!(rows[2].starts_with("finalize:"), "{rows:#?}");
+            assert!(squeeze(&rows[2]).contains(&squeeze(text)), "{rows:#?}");
+            assert!(squeeze(&overlay).contains(&squeeze(text)), "{overlay}");
+            for shown in [&rows.concat(), &overlay] {
+                assert!(!shown.contains("finalizing"), "{shown}");
+                assert!(!squeeze(shown).contains("收尾中"), "{shown}");
+            }
+        }
     }
 
     #[test]

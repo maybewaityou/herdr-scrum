@@ -517,11 +517,19 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 - Agent 合入基础分支之后,基础分支又有了新提交(例如另一个工作项刚被接受)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
 - 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
 
+<a id="finalizer-stopped"></a>
+收尾 Agent 也可能没有记录结果就停下,因为它有问题要问,或者忘了记录。这时卡片显示「⚠ 需要你处理」,不再显示 `finalizing`;详情和 `item show` 说明是哪个收尾 Agent;`notifications.enabled` 开启时[通知你一次](#通知)。工作项是你接受的还是由 [`auto_done`](#自动接受automatic-acceptance) 接受的,没有区别。你可以:
+
+- 到它的标签页里答复(按 `f` 跳过去)。它继续工作后,卡片又显示 `finalizing`,之后给出的结果照样有效。如果它再次停下,会再通知你一次。
+- 不等它,直接重新接受、退回或重新请人审核,不必先运行 `item finalize cancel`。原来那次合并随即取消,迟到的结果不再起作用。
+
+刚拿到任务简报的收尾 Agent 有 20 秒的时间开始工作。
+
 只有当工作项分支仍然是测试并合并过的那个提交时,才会删除它,与主检出停在哪个分支无关。如果分支又有了新提交,或者在别的 worktree 里检出,就保留分支,`finish` 给出警告,工作项照样进入 Done。没有经过合并就进入 Done 的工作项(用了 `--force`,或看板没有配置收尾 Agent)保留分支。重新打开分支已删除的工作项时,下一次启动会从当前的基础分支切出新分支。
 
 `merge_args` 不影响冲突的解决方式,因为冲突由 Agent 事先在工作项分支上解决。`--squash` 和 `--no-commit` 不可用:工作项分支必须真正合并。
 
-`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed` /「⚠ 需要你处理」。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
 
 ### 看板级设置
 
@@ -606,7 +614,7 @@ fi
 - Agent 已退出时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。
 - Agent 停在审批或提问上(Waiting for Approval)时什么都不做:请先处理它,再重新退回。另起一个 Agent 会同时改动相同的文件。
 
-还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,`--force` 可跳过该检查。
+还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#finalizer-stopped)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,`--force` 可跳过该检查。
 
 在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
 
@@ -685,7 +693,7 @@ auto_done = false
 
 - 只接受审核过的内容。审核之后有新提交,或检出里有未提交的改动时,工作项留下来等你;收尾 Agent 也只能添加与基础分支的合并提交。`shared` 和 `per-item` 模式下工作项共用一个检出,其他工作项未提交的改动也算在内;`worktree` 模式没有这个问题。新文件也算改动,不管 `status.showUntrackedFiles` 怎么设置。仓库还没有任何提交时,工作项总是留下来等你。
 - 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
-- 不能接受或合并失败时,工作项留在 Review,并[通知你一次](#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
+- 不能接受、合并失败,或收尾 Agent [没有结果就停下](#finalizer-stopped)时,工作项留在 Review,并[通知你一次](#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
 - 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。收尾 Agent 启动之后,这个命令会报错,要用 `item finalize cancel` 阻止合并。`auto` 开启时,再次报告完工会重新审核。
 - 开启 `auto_done` 之前就已通过的工作项,仍由你接受。
 - `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
@@ -765,6 +773,7 @@ standup_at = "off"
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
 | 接受后合并失败,或[自动接受](#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
+| 收尾 Agent [没有结果就停下](#finalizer-stopped) | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 

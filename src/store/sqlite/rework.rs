@@ -4,7 +4,7 @@ use rusqlite::{Connection, params};
 
 use super::agents::link_payload;
 use super::error::StoreError;
-use super::finalize::pending_finalize;
+use super::finalize::blocking_finalize;
 use super::items::query_item;
 use super::reviews::blocking_review;
 use super::transitions::{apply_transition, await_linked_agent};
@@ -46,7 +46,7 @@ fn ensure_reworkable(conn: &Connection, item: &Item) -> Result<(), StoreError> {
         let agent = review.reviewer_agent;
         return Err(StoreError::PendingReviewBlocksRework { key, agent });
     }
-    if let Some(finalize) = pending_finalize(conn, item.id)? {
+    if let Some(finalize) = blocking_finalize(conn, item.id)? {
         let agent = finalize.agent;
         return Err(StoreError::PendingFinalizeBlocksRework { key, agent });
     }
