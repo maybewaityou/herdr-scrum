@@ -14,10 +14,14 @@ use crate::store::{ItemFilter, SprintFilter};
 use crate::tui::ui::status_text;
 
 impl App {
-    /// Drain planner turns and fold each reply into the conversation.
-    pub fn poll_planner_results(&mut self) {
+    /// Drain planner turns and fold each reply into the conversation. Returns whether
+    /// there were any.
+    pub fn poll_planner_results(&mut self) -> bool {
+        let mut any = false;
         loop {
-            match self.planner_rx.try_recv() {
+            let result = self.planner_rx.try_recv();
+            any |= result.is_ok();
+            match result {
                 Ok(result) => {
                     // A cleared conversation starts a new session; late replies
                     // from the old one must not leak into it.
@@ -92,8 +96,7 @@ impl App {
                         },
                     }
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
             }
         }
     }

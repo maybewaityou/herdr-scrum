@@ -113,6 +113,13 @@ impl Screen {
         )
     }
 
+    /// Change the database behind the back of the board.
+    pub fn sql(&self, statement: &str) {
+        let path = self.root.path().join("state/scrum.db");
+        let changed = rusqlite::Connection::open(path).and_then(|db| db.execute(statement, []));
+        assert!(changed.expect("change the database") > 0, "{statement}");
+    }
+
     pub fn herdr_log(&self) -> PathBuf {
         self.root.path().join("herdr.log")
     }

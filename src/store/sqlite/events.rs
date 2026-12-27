@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
+use jiff::Timestamp;
 use rusqlite::{Connection, Row, params};
 
 use super::error::StoreError;
-use super::{Store, now_rfc3339};
+use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{EventKind, ItemEvent, Status};
 
 fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
@@ -98,6 +99,33 @@ impl Store {
         Ok(events)
     }
 
+    /// Since when every item that is In Progress, Blocked or in Review has had that
+    /// status, by item id. Like in the report on aging work, that is the last event
+    /// that moved it there, or else its last update. One query for the whole board:
+    /// each refresh needs all of them.
+    pub fn status_since(&self, board_id: i64) -> Result<HashMap<i64, Timestamp>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT i.id, COALESCE((
+               SELECT e.at FROM item_event e
+               WHERE e.item_id = i.id AND e.to_status = i.status AND e.from_status <> i.status
+               ORDER BY e.id DESC LIMIT 1
+             ), i.updated_at)
+             FROM item i
+             WHERE i.board_id = ?1 AND i.archived_at IS NULL
+               AND i.status IN ('in_progress', 'blocked', 'review')",
+        )?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((row.get(0)?, parse_rfc3339(&row.get::<_, String>(1)?)))
+        })?;
+        let mut since = HashMap::new();
+        for row in rows {
+            if let (id, Some(at)) = row? {
+                since.insert(id, at);
+            }
+        }
+        Ok(since)
+    }
+
     /// Test helper: move a sprint's dates (and its scope events) into the past.
     #[cfg(test)]
     pub fn backdate_sprint(
@@ -133,5 +161,83 @@ impl Store {
             params![at, board_id, key],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::Item;
+    use crate::store::sqlite::test_support::*;
+
+    /// Have the last event of `item` be from `at`.
+    fn backdate_last_event(store: &Store, item: &Item, at: &str) {
+        let update = "UPDATE item_event SET at = ?2
+                      WHERE id = (SELECT MAX(id) FROM item_event WHERE item_id = ?1)";
+        let updated = store.conn.execute(update, params![item.id, at]);
+        assert_eq!(updated.expect("backdate"), 1);
+    }
+
+    #[test]
+    fn a_status_counts_from_the_last_event_that_changed_it() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        backdate_last_event(&store, &item, "2026-12-01T08:00:00Z");
+        let since = |store: &Store| {
+            let since = store.status_since(board.id).expect("since");
+            since.get(&item.id).map(Timestamp::to_string)
+        };
+        let entered = Some("2026-12-01T08:00:00Z".to_string());
+        assert_eq!(since(&store), entered);
+
+        // These are in the history of the same visit, some with its status.
+        start_test_review(&mut store, board.id, &item.key);
+        let note = Some("looks good");
+        store
+            .record_item_event(board.id, &item.key, EventKind::Prompted, note)
+            .expect("event");
+        assert_eq!(since(&store), entered);
+
+        for (status, at) in [
+            (Status::Blocked, "2026-12-02T08:00:00Z"),
+            (Status::InProgress, "2026-12-03T08:00:00Z"),
+            (Status::Review, "2026-12-04T08:00:00Z"),
+        ] {
+            store.move_item(board.id, &item.key, status).expect("move");
+            backdate_last_event(&store, &item, at);
+            assert_eq!(since(&store).as_deref(), Some(at), "{status}");
+        }
+        store
+            .move_item(board.id, &item.key, Status::Done)
+            .expect("move");
+        assert_eq!(since(&store), None);
+    }
+
+    #[test]
+    fn only_items_in_flight_on_this_board_have_a_time() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store.get_or_create_board("other", "Other", None);
+        let other = other.expect("another board");
+        let restored = item_in_review(&mut store, board.id, "without a history");
+        let archived = item_in_review(&mut store, board.id, "archived");
+        store.archive_item(board.id, &archived.key).unwrap();
+        item_in_review(&mut store, other.id, "elsewhere");
+        store
+            .create_item(board.id, &new_item("not started", None), None)
+            .expect("item");
+
+        store
+            .conn
+            .execute("DELETE FROM item_event WHERE item_id = ?1", [restored.id])
+            .expect("forget the history");
+        store
+            .backdate_item(board.id, &restored.key, "2026-12-05T08:00:00Z")
+            .expect("backdate");
+        let since = store.status_since(board.id).expect("since");
+        let updated_at = "2026-12-05T08:00:00Z".parse().expect("a time");
+        assert_eq!(since, HashMap::from([(restored.id, updated_at)]));
     }
 }
