@@ -253,15 +253,16 @@ fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
     let mut spans = Vec::new();
     for span in line.spans {
         let mut text = String::new();
-        for character in span.content.chars() {
-            let character_width = Span::raw(character.to_string()).width();
-            if character_width > left {
+        // As they are drawn: an emoji can consist of several characters.
+        for grapheme in span.styled_graphemes(Style::default()) {
+            let grapheme_width = Span::raw(grapheme.symbol).width();
+            if grapheme_width > left {
                 text.push('…');
                 spans.push(Span::styled(text, span.style));
                 return Line::from(spans);
             }
-            left -= character_width;
-            text.push(character);
+            left -= grapheme_width;
+            text.push_str(grapheme.symbol);
         }
         spans.push(Span::styled(text, span.style));
     }
