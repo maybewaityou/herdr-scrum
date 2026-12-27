@@ -4,7 +4,8 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Write an executable script to `path`.
+/// Write an executable script to `path`. A link there is replaced: the file that it
+/// points to may be in use by other tests.
 ///
 /// A child process writes it, because Linux refuses to run a file that is open
 /// for writing ("Text file busy"). If this process opened the file, a child that
@@ -12,6 +13,7 @@ use std::process::Command;
 /// still hold it when the script is run.
 pub fn write_script(path: impl AsRef<Path>, body: impl AsRef<str>) {
     let path = path.as_ref();
+    let _ = std::fs::remove_file(path);
     // Not through a pipe: on macOS, other children can inherit that, and the
     // shell would then wait for them.
     let status = Command::new("/bin/sh")
