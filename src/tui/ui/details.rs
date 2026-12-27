@@ -5,15 +5,15 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
-use super::wrap::hanging;
-use super::{centered_rect_fixed, clear_popup, padded, pending_label, points_label};
+use super::wrap::{blanks, hanging, wrapped};
+use super::{centered_rect_fixed, clear_popup, max_scroll, padded, pending_label, points_label};
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
     ItemFinalize, ItemReview, ReviewState, Status, automatic_acceptance,
@@ -28,6 +28,10 @@ const PANEL_LABEL_WIDTH: usize = 13;
 pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut lines = Vec::new();
     let width = usize::from(area.width.saturating_sub(2)).max(1);
+    let plain = Style::default();
+    let warning = plain.fg(yellow());
+    let muted = plain.fg(muted_text());
+    let field = |label, text: &str, style| panel_field(label, text, style, width);
 
     if let Some(item) = view.selected_item() {
         lines.push(Line::from(vec![
@@ -49,78 +53,67 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         lines.push(Line::from(item.title.clone()));
         // The panel is short, and this can be why the human has to act.
         if let Some(review) = view.auto_review(item) {
-            let yellow = Style::default().fg(yellow());
             let text = auto_review_text(review);
-            lines.extend(panel_field("auto review", &text, yellow, width));
+            lines.extend(field("auto review", &text, warning));
         }
         if let Some(finalize) = view.stopped_finalize(item) {
-            let yellow = Style::default().fg(yellow());
             let text = stopped_finalize_text(finalize);
-            lines.extend(panel_field("finalize", &text, yellow, width));
+            lines.extend(field("finalize", &text, warning));
         }
         if item.archived_at.is_some() {
-            lines.push(Line::from(Span::styled(
-                panel_line("archived", tr("yes · Space + A restores")),
-                Style::default().fg(muted_text()),
-            )));
+            lines.extend(field("archived", tr("yes · Space + A restores"), muted));
         }
 
         if let Some(description) = &item.description {
-            let style = Style::default();
-            lines.extend(panel_field("description", description, style, width));
+            lines.extend(field("description", description, plain));
         }
         let acceptance = view.acceptance(item);
         if acceptance.is_judged() {
-            lines.push(Line::from(panel_line("acceptance", &acceptance.summary())));
+            lines.extend(field("acceptance", &acceptance.summary(), plain));
             lines.extend(acceptance_lines(&acceptance, width));
         } else if let Some(acceptance) = &item.acceptance {
-            let style = Style::default();
-            lines.extend(panel_field("acceptance", acceptance, style, width));
+            lines.extend(field("acceptance", acceptance, plain));
         }
         match view.completions.get(&item.id) {
             Some(Completion::Reported { summary, .. }) => {
-                lines.extend(panel_field("report", summary, Style::default(), width));
+                lines.extend(field("report", summary, plain));
             }
             Some(Completion::Missing) => {
-                lines.push(Line::from(Span::styled(
-                    panel_line("report", &format!("⚠ {}", tr(NO_REPORT))),
-                    Style::default().fg(yellow()),
-                )));
+                lines.extend(field("report", &format!("⚠ {}", tr(NO_REPORT)), warning));
             }
             None => {}
         }
         if let Some(outcome) = review_text(view, item.id) {
             let text = with_note(outcome);
-            lines.extend(panel_field("review", &text, Style::default(), width));
+            lines.extend(field("review", &text, plain));
         }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
-            lines.extend(panel_field("accepted", &accepted, Style::default(), width));
+            lines.extend(field("accepted", &accepted, plain));
         }
         if let Some(outcome) = finalize_text(view, item.id) {
             let text = with_note(outcome);
-            lines.extend(panel_field("finalize", &text, Style::default(), width));
+            lines.extend(field("finalize", &text, plain));
         }
         if let Some(round) = view.checks.get(&item.id) {
-            lines.push(Line::from(Span::styled(
-                panel_line("checks", &check_text(round)),
+            lines.extend(field(
+                "checks",
+                &check_text(round),
                 Style::default().fg(check_color(round.state)),
-            )));
+            ));
         }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
-            lines.push(Line::from(panel_line("DoD", &dod.summary())));
+            lines.extend(field("DoD", &dod.summary(), plain));
             push_dod_entries(&mut lines, dod, BoardView::FAILURE_LINES, width);
         }
         if let Some(problems) = view.not_ready.get(&item.id) {
-            lines.push(Line::from(Span::styled(
-                panel_line("not ready", &joined(problems, ", ")),
-                Style::default().fg(yellow()),
-            )));
+            lines.extend(field("not ready", &joined(problems, ", "), warning));
         }
         if item.goal_item {
-            lines.push(Line::from(Span::styled(
-                panel_line("goal", &format!("◎ {}", tr("serves the Sprint Goal"))),
+            lines.extend(field(
+                "goal",
+                &format!("◎ {}", tr("serves the Sprint Goal")),
                 Style::default().fg(accent()),
-            )));
+            ));
         }
         if let Some(pending) = view.pending.get(&item.key) {
             let already_shown = match pending.kind {
@@ -133,10 +126,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 SpawnKind::Start | SpawnKind::Rework => false,
             };
             if !already_shown {
-                lines.push(Line::from(Span::styled(
-                    panel_line("pending", &pending_label(pending)),
-                    Style::default().fg(yellow()),
-                )));
+                lines.extend(field("pending", &pending_label(pending), warning));
             }
         }
         let sprint_label = match item.sprint_id {
@@ -148,7 +138,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .unwrap_or_else(|| format!("#{id}")),
             None => tr("backlog").to_string(),
         };
-        lines.push(Line::from(panel_line("sprint", &sprint_label)));
+        lines.extend(field("sprint", &sprint_label, plain));
         let mut blocked_by: Vec<&str> = view
             .dependencies
             .get(&item.id)
@@ -158,10 +148,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             .collect();
         if !blocked_by.is_empty() {
             blocked_by.sort_unstable();
-            lines.push(Line::from(Span::styled(
-                panel_line("blocked by", &blocked_by.join(", ")),
-                Style::default().fg(yellow()),
-            )));
+            lines.extend(field("blocked by", &blocked_by.join(", "), warning));
         }
         let mut blocks: Vec<&str> = view
             .dependencies
@@ -171,7 +158,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             .collect();
         if !blocks.is_empty() {
             blocks.sort_unstable();
-            lines.push(Line::from(panel_line("blocks", &blocks.join(", "))));
+            lines.extend(field("blocks", &blocks.join(", "), plain));
         }
         if let Some(parent_id) = item.parent_id
             && let Some(parent) = view
@@ -179,7 +166,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .iter()
                 .find(|candidate| candidate.id == parent_id)
         {
-            lines.push(Line::from(panel_line("parent", &parent.key)));
+            lines.extend(field("parent", &parent.key, plain));
         }
         let children: Vec<&str> = view
             .items
@@ -188,20 +175,20 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             .map(|candidate| candidate.key.as_str())
             .collect();
         if !children.is_empty() {
-            lines.push(Line::from(panel_line("children", &children.join(", "))));
+            lines.extend(field("children", &children.join(", "), plain));
         }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
             || item.agent_name.is_some()
         {
-            lines.push(Line::from(panel_line("link", &link_text(view, item))));
+            lines.extend(field("link", &link_text(view, item), plain));
         }
         if let Some(base) = &item.base_branch {
-            lines.push(Line::from(panel_line("base branch", base)));
+            lines.extend(field("base branch", base, plain));
         }
         if !item.labels.is_empty() {
-            lines.push(Line::from(panel_line("labels", &item.labels.join(", "))));
+            lines.extend(field("labels", &item.labels.join(", "), plain));
         }
         if let Some(due) = &item.due_on {
             let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
@@ -209,34 +196,22 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 && item.archived_at.is_none()
                 && !matches!(item.status, Status::Done | Status::Cancelled);
             let suffix = if overdue { tr(" (overdue)") } else { "" };
-            lines.push(Line::from(Span::styled(
-                panel_line("due", &format!("{due}{suffix}")),
-                if overdue {
-                    Style::default().fg(yellow())
-                } else {
-                    Style::default()
-                },
-            )));
+            let style = if overdue { warning } else { plain };
+            lines.extend(field("due", &format!("{due}{suffix}"), style));
         }
         if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
             let minutes = [item.estimate_minutes, item.spent_minutes]
                 .map(|minutes| minutes.map_or("-".to_string(), |minutes| minutes.to_string()));
             let time = fill("estimate {} min · spent {} min", &minutes);
-            lines.push(Line::from(panel_line("time", &time)));
+            lines.extend(field("time", &time, plain));
         }
         if item.status == Status::Blocked {
-            lines.push(Line::from(Span::styled(
-                panel_line("blocked", &blocked_by_text(item)),
-                Style::default().fg(yellow()),
-            )));
+            lines.extend(field("blocked", &blocked_by_text(item), warning));
         }
 
         let events = view.events_for_selected();
         if events.is_empty() {
-            lines.push(Line::from(Span::styled(
-                panel_line("events", tr("(none)")),
-                Style::default().fg(muted_text()),
-            )));
+            lines.extend(field("events", tr("(none)"), muted));
         } else {
             for event in events.iter().rev().take(10).rev() {
                 push_event(&mut lines, view, event, width);
@@ -245,19 +220,14 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     } else {
         lines.push(Line::from(Span::styled(
             tr("No item selected. Use h/l and j/k to navigate."),
-            Style::default().fg(muted_text()),
+            muted,
         )));
     }
 
-    lines.push(Line::from(Span::styled(
-        view.herdr_version.clone(),
-        Style::default().fg(muted_text()),
-    )));
+    lines.push(Line::from(Span::styled(view.herdr_version.clone(), muted)));
 
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let total = paragraph.line_count(width as u16);
-    let max_scroll = total.saturating_sub(usize::from(area.height.saturating_sub(2)));
-    let max_scroll = u16::try_from(max_scroll).unwrap_or(u16::MAX);
+    let lines = wrapped(lines, width);
+    let max_scroll = max_scroll(&lines, area.height.saturating_sub(2));
     let offset = view.details_scroll.get().min(max_scroll);
     view.details_scroll.set(offset);
     let title = if offset > 0 {
@@ -266,7 +236,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         format!(" {} ", tr("Details"))
     };
     let block = Block::default().borders(Borders::ALL).title(title);
-    frame.render_widget(paragraph.block(block).scroll((offset, 0)), area);
+    let text = Paragraph::new(lines).block(block);
+    frame.render_widget(text.scroll((offset, 0)), area);
 }
 
 /// Read-only full-screen-ish popup for the selected item.
@@ -285,8 +256,8 @@ pub(super) fn draw_item_detail(
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
-    let content_width = width.saturating_sub(2).max(1);
-    let text_width = usize::from(content_width);
+    let text_width = usize::from(width.saturating_sub(2)).max(1);
+    let field = |label, text: &str| detail_field(label, text, text_width);
     let mut lines = Vec::new();
 
     lines.push(Line::from(vec![
@@ -385,36 +356,35 @@ pub(super) fn draw_item_detail(
             .unwrap_or_else(|| format!("#{id}")),
         None => tr("backlog").to_string(),
     };
-    lines.push(detail_field("sprint", &sprint_label));
+    lines.extend(field("sprint", &sprint_label));
     if !item.labels.is_empty() {
-        lines.push(detail_field("labels", &item.labels.join(", ")));
+        lines.extend(field("labels", &item.labels.join(", ")));
     }
     if let Some(external_ref) = &item.external_ref {
-        lines.push(detail_field("external_ref", external_ref));
+        lines.extend(field("external_ref", external_ref));
     }
     if item.workspace_id.is_some()
         || item.tab_id.is_some()
         || item.pane_id.is_some()
         || item.agent_name.is_some()
     {
-        lines.push(detail_field("link", &link_text(view, item)));
+        lines.extend(field("link", &link_text(view, item)));
     }
     if let Some(base) = &item.base_branch {
-        lines.push(detail_field("base branch", base));
+        lines.extend(field("base branch", base));
     }
     if let Some(accepted) = accepted_text(&detail.events) {
-        lines.push(detail_field("accepted", &accepted));
+        lines.extend(field("accepted", &accepted));
     }
     if item.status == Status::Blocked {
-        lines.push(Line::from(vec![
-            Span::styled(tr("  blocked_by  "), Style::default().fg(gray())),
-            Span::styled(blocked_by_text(item), Style::default().fg(yellow())),
-        ]));
+        let label = Span::styled(tr("  blocked_by  "), Style::default().fg(gray()));
+        let text = Span::styled(blocked_by_text(item), Style::default().fg(yellow()));
+        lines.push(Line::from(vec![label, text]));
     }
-    lines.push(detail_field("created", &format_timestamp(&item.created_at)));
-    lines.push(detail_field("updated", &format_timestamp(&item.updated_at)));
+    lines.extend(field("created", &format_timestamp(&item.created_at)));
+    lines.extend(field("updated", &format_timestamp(&item.updated_at)));
     if let Some(completed_at) = &item.completed_at {
-        lines.push(detail_field("completed", &format_timestamp(completed_at)));
+        lines.extend(field("completed", &format_timestamp(completed_at)));
     }
 
     detail_section(&mut lines, "History");
@@ -429,9 +399,8 @@ pub(super) fn draw_item_detail(
         }
     }
 
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let total = paragraph.line_count(content_width);
-    let desired = total.saturating_add(2).max(10) as u16;
+    let lines = wrapped(lines, text_width);
+    let desired = lines.len().saturating_add(2).max(10) as u16;
     let height = desired
         .min(area.height.saturating_sub(2))
         .min(area.height.saturating_mul(80) / 100)
@@ -443,9 +412,7 @@ pub(super) fn draw_item_detail(
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded);
     let inner = block.inner(popup);
-    let max_scroll = total
-        .saturating_sub(usize::from(inner.height))
-        .min(usize::from(u16::MAX)) as u16;
+    let max_scroll = max_scroll(&lines, inner.height);
     let offset = detail.scroll.min(max_scroll);
     let block = block.title(format!(
         " {} · {} · {}{} ",
@@ -455,7 +422,7 @@ pub(super) fn draw_item_detail(
         scroll_position(offset, max_scroll)
     ));
     frame.render_widget(block, popup);
-    frame.render_widget(paragraph.scroll((offset, 0)), inner);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
 
@@ -549,12 +516,12 @@ fn format_timestamp(value: &str) -> String {
         .unwrap_or_else(|_| value.to_string())
 }
 
-fn detail_field(label: &'static str, value: &str) -> Line<'static> {
+/// A field in a section of the overlay, with its further lines aligned.
+fn detail_field(label: &'static str, value: &str, width: usize) -> Vec<Line<'static>> {
     let label = format!("  {} ", padded(tr(label), 12));
-    Line::from(vec![
-        Span::styled(label, Style::default().fg(gray())),
-        Span::raw(value.to_string()),
-    ])
+    let label = Span::styled(label, Style::default().fg(gray()));
+    let blank = blanks(&label);
+    hanging(label, blank, value, Style::default(), width)
 }
 
 /// Where the agent of an item is, and how it is doing.
@@ -586,11 +553,6 @@ fn blocked_by_text(item: &Item) -> String {
 /// The name of a field of the panel, in a column of its own.
 fn panel_label(label: &'static str) -> String {
     padded(&format!("{}:", tr(label)), PANEL_LABEL_WIDTH)
-}
-
-/// A field of the panel whose text has one line.
-fn panel_line(label: &'static str, text: &str) -> String {
-    panel_label(label) + text
 }
 
 /// A field of the panel, with its further lines aligned.

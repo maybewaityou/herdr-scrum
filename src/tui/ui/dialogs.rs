@@ -6,12 +6,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
 
 use super::i18n::{fill, status_label, tr, translate};
 use super::theme::{accent, gray, green, muted_text, red, yellow};
-use super::wrap::hanging;
-use super::{active_style, centered_rect, centered_rect_fixed, clear_popup, padded};
+use super::wrap::{blanks, hanging, wrapped};
+use super::{active_style, centered_rect, centered_rect_fixed, clear_popup, max_scroll, padded};
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
     ScrumEvent,
@@ -39,7 +39,11 @@ pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, ar
     if remaining > 0 {
         active.push_str(&fill(" +{} more", &[remaining.to_string()]));
     }
-    let text = Paragraph::new(vec![
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr("Confirm archive")));
+    let lines = [
         Line::from(tr("Confirm archiving the marked items?")),
         Line::from(fill(
             "{} already in the flow: {}",
@@ -51,15 +55,9 @@ pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, ar
         Line::from(tr(
             "Cancel and set a final status (Done / Cancelled) instead.",
         )),
-    ])
-    .wrap(Wrap { trim: false })
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(" {} ", tr("Confirm archive"))),
-    );
-    frame.render_widget(text, popup);
+    ];
+    let text = Paragraph::new(wrapped(lines, usize::from(block.inner(popup).width)));
+    frame.render_widget(text.block(block), popup);
 }
 
 /// What the human sees before accepting an item.
@@ -139,14 +137,14 @@ pub(super) fn draw_done_modal(
         }
     }
 
-    let evidence = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let total = evidence.line_count(inner_width as u16) as u16;
-    let height = total.saturating_add(2).min(area.height);
+    let lines = wrapped(lines, inner_width);
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let height = height.min(area.height);
     let popup = centered_rect_fixed(width, height, area);
     clear_popup(frame, popup);
     let block = Block::default().borders(Borders::ALL);
     let inner = block.inner(popup);
-    let max_scroll = total.saturating_sub(inner.height);
+    let max_scroll = max_scroll(&lines, inner.height);
     let offset = scroll.get().min(max_scroll);
     scroll.set(offset);
     let block = block.title(format!(
@@ -155,7 +153,7 @@ pub(super) fn draw_done_modal(
         scroll_position(offset, max_scroll)
     ));
     frame.render_widget(block, popup);
-    frame.render_widget(evidence.scroll((offset, 0)), inner);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
 
@@ -256,6 +254,9 @@ pub(super) fn check_failure_lines(
 }
 
 pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
+    const WIDTH: u16 = 66;
+
+    let text_width = usize::from(WIDTH.min(area.width).saturating_sub(2));
     let mut lines = vec![
         Line::from(fill("Close {}?", std::slice::from_ref(&preview.name))),
         Line::from(fill(
@@ -279,7 +280,9 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
     ];
     if let Some(goal) = &preview.goal {
         lines.push(Line::from(""));
-        lines.push(Line::from(format!("{}: {goal}", tr("Sprint Goal"))));
+        let label = Span::raw(format!("{}: ", tr("Sprint Goal")));
+        let blank = blanks(&label);
+        lines.extend(hanging(label, blank, goal, Style::default(), text_width));
         if preview.goal_progress.total > 0 {
             lines.push(Line::from(fill(
                 "goal items: {}/{} done",
@@ -304,10 +307,11 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
         ),
     ]));
 
-    let height = (lines.len() as u16 + 2).min(area.height);
-    let popup = centered_rect_fixed(66, height, area);
+    let lines = wrapped(lines, text_width);
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let popup = centered_rect_fixed(WIDTH, height.min(area.height), area);
     clear_popup(frame, popup);
-    let text = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+    let text = Paragraph::new(lines).block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -352,17 +356,17 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
         Style::default().fg(muted_text()),
     )));
 
-    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
     let width = area.width.saturating_sub(4).min(76);
-    let rows = text.line_count(width.saturating_sub(2).max(1));
-    let height = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
+    let lines = wrapped(lines, usize::from(width.saturating_sub(2)));
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let height = height.min(area.height);
     let popup = centered_rect_fixed(width, height, area);
     clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr(title)));
-    frame.render_widget(text.block(block), popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 pub(super) fn draw_sprint_history(
@@ -539,12 +543,11 @@ pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, ar
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
-    let text = Paragraph::new(preview.text.as_str()).wrap(Wrap { trim: false });
-    let max_scroll = text
-        .line_count(inner.width.max(1))
-        .saturating_sub(usize::from(inner.height))
-        .min(usize::from(u16::MAX)) as u16;
-    frame.render_widget(text.scroll((preview.scroll.min(max_scroll), 0)), inner);
+    let lines = preview.text.lines().map(Line::raw);
+    let lines = wrapped(lines, usize::from(inner.width));
+    let max_scroll = max_scroll(&lines, inner.height);
+    let offset = preview.scroll.min(max_scroll);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
 }
 
@@ -609,6 +612,27 @@ mod tests {
             "contents: {contents}"
         );
         assert!(contents.contains('✓'), "contents: {contents}");
+    }
+
+    #[test]
+    fn closing_a_sprint_shows_the_outcome_below_a_long_goal() {
+        let mut view = sample_view();
+        view.pending_close_sprint = Some(CloseSprintPreview {
+            name: "s1".to_string(),
+            done_points: 5,
+            done_count: 2,
+            carryover_count: 1,
+            archived_count: 0,
+            archived_points: 0,
+            goal: Some("everybody can plan a sprint without help; ".repeat(5)),
+            goal_met: None,
+            goal_progress: Default::default(),
+        });
+        let cells = screen_cells(80, 24, |frame| draw(frame, &view));
+        let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+        let screen = rows.join("\n");
+        assert_eq!(screen.matches("everybody").count(), 5, "{screen}");
+        assert!(screen.contains("Goal outcome: not recorded"), "{screen}");
     }
 
     #[test]

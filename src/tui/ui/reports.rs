@@ -1,15 +1,18 @@
 //! The standup, Sprint Review and Retrospective overlays.
 
+use std::ops::Range;
+
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::{WORDING, agent_status_label, fill, tr};
 use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
-use super::{centered_rect_fixed, clear_popup, points_label};
+use super::wrap::{blanks, hanging, hanging_lines, wrapped};
+use super::{centered_rect_fixed, clear_popup, max_scroll, points_label};
 use crate::service::StandupItem;
 use crate::service::increment::render_sprint_review;
 use crate::service::retro::{action_line, render_data};
@@ -34,27 +37,44 @@ fn existing_question(path: &str) -> Line<'static> {
     ))
 }
 
-/// A document as the overlays show it; its title is in the border.
-fn document_lines(markdown: &str) -> Vec<Line<'static>> {
-    markdown
-        .lines()
-        .map(|line| {
-            if let Some(text) = line.strip_prefix("## ") {
-                heading(text)
-            } else if line.starts_with("# ") {
-                Line::from("")
-            } else if line.contains("[!]") {
-                Line::from(Span::styled(line.to_string(), Style::default().fg(red())))
-            } else {
-                Line::from(line.replace("**", ""))
-            }
-        })
-        .collect()
+/// A document as the overlays show it, in lines of at most `width` columns; its title
+/// is in the border.
+fn document_lines(markdown: &str, width: usize) -> Vec<Line<'static>> {
+    let lines = markdown.lines().flat_map(|line| {
+        if let Some(text) = line.strip_prefix("## ") {
+            wrapped([heading(text)], width)
+        } else if line.starts_with("# ") {
+            vec![Line::from("")]
+        } else if line.contains("[!]") {
+            entry_lines(line, Style::default().fg(red()), width)
+        } else {
+            entry_lines(&line.replace("**", ""), Style::default(), width)
+        }
+    });
+    lines.collect()
+}
+
+/// A line of a document. Below an entry of a list, its further lines are aligned with
+/// its text.
+fn entry_lines(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
+    let (mark, text) = line.split_at(mark_length(line));
+    let blank = Span::raw(" ".repeat(mark.len()));
+    let mark = Span::styled(mark.to_string(), style);
+    hanging(mark, blank, text, style, width)
+}
+
+/// How much of `line` stands before the text of an entry, such as `  - [x] `. Nothing
+/// if it is not one.
+fn mark_length(line: &str) -> usize {
+    let Some(entry) = line.trim_start_matches(' ').strip_prefix("- ") else {
+        return 0;
+    };
+    let is_box = |it: &&str| ["[ ] ", "[x] ", "[!] "].contains(it);
+    let text = entry.get(..4).filter(is_box).map_or(entry, |_| &entry[4..]);
+    line.len() - text.len()
 }
 
 pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, area: Rect) -> bool {
-    let lines = document_lines(&render_sprint_review(&view.review, WORDING));
-
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
@@ -76,15 +96,11 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
         .constraints([Constraint::Min(3), Constraint::Length(1)])
         .split(inner);
 
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let total = paragraph.line_count(chunks[0].width.max(1));
-    let max_scroll = total
-        .saturating_sub(usize::from(chunks[0].height))
-        .min(usize::from(u16::MAX)) as u16;
-    frame.render_widget(
-        paragraph.scroll((view.scroll.min(max_scroll), 0)),
-        chunks[0],
-    );
+    let document = render_sprint_review(&view.review, WORDING);
+    let lines = document_lines(&document, usize::from(chunks[0].width));
+    let max_scroll = max_scroll(&lines, chunks[0].height);
+    let offset = view.scroll.min(max_scroll);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
     let footer = match (&view.feedback_input, &view.message) {
         _ if view.existing.is_some() => {
@@ -106,32 +122,30 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
     max_scroll > 0
 }
 
-/// The sprint's data and the notes, and the line of the selected action.
-fn retro_lines(view: &RetroView) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut lines = document_lines(&render_data(&view.retro, WORDING));
+/// The sprint's data and the notes in lines of at most `width` columns, and which of
+/// them have the selected action.
+fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Option<Range<usize>>) {
+    let mut lines = document_lines(&render_data(&view.retro, WORDING), width);
     lines.push(Line::from(""));
-    lines.extend(document_lines(&view.work.notes.reflection(WORDING)));
+    lines.extend(document_lines(&view.work.notes.reflection(WORDING), width));
     lines.push(Line::from(""));
     lines.push(heading(tr("Action items")));
     lines.push(Line::from(""));
-    lines.extend(
-        view.retro
-            .own_actions()
-            .map(|action| Line::from(action_line(action, WORDING))),
-    );
+    lines.extend(view.retro.own_actions().flat_map(|action| {
+        let line = action_line(action, WORDING);
+        entry_lines(&line, Style::default(), width)
+    }));
 
     let actions = &view.work.notes.actions;
     if actions.is_empty() {
-        lines.push(hint(
-            "no notes yet: have the planner draft them, or write them yourself",
-        ));
+        let hint = hint("no notes yet: have the planner draft them, or write them yourself");
+        lines.extend(wrapped([hint], width));
         return (lines, None);
     }
-    lines.push(hint(
-        "the actions marked [x] go into the Product Backlog when you write",
-    ));
-    let first = lines.len();
-    lines.extend(actions.iter().enumerate().map(|(index, action)| {
+    let hint = hint("the actions marked [x] go into the Product Backlog when you write");
+    lines.extend(wrapped([hint], width));
+    let mut selected = None;
+    for (index, action) in actions.iter().enumerate() {
         let mark = if action.selected { "x" } else { " " };
         let (cursor, style) = if index == view.selected_action {
             let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
@@ -139,12 +153,15 @@ fn retro_lines(view: &RetroView) -> (Vec<Line<'static>>, Option<usize>) {
         } else {
             (" ", Style::default())
         };
-        Line::from(Span::styled(
-            format!("{cursor} [{mark}] {}", action.text),
-            style,
-        ))
-    }));
-    (lines, Some(first + view.selected_action))
+        let mark = Span::styled(format!("{cursor} [{mark}] "), style);
+        let blank = blanks(&mark);
+        let first = lines.len();
+        lines.extend(hanging(mark, blank, &action.text, style, width));
+        if index == view.selected_action {
+            selected = Some(first..lines.len());
+        }
+    }
+    (lines, selected)
 }
 
 pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> bool {
@@ -169,21 +186,18 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> boo
         .constraints([Constraint::Min(3), Constraint::Length(1)])
         .split(inner);
 
-    let (lines, selected) = retro_lines(view);
-    let text = |lines: &[Line<'static>]| Paragraph::new(lines.to_vec()).wrap(Wrap { trim: false });
-    let rows = |lines: &[Line<'static>]| {
-        let count = text(lines).line_count(chunks[0].width.max(1));
-        u16::try_from(count).unwrap_or(u16::MAX)
-    };
+    let (lines, selected) = retro_lines(view, usize::from(chunks[0].width));
+    let height = chunks[0].height;
     let mut scroll = view.scroll.get();
     if let Some(selected) = selected.filter(|_| view.show_action.take()) {
-        let last_visible = rows(&lines[..=selected]).saturating_sub(chunks[0].height);
-        scroll = scroll.max(last_visible).min(rows(&lines[..selected]));
+        let first = u16::try_from(selected.start).unwrap_or(u16::MAX);
+        let last_visible = max_scroll(&lines[..selected.end], height);
+        scroll = scroll.max(last_visible).min(first);
     }
-    let max_scroll = rows(&lines).saturating_sub(chunks[0].height);
+    let max_scroll = max_scroll(&lines, height);
     let scroll = scroll.min(max_scroll);
     view.scroll.set(scroll);
-    frame.render_widget(text(&lines).scroll((scroll, 0)), chunks[0]);
+    frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), chunks[0]);
 
     let status = if let Some(path) = &view.existing {
         existing_question(path)
@@ -203,6 +217,10 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> boo
 }
 
 pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) -> bool {
+    let width = (area.width.saturating_mul(84) / 100)
+        .min(area.width.saturating_sub(2))
+        .max(1);
+    let text_width = usize::from(width.saturating_sub(2));
     let mut lines = Vec::new();
     if let Some(goal) = &standup.report.sprint_goal {
         lines.push(Line::from(Span::styled(
@@ -210,7 +228,9 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
             Style::default().fg(accent()).add_modifier(Modifier::BOLD),
         )));
         if let Some(text) = &goal.goal {
-            lines.push(Line::from(format!("  {text}")));
+            let blank = Span::raw("  ");
+            let style = Style::default();
+            lines.extend(hanging(blank.clone(), blank, text, style, text_width));
         }
         lines.push(Line::from(fill(
             "  goal items: {}/{} done",
@@ -218,23 +238,22 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         )));
         lines.push(Line::from(""));
         if !goal.open.is_empty() {
-            standup_section(&mut lines, "Open goal items", &goal.open);
+            standup_section(&mut lines, "Open goal items", &goal.open, text_width);
         }
     }
-    standup_section(&mut lines, "Yesterday", &standup.report.yesterday);
-    standup_section(&mut lines, "Today", &standup.report.today);
-    standup_section(&mut lines, "Blockers", &standup.report.blockers);
+    standup_section(
+        &mut lines,
+        "Yesterday",
+        &standup.report.yesterday,
+        text_width,
+    );
+    standup_section(&mut lines, "Today", &standup.report.today, text_width);
+    standup_section(&mut lines, "Blockers", &standup.report.blockers, text_width);
+    let lines = wrapped(lines, text_width);
 
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    // Size the popup to the content, capped at 80% of the screen. The line
-    // count uses the same width the paragraph will be rendered at, so a
-    // mostly empty report does not open a mostly empty box.
-    let width = (area.width.saturating_mul(84) / 100)
-        .min(area.width.saturating_sub(2))
-        .max(1);
-    let content_width = width.saturating_sub(2).max(1);
-    let total = paragraph.line_count(content_width);
-    let desired = total.saturating_add(3).max(10) as u16;
+    // Size the popup to the content, capped at 80% of the screen, so a mostly
+    // empty report does not open a mostly empty box.
+    let desired = lines.len().saturating_add(3).max(10) as u16;
     let height = desired
         .min(area.height.saturating_sub(2))
         .min(area.height.saturating_mul(80) / 100)
@@ -268,11 +287,9 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         .constraints([Constraint::Min(4), Constraint::Length(1)])
         .split(inner);
 
-    let max_scroll = total
-        .saturating_sub(usize::from(chunks[0].height))
-        .min(usize::from(u16::MAX)) as u16;
+    let max_scroll = max_scroll(&lines, chunks[0].height);
     let offset = standup.scroll.min(max_scroll);
-    frame.render_widget(paragraph.scroll((offset, 0)), chunks[0]);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
     let message = standup.message.as_deref().unwrap_or_default();
     frame.render_widget(
@@ -284,7 +301,13 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
     max_scroll > 0
 }
 
-fn standup_section(lines: &mut Vec<Line<'static>>, title: &'static str, items: &[StandupItem]) {
+/// Its items in lines of at most `width` columns, aligned behind their keys.
+fn standup_section(
+    lines: &mut Vec<Line<'static>>,
+    title: &'static str,
+    items: &[StandupItem],
+    width: usize,
+) {
     lines.push(Line::from(Span::styled(
         tr(title),
         Style::default().fg(accent()).add_modifier(Modifier::BOLD),
@@ -296,11 +319,12 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &'static str, items: &
         )));
     } else {
         for item in items {
+            let key = Span::styled(
+                format!("  {} ", item.key),
+                Style::default().fg(accent()).add_modifier(Modifier::BOLD),
+            );
+            let blank = blanks(&key);
             let mut spans = vec![
-                Span::styled(
-                    format!("  {} ", item.key),
-                    Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-                ),
                 Span::raw(item.title.clone()),
                 Span::styled(
                     format!("  — {}", tr(item.status.label())),
@@ -330,7 +354,7 @@ fn standup_section(lines: &mut Vec<Line<'static>>, title: &'static str, items: &
                     Style::default().fg(yellow()),
                 ));
             }
-            lines.push(Line::from(spans));
+            lines.extend(hanging_lines(key, blank, [Line::from(spans)], width));
         }
     }
     lines.push(Line::from(""));
@@ -341,6 +365,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use super::document_lines;
     use crate::domain::{BlockedBy, ScrumEvent, Status};
     use crate::service::retro::ProposedAction;
     use crate::service::{StandupItem, standup};
@@ -407,6 +432,27 @@ mod tests {
         let contents = screen(&view, 80, 24);
         assert!(contents.contains("docs/retro/s1.md exists already. Overwrite it, or keep it?"));
         assert!(contents.contains("y Overwrite  • k Keep, counts as held"));
+    }
+
+    #[test]
+    fn a_long_entry_of_a_document_is_aligned_with_its_text() {
+        let markdown =
+            "# title\n## heading\n- **one** two three\n  - [x] four five six\nseven eight";
+        let lines = document_lines(markdown, 15);
+        let rows: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        let expected = [
+            "",
+            "heading",
+            "- one two three",
+            "  - [x] four",
+            "        five",
+            "        six",
+            "seven eight",
+        ];
+        assert_eq!(rows, expected);
+        let rows = document_lines("- 会重试，有记录\n- [边框](a)", 12);
+        let rows: Vec<String> = rows.iter().map(ToString::to_string).collect();
+        assert_eq!(rows, ["- 会重试，有", "  记录", "- [边框](a)"]);
     }
 
     #[test]

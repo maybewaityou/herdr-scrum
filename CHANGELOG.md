@@ -504,6 +504,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An overlay of the TUI keeps its left border over Chinese titles. Where the border
   covered the right half of a character, it was missing from that row. A character that
   is covered by half is now a space.
+- The overlays and the panels of the TUI keep their right border around long Chinese
+  text. A character at the end of a line could reach one column too far and cover it, for
+  example in the standup, the Sprint Review and the Retrospective. Long lines are now also
+  aligned with the text above them there, in the planner and in all fields of the details.
+  The dialog that closes a sprint grows with a long Sprint Goal, which used to push the
+  goal's outcome out of it.
 - With `[ui] locale = "zh"`, everything that the board itself says about an action or a
   reload is in Chinese: in the header and in the standup, Sprint Review and
   Retrospective. Most of it was in English. The errors and warnings of the store, the

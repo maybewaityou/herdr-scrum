@@ -31,6 +31,8 @@ mod theme;
 mod wrap;
 
 #[cfg(test)]
+mod frame_tests;
+#[cfg(test)]
 mod language_tests;
 #[cfg(test)]
 mod test_support;
@@ -316,6 +318,12 @@ fn fit_count(name: &str, count: usize, width: usize) -> String {
     fit_line(Line::from(format!("{name}{count}")), width).to_string()
 }
 
+/// How far down text can be scrolled that is shown in `height` rows.
+fn max_scroll(lines: &[Line<'_>], height: u16) -> u16 {
+    let hidden = lines.len().saturating_sub(usize::from(height));
+    u16::try_from(hidden).unwrap_or(u16::MAX)
+}
+
 fn active_style() -> Style {
     Style::default()
         .fg(on_accent())
@@ -537,17 +545,28 @@ mod tests {
         assert!(cut_left > 0 && cut_right > 0 && at_the_left_edge > 0);
     }
 
-    /// A popup that is cleared in another way can lose its left border.
-    #[test]
-    fn only_clear_popup_uses_the_clear_widget() {
+    /// Fails for every file but this one and `home` that contains `code`.
+    fn assert_only_in(home: &str, code: &str) {
         let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/ui");
         for entry in std::fs::read_dir(directory).expect("directory") {
             let path = entry.expect("entry").path();
-            if path.ends_with("mod.rs") {
+            if path.ends_with("mod.rs") || path.ends_with(home) {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("source");
-            assert!(!source.contains("Clear,"), "{}", path.display());
+            assert!(!source.contains(code), "{}", path.display());
         }
+    }
+
+    /// A popup that is cleared in another way can lose its left border.
+    #[test]
+    fn only_clear_popup_uses_the_clear_widget() {
+        assert_only_in("mod.rs", "Clear,");
+    }
+
+    /// Chinese text that ratatui wraps can cover the right border.
+    #[test]
+    fn only_the_wrap_module_breaks_text_into_lines() {
+        assert_only_in("wrap.rs", "Wrap {");
     }
 }
