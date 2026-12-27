@@ -1040,6 +1040,7 @@ const KEPT: &[&str] = &[
     "End",
     "Enter",
     "Esc",
+    "Herdr",
     "Home",
     "Markdown",
     "PgDn",

@@ -36,6 +36,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::BulkDone => "; move Review items one at a time, \
              or pass --force to skip the merge/cleanup gate"
             .to_string(),
+        Refusal::InAnotherSession { .. } => "; run this command there".to_string(),
     };
     Some(format!("{refusal}{advice}"))
 }
