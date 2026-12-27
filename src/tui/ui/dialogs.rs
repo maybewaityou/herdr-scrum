@@ -11,7 +11,7 @@ use ratatui::widgets::{
 };
 
 use super::i18n::{Locale, fill, locale, status_label, tr};
-use super::theme::accent;
+use super::theme::{accent, hint_text, muted_text};
 use super::wrap::hanging;
 use super::{active_style, centered_rect, centered_rect_fixed};
 use crate::domain::{
@@ -141,7 +141,7 @@ pub(super) fn draw_done_modal(
             } else {
                 Line::from(Span::styled(
                     tr("accepting runs the checks not yet passed on this commit"),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(muted_text()),
                 ))
             });
         }
@@ -215,7 +215,7 @@ fn verdict_color(met: Option<bool>) -> Color {
     match met {
         Some(true) => Color::Green,
         Some(false) => Color::Red,
-        None => Color::DarkGray,
+        None => muted_text(),
     }
 }
 
@@ -239,7 +239,7 @@ pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<
     }
     let sources = Span::styled(
         format!("({})", sources.join(", ")),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(muted_text()),
     );
     match lines.last_mut() {
         Some(last) if last.width() + 2 + sources.width() <= width => {
@@ -316,7 +316,7 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
         ),
         Span::styled(
             format!("  [g] {}", tr("change")),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(hint_text()),
         ),
     ]));
     lines.push(Line::from(""));
@@ -370,7 +370,7 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
     };
     lines.push(Line::from(Span::styled(
         tr("I and T open them at any time."),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(muted_text()),
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(tr(choices)));
