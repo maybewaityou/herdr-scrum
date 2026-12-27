@@ -343,6 +343,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- What you write in your editor is no longer lost when it cannot be saved. If a field is
+  wrong, the title is empty, the database refuses the item or the editor exits with an
+  error, `item edit` and `e` in the TUI keep the text. They say which fields are wrong
+  and where the text is, and the next edit of the item goes on from it, with the reason
+  above the text. Until then the details of the item show the reason and where it is.
+  Emptying the file discards it. `retro write --draft` keeps your notes in the same way,
+  also when you answer no, and then does not ask the planner again. In the forms of the
+  TUI and its Retrospective, the text stays there if the editor fails.
+- `item edit` without flags and `e` no longer drop a line above `# Description` that is no
+  field, such as a misspelled name or a description without its heading. They say so
+  instead of saving the item without it.
+- An item can only be open in one editor at a time. The second one used to overwrite what
+  the first one had saved.
+- `$VISUAL` or `$EDITOR` counts as not set if it is empty. The text itself used to be run
+  as a command.
 - Sending a message with `p` in the TUI no longer stops the board until Herdr answers,
   which can take up to 90 seconds. The form closes at once and the card says
   `messaging…`; until the message has arrived, other actions such as a second message, a
