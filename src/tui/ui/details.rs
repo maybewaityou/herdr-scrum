@@ -62,7 +62,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
 
         if let Some(description) = &item.description {
-            lines.push(Line::from(format!("description: {description}")));
+            let style = Style::default();
+            lines.extend(panel_field("description:", description, style, width));
         }
         let acceptance = view.acceptance(item);
         if acceptance.is_judged() {
@@ -74,10 +75,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         match view.completions.get(&item.id) {
             Some(Completion::Reported { summary, .. }) => {
-                for (index, text_line) in summary.lines().enumerate() {
-                    let label = if index == 0 { "report:" } else { "" };
-                    lines.push(Line::from(format!("{label:<13}{text_line}")));
-                }
+                lines.extend(panel_field("report:", summary, Style::default(), width));
             }
             Some(Completion::Missing) => {
                 lines.push(Line::from(Span::styled(
@@ -87,28 +85,16 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
-        if let Some((verdict, note)) = review_text(view, item.id) {
-            let note = note.map(|note| format!(" · {note}")).unwrap_or_default();
-            let text = format!("{verdict}{note}");
+        if let Some(outcome) = review_text(view, item.id) {
+            let text = with_note(outcome);
             lines.extend(panel_field("review:", &text, Style::default(), width));
         }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
             lines.extend(panel_field("accepted:", &accepted, Style::default(), width));
         }
-        if let Some(finalize) = view.finalize(item.id)
-            && finalize.state != FinalizeState::Cancelled
-        {
-            let note = finalize
-                .note
-                .as_deref()
-                .map(|note| format!(" · {note}"))
-                .unwrap_or_default();
-            lines.push(Line::from(format!(
-                "finalize:    {} · {}{}",
-                tr(finalize.state.label()),
-                finalize.agent,
-                note
-            )));
+        if let Some(outcome) = finalize_text(view, item.id) {
+            let text = with_note(outcome);
+            lines.extend(panel_field("finalize:", &text, Style::default(), width));
         }
         if let Some(round) = view.checks.get(&item.id) {
             lines.push(Line::from(Span::styled(
@@ -352,23 +338,18 @@ pub(super) fn draw_item_detail(
 
     if let Some(review) = view.auto_review(item) {
         detail_section(&mut lines, "Automatic Review");
-        let blank = Span::raw("  ");
         let yellow = Style::default().fg(Color::Yellow);
-        let text = auto_review_text(review);
-        lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
+        lines.extend(section_text(&auto_review_text(review), yellow, text_width));
     }
     if let Some(finalize) = view.stopped_finalize(item) {
         detail_section(&mut lines, "Finalizer");
-        let blank = Span::raw("  ");
         let yellow = Style::default().fg(Color::Yellow);
         let text = stopped_finalize_text(finalize);
-        lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
+        lines.extend(section_text(&text, yellow, text_width));
     }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
-        for text_line in description.lines() {
-            lines.push(Line::from(format!("  {text_line}")));
-        }
+        lines.extend(section_text(description, Style::default(), text_width));
     }
     let acceptance = view.acceptance(item);
     if !acceptance.is_empty() {
@@ -379,9 +360,7 @@ pub(super) fn draw_item_detail(
     match view.completions.get(&item.id) {
         Some(Completion::Reported { summary, .. }) => {
             detail_section(&mut lines, "Completion Report");
-            for text_line in summary.lines() {
-                lines.push(Line::from(format!("  {text_line}")));
-            }
+            lines.extend(section_text(summary, Style::default(), text_width));
         }
         Some(Completion::Missing) => {
             detail_section(&mut lines, "Completion Report");
@@ -393,12 +372,17 @@ pub(super) fn draw_item_detail(
         None => {}
     }
 
-    if let Some((verdict, note)) = review_text(view, item.id) {
-        detail_section(&mut lines, "Agent review");
-        lines.push(Line::from(format!("  {verdict}")));
+    for (title, outcome) in [
+        ("Agent review", review_text(view, item.id)),
+        ("Finalizer", finalize_text(view, item.id)),
+    ] {
+        let Some((outcome, note)) = outcome else {
+            continue;
+        };
+        detail_section(&mut lines, title);
+        lines.push(Line::from(format!("  {outcome}")));
         if let Some(note) = note {
-            let (blank, style) = (Span::raw("  "), Style::default());
-            lines.extend(hanging(blank.clone(), blank, note, style, text_width));
+            lines.extend(section_text(note, Style::default(), text_width));
         }
     }
 
@@ -555,6 +539,21 @@ fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)>
     Some((verdict, review.note.as_deref()))
 }
 
+/// How the merge of an item stands and who does it, and the Finalizer's note.
+fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+    let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
+    let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
+    let state = tr(finalize.state.label());
+    let outcome = format!("{state} · {}", finalize.agent);
+    Some((outcome, finalize.note.as_deref()))
+}
+
+/// An outcome and its note as the text of one field.
+fn with_note((outcome, note): (String, Option<&str>)) -> String {
+    let note = note.map(|note| format!(" · {note}"));
+    outcome + &note.unwrap_or_default()
+}
+
 /// For an item that was accepted without the human.
 fn accepted_text(events: &[ItemEvent]) -> Option<String> {
     let event = automatic_acceptance(events)?;
@@ -604,7 +603,14 @@ fn detail_field(label: &'static str, value: &str) -> Line<'static> {
 /// A field of the panel, with its further lines aligned.
 fn panel_field(label: &str, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let label = Span::styled(format!("{label:<13}"), style);
-    hanging(label, Span::raw(" ".repeat(13)), text, style, width)
+    let blank = Span::raw(" ".repeat(13));
+    hanging(label, blank, text.trim_end(), style, width)
+}
+
+/// Text in a section of the overlay, with its further lines aligned.
+fn section_text(text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
+    let blank = Span::raw("  ");
+    hanging(blank.clone(), blank, text.trim_end(), style, width)
 }
 
 /// An entry of the history, with its note.
@@ -1081,6 +1087,148 @@ mod tests {
                 let note = &cells[event.expect("the event") + 1..];
                 assert_wrapped(&entry_rows(note, "    ").0, text);
             }
+        }
+    }
+
+    /// Puts a text into one field of the first item.
+    type Fill = fn(&mut BoardView, &str);
+
+    const DESCRIPTION: Fill = |view, text| view.items[0].description = Some(text.to_string());
+    const REPORT: Fill = |view, text| {
+        let report = Completion::Reported {
+            event_id: 2,
+            at: "2026-12-10T00:01:00Z".to_string(),
+            summary: text.to_string(),
+        };
+        view.completions.insert(1, report);
+    };
+    const MERGE_NOTE: Fill = |view, text| {
+        let mut finalize = pending_finalize(1);
+        finalize.state = FinalizeState::Completed;
+        finalize.note = Some(text.to_string());
+        view.finalizes.insert(1, finalize);
+    };
+
+    /// The panel on a screen of `width` columns, and the overlay on another one:
+    /// the rows inside their frames.
+    fn both_detail_views(fill: Fill, text: &str, width: [u16; 2]) -> [Vec<Vec<String>>; 2] {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        fill(&mut view, text);
+        let detail = ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: 0,
+        };
+        let panel = screen_cells(width[0], 60, |frame| {
+            draw_details(frame, &view, frame.area());
+        });
+        let overlay = screen_cells(width[1], 60, |frame| {
+            draw_item_detail(frame, &view, &detail, frame.area());
+        });
+        [panel, overlay].map(|cells| {
+            let inside =
+                |row: &Vec<String>| row.split(|cell| cell == "│").nth(1).map(<[_]>::to_vec);
+            cells.iter().filter_map(inside).collect()
+        })
+    }
+
+    #[test]
+    fn text_keeps_its_lines_and_indentation_in_both_detail_views() {
+        let text = "上传失败时：\n\n- 自动重试三次\n  - 每次重试之前先等待几秒钟，\
+                    等待的时间一次比一次长，直到最后一次为止\n\tcargo test\n\n\
+                    重试全部失败时，用户能看到失败原因和重试按钮，按钮在手机上也能点到，\
+                    而且不会挡住其他内容。\n";
+        let further = [
+            "",
+            "- 自动重试三次",
+            "  - 每次重试之前先等待几秒钟，等待的时间一次比",
+            "  一次长，直到最后一次为止",
+            "    cargo test",
+            "",
+            "重试全部失败时，用户能看到失败原因和重试按钮，",
+            "按钮在手机上也能点到，而且不会挡住其他内容。",
+        ];
+        for (fill, before) in [
+            (DESCRIPTION, "description: "),
+            (REPORT, "report:      "),
+            (MERGE_NOTE, "finalize:    finalized · finalize-s-1 · "),
+        ] {
+            // Both have room for 46 columns of text.
+            let [panel, overlay] = both_detail_views(fill, text, [61, 60]);
+            // An empty row stands before the next section of the overlay.
+            for (cells, before, left, gap) in [(panel, before, 13, 0), (overlay, "  ", 2, 1)] {
+                let rows = cells.iter().map(|row| row.concat().trim_end().to_string());
+                let rows: Vec<String> = rows.collect();
+                let first = format!("{before}上传失败时：");
+                let at = rows.iter().position(|row| *row == first);
+                let at = at.unwrap_or_else(|| panic!("no {first}: {rows:#?}")) + 1;
+                let aligned =
+                    further.map(|line| format!("{:left$}{line}", "").trim_end().to_string());
+                let end = at + aligned.len();
+                assert_eq!(rows[at..end], aligned, "{rows:#?}");
+                // The line break at the end does not add an empty row.
+                assert_ne!(rows[end + gap], "", "{rows:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_paragraphs_are_aligned_in_both_detail_views() {
+        for text in LONG_ENTRIES {
+            for (fill, label, outcome) in [
+                (DESCRIPTION, "description: ", ""),
+                (REPORT, "report:      ", ""),
+                (MERGE_NOTE, "finalize:    ", "finalized · finalize-s-1 · "),
+            ] {
+                for width in [80, 104] {
+                    let [panel, overlay] = both_detail_views(fill, text, [width; 2]);
+                    let shown = format!("{outcome}{text}");
+                    assert_wrapped(&entry_rows(&panel, label).0, &shown);
+
+                    let start: String = text.chars().take(4).collect();
+                    let starts =
+                        |row: &Vec<String>| row.concat().starts_with(&format!("  {start}"));
+                    let at = overlay.iter().position(starts).expect("the text");
+                    assert_wrapped(&entry_rows(&overlay[at..], "  ").0, text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_note_of_a_failed_merge_is_shown_once_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let mut finalize = pending_finalize(1);
+        finalize.state = FinalizeState::Failed;
+        finalize.note = Some("2 tests fail".to_string());
+        finalize.finished_at = Some("2026-12-10T00:05:00Z".to_string());
+        view.finalizes.insert(1, finalize);
+        let failure = |id, at: &str, note: &str| ItemEvent {
+            id,
+            item_id: 1,
+            at: at.to_string(),
+            kind: "finalize_failed".to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+        };
+        let events = vec![
+            failure(1, "2026-12-10T00:01:00Z", "a conflict"),
+            failure(2, "2026-12-10T00:05:00Z", "2 tests fail"),
+        ];
+        view.events.insert(1, events.clone());
+        let panel = panel(&view).join("\n");
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events,
+            scroll: 0,
+        });
+        for shown in [panel, render(&view, 60)] {
+            assert!(shown.contains("finalize failed · finalize-s-1"), "{shown}");
+            assert_eq!(shown.matches("2 tests fail").count(), 1, "{shown}");
+            assert_eq!(shown.matches("a conflict").count(), 1, "{shown}");
         }
     }
 

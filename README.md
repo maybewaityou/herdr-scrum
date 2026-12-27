@@ -439,7 +439,8 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
 `◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority.
+`5·P1` or only the priority. In its title it shortens the status and keeps the number of
+items: `In Pr… (12)`.
 
 The board can run the whole sprint loop without the CLI:
 
@@ -1820,6 +1821,9 @@ description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it,
 Enter closes it. Background refreshes leave the popup untouched so the text
 does not shift while it is being read, except that an async review or finalize
 round changing state refreshes it once in place (scroll position kept).
+The panel and the popup keep the line breaks and the indentation of the
+description, the Completion Report and the notes of the Reviewer and the
+Finalizer, and align long lines when they wrap.
 
 Moving through the `m` picker keeps the blocking semantics: choosing Blocked
 opens the same reason prompt as `b` and records `blocked_by=human`; moving a

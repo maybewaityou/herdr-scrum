@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::{EventKind, ItemEvent};
+
 /// Lifecycle of one finalize round (merge + cleanup before Done).
 ///
 /// A pending round belongs to a live finalizer agent, which may have stopped (see
@@ -110,6 +112,15 @@ impl ItemFinalize {
     /// come until a human goes on without it.
     pub fn has_stopped(&self) -> bool {
         self.is_pending() && self.stopped_at.is_some()
+    }
+
+    /// Whether `event` is the entry in the history for the failure of this round.
+    /// It repeats the note.
+    pub fn is_recorded_in(&self, event: &ItemEvent) -> bool {
+        // Both get the same timestamp, see `record_failure` in the store.
+        self.state == FinalizeState::Failed
+            && event.is(EventKind::FinalizeFailed)
+            && self.finished_at.as_ref() == Some(&event.at)
     }
 
     /// Label for the CLI and the details.

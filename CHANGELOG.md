@@ -338,6 +338,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `item new` and `item edit` take values for `--desc` and `--accept` that start with
   `-`, such as a list. They used to fail with `unexpected argument`.
 - The details panel of the TUI scrolls to its last line, even when long text wraps.
+- The details panel of the TUI keeps the line breaks and the indentation of the
+  description, which used to run together into one paragraph. There and in the full
+  details (`Enter`), long lines of the description, the Completion Report and the
+  finalizer's note are aligned when they wrap, in Chinese too.
+- The full details (`Enter`) show how the merge of an item stands, with the finalizer's
+  note. The note of a successful merge was only in the panel. The note of a failed one is
+  no longer repeated in the history below it.
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
@@ -451,6 +458,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   gray, which Tokyo Night makes almost as dark as its background. The key hints now have
   the colour of those in the footer. `theme = "mono"` still uses only the colours of the
   terminal, with gray instead of dark gray for the text.
+- The columns of the TUI show their number of items in a narrow window too, also with the
+  Cancelled and Archived columns. It was cut off first, for example at 80 columns. Now the
+  status is shortened instead, as in `In Pr… (12)`.
 - An overlay of the TUI keeps its left border over Chinese titles. Where the border
   covered the right half of a character, it was missing from that row. A character that
   is covered by half is now a space.
