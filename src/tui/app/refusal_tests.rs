@@ -164,6 +164,23 @@ fn the_definition_of_ready() {
 }
 
 #[test]
+fn the_order_of_done() {
+    let mut app = board("", &[Status::Review]);
+    app.store
+        .move_item(app.board.id, "S-1", Status::Done)
+        .expect("move");
+    load_all_items(&mut app);
+    app.select_item("S-1");
+    assert_eq!(
+        refused(&mut app, |app| press(app, KeyCode::Char('['))),
+        [
+            "Done is sorted by completion time; its items cannot be reordered",
+            "“完成”列按完成时间排序，不能调整其中工作项的顺序",
+        ]
+    );
+}
+
+#[test]
 fn a_failed_check_of_the_definition_of_done() {
     let checks = r#"
         [dod]
