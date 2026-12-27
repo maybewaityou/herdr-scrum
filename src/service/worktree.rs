@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use anyhow::anyhow;
+
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
 
@@ -46,6 +48,81 @@ pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
     let repo = board.repo_root.as_deref().map(Path::new)?;
     let branch = super::start::worktree_branch(board, item);
     find_worktree_path(&worktree_listing(repo)?, &branch)
+}
+
+/// The Base Branch of an item about to start on the worktree branch `branch`.
+///
+/// While that branch exists, a restart continues the work on it, so the base
+/// recorded by the first start still holds. Otherwise the branch is cut anew,
+/// from the `configured` base (see [`crate::config::Config::base_branch_for`]) or
+/// else from the one the main checkout is on.
+pub(super) fn base_branch_for_start(
+    repo: &Path,
+    item: &Item,
+    branch: &str,
+    configured: Option<&str>,
+) -> anyhow::Result<String> {
+    if let Some(recorded) = &item.base_branch
+        && local_branch_exists(repo, branch)
+    {
+        if !local_branch_exists(repo, recorded) {
+            return Err(anyhow!(
+                "{} was started from {recorded}, which no longer exists; restore that branch, \
+                 or remove the item's worktree and its branch {branch} to start over",
+                item.key
+            ));
+        }
+        return Ok(recorded.clone());
+    }
+    let base = configured_or_current_branch(repo, configured)?;
+    if !local_branch_exists(repo, &base) {
+        return Err(anyhow!(
+            "base branch {base} does not exist in {} or has no commit yet; \
+             create it, or set [worktree] base_branch to another local branch",
+            repo.display()
+        ));
+    }
+    Ok(base)
+}
+
+/// The Base Branch of an item whose work already is on its worktree branch.
+///
+/// Items started by a version that did not record it get what a start would
+/// use now.
+pub(super) fn started_base_branch(
+    repo: &Path,
+    item: &Item,
+    configured: Option<&str>,
+) -> anyhow::Result<String> {
+    match &item.base_branch {
+        Some(recorded) => Ok(recorded.clone()),
+        None => configured_or_current_branch(repo, configured),
+    }
+}
+
+fn configured_or_current_branch(repo: &Path, configured: Option<&str>) -> anyhow::Result<String> {
+    if let Some(configured) = configured {
+        return Ok(configured.to_string());
+    }
+    worktree_listing(repo)
+        .and_then(|listing| main_checkout_branch(&listing))
+        .ok_or_else(|| {
+            anyhow!(
+                "no base branch: the main checkout of {} is not on a branch; \
+                 set [worktree] base_branch",
+                repo.display()
+            )
+        })
+}
+
+pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{branch}^{{commit}}"))
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 
 /// The path and dirtiness of the linked worktree checked out on `branch`.
@@ -96,6 +173,16 @@ fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The branch of the main checkout, which `git worktree list` puts first.
+/// `None` when its HEAD is detached.
+fn main_checkout_branch(listing: &str) -> Option<String> {
+    listing
+        .lines()
+        .take_while(|line| !line.trim().is_empty())
+        .find_map(|line| line.strip_prefix("branch refs/heads/"))
+        .map(|name| name.trim().to_string())
 }
 
 fn worktree_is_dirty(path: &Path) -> Option<bool> {
@@ -206,6 +293,78 @@ detached
         std::fs::write(worktree.join("untracked.txt"), "two\n").expect("write");
         let (_, dirty) = worktree_state(&repo, "scrum/demo/s-12").expect("worktree state");
         assert!(dirty);
+    }
+
+    #[test]
+    fn the_current_branch_is_that_of_the_main_checkout() {
+        let listing = "\
+worktree /repo
+HEAD 1111111
+branch refs/heads/feat/login
+
+worktree /repo/.worktrees/s-12
+HEAD 2222222
+branch refs/heads/scrum/demo/s-12
+
+";
+        assert_eq!(main_checkout_branch(listing).as_deref(), Some("feat/login"));
+        let detached = listing.replacen("branch refs/heads/feat/login", "detached", 1);
+        assert_eq!(main_checkout_branch(&detached), None);
+    }
+
+    #[test]
+    fn a_recorded_base_holds_for_as_long_as_the_items_branch_exists() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.email", "test@example.com"]);
+        git(repo, &["config", "user.name", "Test"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(repo, &["branch", "develop"]);
+        git(repo, &["branch", "scrum/demo/s-1"]);
+        let mut store = crate::store::Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(repo))
+            .expect("board");
+        let new = crate::domain::NewItem {
+            kind: crate::domain::ItemKind::Task,
+            title: "task".to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        };
+        let mut item = store.create_item(board.id, &new, None).expect("item");
+        let start = |item: &Item| {
+            base_branch_for_start(repo, item, "scrum/demo/s-1", Some("develop"))
+                .map_err(|error| error.to_string())
+        };
+
+        // Started by a version that recorded nothing.
+        assert_eq!(start(&item).as_deref(), Ok("develop"));
+        let started = |configured| started_base_branch(repo, &item, configured).expect("base");
+        assert_eq!(started(Some("develop")), "develop");
+        assert_eq!(started(None), "main");
+
+        item.base_branch = Some("old".to_string());
+        let error = start(&item).expect_err("the base is gone");
+        assert!(error.contains("started from old"), "{error}");
+
+        git(repo, &["branch", "old"]);
+        assert_eq!(start(&item).as_deref(), Ok("old"));
+
+        git(repo, &["branch", "-q", "-D", "scrum/demo/s-1"]);
+        assert_eq!(start(&item).as_deref(), Ok("develop"));
     }
 
     fn git(repo: &Path, args: &[&str]) {

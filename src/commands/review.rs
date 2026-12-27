@@ -50,6 +50,7 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             agent_args,
             dry_run: args.dry_run,
             workspace_mode: config.workspace_mode_for(&board.slug),
+            base_branch: config.base_branch_for(&board.slug),
             language: config.agent_language(),
             dod: config.dod_for(&board.slug).items.clone(),
         },

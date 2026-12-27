@@ -16,6 +16,7 @@ use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_work
 use super::completion::{report_instructions, review_section};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
+use super::worktree::{base_branch_for_start, local_branch_exists, started_base_branch};
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
@@ -24,6 +25,9 @@ pub struct StartOptions {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub workspace_mode: WorkspaceMode,
+    /// Configured Base Branch for items without a recorded one; `None` means
+    /// the main checkout's current branch.
+    pub base_branch: Option<String>,
     /// Custom task brief; `None` uses the built-in template in
     /// [`StartOptions::language`].
     pub prompt_template: Option<String>,
@@ -42,6 +46,7 @@ impl Default for StartOptions {
             agent_args: Vec::new(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
+            base_branch: None,
             prompt_template: None,
             language: AgentLanguage::English,
             dod: Vec::new(),
@@ -62,6 +67,9 @@ pub struct StartOutcome {
     pub workspace_mode: String,
     /// Branch used in worktree mode; `None` in the other modes.
     pub branch: Option<String>,
+    /// Branch the work starts from and is merged back into; `None` when there
+    /// is nothing to merge.
+    pub base_branch: Option<String>,
     /// Checkout path of the worktree, once known.
     pub worktree_path: Option<String>,
     pub prompt: String,
@@ -169,6 +177,10 @@ pub fn start_item(
         branch,
     } = resolve_launch(board, item, options.workspace_mode, item_label(item))?;
     let repo = Path::new(repo_root);
+    let base_branch = branch
+        .as_deref()
+        .map(|branch| base_branch_for_start(repo, item, branch, options.base_branch.as_deref()))
+        .transpose()?;
     let herdr = Herdr::new();
 
     if options.dry_run {
@@ -182,6 +194,7 @@ pub fn start_item(
             tab_label,
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
+            base_branch,
             worktree_path: None,
             prompt: build_prompt_with_dod(
                 item,
@@ -226,6 +239,11 @@ pub fn start_item(
 
     let agent_name = unique_agent_name(&agent_name_base("scrum", board, &item), &herdr)?;
 
+    // Before the worktree exists: when the agent then fails to boot, the branch
+    // stays behind, and the next start has to know what it was cut from.
+    if let Some(base_branch) = &base_branch {
+        store.record_base_branch(board.id, &item.key, base_branch)?;
+    }
     let target = create_target(
         store,
         &herdr,
@@ -236,6 +254,7 @@ pub fn start_item(
         &tab_label,
         &workspace_label,
         branch.as_deref(),
+        base_branch.as_deref(),
     )?;
 
     // The brief must point at the checkout the agent will work in.
@@ -303,6 +322,7 @@ pub fn start_item(
         tab_label,
         workspace_mode: effective_mode.as_str().to_string(),
         branch,
+        base_branch,
         worktree_path: target.worktree_path,
         prompt,
         agent_args: options.agent_args.clone(),
@@ -328,6 +348,8 @@ pub struct ReviewOptions {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub workspace_mode: WorkspaceMode,
+    /// Configured Base Branch, as in [`StartOptions::base_branch`].
+    pub base_branch: Option<String>,
     /// Language for the brief and the reviewer's replies.
     pub language: AgentLanguage,
     /// Definition of Done entries the reviewer must judge one by one.
@@ -341,6 +363,7 @@ impl Default for ReviewOptions {
             agent_args: Vec::new(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
+            base_branch: None,
             language: AgentLanguage::English,
             dod: Vec::new(),
         }
@@ -381,6 +404,11 @@ pub fn request_review(
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
+    // Without a base the brief falls back to "the branch point": an item from
+    // before the base was recorded can still be reviewed on a detached HEAD.
+    let base_branch = branch
+        .as_deref()
+        .and_then(|_| started_base_branch(repo, item, options.base_branch.as_deref()).ok());
     let herdr = Herdr::new();
     let token = agent_token();
     let completion = store.completion(item)?;
@@ -393,6 +421,7 @@ pub fn request_review(
             &board.slug,
             &token,
             branch.as_deref(),
+            base_branch.as_deref(),
             &options.language,
             &options.dod,
         );
@@ -406,6 +435,7 @@ pub fn request_review(
             tab_label,
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
+            base_branch,
             worktree_path: None,
             prompt,
             agent_args: options.agent_args.clone(),
@@ -459,6 +489,7 @@ pub fn request_review(
         &tab_label,
         &workspace_label,
         branch.as_deref(),
+        base_branch.as_deref(),
     )?;
 
     let prompt_repo = target
@@ -472,6 +503,7 @@ pub fn request_review(
         &board.slug,
         &token,
         branch.as_deref(),
+        base_branch.as_deref(),
         &options.language,
         &options.dod,
     );
@@ -486,7 +518,7 @@ pub fn request_review(
         reviewer_workspace: Some(&target.workspace_id),
         reviewer_tab: target.tab_id.as_deref(),
         token: &token,
-        base_ref: None,
+        base_ref: base_branch.as_deref(),
         head_ref: branch.as_deref(),
     }) {
         close_start_target(&herdr, &target);
@@ -526,6 +558,7 @@ pub fn request_review(
         tab_label,
         workspace_mode: effective_mode.as_str().to_string(),
         branch,
+        base_branch,
         worktree_path: target.worktree_path,
         prompt,
         agent_args: options.agent_args.clone(),
@@ -560,6 +593,7 @@ fn build_review_prompt(
     board_slug: &str,
     token: &str,
     branch: Option<&str>,
+    base_branch: Option<&str>,
     language: &AgentLanguage,
     dod: &[DodItem],
 ) -> String {
@@ -572,18 +606,30 @@ fn build_review_prompt(
     let description = item.description.as_deref().unwrap_or(none);
     let report = review_section(completion, language);
     let scrum = own_command();
+    let inspect = match (language.is_chinese(), branch, base_branch) {
+        (true, Some(branch), Some(base)) => format!(
+            "`git log --oneline {base}..{branch}` 和 `git diff {base}...{branch}`（`{base}` 是它的基础分支）"
+        ),
+        (false, Some(branch), Some(base)) => format!(
+            "`git log --oneline {base}..{branch}` and `git diff {base}...{branch}` \
+             (`{base}` is its Base Branch)"
+        ),
+        (true, ..) => "`git log --oneline -20` 和针对分叉点的 `git diff`".to_string(),
+        (false, ..) => {
+            "`git log --oneline -20` and `git diff` against the branch point".to_string()
+        }
+    };
     let diff_hint = match (language.is_chinese(), branch) {
         (true, Some(branch)) => format!(
-            "工作位于分支 `{branch}` 上。用 `git log --oneline -20` 和针对分叉点的 `git diff` 检查它。\
+            "工作位于分支 `{branch}` 上。用 {inspect} 检查它。\
              同时运行 `git status` 和 `git diff HEAD`：未提交的改动不在分支上，也不会被合并，\
              因此如果实现依赖这些改动，请驳回审核。"
         ),
         (true, None) => "用 `git status`、`git diff` 和 `git log` 检查工作区。".to_string(),
         (false, Some(branch)) => format!(
-            "The work is on branch `{branch}`. Inspect it with `git log --oneline -20` and \
-             `git diff` against the branch point. Also run `git status` and `git diff HEAD`: \
-             uncommitted changes are not on the branch and will not be merged, so reject the \
-             review if the implementation depends on them."
+            "The work is on branch `{branch}`. Inspect it with {inspect}. Also run `git status` \
+             and `git diff HEAD`: uncommitted changes are not on the branch and will not be \
+             merged, so reject the review if the implementation depends on them."
         ),
         (false, None) => {
             "Inspect the working tree with `git status`, `git diff`, and `git log`.".to_string()
@@ -789,6 +835,7 @@ fn create_target(
     tab_label: &str,
     workspace_label: &str,
     branch: Option<&str>,
+    base_branch: Option<&str>,
 ) -> anyhow::Result<StartTarget> {
     match mode {
         WorkspaceMode::Shared => create_shared_tab(store, herdr, board, repo, tab_label)
@@ -818,7 +865,7 @@ fn create_target(
         }
         WorkspaceMode::Worktree => {
             let branch = branch.expect("worktree mode always has a branch");
-            worktree_target(herdr, item, repo, branch, workspace_label)
+            worktree_target(herdr, item, repo, branch, base_branch, workspace_label)
         }
     }
 }
@@ -1097,6 +1144,7 @@ fn worktree_target(
     item: &Item,
     repo: &Path,
     branch: &str,
+    base_branch: Option<&str>,
     label: &str,
 ) -> anyhow::Result<StartTarget> {
     let listed = match herdr.worktree_list(repo) {
@@ -1135,8 +1183,10 @@ fn worktree_target(
         return target_from_worktree(herdr, opened, Some(path));
     }
 
+    // Herdr checks out a branch that already exists; only a new one has a base.
+    let base = base_branch.filter(|_| !local_branch_exists(repo, branch));
     let created = herdr
-        .worktree_create(repo, branch, label)
+        .worktree_create(repo, branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
     target_from_worktree(herdr, created, None)
 }
@@ -1547,6 +1597,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            base_branch: None,
             goal_item: false,
         }
     }
@@ -1708,6 +1759,39 @@ mod tests {
                 "S-12|Fix login timeout|task|2|3|/repo|Session expires too early.|Users stay signed in for 24h."
             )
         );
+    }
+
+    #[test]
+    fn the_review_brief_names_the_diff_in_both_languages() {
+        let brief = |base, language: AgentLanguage| {
+            let branch = Some("scrum/demo/s-12");
+            build_review_prompt(
+                &item(),
+                None,
+                "/repo",
+                "demo",
+                "token",
+                branch,
+                base,
+                &language,
+                &[],
+            )
+        };
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            let prompt = brief(Some("develop"), language.clone());
+            assert!(
+                prompt.contains("`git diff develop...scrum/demo/s-12`"),
+                "{prompt}"
+            );
+            assert!(
+                prompt.contains("`git log --oneline develop..scrum/demo/s-12`"),
+                "{prompt}"
+            );
+            assert!(prompt.contains("`git diff HEAD`"), "{prompt}");
+
+            let unknown = brief(None, language);
+            assert!(unknown.contains("`git log --oneline -20`"), "{unknown}");
+        }
     }
 
     #[test]

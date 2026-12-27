@@ -39,7 +39,7 @@ Consequences for agents:
 |---|---|
 | `item new <title> [flags]` | Create an item |
 | `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
-| `item show <key> [--json]` | One item plus events and dependency keys |
+| `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
 | `item move <key> review (--summary TEXT\|--summary-file FILE) [--json]` | Move to Review with a Completion Report |
 | `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
@@ -570,7 +570,7 @@ agent instead of moving the item:
 
 ```toml
 [worktree]
-base_branch = "main"      # default: the source checkout's current branch
+base_branch = "main"      # default: the main checkout's current branch
 
 [finalize]
 agent = "claude"          # unset: Done is immediate
@@ -581,8 +581,13 @@ merge_args = ["--no-ff"]  # default
 both are set. A board can have its own values, see
 [Configuration](#configuration-relevant-to-agents).
 
-The agent merges the item's worktree branch (`scrum/<board>/<key>`) into the
-base and then runs:
+`base_branch` counts when an item starts in `worktree` mode: its branch
+(`scrum/<board>/<key>`) is cut from there and the Base Branch is recorded on the
+item (`item show --json` → `.item.base_branch`). Later changes to the setting do
+not affect it, and a restart keeps it while the item's branch exists. The start
+fails if that branch does not exist locally.
+
+The agent merges the item's branch into the recorded Base Branch and then runs:
 
 ```bash
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>

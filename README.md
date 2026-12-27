@@ -36,7 +36,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 ## Requirements
 
 - Herdr `>= 0.9.5`
-- Rust `1.89+` (for a local build)
+- Rust `1.89+` (Herdr builds the plugin from source)
 - macOS or Linux
 
 ## Install
@@ -63,21 +63,6 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 
 Every `herdr plugin update` installs into a new directory and then moves this
 link along.
-
-To use a prebuilt binary instead, clone the repository and download the
-matching release asset into its `target/release/`:
-
-```bash
-git clone https://github.com/maybewaityou/herdr-scrum
-cd herdr-scrum
-./scripts/install.sh
-herdr plugin link "$PWD"
-```
-
-The script verifies the asset's SHA-256 and refuses to overwrite an existing
-binary unless `--force` is passed; `--version vX.Y.Z` pins a release. Linux
-arm64 currently has no prebuilt asset, so build it with
-`cargo build --release`.
 
 ## Local development
 
@@ -489,6 +474,16 @@ board's `repo_root` is not inside a Git work tree (for example a workspace
 directory holding several repositories), the start falls back to the default
 `shared` mode and reports a warning instead of failing.
 
+A new item branch is cut from the item's **Base Branch**, whatever the main
+checkout is on: `[boards.<slug>.worktree] base_branch`, else the global
+`[worktree] base_branch`, else the branch of the main checkout. The start
+records it on the item, and the reviewer's diff and the finalize merge use the
+recorded branch, so changing the setting only affects items started later. A
+restart keeps it for as long as the item's branch exists. `item show` and the
+TUI details show it. The start is refused if the branch does not exist locally,
+or if none is configured and the main checkout is on a detached HEAD. In
+`shared` and `per-item` mode there is no Base Branch, because nothing is merged.
+
 In `worktree` mode the reviewer diff and the finalize merge are based on
 commits, so the built-in task brief asks the agent to commit its work on the
 item's branch; moving a worktree item into Review prints a warning when its
@@ -582,7 +577,7 @@ agent = "codex"     # default reviewer; falls back to default_agent_kind, then c
 auto_done = false   # true: Review -> Done on an approved agent verdict
 
 [worktree]
-# base_branch = "main"  # merge into this branch; default: the source checkout's current one
+# base_branch = "main"  # new worktrees start here and merge back; default: the main checkout's current branch
 
 [finalize]
 # agent = "claude"   # unset: Done is immediate; set: merge/cleanup before Done
@@ -618,7 +613,7 @@ agent = ""           # this board accepts into Done without a finalizer
   replace the global section as a whole.
 - An empty string goes back to the default instead of the global value:
   `agent = ""` under `finalize` turns the gate off, and `base_branch = ""` means
-  the source checkout's current branch.
+  the main checkout's current branch when an item starts.
 - `base_branch` used to be in `[finalize]` and still works there, globally and
   per board. If both sections set it, `[worktree]` wins; a board's setting always
   wins over a global one.
@@ -956,11 +951,11 @@ review.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. The agent merges the item's worktree
-branch into `[worktree] base_branch` (default: the source checkout's current
-branch) with `merge_args` (default `--no-ff`), then calls `item finalize
-finish`. That command verifies the branch is merged, removes the Git worktree, clears the
-item link, moves Review → Done, and closes the implementation
-workspace/tab/agent last. A failed merge leaves the item in Review with a
+branch into the item's Base Branch with `merge_args` (default `--no-ff`), then
+calls `item finalize finish`. An item that an older version started has no
+recorded Base Branch and gets the one a start would use now. The finish command
+verifies the branch is merged, removes the Git worktree, clears the item link,
+moves Review → Done, and closes the implementation workspace/tab/agent last. A failed merge leaves the item in Review with a
 `finalize failed` event and its workspace open. So does a worktree with
 uncommitted changes, which Git refuses to remove. `item move ... done --force`
 bypasses the gate, and bulk Done is rejected while the gate is enabled. The TUI
@@ -1254,8 +1249,9 @@ herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
 Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which audits
-dependencies, publishes prebuilt macOS/Linux tarballs plus `.sha256` files;
-`scripts/install.sh` consumes those assets.
+dependencies and publishes a GitHub release with that version's changelog
+section as its notes. A release has no prebuilt packages, because Herdr builds
+the plugin from source.
 
 ## Security
 

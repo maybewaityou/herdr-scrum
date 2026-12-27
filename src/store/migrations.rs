@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_VERSION: i64 = 21;
 
 fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -124,6 +124,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 20 {
         add_columns(conn, SCHEMA_V20_COLUMNS)?;
         conn.execute_batch(SCHEMA_V20)?;
+        conn.pragma_update(None, "user_version", 20)?;
+    }
+
+    if version < 21 {
+        add_columns(conn, SCHEMA_V21_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -578,3 +583,7 @@ CREATE TABLE IF NOT EXISTS facilitator_mark (
   PRIMARY KEY (board_id, key)
 );
 "#;
+
+/// v21 (M13) records the Base Branch an item's worktree was cut from, so the
+/// merge goes back there whatever the configuration says by then.
+const SCHEMA_V21_COLUMNS: &[(&str, &str, &str)] = &[("item", "base_branch", "TEXT")];

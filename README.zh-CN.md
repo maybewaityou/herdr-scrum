@@ -27,7 +27,7 @@
 ## 环境要求
 
 - Herdr `>= 0.9.5`
-- Rust `1.89+`(本地构建)
+- Rust `1.89+`(Herdr 从源码构建插件)
 - macOS 或 Linux
 
 ## 安装
@@ -48,17 +48,6 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 ```
 
 每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。
-
-若想使用预编译二进制,请先克隆仓库,再把匹配的 release 资源下载到 `target/release/`:
-
-```bash
-git clone https://github.com/maybewaityou/herdr-scrum
-cd herdr-scrum
-./scripts/install.sh
-herdr plugin link "$PWD"
-```
-
-脚本会校验资源的 SHA-256;已有二进制默认不会被覆盖,除非传 `--force`;`--version vX.Y.Z` 可固定版本。Linux arm64 目前没有预编译资源,请使用 `cargo build --release`。
 
 ## 本地开发
 
@@ -380,6 +369,8 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 
 设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简介里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)清理。若在 worktree 内运行 `herdr-scrum`,请用 `--board <slug>` 或 `default_board` 固定看板,因为看板解析使用的是 worktree 的 git 根目录。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
+新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
+
 worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内置任务简报会要求 Agent 在完成前把改动提交到该工作项的分支;移动进入 Review 时,如果检出仍有未提交改动会打印警告(但不阻止移动),审核提示词也会要求审核者额外检查 `git status` / `git diff HEAD`。`shared` 与 `per-item` 模式下审核者直接查看工作树、finalize 也没有分支可合并,所以简报不要求提交;若你仍要提交,请只暂存属于该工作项的文件,因为检出中可能还有别的工作项的在途改动。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
@@ -439,7 +430,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并进 `[worktree] base_branch`(默认:源检出当前分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并回启动时记录的基础分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
 
 ### 看板级设置
 
@@ -460,7 +451,7 @@ agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
 ```
 
 - `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。
-- 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`base_branch = ""` 表示源检出的当前分支。
+- 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`base_branch = ""` 表示启动工作项时主检出所在的分支。
 - `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
 - 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
 
@@ -640,7 +631,7 @@ agent = "codex"     # 默认审核 Agent;未设置时回退到 default_agent_kin
 auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 [worktree]
-# base_branch = "main"    # 合并到这个分支;默认:源检出的当前分支
+# base_branch = "main"    # 新 worktree 从这里切出并合并回来;默认:主检出的当前分支
 
 [finalize]
 # agent = "claude"        # 不设置:Done 立即生效;设置:先合并/清理再 Done
@@ -769,7 +760,7 @@ npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
-给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 macOS/Linux 预编译包与 `.sha256` 校验文件;`scripts/install.sh` 会使用这些资源。
+给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 GitHub release,说明取自 CHANGELOG 中该版本的一节。发布不含预编译包,因为 Herdr 从源码构建插件。
 
 ## 安全
 

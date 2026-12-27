@@ -176,7 +176,7 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
 - [x] **真实看板保护**:调试构建没有设置 `HERDR_PLUGIN_STATE_DIR` 时拒绝打开数据库。
 - [x] **看板级设置**:`[boards.<slug>]` 可以覆盖 `worktree`、`review`、`finalize`(按字段合并)和
   `workspace_mode`。`base_branch` 移到新的 `[worktree]` 一节,`[finalize] base_branch` 保留为别名。
-- [ ] **固定的 Base Branch**:启动时按「看板配置、全局配置、当前分支」的顺序确定,并记录在工作项上;
+- [x] **固定的 Base Branch**:启动时按「看板配置、全局配置、当前分支」的顺序确定,并记录在工作项上;
   worktree 从它切出,Finalizer 合并回它,之后修改配置不影响已经启动的工作项。
 - [ ] **测试通过后才推进**:在工作项自己的 worktree 里合并并测试,通过后才推进 Base Branch。主检出只在
   正好停在 Base Branch 上时快进一次;会覆盖未提交的改动时放弃推进,工作项留在 Review。

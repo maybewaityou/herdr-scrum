@@ -125,6 +125,10 @@ pub struct Item {
     /// Whether the item directly serves its sprint's Sprint Goal.
     #[serde(default)]
     pub goal_item: bool,
+    /// The Base Branch: where the item's worktree branch was cut from and is
+    /// merged back into. Recorded by a start in `worktree` mode.
+    #[serde(default)]
+    pub base_branch: Option<String>,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.

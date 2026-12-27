@@ -224,6 +224,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "labels" => "标签",
         "external_ref" => "外部引用",
         "link" => "关联",
+        "base branch" => "基础分支",
         "created" => "创建",
         "updated" => "更新",
         "completed" => "完成时间",

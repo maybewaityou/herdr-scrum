@@ -153,8 +153,8 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     /// Task brief template used by `item start`.
     pub start: StartConfig,
-    /// The branch an item's work is merged into. Read it through
-    /// [`Config::base_branch_for`].
+    /// The branch an item's work starts from and is merged back into. Read it
+    /// through [`Config::base_branch_for`].
     pub worktree: WorktreeConfig,
     /// Agent review policy for items in Review. Read it through
     /// [`Config::review_for`].
@@ -624,7 +624,8 @@ pub struct ReviewSettings {
 
 /// Settings for the Git side of an item's work.
 ///
-/// `base_branch` is the branch the work is merged into. It used to live in
+/// `base_branch` is the Base Branch of the items started from now on: their
+/// worktrees are cut from it and merged back into it. It used to live in
 /// `[finalize]`, which still works as an alias; [`Config::base_branch_for`]
 /// decides between the two.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -663,7 +664,8 @@ pub struct FinalizeConfig {
 pub struct FinalizeSettings {
     /// Finalizer kind; `None` when the gate is disabled.
     pub agent: Option<String>,
-    /// Branch to merge into; `None` means the source checkout's current one.
+    /// Branch to merge into when the item has no recorded Base Branch; `None`
+    /// means the source checkout's current one.
     pub base_branch: Option<String>,
     pub merge_args: Vec<String>,
 }

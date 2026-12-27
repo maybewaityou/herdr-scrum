@@ -302,6 +302,7 @@ impl App {
             agent_args: agent_args.clone(),
             dry_run: form.dry_run,
             workspace_mode,
+            base_branch: config.base_branch_for(&self.board.slug),
             prompt_template,
             language: config.agent_language(),
             dod: config.dod_for(&self.board.slug).items.clone(),
@@ -312,6 +313,7 @@ impl App {
             agent_args,
             dry_run: form.dry_run,
             workspace_mode,
+            base_branch: config.base_branch_for(&self.board.slug),
             language: config.agent_language(),
             dod: config.dod_for(&self.board.slug).items.clone(),
         };

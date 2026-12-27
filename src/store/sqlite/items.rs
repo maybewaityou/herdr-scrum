@@ -19,7 +19,7 @@ pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, descripti
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
-                            spent_minutes, awaiting_agent_work, goal_item";
+                            spent_minutes, awaiting_agent_work, goal_item, base_branch";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -32,7 +32,7 @@ pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.ke
                                       item.completed_at, item.archived_at, item.rank, \
                                       item.parent_id, item.due_on, item.estimate_minutes, \
                                       item.spent_minutes, item.awaiting_agent_work, \
-                                      item.goal_item";
+                                      item.goal_item, item.base_branch";
 
 /// Where an item should move inside its status + priority group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +100,7 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
             .map(|minutes| minutes.max(0) as u32),
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
         goal_item: row.get::<_, i64>("goal_item")? != 0,
+        base_branch: row.get("base_branch")?,
     })
 }
 

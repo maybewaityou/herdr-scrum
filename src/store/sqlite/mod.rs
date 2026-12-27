@@ -366,6 +366,7 @@ mod tests {
 
         let store = Store::open(&path).expect("migrate v2 to v3");
         let item = store.get_item(1, "S-1").expect("item").expect("item row");
+        assert_eq!(item.base_branch, None, "nobody recorded where it started");
         assert!(
             !item.awaiting_agent_work,
             "migrated items must default awaiting_agent_work to 0"

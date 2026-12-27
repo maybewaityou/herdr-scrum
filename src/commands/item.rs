@@ -458,6 +458,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
     }
+    if let Some(base) = &item.base_branch {
+        println!("  base branch: {base}");
+    }
     if item.goal_item {
         println!("  sprint goal: yes");
     }
@@ -681,6 +684,7 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         agent_args,
         dry_run: args.dry_run,
         workspace_mode,
+        base_branch: config.base_branch_for(&board.slug),
         prompt_template,
         language: config.agent_language(),
         dod: config.dod_for(&board.slug).items.clone(),
@@ -749,6 +753,9 @@ fn print_start(outcome: &StartOutcome) {
         if let Some(branch) = &outcome.branch {
             println!("branch: {branch}");
         }
+        if let Some(base) = &outcome.base_branch {
+            println!("base branch: {base}");
+        }
         println!("workspace label: {}", outcome.workspace_label);
         println!("tab label:       {}", outcome.tab_label);
         println!("prompt:\n{}", outcome.prompt);
@@ -765,6 +772,9 @@ fn print_start(outcome: &StartOutcome) {
     }
     if let Some(branch) = &outcome.branch {
         println!("branch:    {branch}");
+    }
+    if let Some(base) = &outcome.base_branch {
+        println!("base:      {base}");
     }
     if let Some(path) = &outcome.worktree_path {
         println!("worktree:  {path}");
