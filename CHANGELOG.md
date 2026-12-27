@@ -440,6 +440,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   everything it started. Only its shell was, so its other processes went on, and
   the check was not over before they were. A check that leaves a process in the
   background no longer waits for it either.
+- A Definition of Done check or `[worktree] setup` no longer fails with `File exists`
+  because of a temporary file that an earlier herdr-scrum left behind when it was
+  killed. That happened when the system gave its process id to a new one, and kept the
+  item in Review or Ready. Such files are now passed over and stay as they are.
 - The TUI shows the result or error of every action. It came last in the header, so
   a long sprint name or Product Goal left no room for it, and a key that did not
   apply seemed to do nothing. Now it has the whole line, and ends in `…` if it is
