@@ -318,6 +318,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `sprint review` no longer counts as held when it only prints the review
   (`--print`) or finds a document there already.
 - The English footer of the TUI is no longer cut off between 110 and 121 columns.
+- `Esc` on a filtered board clears the filter instead of quitting. With marks as well it
+  clears those first, and the filter with the next press. The footer says so. The
+  selected item stays selected, now also when you clear the filter with `c`.
 - `f` without a selected item no longer claims that the item has no agent.
 - The Base Branch only gets work that passed its tests. The finalizer used to
   merge in the main checkout and test afterwards, so a failure left the merge on

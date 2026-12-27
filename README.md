@@ -1364,7 +1364,8 @@ item, while `m` to In Progress only changes the status. `A` archives all marked 
 releases their managed tabs/badges; on an archived card it restores instead.
 Archiving a card that already entered the flow (Ready, In Progress, Blocked or
 Review) asks for confirmation, because it removes the item from sprint
-accounting. `Esc` clears the selection before it quits.
+accounting. `Esc` clears the marks first, then the filter, one at a time, and only
+quits when there is neither.
 
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
@@ -1694,7 +1695,8 @@ The `startup` hook reapplies badges to every board after a server restart.
 `item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple
 template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
-Enter applies, Esc exits and `c` clears.
+Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
+clears it, and the selected item stays selected.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab

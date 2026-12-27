@@ -496,7 +496,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 
 TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下的卡片。设置 `[ui] mouse = false` 可恢复终端的文本选择。`Ctrl-Z` 在状态未变化时撤销上一次**单项**移动(批量移动不参与撤销)。看板还会向 SQLite 查询其他进程(例如 CLI)是否写入过,写入后约 250ms 内自动刷新;刷新期间写入的变化会在这次刷新之后立即显示。`[ui] refresh_secs` 仍控制 Agent 状态的周期轮询(1–300 秒)。
 
-在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 会先清除选择,再决定是否退出。
+在 TUI 中,`Space` 标记/取消标记选中卡片(`✓`),标题栏显示标记数量,页脚显示可用于标记项的按键。有标记时按 `m` 打开批量移动选择器,只列出对**所有**标记项都合法的流转;批量里不提供阻塞(单项请用 `b` 填写原因)。`s` 会为每个标记项启动一个 Agent,而用 `m` 移动到 In Progress 只改状态。`A` 归档所有标记项并释放其托管标签页/徽章;在已归档卡片上按 `A` 则执行恢复。归档已进入流程的项(Ready、In Progress、Blocked、Review)前会弹确认,因为它们会退出冲刺统计。`Esc` 先清除标记,再清除过滤,每次只清除一样;两者都没有时才退出。
 
 `item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
@@ -979,7 +979,7 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 `sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
 
-`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 应用,Esc 退出,`c` 清空。
+`item edit` 不带参数时,会在一个简单模板上打开 `$VISUAL` / `$EDITOR` / `vi`。TUI 的 `e` 键做同样的事,并配合终端挂起/恢复。`/` 按键、标题、描述、验收标准、外部引用、Agent 或标签过滤;Enter 或 `Esc` 结束输入并保留过滤;之后按 `Esc` 或 `c` 清除过滤,选中的工作项保持选中。
 
 TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
 
