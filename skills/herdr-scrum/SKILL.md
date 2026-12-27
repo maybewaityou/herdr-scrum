@@ -338,9 +338,20 @@ that `index` (or by its `text`) in `--criteria-json`, and put your evidence, or 
 is missing, in `note`. An approval is refused while a criterion is unmet or has no
 verdict: reject instead. Leave the option out if the item has no criteria.
 
-When the brief lists a **Definition of Done**, judge every entry (run its check
-command yourself) and pass the results with `--dod-json`. An approval must
-cover every entry, and you must not approve while any entry is unmet:
+When the brief lists a **Definition of Done**, judge every entry and pass the results
+with `--dod-json`. An approval must cover every entry, and you must not approve while
+any entry is unmet. Run the check commands yourself, unless your brief says that they
+have passed on the commit you review:
+
+- Then do not run them again. Read the code, run the tests that belong to the acceptance
+  criteria and try the change out instead. Run one again only if you suspect that its
+  result depends on the environment.
+- Leave the passed entries out of `--dod-json`; the board fills them in. Report only the
+  entries without a check, which are still yours to judge.
+- If a passed entry is unmet all the same, for example because no test covers the change,
+  report it with `"met":false`. Your verdict counts.
+
+Without such a result, report them all:
 
 ```bash
 herdr-scrum --board <board> item review finish S-12 --verdict approved \
@@ -357,7 +368,8 @@ Rules for the reviewer role:
 - **Read-only.** Do not modify code, commit, push, or move the item.
 - Inspect the actual change with the commands in your brief. In `worktree` mode
   that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
-  Then run the relevant tests or build commands.
+  Then run the relevant tests or build commands, except those that your brief says have
+  passed on this commit.
 - Check every acceptance criterion.
 - Reject only for what is worth another round of work: a criterion or Definition of Done
   entry that is not met in situations that really occur; a defect that causes wrong
@@ -432,7 +444,9 @@ Base Branch, and the exact commands to call. Use that Base Branch even if the
 configuration names another one by now: the work was cut from it.
 
 Work only in the item's worktree: merge the Base Branch into the item's branch
-(never push, never force) and run the relevant checks there. Do not check out,
+(never push, never force) and run the relevant checks there. If your brief names a
+commit that has passed every check and `HEAD` is still that commit after the merge, do
+not test it again: run `finish` right away. Do not check out,
 merge into or move the Base Branch, and leave the main checkout alone; `finish`
 does that part. Then record the outcome with the command from your brief, because
 another `herdr-scrum` on the machine may be an older build:
@@ -453,7 +467,7 @@ Conclude or undo an unfinished merge first, and make the command your last step.
 the flag out for everything that no change to this item would solve, such as a problem
 with the environment or tests that also fail on the Base Branch alone.
 
-Never run `finish` unless the checks passed: it merges the item's branch into the
+Never run `finish` unless the checks passed, now or earlier on this very commit: it merges the item's branch into the
 Base Branch, removes the worktree, moves the item to Done, deletes the merged
 branch, and closes the implementation workspace/tab/agent last. If you run in that
 workspace, you are closed with it: make `finish` your last step and put everything

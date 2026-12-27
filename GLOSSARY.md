@@ -36,7 +36,7 @@ An agent, never the item's own **Developer Agent**, that judges an item in Revie
 _Avoid_: Review agent, checker
 
 **Finalizer**:
-The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change.
+The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change. It does not test a commit again that has passed the Definition of Done checks and already contains the **Base Branch**.
 _Avoid_: Merge agent
 
 ### Delivery
@@ -44,6 +44,10 @@ _Avoid_: Merge agent
 **Acceptance Criterion**:
 One condition that a single item has to meet: a list item in its acceptance criteria, or the whole text if there is no list. The **Reviewer** gives a verdict on each. What every item has to meet is the Definition of Done.
 _Avoid_: Requirement, check, test case
+
+**Unsaved Text**:
+What the human wrote in their editor about an item or a Retrospective that could not be saved. It is kept in a file, and the next edit of the same thing goes on from it.
+_Avoid_: Draft, backup, temporary file
 
 **Base Branch**:
 The branch an item's work starts from and is merged back into, fixed when the item is started.

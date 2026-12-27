@@ -47,4 +47,4 @@ pub use sprint::{
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
 pub use turn::{Automation, TurnEvent};
-pub use verdict::{EntryVerdict, same_text};
+pub use verdict::{EntryVerdict, complete_verdicts, same_text};

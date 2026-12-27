@@ -1,20 +1,19 @@
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, anyhow, bail};
 
 use crate::cli::{RetroActionsArgs, RetroAddActionArgs, RetroArgs, RetroCommand, RetroWriteArgs};
 use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::item::read_text_file;
-use crate::config::Config;
+use crate::config::{Config, unsaved_dir};
 use crate::domain::{Board, Sprint};
 use crate::service::retro::{
     NewAction, RetroNotes, action_origin, add_action, build_retro, draft_system_prompt,
     improvement_items, is_open, request_draft, retro_doc_path, write_retro,
 };
 use crate::service::sprint_events::{DocumentOutcome, event_sprint};
-use crate::service::{edit_text_interactive, planner_cwd};
+use crate::service::{Unsaved, UnsavedText, editor_command, planner_cwd, run_editor};
 use crate::store::Store;
 
 /// On top of the notes that `--draft` hands to the human.
@@ -99,6 +98,7 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             path.display()
         )
     };
+    let mut edited = None;
     let notes = match args.from.as_deref() {
         Some(file) => RetroNotes::parse(&read_text_file(file)?),
         None if args.draft => {
@@ -106,25 +106,55 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             if path.exists() && !args.force {
                 return Err(exists());
             }
-            let draft = draft_notes(&store, ctx.config, &board, &sprint)?;
-            match edit_notes(draft, &path)? {
-                Some(notes) => notes,
-                None => return Ok(()),
+            let name = format!("retro-{}", sprint.id);
+            let what = format!("the retrospective of {}", sprint.name);
+            let mut edit = UnsavedText::open(&unsaved_dir(), &board, &name, &what, "")?;
+            let notes = edit_notes(&mut edit, &path, || {
+                draft_notes(&store, ctx.config, &board, &sprint)
+            });
+            match notes {
+                Ok(Some(notes)) => {
+                    edited = Some(edit);
+                    notes
+                }
+                Ok(None) => {
+                    let kept = edit.keep("", anyhow!("you chose not to write it yet"));
+                    match kept.downcast_ref::<Unsaved>() {
+                        Some(unsaved) => println!("{}", going_on(unsaved)),
+                        None => println!("not written"),
+                    }
+                    return Ok(());
+                }
+                Err(error) => return Err(keep_notes(edit, error)),
             }
         }
         None => RetroNotes::default(),
     };
 
-    let written = write_retro(&mut store, &board, &sprint, &notes, &path, args.force)?;
-    if written.outcome == DocumentOutcome::Kept {
-        return Err(exists());
-    }
+    let written =
+        write_retro(&mut store, &board, &sprint, &notes, &path, args.force).and_then(|written| {
+            match written.outcome {
+                DocumentOutcome::Written => Ok(written),
+                DocumentOutcome::Kept => Err(exists()),
+            }
+        });
+    let written = match (written, edited) {
+        (Ok(written), edited) => {
+            if let Some(edit) = edited {
+                edit.saved();
+            }
+            written
+        }
+        (Err(error), Some(edit)) => return Err(keep_notes(edit, error)),
+        (Err(error), None) => return Err(error),
+    };
 
     if args.edit {
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
             bail!("--edit requires an interactive terminal; the file was written already");
         }
-        open_editor(&path)?;
+        run_editor(&editor_command(), &path)
+            .with_context(|| format!("{} was written, but not edited", path.display()))?;
     }
 
     if args.json {
@@ -192,11 +222,39 @@ fn print_draft(
     Ok(())
 }
 
-/// Let the human edit the notes until they are ready to be written to `path`.
-/// `None` when the human decides against it; the notes are printed then.
-fn edit_notes(mut notes: RetroNotes, path: &Path) -> anyhow::Result<Option<RetroNotes>> {
+/// Keep the notes that could not be written, and say how to go on.
+fn keep_notes(edit: UnsavedText, error: anyhow::Error) -> anyhow::Error {
+    let error = edit.keep("", error);
+    match error.downcast_ref::<Unsaved>() {
+        Some(unsaved) => anyhow!(going_on(unsaved)),
+        None => error,
+    }
+}
+
+fn going_on(unsaved: &Unsaved) -> String {
+    format!(
+        "{unsaved}\n`retro write --draft` goes on from there, \
+         `retro write --from FILE` writes it as it is"
+    )
+}
+
+/// Let the human edit the notes until they are ready to be written to `path`. They start
+/// from what an earlier edit left, or else from a draft. `None` when the human decides
+/// against it.
+fn edit_notes(
+    edit: &mut UnsavedText,
+    path: &Path,
+    draft: impl FnOnce() -> anyhow::Result<RetroNotes>,
+) -> anyhow::Result<Option<RetroNotes>> {
+    let mut text = match edit.kept() {
+        Some(text) => {
+            eprintln!("going on from the notes in {}", edit.path().display());
+            text.to_string()
+        }
+        None => draft()?.to_markdown(EDIT_HINT),
+    };
     loop {
-        notes = RetroNotes::parse(&edit_text_interactive(&notes.to_markdown(EDIT_HINT))?);
+        let notes = RetroNotes::parse(&edit.edit(&editor_command(), &text, None)?);
         let selected: Vec<&str> = notes
             .actions
             .iter()
@@ -213,29 +271,8 @@ fn edit_notes(mut notes: RetroNotes, path: &Path) -> anyhow::Result<Option<Retro
         std::io::stdin().lock().read_line(&mut answer)?;
         match answer.trim().to_ascii_lowercase().as_str() {
             "y" | "yes" => return Ok(Some(notes)),
-            "e" | "edit" => {}
-            _ => {
-                print!("{}", notes.to_markdown(EDIT_HINT));
-                println!("\nnot written; save the notes above to use them with `--from FILE`");
-                return Ok(None);
-            }
+            "e" | "edit" => text = notes.to_markdown(EDIT_HINT),
+            _ => return Ok(None),
         }
     }
-}
-
-fn open_editor(path: &Path) -> anyhow::Result<()> {
-    let editor = std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".to_string());
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("sh")
-        .arg(path)
-        .status()
-        .with_context(|| format!("run editor: {editor}"))?;
-    if !status.success() {
-        bail!("editor exited with {status}");
-    }
-    Ok(())
 }

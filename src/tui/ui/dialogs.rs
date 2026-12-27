@@ -760,6 +760,7 @@ mod tests {
                 text: text.to_string(),
                 met: true,
                 note: None,
+                checked_commit: None,
             }];
             let dod = DodStatus::build(&entries, Enforce::Warn, &met, None);
             view.dod.insert(1, dod);

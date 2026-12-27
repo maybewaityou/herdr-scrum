@@ -234,13 +234,17 @@ impl App {
         }
     }
 
-    pub(super) fn apply_retro_text(&mut self, text: &str) {
+    /// `failure` is why the editor failed. The human may not be done with a draft then.
+    pub(super) fn apply_retro_text(&mut self, text: &str, failure: Option<&str>) {
         if let Some(view) = &mut self.view.retro {
             view.work.notes = RetroNotes::parse(text);
             view.work.changed = true;
-            view.work.unedited_draft = false;
+            view.work.unedited_draft &= failure.is_some();
             view.selected_action = 0;
-            view.message = Some(status_text!("notes updated, not written yet"));
+            view.message = Some(match failure {
+                None => status_text!("notes updated, not written yet"),
+                Some(why) => status_text!("your notes are here, e goes on from them: {}", why),
+            });
         }
     }
 
@@ -389,6 +393,7 @@ mod tests {
     use crossterm::event::KeyModifiers;
 
     use super::*;
+    use crate::service::EditedText;
     use crate::service::retro::{ProposedAction, improvement_items};
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
@@ -587,8 +592,8 @@ mod tests {
                 .contains("- [ ] Smaller items\n- [x] Ask early\n")
         );
 
-        let edited = request.initial.replace("S-1 shipped", "S-1 shipped early");
-        app.apply_long_text(request.target, edited);
+        let text = request.initial.replace("S-1 shipped", "S-1 shipped early");
+        app.apply_long_text(request.target, edited(&text));
         press(&mut app, KeyCode::Char('w'));
 
         let document = std::fs::read_to_string(repo.path().join("docs/retro/s1.md")).unwrap();
@@ -607,6 +612,34 @@ mod tests {
             }]
         );
         assert!(app.reload_requested);
+    }
+
+    #[test]
+    fn notes_stay_when_the_editor_fails_but_a_draft_is_not_the_humans_yet() {
+        let (mut app, sprint, repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        press(&mut app, KeyCode::Char('e'));
+        let request = app.take_long_text_request().expect("editor");
+        let failed = EditedText {
+            text: request.initial.replace("S-1 shipped", "S-1 shipped early"),
+            failure: Some("editor exited with signal: 9".to_string()),
+        };
+        app.apply_long_text(request.target, failed);
+        let message = app.view.retro.as_ref().unwrap().message.as_deref();
+        assert_eq!(
+            message,
+            Some("your notes are here, e goes on from them: editor exited with signal: 9")
+        );
+
+        // Writing them takes another look, which goes on from there.
+        press(&mut app, KeyCode::Char('w'));
+        assert!(!repo.path().join("docs").exists());
+        let request = app.take_long_text_request().expect("editor");
+        assert!(request.initial.contains("- S-1 shipped early\n"));
+        app.apply_long_text(request.target, edited(&request.initial));
+        press(&mut app, KeyCode::Char('w'));
+        assert!(repo.path().join("docs/retro/s1.md").exists());
     }
 
     #[test]

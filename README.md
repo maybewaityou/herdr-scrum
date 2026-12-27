@@ -974,6 +974,7 @@ enforce = "block"
   (entries are matched by `text` or 1-based `index`). With `enforce` other
   than `off`, an approval must cover every entry and may not approve an unmet
   one (`block` rejects such a verdict, `warn` records it with a warning).
+  Entries whose checks [have passed](#passed-checks) may be left out.
 - Accepting Review → Done (CLI `item move`, bulk moves, the TUI `d` dialog,
   and `review.auto_done`) runs every entry that has a `check` in the item's
   checkout (its worktree in `worktree` mode, otherwise the board repository).
@@ -986,6 +987,13 @@ enforce = "block"
 - A check that has passed on the commit in the checkout is not run on it again.
   That needs a checkout without uncommitted changes, untracked files included;
   a changed command counts as another check.
+- <a id="passed-checks"></a>In `worktree` mode the reviewer and the finalizer do not
+  repeat them either, once every check has passed on the item's commit. The review brief
+  lists the results and asks the reviewer to read the code, run the tests that belong to
+  the acceptance criteria and try the change out instead. Entries that the reviewer does
+  not report are filled in from the results; in `--json` they have a `checked_commit`. If
+  it reports one as unmet, that counts. The finalizer still tests if the merge brings in
+  new commits.
 - `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
   show each entry as `[x]` met, `[!]` failing or `[ ]` unverified. `item show` and
   the details also show the command of a failed check and the end of its output.
@@ -1511,7 +1519,9 @@ review.
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. In the item's worktree, the agent merges
 the item's Base Branch into its branch and runs the tests, then calls `item
-finalize finish`. An item that an older version started has no recorded Base
+finalize finish`. It does not test if the merge brings in nothing new and every
+Definition of Done check [has passed](#passed-checks) on the item's commit: that is
+exactly what gets merged. An item that an older version started has no recorded Base
 Branch and gets the one a start would use now. The finish command merges the
 tested work into the Base Branch with `merge_args` (default `--no-ff`), removes
 the Git worktree, clears the item link, moves Review → Done, deletes the item's
@@ -1714,8 +1724,11 @@ file is not overwritten unless `--force`; `--edit` opens it in `$VISUAL` /
 With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
 the board's records. It opens them in your editor and writes the document only
 after you confirm. Actions you mark with `[x]` go into the Product Backlog; the
-others are only listed in the document. Without a terminal, or with `--json`, the
-draft is only printed. `--from FILE` (`-` for stdin) writes notes in that format.
+others are only listed in the document. If you decide against it, or the document
+cannot be written, your notes are kept, and the next `retro write --draft` goes on
+from them instead of asking the planner again. Without a terminal, or with
+`--json`, the draft is only printed. `--from FILE` (`-` for stdin) writes notes in
+that format.
 
 `T` in the TUI does the same: `d` drafts in the background, `e` opens the notes in
 your editor, `Tab` and `Space` select actions, and `w` writes. A draft has to go
@@ -1788,6 +1801,15 @@ template. The TUI `e` key does the same with terminal suspend/resume. `/`
 filters by key, title, description, acceptance, external ref, agent or label;
 Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c`
 clears it, and the selected item stays selected.
+
+What you write in the editor is not lost if it cannot be saved: a field is wrong, the
+title is empty, the database refuses it or the editor exits with an error. The message
+names the field and the file, which is in `unsaved/` in the state directory. Edit the
+item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
+your text. The full details of the item (`Enter`) show the reason and the file until
+then. To discard the text, empty the file. Once it is saved, the file is removed. In the
+forms of the board, your text stays in the form if the editor fails. An empty `$VISUAL`
+or `$EDITOR` counts as not set.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab

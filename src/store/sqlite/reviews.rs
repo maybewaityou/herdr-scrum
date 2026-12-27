@@ -43,6 +43,9 @@ pub struct NewReview<'a> {
     pub commit: Option<&'a str>,
     /// The Automatic Review that starts the Reviewer; `None` for a human.
     pub auto_review: Option<i64>,
+    /// What the checks have settled about the Definition of Done, so that the Reviewer
+    /// need not report it.
+    pub settled: &'a [EntryVerdict],
 }
 
 /// The verdicts on single entries that come with the verdict on the item.
@@ -242,8 +245,8 @@ impl Store {
             "INSERT INTO item_review
                (item_id, reviewer_agent, reviewer_pane, reviewer_workspace,
                 reviewer_tab, token, base_ref, head_ref, head_commit, requested_at, state,
-                herdr_socket)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11)",
+                herdr_socket, dod_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11, ?12)",
             params![
                 item.id,
                 request.reviewer_agent,
@@ -255,7 +258,8 @@ impl Store {
                 request.head_ref,
                 request.commit,
                 now,
-                this_server()
+                this_server(),
+                EntryVerdicts::to_json(request.settled)?
             ],
         )?;
         let review_id = tx.last_insert_rowid();
@@ -290,6 +294,9 @@ impl Store {
     /// policy: when set, an approval is followed by [`AutoReviewStep::Accepting`],
     /// which some process that reaches Herdr carries out. Otherwise a human accepts
     /// the item with the `d` / `item move ... done` path.
+    ///
+    /// `entries` replaces what [`NewReview::settled`] had, see
+    /// [`complete_verdicts`](crate::domain::complete_verdicts).
     ///
     /// [`AutoReviewStep::Accepting`]: crate::domain::AutoReviewStep::Accepting
     #[allow(clippy::too_many_arguments)]
@@ -783,6 +790,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("self review must fail");
         assert!(
@@ -804,6 +812,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("second pending review must fail");
         assert!(
@@ -959,6 +968,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect_err("backlog item must not be reviewable");
         assert!(

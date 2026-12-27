@@ -1,54 +1,83 @@
+//! Editing an item as text, in the human's editor.
+
 use std::path::Path;
-use std::process::Command;
-use std::str::FromStr;
 
-use anyhow::{Context, anyhow};
+use anyhow::{anyhow, bail};
+use jiff::civil::Date;
 
+use super::unsaved::{UnsavedText, editor_command};
+use crate::config::unsaved_dir;
 use crate::domain::{Board, Item, ItemKind};
 use crate::store::{ItemEdit, Store};
 
+/// Let the human edit the item and save it. A text that cannot be saved is kept, and the
+/// error is an [`Unsaved`](super::Unsaved).
 pub fn edit_item_interactive(store: &mut Store, board: &Board, key: &str) -> anyhow::Result<Item> {
+    edit_item(store, board, key, &unsaved_dir(), &editor_command())
+}
+
+fn edit_item(
+    store: &mut Store,
+    board: &Board,
+    key: &str,
+    unsaved: &Path,
+    editor: &str,
+) -> anyhow::Result<Item> {
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let current = render_template(&item);
+    let mut edit = UnsavedText::open(unsaved, board, key, key, &current)?;
+    let start = edit.kept().unwrap_or(&current).to_string();
+    let changed = changed_fields(edit.before(), &current);
+    let remark = (!changed.is_empty()).then(|| {
+        format!(
+            "{key} has changed on the board since you started: {}. Saving replaces that.",
+            changed.join(", ")
+        )
+    });
 
-    let template = render_template(&item);
-    let path = std::env::temp_dir().join(format!(
-        "herdr-scrum-{}-{}.md",
-        item.key,
-        std::process::id()
-    ));
-    std::fs::write(&path, template).with_context(|| format!("write {}", path.display()))?;
-
-    let editor = editor_command();
-    let status = run_editor(&editor, &path)?;
-    let text = std::fs::read_to_string(&path).ok();
-    let _ = std::fs::remove_file(&path);
-
-    if !status.success() {
-        return Err(anyhow!("editor exited with {status}"));
+    let saved = edit
+        .edit(editor, &start, remark.as_deref())
+        .and_then(|text| {
+            if text.trim().is_empty() {
+                bail!("the file is empty, so {key} stays as it is");
+            }
+            Ok(store.update_item(board.id, key, &parse_template(&text)?)?)
+        });
+    match saved {
+        Ok(item) => {
+            edit.saved();
+            Ok(item)
+        }
+        Err(problem) => Err(edit.keep(&current, problem)),
     }
-
-    let text = text.ok_or_else(|| anyhow!("cannot read the edited file"))?;
-    let edit = parse_template(&text)?;
-    Ok(store.update_item(board.id, key, &edit)?)
 }
 
-pub fn edit_text_interactive(initial: &str) -> anyhow::Result<String> {
-    let path = std::env::temp_dir().join(format!("herdr-scrum-text-{}.md", std::process::id()));
-    std::fs::write(&path, initial).with_context(|| format!("write {}", path.display()))?;
-
-    let editor = editor_command();
-    let status = run_editor(&editor, &path)?;
-    let text = std::fs::read_to_string(&path).ok();
-    let _ = std::fs::remove_file(&path);
-
-    if !status.success() {
-        return Err(anyhow!("editor exited with {status}"));
-    }
-
-    let text = text.ok_or_else(|| anyhow!("cannot read the edited file"))?;
-    Ok(text.trim().to_string())
+/// The fields that differ between two templates.
+fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
+    let (Ok(before), Ok(now)) = (parse_template(before), parse_template(now)) else {
+        return Vec::new();
+    };
+    [
+        ("title", before.title != now.title),
+        ("kind", before.kind != now.kind),
+        ("priority", before.priority != now.priority),
+        ("points", before.points != now.points),
+        ("labels", before.labels != now.labels),
+        ("external_ref", before.external_ref != now.external_ref),
+        ("due_on", before.due_on != now.due_on),
+        (
+            "estimate_minutes",
+            before.estimate_minutes != now.estimate_minutes,
+        ),
+        ("spent_minutes", before.spent_minutes != now.spent_minutes),
+        ("description", before.description != now.description),
+        ("acceptance", before.acceptance != now.acceptance),
+    ]
+    .into_iter()
+    .filter_map(|(field, differs)| differs.then_some(field))
+    .collect()
 }
 
 pub fn render_template(item: &Item) -> String {
@@ -95,10 +124,11 @@ pub fn render_template(item: &Item) -> String {
     )
 }
 
+/// Read an edited template. The error names every field that is wrong.
 pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
-    let mut title = None;
-    let mut kind = None;
-    let mut priority = None;
+    let mut title = "";
+    let mut kind = ItemKind::Task;
+    let mut priority = 3;
     let mut points = None;
     let mut labels = Vec::new();
     let mut external_ref = None;
@@ -108,6 +138,8 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     let mut section = Section::Header;
     let mut description = Vec::new();
     let mut acceptance = Vec::new();
+    let mut problems = Vec::new();
+    let mut stray = None;
 
     for line in text.lines() {
         let trimmed = line.trim();
@@ -122,39 +154,33 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         }
 
         match section {
+            Section::Header if trimmed.is_empty() => {}
             Section::Header => {
-                let Some((name, value)) = trimmed.split_once(':') else {
-                    continue;
-                };
-                let name = name.trim().to_ascii_lowercase();
+                let (name, value) = trimmed.split_once(':').unwrap_or((trimmed, ""));
                 let value = value.trim();
+                let given = Some(value).filter(|value| !matches!(*value, "" | "-"));
+                let mut wrong = |rule: &str| {
+                    let name = name.trim().to_ascii_lowercase();
+                    problems.push(format!("{name} must be {rule}, not \"{value}\""));
+                };
 
-                match name.as_str() {
-                    "title" => title = Some(value.to_string()),
-                    "kind" => {
-                        kind = Some(
-                            ItemKind::from_str(value)
-                                .map_err(|_| anyhow!("unknown kind: {value}"))?,
-                        );
-                    }
-                    "priority" => {
-                        priority = Some(
-                            value
-                                .parse::<u8>()
-                                .map_err(|_| anyhow!("invalid priority: {value}"))?,
-                        );
-                    }
-                    "points" => {
-                        points = if value.is_empty() || value == "-" {
-                            None
-                        } else {
-                            Some(
-                                value
-                                    .parse::<u32>()
-                                    .map_err(|_| anyhow!("invalid points: {value}"))?,
-                            )
-                        };
-                    }
+                match name.trim().to_ascii_lowercase().as_str() {
+                    "title" => title = value,
+                    "kind" => match value.parse() {
+                        Ok(value) => kind = value,
+                        Err(_) => {
+                            let kinds = ItemKind::ALL.map(ItemKind::as_str).join(", ");
+                            wrong(&format!("one of {kinds}"));
+                        }
+                    },
+                    "priority" => match value.parse() {
+                        Ok(value @ 1..=5) => priority = value,
+                        _ => wrong("a number from 1 to 5"),
+                    },
+                    "points" => match given.map(str::parse).transpose() {
+                        Ok(value @ (None | Some(0..=100))) => points = value,
+                        _ => wrong("a number from 0 to 100"),
+                    },
                     "labels" => {
                         labels = value
                             .split(',')
@@ -164,42 +190,24 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                             .collect();
                     }
                     "external_ref" => {
-                        external_ref = if value.is_empty() {
-                            None
-                        } else {
-                            Some(value.to_string())
-                        };
+                        external_ref = (!value.is_empty()).then(|| value.to_string());
                     }
-                    "due_on" => {
-                        due_on = if value.is_empty() || value == "-" {
-                            None
-                        } else {
-                            Some(value.to_string())
-                        };
+                    "due_on" => match given.map(str::parse::<Date>).transpose() {
+                        Ok(_) => due_on = given.map(str::to_string),
+                        Err(_) => wrong("a date like 2026-12-31"),
+                    },
+                    "estimate_minutes" => match given.map(str::parse).transpose() {
+                        Ok(value) => estimate_minutes = value,
+                        Err(_) => wrong("a number of minutes"),
+                    },
+                    "spent_minutes" => match given.map(str::parse).transpose() {
+                        Ok(value) => spent_minutes = value,
+                        Err(_) => wrong("a number of minutes"),
+                    },
+                    // Without its heading, a whole description ends up here.
+                    _ => {
+                        stray.get_or_insert(trimmed);
                     }
-                    "estimate_minutes" => {
-                        estimate_minutes = if value.is_empty() || value == "-" {
-                            None
-                        } else {
-                            Some(
-                                value
-                                    .parse::<u32>()
-                                    .map_err(|_| anyhow!("invalid estimate_minutes: {value}"))?,
-                            )
-                        };
-                    }
-                    "spent_minutes" => {
-                        spent_minutes = if value.is_empty() || value == "-" {
-                            None
-                        } else {
-                            Some(
-                                value
-                                    .parse::<u32>()
-                                    .map_err(|_| anyhow!("invalid spent_minutes: {value}"))?,
-                            )
-                        };
-                    }
-                    _ => {}
                 }
             }
             Section::Description => description.push(line),
@@ -207,10 +215,22 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         }
     }
 
+    if title.is_empty() {
+        problems.insert(0, "title must not be empty".to_string());
+    }
+    if let Some(line) = stray {
+        problems.push(format!(
+            "\"{line}\" is not a field; other text belongs below # Description or # Acceptance"
+        ));
+    }
+    if !problems.is_empty() {
+        bail!(problems.join("; "));
+    }
+
     Ok(ItemEdit {
-        title: title.ok_or_else(|| anyhow!("missing title"))?,
-        kind: kind.unwrap_or(ItemKind::Task),
-        priority: priority.unwrap_or(3),
+        title: title.to_string(),
+        kind,
+        priority,
         points,
         description: section_text(&description),
         acceptance: section_text(&acceptance),
@@ -227,22 +247,6 @@ fn section_text(lines: &[&str]) -> Option<String> {
     if text.is_empty() { None } else { Some(text) }
 }
 
-fn editor_command() -> String {
-    std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".to_string())
-}
-
-fn run_editor(editor: &str, path: &Path) -> anyhow::Result<std::process::ExitStatus> {
-    Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("sh")
-        .arg(path)
-        .status()
-        .with_context(|| format!("run editor: {editor}"))
-}
-
 enum Section {
     Header,
     Description,
@@ -252,7 +256,8 @@ enum Section {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Item, Status};
+    use crate::domain::{Item, NewItem, Status};
+    use crate::service::Unsaved;
 
     fn item() -> Item {
         Item {
@@ -330,5 +335,116 @@ mod tests {
         assert!(rendered.contains("external_ref: github:o/r#7"));
         let edit = parse_template(&rendered).expect("parse");
         assert_eq!(edit.external_ref.as_deref(), Some("github:o/r#7"));
+    }
+
+    #[test]
+    fn every_field_that_is_wrong_is_named() {
+        let text = "title:\nkind: epic\npriority: high\npoints: 101\ndue_on: soon\n\
+                    estimate_minutes: 2h\nspent_minutes: -1\npriorty: 2\n\n# Description\nText.\n";
+        let error = parse_template(text).unwrap_err().to_string();
+        assert_eq!(
+            error.split("; ").collect::<Vec<_>>(),
+            [
+                "title must not be empty",
+                "kind must be one of story, task, bug, spike, improvement, not \"epic\"",
+                "priority must be a number from 1 to 5, not \"high\"",
+                "points must be a number from 0 to 100, not \"101\"",
+                "due_on must be a date like 2026-12-31, not \"soon\"",
+                "estimate_minutes must be a number of minutes, not \"2h\"",
+                "spent_minutes must be a number of minutes, not \"-1\"",
+                "\"priorty: 2\" is not a field",
+                "other text belongs below # Description or # Acceptance",
+            ]
+        );
+        for priority in ["0", "6", ""] {
+            let text = format!("title: t\npriority: {priority}\n");
+            assert!(parse_template(&text).is_err(), "{priority:?}");
+        }
+        // It used to be dropped without a word.
+        assert!(parse_template("title: t\n\nA description without its heading.\n").is_err());
+        let edit = parse_template("title: t\npoints: -\ndue_on: -\nestimate_minutes: -\n");
+        assert_eq!(edit.unwrap().due_on, Some(None));
+    }
+
+    /// A board with S-1 in a file, so that its database can refuse a write.
+    fn desk() -> (tempfile::TempDir, Store, Board) {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&root.path().join("scrum.db")).expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let item = item();
+        let new = NewItem {
+            kind: item.kind,
+            title: item.title,
+            description: item.description,
+            acceptance: item.acceptance,
+            priority: item.priority,
+            points: item.points,
+            labels: item.labels,
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        };
+        store.create_item(board.id, &new, None).unwrap();
+        (root, store, board)
+    }
+
+    /// An editor that replaces one text by another.
+    fn replacing(from: &str, to: &str) -> String {
+        format!("f() {{ sed 's/{from}/{to}/' \"$1\" > \"$1.x\" && mv \"$1.x\" \"$1\"; }}; f")
+    }
+
+    #[test]
+    fn a_save_that_the_database_refuses_can_be_repeated() {
+        let (root, mut store, board) = desk();
+        let unsaved = root.path().join("unsaved");
+        let db = rusqlite::Connection::open(root.path().join("scrum.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON item
+             BEGIN SELECT RAISE(ABORT, 'not today'); END",
+        )
+        .unwrap();
+        let editor = replacing("Session expires", "Session expires after an hour");
+        let error = edit_item(&mut store, &board, "S-1", &unsaved, &editor).unwrap_err();
+        let kept: &Unsaved = error.downcast_ref().expect("unsaved");
+        assert!(kept.problem.contains("not today"), "{}", kept.problem);
+        let text = std::fs::read_to_string(&kept.path).unwrap();
+        assert!(text.contains("Session expires after an hour."), "{text}");
+
+        db.execute_batch("DROP TRIGGER refuse").unwrap();
+        let item = edit_item(&mut store, &board, "S-1", &unsaved, "true").unwrap();
+        let description = item.description.as_deref();
+        assert_eq!(description, Some("Session expires after an hour."));
+        assert_eq!(std::fs::read_dir(&unsaved).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn going_on_tells_what_has_changed_on_the_board() {
+        let (root, mut store, board) = desk();
+        let unsaved = root.path().join("unsaved");
+        let editor = replacing("priority: 2", "priority: high");
+        edit_item(&mut store, &board, "S-1", &unsaved, &editor).unwrap_err();
+
+        let mut edit = parse_template(&render_template(&item())).unwrap();
+        edit.points = Some(8);
+        edit.acceptance = None;
+        store.update_item(board.id, "S-1", &edit).unwrap();
+
+        // Only an intact notice gets through this editor.
+        let notice = "S-1 has changed on the board since you started: points, acceptance. Saving";
+        let editor = format!("f() {{ grep -q '{notice}' \"$1\" && : > \"$1\"; }}; f");
+        let error = edit_item(&mut store, &board, "S-1", &unsaved, &editor).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the file is empty, so S-1 stays as it is"
+        );
+        let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+        assert_eq!((item.priority, item.points), (2, Some(8)));
+        assert_eq!(std::fs::read_dir(&unsaved).unwrap().count(), 0);
     }
 }

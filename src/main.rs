@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod domain;
 mod herdr;
+mod process;
 mod service;
 mod store;
 #[cfg(test)]

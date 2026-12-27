@@ -103,6 +103,7 @@ pub(super) fn judged_review() -> ItemReview {
         text: text.to_string(),
         met,
         note: note.map(str::to_string),
+        checked_commit: None,
     };
     ItemReview {
         criteria: vec![
