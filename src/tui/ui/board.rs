@@ -595,24 +595,8 @@ mod tests {
 
     /// The first two rows of the board: its title and the status line.
     fn header(view: &BoardView, width: u16) -> [String; 2] {
-        let mut terminal = Terminal::new(TestBackend::new(width, 24)).expect("terminal");
-        terminal.draw(|frame| draw(frame, view)).expect("draw");
-        let buffer = terminal.backend().buffer();
-        [0, 1].map(|row| {
-            let mut text = String::new();
-            let mut covered = 0;
-            for x in 0..width {
-                if covered > 0 {
-                    // The second half of a wide character.
-                    covered -= 1;
-                    continue;
-                }
-                let symbol = buffer[(x, row)].symbol();
-                covered = Span::raw(symbol).width().saturating_sub(1);
-                text.push_str(symbol);
-            }
-            text
-        })
+        let cells = screen_cells(width, 24, |frame| draw(frame, view));
+        [cells[0].concat(), cells[1].concat()]
     }
 
     /// A board with a long goal and sprint name, in both languages.

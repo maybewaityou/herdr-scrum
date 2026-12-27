@@ -1,8 +1,9 @@
 //! Fixtures shared by the store tests.
 
+use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
 use crate::domain::ItemKind;
 use crate::domain::{
@@ -196,5 +197,86 @@ pub(super) fn burndown_sprint() -> Sprint {
         scope_removed_points: None,
         review_held_at: None,
         retro_held_at: None,
+    }
+}
+
+/// Entries that take several rows on a common screen: Chinese without a blank,
+/// Chinese with English in it, and a path without a place to break.
+pub(super) const LONG_ENTRIES: [&str; 3] = [
+    "重试全部失败时，用户能看到失败原因和重试按钮，按钮在手机上也能点到，而且不会挡住其他内容，\
+     也不会丢失已经填写的内容或者正在上传的其他文件",
+    "运行 `cargo test --all-targets --locked` 时，src/tui/ui/dialogs.rs 里的测试都通过，\
+     并且 CI 在 Rust 1.89 上也能编译，不出现新的 clippy 警告",
+    "日志写到 /Users/someone/.herdr/worktrees/herdr-scrum/scrum-herdr-scrum-s-8/target/debug/deps/\
+     integration-68da822b2f120921/very/long/path/to/the/file.log 里",
+];
+
+/// What `draw` puts on a screen, one string per column. The second half of a
+/// wide character is empty.
+pub(super) fn screen_cells(
+    width: u16,
+    height: u16,
+    draw: impl FnOnce(&mut Frame<'_>),
+) -> Vec<Vec<String>> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+    terminal.draw(draw).expect("draw");
+    let buffer = terminal.backend().buffer();
+    let row = |y: u16| {
+        let mut covered = 0;
+        let cell = |x: u16| {
+            if covered > 0 {
+                covered -= 1;
+                return String::new();
+            }
+            let symbol = buffer[(x, y)].symbol();
+            covered = Span::raw(symbol).width().saturating_sub(1);
+            symbol.to_string()
+        };
+        (0..width).map(cell).collect()
+    };
+    (0..height).map(row).collect()
+}
+
+/// The rows of the entry marked `mark` inside a frame: its text, and the note
+/// below it. Only rows aligned with the text behind the mark belong to it.
+pub(super) fn entry_rows(cells: &[Vec<String>], mark: &str) -> (Vec<String>, Vec<String>) {
+    let starts = |row: &[String]| (0..row.len()).find(|x| row[*x..].concat().starts_with(mark));
+    let (y, x) = cells
+        .iter()
+        .enumerate()
+        .find_map(|(y, row)| Some((y, starts(row)?)))
+        .unwrap_or_else(|| panic!("no {mark}"));
+    let text_at = x + mark.len();
+    let until_frame = |row: &[String]| -> String {
+        let text = row.iter().take_while(|cell| *cell != "│").cloned();
+        text.collect::<String>().trim_end().to_string()
+    };
+    let mut text = vec![until_frame(&cells[y][text_at..])];
+    let mut note = Vec::new();
+    for row in &cells[y + 1..] {
+        let aligned = row[x..text_at].iter().all(|cell| cell == " ") && row[text_at] != " ";
+        if !aligned {
+            break;
+        }
+        if row[text_at] == "│" {
+            assert_eq!(row[text_at + 1], " ");
+            note.push(until_frame(&row[text_at + 2..]));
+        } else {
+            text.push(until_frame(&row[text_at..]));
+        }
+    }
+    (text, note)
+}
+
+/// Check that `rows` hold all of `text`, in order, and use the room they have.
+pub(super) fn assert_wrapped(rows: &[String], text: &str) {
+    let bare = |text: &str| text.split_whitespace().collect::<String>();
+    assert_eq!(bare(&rows.concat()), bare(text), "{rows:#?}");
+    assert!(rows.len() > 1, "{rows:#?}");
+    let width = |row: &String| Span::raw(row).width();
+    let widest = rows.iter().map(width).max().unwrap_or_default();
+    for row in &rows[..rows.len() - 1] {
+        // At most the longest word that the row could not take is missing.
+        assert!(width(row) + 24 > widest, "{rows:#?}");
     }
 }

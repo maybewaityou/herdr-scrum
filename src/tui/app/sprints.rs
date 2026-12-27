@@ -66,7 +66,7 @@ impl App {
                     self.view.sprint_view = SprintView::CurrentWork;
                     self.view.selected_col = 0;
                     self.view.selected_row = 0;
-                    self.view.details_scroll = 0;
+                    self.view.details_scroll.set(0);
                     self.view
                         .info(format!("started {} ({} days)", sprint.name, days));
                 } else {
@@ -330,7 +330,7 @@ impl App {
         self.view.sprint_view = history.selected;
         self.view.selected_col = 0;
         self.view.selected_row = 0;
-        self.view.details_scroll = 0;
+        self.view.details_scroll.set(0);
         match self.load_items() {
             Ok(()) => {
                 let label = ui::sprint_view_label(&self.view);

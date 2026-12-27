@@ -23,6 +23,7 @@ mod i18n;
 mod planner;
 mod reports;
 mod theme;
+mod wrap;
 
 #[cfg(test)]
 mod test_support;
@@ -217,7 +218,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                         .and_then(|item| view.checks.get(&item.id))
                         .is_some_and(|round| round.state == CheckState::Running),
                 };
-                draw_done_modal(frame, key, &evidence, view.done_scroll, area);
+                draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
             }
         }
         Modal::PendingArchive => {

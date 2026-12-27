@@ -8,9 +8,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
 use super::board::{check_color, item_key_for_id};
-use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_line};
+use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines};
 use super::i18n::{fill, tr};
 use super::theme::accent;
+use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ReviewState, Status,
@@ -21,6 +22,7 @@ const NO_REPORT: &str = "none; the agent stopped without reporting completion";
 
 pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut lines = Vec::new();
+    let width = usize::from(area.width.saturating_sub(2)).max(1);
 
     if let Some(item) = view.selected_item() {
         lines.push(Line::from(vec![
@@ -40,6 +42,17 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
         ]));
         lines.push(Line::from(item.title.clone()));
+        // The panel is short, and this can be why the human has to act.
+        if let Some(review) = view.auto_review(item.id) {
+            let yellow = Style::default().fg(Color::Yellow);
+            lines.extend(hanging(
+                Span::styled("auto review: ", yellow),
+                Span::raw(" ".repeat(13)),
+                &auto_review_text(review),
+                yellow,
+                width,
+            ));
+        }
         if item.archived_at.is_some() {
             lines.push(Line::from(Span::styled(
                 "archived:    yes · Space + A restores",
@@ -53,7 +66,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         let acceptance = view.acceptance(item);
         if acceptance.is_judged() {
             lines.push(Line::from(format!("acceptance:  {}", acceptance.summary())));
-            lines.extend(acceptance_lines(&acceptance));
+            lines.extend(acceptance_lines(&acceptance, width));
         } else if let Some(acceptance) = &item.acceptance {
             lines.push(Line::from(format!("acceptance:  {acceptance}")));
         }
@@ -108,19 +121,13 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 Style::default().fg(check_color(round.state)),
             )));
         }
-        if let Some(review) = view.auto_review(item.id) {
-            lines.push(Line::from(Span::styled(
-                format!("auto review: {}", auto_review_text(review)),
-                Style::default().fg(Color::Yellow),
-            )));
-        }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
             lines.push(Line::from(format!(
                 "{:<13}{}",
                 format!("{}:", tr("DoD")),
                 dod.summary()
             )));
-            push_dod_entries(&mut lines, dod, BoardView::FAILURE_LINES);
+            push_dod_entries(&mut lines, dod, BoardView::FAILURE_LINES, width);
         }
         if let Some(problems) = view.not_ready.get(&item.id) {
             lines.push(Line::from(Span::styled(
@@ -302,23 +309,19 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         Style::default().fg(Color::DarkGray),
     )));
 
-    let title = if view.details_scroll > 0 {
-        format!(
-            " {} · {}/{} ",
-            tr("Details"),
-            view.details_scroll,
-            view.max_details_scroll()
-        )
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let total = paragraph.line_count(width as u16);
+    let max_scroll = total.saturating_sub(usize::from(area.height.saturating_sub(2)));
+    let max_scroll = u16::try_from(max_scroll).unwrap_or(u16::MAX);
+    let offset = view.details_scroll.get().min(max_scroll);
+    view.details_scroll.set(offset);
+    let title = if offset > 0 {
+        format!(" {} · {offset}/{max_scroll} ", tr("Details"))
     } else {
         format!(" {} ", tr("Details"))
     };
-
-    let paragraph = Paragraph::new(lines)
-        .block(Block::default().borders(Borders::ALL).title(title))
-        .wrap(Wrap { trim: true })
-        .scroll((view.details_scroll, 0));
-
-    frame.render_widget(paragraph, area);
+    let block = Block::default().borders(Borders::ALL).title(title);
+    frame.render_widget(paragraph.block(block).scroll((offset, 0)), area);
 }
 
 /// Read-only full-screen-ish popup for the selected item.
@@ -334,6 +337,11 @@ pub(super) fn draw_item_detail(
     area: Rect,
 ) {
     let item = &detail.item;
+    let width = (area.width.saturating_mul(84) / 100)
+        .min(area.width.saturating_sub(2))
+        .max(1);
+    let content_width = width.saturating_sub(2).max(1);
+    let text_width = usize::from(content_width);
     let mut lines = Vec::new();
 
     lines.push(Line::from(vec![
@@ -357,21 +365,23 @@ pub(super) fn draw_item_detail(
         Style::default().add_modifier(Modifier::BOLD),
     )));
 
+    if let Some(review) = view.auto_review(item.id) {
+        detail_section(&mut lines, "Automatic Review");
+        let blank = Span::raw("  ");
+        let yellow = Style::default().fg(Color::Yellow);
+        let text = auto_review_text(review);
+        lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
+    }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
         for text_line in description.lines() {
             lines.push(Line::from(format!("  {text_line}")));
         }
     }
-    let judged = view.acceptance(item);
-    if judged.is_judged() {
+    let acceptance = view.acceptance(item);
+    if !acceptance.is_empty() {
         detail_section(&mut lines, "Acceptance");
-        lines.extend(acceptance_lines(&judged));
-    } else if let Some(acceptance) = &item.acceptance {
-        detail_section(&mut lines, "Acceptance");
-        for text_line in acceptance.lines() {
-            lines.push(Line::from(format!("  {text_line}")));
-        }
+        lines.extend(acceptance_lines(&acceptance, text_width));
     }
 
     match view.completions.get(&item.id) {
@@ -403,14 +413,7 @@ pub(super) fn draw_item_detail(
         )));
     }
     if let Some(dod) = dod {
-        push_dod_entries(&mut lines, dod, usize::MAX);
-    }
-    if let Some(review) = view.auto_review(item.id) {
-        detail_section(&mut lines, "Automatic Review");
-        lines.push(Line::from(Span::styled(
-            format!("  {}", auto_review_text(review)),
-            Style::default().fg(Color::Yellow),
-        )));
+        push_dod_entries(&mut lines, dod, usize::MAX, text_width);
     }
 
     detail_section(&mut lines, "Meta");
@@ -489,10 +492,6 @@ pub(super) fn draw_item_detail(
     }
 
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let width = (area.width.saturating_mul(84) / 100)
-        .min(area.width.saturating_sub(2))
-        .max(1);
-    let content_width = width.saturating_sub(2).max(1);
     let total = paragraph.line_count(content_width);
     let desired = total.saturating_add(3).max(10) as u16;
     let height = desired
@@ -544,11 +543,11 @@ pub(super) fn draw_item_detail(
 
 /// The entries of the Definition of Done, each failed check with the last
 /// `count` lines of its output.
-fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usize) {
+fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usize, width: usize) {
     for entry in &dod.entries {
-        lines.push(dod_entry_line(entry));
+        lines.extend(dod_entry_lines(entry, width));
         if let Some(failure) = &entry.check_failure {
-            lines.extend(check_failure_lines(failure, count));
+            lines.extend(check_failure_lines(failure, count, width));
         }
     }
 }
@@ -617,6 +616,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use super::draw_details;
     use crate::domain::{
         AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
         DodStatus, Enforce, ItemEvent, Status, StopCause,
@@ -624,6 +624,13 @@ mod tests {
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
+
+    /// Everything in the panel, as if it were high enough.
+    fn panel(view: &BoardView) -> Vec<String> {
+        let cells = screen_cells(120, 100, |frame| draw_details(frame, view, frame.area()));
+        let rows = cells[1..99].iter().map(|row| row[1..119].concat());
+        rows.filter(|row| !row.trim().is_empty()).collect()
+    }
 
     fn render(view: &BoardView, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(120, height)).expect("terminal");
@@ -692,7 +699,7 @@ mod tests {
             report(2, "added a retry\ntests pass"),
         ];
         view.events.insert(1, events.clone());
-        let without = view.details_line_count();
+        let without = panel(&view).len();
         view.completions.insert(
             1,
             Completion::Reported {
@@ -702,7 +709,7 @@ mod tests {
             },
         );
         // The two lines moved from the history to their own section.
-        assert_eq!(view.details_line_count(), without);
+        assert_eq!(panel(&view).len(), without);
 
         let pane = render(&view, 40);
         assert!(pane.contains("report:      added a retry"), "{pane}");
@@ -715,7 +722,7 @@ mod tests {
         let overlay = render(&view, 60);
         assert!(overlay.contains("Completion Report"));
         assert!(overlay.contains("first attempt"));
-        assert_eq!(overlay.matches("  tests pass").count(), 1, "{overlay}");
+        assert_eq!(overlay.matches("│  tests pass").count(), 1, "{overlay}");
 
         view.completions.insert(1, Completion::Missing);
         assert!(render(&view, 60).contains("the agent stopped without reporting completion"));
@@ -731,12 +738,12 @@ mod tests {
             events: Vec::new(),
             scroll: 0,
         });
-        let without = view.details_line_count();
+        let without = panel(&view).len();
         let mut review = auto_review(item.id, AutoReviewStep::Reviewing);
         let mut screen = |review: &AutoReview| -> (usize, String) {
             view.auto_reviews.insert(item.id, review.clone());
             let overlay = render(&view, 60);
-            (view.details_line_count() - without, overlay)
+            (panel(&view).len() - without, overlay)
         };
         let (lines, overlay) = screen(&review);
         assert_eq!(lines, 0, "the review round says it");
@@ -769,21 +776,110 @@ mod tests {
     }
 
     #[test]
+    fn why_it_needs_the_human_comes_first() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.items[0].acceptance = Some("- are retried\n- are logged".to_string());
+        view.reviews.insert(1, judged_review());
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.stop_cause = Some(StopCause::ReworkLimit);
+        review.note = Some("重试按钮在手机上点不到，".repeat(6));
+        view.auto_reviews.insert(1, review);
+
+        let panel = panel(&view);
+        assert!(
+            panel[2].starts_with("auto review: needs you · no "),
+            "{panel:#?}"
+        );
+        // Its further lines are aligned, and the rest follows.
+        assert!(
+            panel[3].starts_with(&format!("{}不到，", " ".repeat(13))),
+            "{panel:#?}"
+        );
+        assert!(panel[4].starts_with("description: "), "{panel:#?}");
+
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: 0,
+        });
+        let overlay = render(&view, 60);
+        let at = |text: &str| overlay.find(text).unwrap_or_else(|| panic!("no {text}"));
+        assert!(at("Automatic Review") < at("Description"), "{overlay}");
+    }
+
+    #[test]
+    fn long_criteria_and_notes_are_aligned_in_both_detail_views() {
+        for text in LONG_ENTRIES {
+            let mut view = sample_view();
+            view.selected_col = 1; // Ready column, where the sample item lives
+            view.items[0].acceptance = Some(format!("- {text}"));
+            let mut review = judged_review();
+            review.criteria.truncate(1);
+            review.criteria[0].text = text.to_string();
+            review.criteria[0].note = Some(text.to_string());
+            for width in [80, 104] {
+                view.item_detail = None;
+                view.reviews.insert(1, review.clone());
+                let panel = |frame: &mut ratatui::Frame<'_>| {
+                    draw_details(frame, &view, frame.area());
+                };
+                let (rows, note) = entry_rows(&screen_cells(width, 30, panel), "[x] ");
+                assert_wrapped(&rows, text);
+                assert_wrapped(&note, text);
+
+                view.item_detail = Some(ItemDetailView {
+                    item: view.items[0].clone(),
+                    events: Vec::new(),
+                    scroll: 0,
+                });
+                let cells = screen_cells(width, 50, |frame| draw(frame, &view));
+                let overlay = entry_rows(&cells, "[x] ");
+                assert_wrapped(&overlay.0, text);
+                assert_wrapped(&overlay.1, text);
+
+                // Nobody has judged it here.
+                view.reviews.clear();
+                let cells = screen_cells(width, 50, |frame| draw(frame, &view));
+                assert_wrapped(&entry_rows(&cells, "[ ] ").0, text);
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_scrolls_to_the_end_of_wrapped_text_and_no_further() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.items[0].acceptance = Some(LONG_ENTRIES.map(|text| format!("- {text}")).join("\n"));
+        view.items[0].description = Some("long ".repeat(80));
+        let screen = |view: &BoardView| -> String {
+            let cells = screen_cells(80, 40, |frame| draw(frame, view));
+            cells.concat().concat()
+        };
+        assert!(!screen(&view).contains("herdr 0.9.5"));
+
+        view.scroll_details(i16::MAX);
+        assert!(screen(&view).contains("herdr 0.9.5"), "the last line");
+        let end = view.details_scroll.get();
+        assert!(end < 40, "{end}");
+        view.scroll_details(-1);
+        screen(&view);
+        assert_eq!(view.details_scroll.get(), end - 1);
+    }
+
+    #[test]
     fn a_reviewers_verdicts_stand_next_to_the_criteria() {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
         view.items[0].acceptance = Some("Uploads:\n- are retried\n- are logged".to_string());
-        let without = view.details_line_count();
-        assert!(!render(&view, 60).contains("[ ] are retried"));
+        let without = panel(&view).len();
+        assert!(!panel(&view).join("\n").contains("[ ] are retried"));
 
         view.reviews.insert(1, judged_review());
-        // The heading takes the line of the text; three lines and a note follow.
-        assert_eq!(view.details_line_count(), without + 4);
-        let mut pane = String::new();
-        for scroll in 0..=view.max_details_scroll() {
-            view.details_scroll = scroll;
-            pane.push_str(&render(&view, 60));
-        }
+        // The heading takes the line of the text; three lines and a note follow,
+        // and the round has a line of its own.
+        assert_eq!(panel(&view).len(), without + 5);
+        let pane = panel(&view).join("\n");
         view.item_detail = Some(ItemDetailView {
             item: view.items[0].clone(),
             events: Vec::new(),
@@ -803,7 +899,7 @@ mod tests {
         let mut view = sample_view();
         let item = view.items[0].clone();
         view.selected_col = 1; // Ready column, where the sample item lives
-        let without = view.details_line_count();
+        let without = panel(&view).len();
         let output: Vec<String> = (1..=15).map(|n| format!("output {n}.")).collect();
         let results = [DodCheckResult {
             text: "tests pass".to_string(),
@@ -838,7 +934,7 @@ mod tests {
             },
         );
         // The round, the heading, the entry, the command and ten lines.
-        assert_eq!(view.details_line_count(), without + 14);
+        assert_eq!(panel(&view).len(), without + 14);
 
         let screen = |view: &BoardView| -> String {
             let mut terminal = Terminal::new(TestBackend::new(120, 60)).expect("terminal");
@@ -848,11 +944,7 @@ mod tests {
             let buffer = terminal.backend().buffer();
             buffer.content().iter().map(|cell| cell.symbol()).collect()
         };
-        let mut pane = String::new();
-        for scroll in 0..=view.max_details_scroll() {
-            view.details_scroll = scroll;
-            pane.push_str(&screen(&view));
-        }
+        let pane = panel(&view).join("\n");
         assert!(pane.contains("checks:      checks failed · commit 0123456"));
         assert!(pane.contains("`cargo test` exit 101"));
         assert!(pane.contains("output 15."));
@@ -884,7 +976,7 @@ mod tests {
 
         // The panel under the board is short; scroll to the line.
         let shown = (0..10).any(|scroll| {
-            view.details_scroll = scroll;
+            view.details_scroll.set(scroll);
             screen(&view).contains("base branch: develop")
         });
         assert!(shown, "details panel");
