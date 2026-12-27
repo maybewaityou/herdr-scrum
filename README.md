@@ -1540,6 +1540,14 @@ remain in `item review show` history. The TUI uses `v` on a Review card for the 
 `default_agent_kind`, then `claude`), and the dropdown can still change it per
 review.
 
+<a id="cancel-on-the-board"></a>
+While a review goes on, `v` shows the Reviewer and for how long it has been at work;
+while a merge goes on, `d` does the same for the finalizer. From there `f` goes to the
+agent, and `c` cancels the review or merge once you have confirmed it with `y`, as
+`item review cancel` and `item finalize cancel` do. The item stays in Review, where you
+can have it reviewed again, accept it or return it right away; Automatic Review leaves
+it to you. If the review or merge ends while the dialog is open, nothing is cancelled.
+
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately. In the item's worktree, the agent merges
 the item's Base Branch into its branch and runs the tests, then calls `item
@@ -1892,10 +1900,12 @@ TUI item actions mirror the CLI:
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
+| `item review cancel` | `v` while the review goes on, then `c` |
 | — | `D` (the item's changes; see [Looking at the changes](#looking-at-the-changes)) |
 | `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
+| `item finalize cancel` | `d` while the merge goes on, then `c` |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |

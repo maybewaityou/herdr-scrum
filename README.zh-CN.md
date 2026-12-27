@@ -566,6 +566,9 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 审核者逐条判断验收标准。其中每个 Markdown 列表项(`- ...`、`1. ...`,嵌套的也算)是一条;没有列表时整段算一条。审核简报给它们编号,`--criteria-json` 按编号(`index`)或原文(`text`)给出每一条的结论。只要有一条不满足或没有结论,就不能给出 `approved`,命令会报错且什么都不记录;这与 `[dod] enforce` 无关。`item show`(`--json` 中的 `criteria`)、TUI 详情与 Done 确认框以 `[x]` 满足、`[!]` 不满足、`[ ]` 未判断显示每一条,并附上审核者的备注。[返工](#返工rework)的原因里会预先列出不满足的条目。审核之后改过的条目算作未判断。无论结论如何,是否接受仍由你决定。Done 确认框放不下时用 `j` / `k` 滚动。
 
+<a id="cancel-on-the-board"></a>
+审核进行中时按 `v`,会显示审核者是谁、已经进行了多久;合并进行中时按 `d`,同样显示收尾 Agent 的情况。在弹窗里按 `f` 跳到那个 Agent,按 `c` 再按 `y` 确认后取消这次审核或合并,结果和 `item review cancel`、`item finalize cancel` 相同。工作项留在 Review,可以马上重新审核、接受或退回;自动审核不再处理它,由你决定下一步。弹窗打开期间已经结束的审核或合并不会被取消。
+
 配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。如果没有合入新提交,而且工作项的提交[已经通过](#passed-checks)完成定义的全部校验,就不再测试,因为要合并的正是这个提交。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
 
 基础分支只在这个命令里推进,而且是在测试之后:
@@ -1071,10 +1074,12 @@ TUI 的工作项操作与 CLI 对应:
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
 | `item start`(多个 key) | Space 标记后,`s` 一起启动 |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单);自动审核也会启动 |
+| `item review cancel` | 审核进行中时按 `v`,再按 `c` |
 | — | `D`(工作项的改动;见[查看改动](#查看改动)) |
 | `item check` | —(自动审核会运行校验,按 `d` 接受时也会) |
 | `item rework` | 在 Review 卡片上按 `w`(表单预填审核意见、未通过的校验或合并失败原因) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
+| `item finalize cancel` | 合并进行中时按 `d`,再按 `c` |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |
 | `item focus` | `f`(跳到正在处理工作项的 Agent,或它的标签页、工作区、worktree) |
 | `item link` | `L` |

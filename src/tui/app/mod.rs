@@ -41,6 +41,9 @@ mod refusal_tests;
 mod reports;
 mod retro;
 mod rework;
+mod rounds;
+#[cfg(test)]
+mod rounds_tests;
 mod sprints;
 #[cfg(test)]
 mod status_tests;
@@ -52,8 +55,8 @@ pub(super) mod test_support;
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, Dropdown, LinkField, LinkForm, MovePicker, NewItemField,
     NewItemForm, NoteAction, NoteForm, PendingArchive, PromptForm, RenameForm, ReworkField,
-    ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
-    StartForm, StartMode,
+    ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode,
+    StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 #[cfg(test)]
@@ -496,6 +499,7 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
+        problems.extend(self.refresh_round_dialog());
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
             Err(error) => problems.push(status_text!("check rounds: {}", error)),

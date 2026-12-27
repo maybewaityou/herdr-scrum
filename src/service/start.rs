@@ -724,20 +724,7 @@ pub fn request_review(
             item.key
         ));
     }
-    if let Some(review) = store.blocking_review(item.id)? {
-        return Err(anyhow!(
-            "{} already has a pending review by {}; cancel it first",
-            item.key,
-            review.reviewer_agent
-        ));
-    }
-    if let Some(finalize) = store.blocking_finalize(item.id)? {
-        return Err(anyhow!(
-            "{} has a pending finalize by {}; wait for it or cancel it before reviewing",
-            item.key,
-            finalize.agent
-        ));
-    }
+    store.guard_unattended(item)?;
 
     close_waiting(&herdr, board, item);
     let reviewer_agent = unique_agent_name(&agent_name_base("review", board, item), &herdr)?;

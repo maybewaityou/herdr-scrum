@@ -155,21 +155,7 @@ pub fn request_finalize(
         return Ok(None);
     };
 
-    if let Some(review) = store.blocking_review(item.id)? {
-        return Err(anyhow!(
-            "{} has a pending agent review by {}; finish or cancel it before finalizing",
-            item.key,
-            review.reviewer_agent
-        ));
-    }
-    if let Some(finalize) = store.blocking_finalize(item.id)? {
-        return Err(anyhow!(
-            "{} already has a pending finalize by {}; run `herdr-scrum item finalize show {}`",
-            item.key,
-            finalize.agent,
-            item.key
-        ));
-    }
+    store.guard_unattended(item)?;
 
     let label = format!("{} · finalize", item_label(item));
     let token = agent_token();
@@ -262,12 +248,24 @@ pub fn request_finalize(
         name: &agent,
         target: &spawn,
     };
-    if let Err(error) = boot.start().and_then(|()| boot.brief(&prompt)) {
+    let started = boot.start();
+    // Booting takes a while, in which the human may have changed their mind.
+    if !store
+        .finalize_by_id(round.id)?
+        .is_some_and(|it| it.is_pending())
+    {
+        close_start_target(&herdr, &spawn);
+        return Err(anyhow!(
+            "the merge of {} was cancelled while its finalizer started",
+            item.key
+        ));
+    }
+    if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
         if is_waiting(&error) {
             // The tab of a finished round is closed.
             let _ = store.clear_finalize_tab(round.id);
         }
-        let _ = store.cancel_finalize(board.id, &item.key, Some(&error.to_string()));
+        let _ = store.abandon_finalize(round.id, &error.to_string());
         boot.give_up(&error);
         return Err(error);
     }

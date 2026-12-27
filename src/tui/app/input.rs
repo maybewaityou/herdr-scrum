@@ -121,6 +121,7 @@ impl App {
                 | Modal::Standup
                 | Modal::ItemDetail
                 | Modal::PendingDone
+                | Modal::Round
                 | Modal::PendingArchive
                 | Modal::PromptPreview
                 | Modal::PendingUnlink
