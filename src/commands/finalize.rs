@@ -109,8 +109,19 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let outcome = finish_finalize(&mut store, &board, &item, &args.token, args.note.as_deref())
-        .context("finish finalize")?;
+    // The finalizer runs this in the worktree that is about to be removed.
+    if let Some(repo) = &board.repo_root {
+        let _ = std::env::set_current_dir(repo);
+    }
+    let outcome = finish_finalize(
+        &mut store,
+        &board,
+        &item,
+        &args.token,
+        args.note.as_deref(),
+        &ctx.config.finalize_for(&board.slug).merge_args,
+    )
+    .context("finish finalize")?;
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);

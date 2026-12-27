@@ -492,7 +492,7 @@ pub struct ItemFinalizeArgs {
 pub enum FinalizeCommand {
     /// Start a finalizer agent for an item in Review
     Start(FinalizeStartArgs),
-    /// Verify the merge, clean up, and move the item to Done
+    /// Merge the tested work, clean up, and move the item to Done
     Finish(FinalizeFinishArgs),
     /// Record a failed finalize and leave the item in Review
     Fail(FinalizeFailArgs),

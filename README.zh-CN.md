@@ -18,8 +18,8 @@
 - Agent 状态会回传到看板,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
-- 可选的 Review → Done 收尾门禁:配置的 Agent 先合并 worktree 分支,随后由
-  CLI 移除 worktree、把工作项移入 Done,最后关闭实现 agent 的 workspace/tab/pane。
+- 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
+  随后由 CLI 合并、移除 worktree、把工作项移入 Done,最后关闭实现 agent 的 workspace/tab/pane。
 - 每个标签页的窗格元数据徽章,外加工作区级汇总,使任务状态在
   Herdr 侧边栏中可见
 - 带 `--json` 的 CLI,Agent 也可以通过它创建和移动工作项
@@ -430,7 +430,17 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简介,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 `[review] auto_done` 才会直接进入 Done。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步。token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。TUI 在 Review 卡片上按 `v` 可发起同样的审核;`[review] agent` 决定表单默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它把工作项的 worktree 分支合并回启动时记录的基础分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支),合并参数由 `merge_args` 控制(默认 `--no-ff`),然后调用 `item finalize finish`。该命令验证分支确实已合并,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。合并失败会留在 Review 并记录 `finalize failed` 事件,工作区保持打开;worktree 里还有未提交的改动时 Git 会拒绝移除,结果也一样。`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,最后关闭实现 agent 的 workspace/tab/pane。
+
+基础分支只在这个命令里推进,而且是在测试之后:
+
+- 测试失败,或 worktree 里还有未提交的改动时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。
+- Agent 合入基础分支之后,基础分支又有了新提交(例如另一个工作项刚被接受)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
+- 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
+
+`merge_args` 不影响冲突的解决方式,因为冲突由 Agent 事先在工作项分支上解决。`--squash` 和 `--no-commit` 不可用:工作项分支必须真正合并。
+
+`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed`。各种任务简介里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
 
 ### 看板级设置
 
@@ -636,8 +646,8 @@ auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 # base_branch = "main"    # 新 worktree 从这里切出并合并回来;默认:主检出的当前分支
 
 [finalize]
-# agent = "claude"        # 不设置:Done 立即生效;设置:先合并/清理再 Done
-# merge_args = ["--no-ff"] # 默认;传给 `git merge`
+# agent = "claude"        # 不设置:Done 立即生效;设置:先测试/合并/清理再 Done
+# merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
 ```
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开同样的消息输入框。

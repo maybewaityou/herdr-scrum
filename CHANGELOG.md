@@ -45,6 +45,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - In `worktree` mode `item start` is refused if the configured `base_branch` does
   not exist locally, or if none is configured and the main checkout is on a
   detached HEAD. Before, the finalizer was the first to notice.
+- `[finalize] merge_args` now shapes the merge that `item finalize finish` makes.
+  The finalizer settles conflicts before that, when it merges the Base Branch
+  into the item's branch, so options such as `-X theirs` have no effect any more.
+- The finalizer's tab opens in the item's worktree instead of the main checkout.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
 
@@ -57,6 +61,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Base Branch only gets work that passed its tests. The finalizer used to
+  merge in the main checkout and test afterwards, so a failure left the merge on
+  the Base Branch. Now it merges the Base Branch into the item's branch in the
+  item's worktree and tests there; `item finalize finish` then merges exactly
+  that into the Base Branch. If the Base Branch has moved in the meantime, for
+  example because another item was accepted, `finish` changes nothing and asks
+  for another merge and test.
+- Accepting an item no longer switches the branch of the main checkout. Its files
+  only change when it is on the Base Branch, by a fast-forward. If that would
+  overwrite uncommitted or ignored files, nothing moves and the item stays in
+  Review with the reason.
 - Accepting an item no longer merges commits that are not its own. Worktrees were
   cut from whatever the main checkout was on, but merged into `base_branch`. Now
   a start settles the Base Branch (the board's `base_branch`, the global one, then

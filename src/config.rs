@@ -638,11 +638,12 @@ pub struct WorktreeConfig {
 /// What happens when an item is accepted from Review into Done.
 ///
 /// With `agent` unset the move is immediate, as before. When it is set, the
-/// transition starts a finalizer agent instead: the agent merges the item's
-/// worktree branch into the base branch (see [`Config::base_branch_for`])
-/// using `merge_args` (default `--no-ff`), then calls `item finalize finish`.
-/// That command verifies the merge, removes the Git worktree, moves the item
-/// to Done, and closes the implementation workspace/tab/agent last.
+/// transition starts a finalizer agent instead: the agent tests the item's
+/// worktree branch together with the base branch (see
+/// [`Config::base_branch_for`]), then calls `item finalize finish`. That
+/// command merges into the base branch using `merge_args` (default `--no-ff`),
+/// removes the Git worktree, moves the item to Done, and closes the
+/// implementation workspace/tab/agent last.
 /// `item move ... done --force` bypasses this gate.
 ///
 /// Every field is optional so `[boards.<slug>.finalize]` can override single
@@ -655,7 +656,7 @@ pub struct FinalizeConfig {
     pub agent: Option<String>,
     /// Former place of `[worktree] base_branch`, kept as an alias.
     pub base_branch: Option<String>,
-    /// Arguments passed to `git merge`. Default: `["--no-ff"]`.
+    /// Arguments for the `git merge` into the base branch. Default: `["--no-ff"]`.
     pub merge_args: Option<Vec<String>>,
 }
 

@@ -242,62 +242,76 @@ impl WorktreeItem {
         serde_json::from_slice(&output.stdout).expect("valid json")
     }
 
-    /// Accept the item, do the finalizer's merge, and return the workspace the
-    /// finalizer runs in.
+    /// Accept the item, do the finalizer's part of the merge, and return the
+    /// workspace the finalizer runs in.
     fn accept_and_merge(&self) -> String {
         self.json(&["item", "move", "S-1", "done", "--json"]);
-        git_run(
-            &self.project,
-            &["merge", "--quiet", "--no-ff", Self::BRANCH, "-m", "merge"],
-        );
+        self.merge_as_briefed();
         self.finalize()["workspace_id"]
             .as_str()
             .expect("finalizer workspace")
             .to_string()
     }
 
-    /// Run the Git commands of the finalizer's brief.
+    /// Run the Git command of the finalizer's latest brief.
     fn merge_as_briefed(&self) {
         let calls = self.herdr_calls();
-        let commands: Vec<&str> = calls
+        let command = calls
             .lines()
-            .filter(|line| line.starts_with("git -C "))
-            .collect();
-        assert_eq!(commands.len(), 2, "checkout and merge: {calls}");
-        for command in commands {
-            let output = Command::new("/bin/sh")
-                .args(["-c", command])
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .env("GIT_MERGE_AUTOEDIT", "no")
-                .output()
-                .expect("run a command of the brief");
-            assert!(output.status.success(), "{command}: {output:?}");
-        }
+            .rfind(|line| line.starts_with("git -C "))
+            .expect("a merge command in the brief");
+        let output = self.shell(command).output().expect("run the merge");
+        assert!(output.status.success(), "{command}: {output:?}");
     }
 
     /// Run the finish command exactly as the finalizer's brief gives it. Nothing
     /// puts the binary on PATH, so the brief has to name it.
     fn finish(&self) -> Output {
+        self.report("finish", "merged")
+    }
+
+    /// Run a report command of the finalizer's latest brief.
+    fn report(&self, outcome: &str, note: &str) -> Output {
         let calls = self.herdr_calls();
         let command = calls
             .lines()
-            .find(|line| line.contains(" item finalize finish S-1 "))
-            .expect("a finish command in the brief")
-            .replace("\"...\"", "merged");
-        Command::new("/bin/sh")
-            .args(["-c", &format!("exec {} --json", command.trim())])
-            .current_dir(&self.project)
+            .rfind(|line| line.contains(&format!(" item finalize {outcome} S-1 ")))
+            .expect("the command in the brief")
+            .replace("\"...\"", &format!("'{note}'"));
+        self.shell(&format!("exec {} --json", command.trim()))
+            .output()
+            .expect("run the command")
+    }
+
+    /// A command in the finalizer's tab, which starts in the item's checkout.
+    fn shell(&self, command: &str) -> Command {
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args(["-c", command])
+            .current_dir(&self.checkout)
             .env("PATH", "/usr/bin:/bin")
             .env("HERDR_PLUGIN_STATE_DIR", &self.state)
             .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
-            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
-            .output()
-            .expect("run the finish command")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        shell
+    }
+
+    /// The commit `branch` is on.
+    fn tip(&self, branch: &str) -> String {
+        git(&self.project, &["rev-parse", branch])
+    }
+
+    /// Commit `file` on `main` in the main checkout, as another item's merge does.
+    fn commit_on_main(&self, file: &str) {
+        fs::write(self.project.join(file), "theirs\n").expect("write their file");
+        git_run(&self.project, &["add", file]);
+        git_run(&self.project, &["commit", "--quiet", "-m", file]);
     }
 
     fn status(&self) -> String {
@@ -344,13 +358,15 @@ fn a_board_merges_into_its_own_base_branch() {
         |project| git_run(project, &["branch", "develop"]),
     );
 
-    item.json(&["item", "move", "S-1", "done", "--json"]);
+    let main = item.tip("main");
+
+    item.accept_and_merge();
+    item.finish();
 
     assert_eq!(item.finalize()["base_ref"], "develop");
-    let calls = item.herdr_calls();
-    let merge = format!("merge --no-ff --log {}", WorktreeItem::BRANCH);
-    assert!(calls.contains("checkout develop\n"), "{calls}");
-    assert!(calls.contains(&merge), "{calls}");
+    assert_eq!(item.status(), "done");
+    assert_eq!(item.tip("main"), main);
+    assert_eq!(new_commits(&item.project, "main", "develop"), "feature");
 }
 
 #[test]
@@ -400,8 +416,7 @@ fn without_a_configured_base_the_branch_at_the_start_counts() {
     );
     git_run(&item.project, &["checkout", "--quiet", "main"]);
 
-    item.json(&["item", "move", "S-1", "done", "--json"]);
-    item.merge_as_briefed();
+    item.accept_and_merge();
     item.finish();
 
     assert_eq!(item.status(), "done");
@@ -460,12 +475,190 @@ fn only_the_items_commits_reach_the_base_branch() {
     let item = WorktreeItem::in_review_with(WorktreeItem::CONFIG, commit_on_other_branch);
     git_run(&item.project, &["tag", "before", "main"]);
 
-    item.json(&["item", "move", "S-1", "done", "--json"]);
-    item.merge_as_briefed();
+    item.accept_and_merge();
     item.finish();
 
     assert_eq!(item.status(), "done");
     assert_eq!(new_commits(&item.project, "before", "main"), "feature");
+    // The main checkout is none of the finalizer's business here.
+    assert_eq!(
+        git(&item.project, &["symbolic-ref", "--short", "HEAD"]),
+        "other"
+    );
+    assert_eq!(git(&item.project, &["status", "--porcelain"]), "");
+    assert!(!item.project.join("work.txt").exists());
+}
+
+/// Merging first and testing later used to leave a broken Base Branch behind.
+#[test]
+fn failed_tests_leave_the_base_branch_alone() {
+    let item = WorktreeItem::in_review();
+    let main = item.tip("main");
+    item.accept_and_merge();
+
+    let output = item.report("fail", "2 tests failed");
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(item.tip("main"), main);
+    assert!(!item.project.join("work.txt").exists());
+    assert_eq!(item.status(), "review");
+    let finalize = item.finalize();
+    assert_eq!(finalize["state"], "failed");
+    assert_eq!(finalize["note"], "2 tests failed");
+
+    // Once that is fixed, the item can be accepted again.
+    item.accept_and_merge();
+    item.finish();
+    assert_eq!(item.status(), "done");
+    assert_eq!(new_commits(&item.project, &main, "main"), "feature");
+}
+
+#[test]
+fn the_finalizer_works_in_the_items_checkout() {
+    let item = WorktreeItem::in_review();
+
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+
+    let calls = item.herdr_calls();
+    let tab = format!(
+        "tab create --workspace w8 --cwd {} --label [S-1] review me · finalize",
+        item.checkout.display()
+    );
+    assert!(calls.contains(&tab), "{calls}");
+}
+
+#[test]
+fn a_main_checkout_on_the_base_branch_moves_along() {
+    let item = WorktreeItem::in_review_with(WorktreeItem::CONFIG, |project| {
+        fs::write(project.join("mine.txt"), "committed\n").expect("write");
+        git_run(project, &["add", "mine.txt"]);
+        git_run(project, &["commit", "--quiet", "-m", "mine"]);
+    });
+    // Nothing the item touches.
+    fs::write(item.project.join("mine.txt"), "edited\n").expect("edit");
+
+    item.accept_and_merge();
+    item.finish();
+
+    assert_eq!(item.status(), "done");
+    let read = |file| fs::read_to_string(item.project.join(file)).expect("read");
+    assert_eq!(read("work.txt"), "change\n");
+    assert_eq!(read("mine.txt"), "edited\n");
+    assert_eq!(
+        git(&item.project, &["status", "--porcelain"]),
+        "M mine.txt",
+        "only the user's own edit"
+    );
+}
+
+#[test]
+fn the_base_branch_does_not_overwrite_uncommitted_files() {
+    for ignored in [false, true] {
+        let item = WorktreeItem::in_review();
+        // Both would throw the user's file away or move it about.
+        git_run(&item.project, &["config", "merge.autostash", "true"]);
+        if ignored {
+            fs::write(item.project.join(".git/info/exclude"), "work.txt\n").expect("ignore");
+        }
+        let mine = item.project.join("work.txt");
+        fs::write(&mine, "mine\n").expect("write my file");
+        let main = item.tip("main");
+        item.accept_and_merge();
+
+        let output = item.finish();
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(fs::read_to_string(&mine).expect("my file"), "mine\n");
+        assert_eq!(item.tip("main"), main);
+        assert_eq!(item.status(), "review");
+        let finalize = item.finalize();
+        assert_eq!(finalize["state"], "failed");
+        let reason = finalize["note"].as_str().expect("a reason");
+        assert!(reason.contains("is on main"), "{reason}");
+        assert!(reason.contains("work.txt"), "{reason}");
+        // The next round and a restart look for the checkout by its branch.
+        assert_eq!(
+            git(&item.checkout, &["symbolic-ref", "--short", "HEAD"]),
+            WorktreeItem::BRANCH
+        );
+
+        fs::remove_file(&mine).expect("move my file away");
+        item.accept_and_merge();
+        item.finish();
+        assert_eq!(item.status(), "done");
+    }
+}
+
+/// Another item may be merged while this one's tests run. They say nothing about
+/// the two together.
+#[test]
+fn a_moved_base_branch_is_merged_and_tested_again() {
+    for checked_out in [true, false] {
+        let item = WorktreeItem::in_review();
+        item.accept_and_merge();
+        item.commit_on_main("theirs.txt");
+        if !checked_out {
+            git_run(&item.project, &["checkout", "--quiet", "-b", "elsewhere"]);
+        }
+        let theirs = item.tip("main");
+
+        let output = item.finish();
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Run `git merge main`"), "{stderr}");
+        assert_eq!(item.tip("main"), theirs);
+        assert_eq!(item.status(), "review");
+        assert_eq!(item.finalize()["state"], "pending", "the round goes on");
+
+        item.merge_as_briefed();
+        assert!(item.checkout.join("theirs.txt").exists(), "for the tests");
+        item.finish();
+
+        assert_eq!(item.status(), "done");
+        assert_eq!(git(&item.project, &["rev-parse", "main^1"]), theirs);
+        assert_eq!(new_commits(&item.project, &theirs, "main"), "feature");
+    }
+}
+
+#[test]
+fn merge_args_shape_the_merge_into_the_base_branch() {
+    let settings = |args: &str| format!("{}merge_args = {args}\n", WorktreeItem::CONFIG);
+    let merged = |args: &str| {
+        let item = WorktreeItem::in_review_with(&settings(args), |_| {});
+        let main = item.tip("main");
+        item.accept_and_merge();
+        item.finish();
+        (item, main)
+    };
+
+    let (item, main) = merged(r#"["--no-ff", "--log"]"#);
+    assert_eq!(item.status(), "done");
+    assert_eq!(item.tip("main^1"), main);
+    assert_eq!(item.tip("main^2"), item.tip(WorktreeItem::BRANCH));
+    assert_eq!(item.finalize()["merge_commit"], item.tip("main"));
+    let message = git(&item.project, &["log", "-1", "--format=%B", "main"]);
+    let title = format!("Merge branch '{}'\n", WorktreeItem::BRANCH);
+    assert!(message.starts_with(&title), "{message}");
+    assert!(message.contains("  feature"), "no --log: {message}");
+
+    let (item, _) = merged(r#"["--ff-only"]"#);
+    assert_eq!(item.status(), "done");
+    assert_eq!(item.tip("main"), item.tip(WorktreeItem::BRANCH));
+
+    // These do not merge the branch, so it would look unmerged forever.
+    for args in [r#"["--squash"]"#, r#"["--no-ff", "--no-commit"]"#] {
+        let (item, main) = merged(args);
+        assert_eq!(item.status(), "review", "{args}");
+        assert_eq!(item.tip("main"), main, "{args}");
+        let reason = item.finalize()["note"].to_string();
+        assert!(reason.contains("check [finalize] merge_args"), "{reason}");
+        assert_eq!(git(&item.checkout, &["status", "--porcelain"]), "");
+        assert_eq!(
+            git(&item.checkout, &["symbolic-ref", "--short", "HEAD"]),
+            WorktreeItem::BRANCH
+        );
+    }
 }
 
 /// Subjects of the commits `to` has and `from` has not, merges aside, sorted.
@@ -491,6 +684,7 @@ fn commit_on_other_branch(project: &Path) {
 #[test]
 fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     let item = WorktreeItem::in_review();
+    let main = item.tip("main");
     item.accept_and_merge();
     let notes = item.checkout.join("notes.txt");
     fs::write(&notes, "not committed\n").expect("write notes");
@@ -504,6 +698,7 @@ fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     let reason = finalize["note"].as_str().expect("a reason");
     assert!(reason.contains("modified or untracked files"), "{reason}");
     assert!(notes.exists(), "the uncommitted file was deleted");
+    assert_eq!(item.tip("main"), main);
     let calls = item.herdr_calls();
     assert!(!calls.contains("workspace close"), "{calls}");
     assert!(!calls.contains("tab close"), "{calls}");

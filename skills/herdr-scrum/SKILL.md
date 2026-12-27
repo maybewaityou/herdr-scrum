@@ -70,9 +70,9 @@ to see each board's `slug` and `repo_root`.
    independent reviewer, record a verdict with `item review finish` using the
    token from that brief. Do not move the item to `done` yourself; an approval
    stays in Review unless the board enables `review.auto_done`.
-   The **finalizer role** is similar: merge only as instructed by its brief,
-   then call `item finalize finish` (or `item finalize fail`). Never move the
-   item to `done` directly.
+   The **finalizer role** is similar: merge and test only as instructed by its
+   brief, then call `item finalize finish` (or `item finalize fail`). Never move
+   the item to `done` directly.
 2. **Do not run `item start`.** It creates a Herdr tab and starts another
    coding agent for the item; you are already that agent. Claim work with
    `item move ... in-progress`. The same applies to `item review start` and
@@ -348,27 +348,35 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 ### Finalize an item (finalizer role)
 
 When the board configures `[finalize] agent`, a Review → Done move starts you
-instead of moving the item. Your brief names the source checkout, the worktree
-branch, the item's Base Branch, and the exact commands to call. Merge into that
-branch even if the configuration names another one by now: the work was cut from
-it. Merge locally (never push, never force), run the relevant checks, and then
-record the outcome with the command from your brief, because another
-`herdr-scrum` on the machine may be an older build:
+instead of moving the item. Your brief names the item's worktree and branch, its
+Base Branch, and the exact commands to call. Use that Base Branch even if the
+configuration names another one by now: the work was cut from it.
+
+Work only in the item's worktree: merge the Base Branch into the item's branch
+(never push, never force) and run the relevant checks there. Do not check out,
+merge into or move the Base Branch, and leave the main checkout alone; `finish`
+does that part. Then record the outcome with the command from your brief, because
+another `herdr-scrum` on the machine may be an older build:
 
 ```bash
 herdr-scrum --board <board> item finalize finish S-12 \
-  --note "merged into main; tests pass" --token <token>
+  --note "tests pass together with main" --token <token>
 herdr-scrum --board <board> item finalize fail S-12 \
   --note "merge conflict in auth.rs" --token <token>
 ```
 
-The finish command verifies that the branch is an ancestor of the base
-(`git merge-base --is-ancestor`), removes the worktree, moves the item to Done,
-and closes the implementation workspace/tab/agent last. If you run in that
-workspace, you are closed with it: make `finish` your last step and put
-everything worth keeping in `--note`. A squash or cherry-pick will fail
-verification; use a real merge. Uncommitted changes in the worktree block its
-removal. On failure the item stays in Review.
+Never run `finish` unless the checks passed: it merges the item's branch into the
+Base Branch, removes the worktree, moves the item to Done, and closes the
+implementation workspace/tab/agent last. If you run in that workspace, you are
+closed with it: make `finish` your last step and put everything worth keeping in
+`--note`.
+
+If `finish` asks you to retry, usually because the Base Branch has new commits,
+nothing has changed: merge and test again as it says, then run `finish` again
+with the same token. Any other error ends the round with the reason recorded, for
+example uncommitted changes in the worktree or files in the main checkout that
+would be overwritten. Do not work around it; the item stays in Review for the
+human.
 
 Humans can inspect or bypass the gate:
 

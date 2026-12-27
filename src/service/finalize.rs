@@ -1,5 +1,7 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use serde::Serialize;
@@ -29,7 +31,7 @@ pub struct FinalizeOptions {
 pub struct FinalizeTarget {
     /// Git repository used for worktree listing and removal.
     pub repo: PathBuf,
-    /// Checkout where the merge runs (the source checkout, not the worktree).
+    /// The user's main checkout. The finalizer works in the worktree instead.
     pub source: PathBuf,
     pub worktree: Option<WorktreeEntry>,
     /// Branch to merge, when a linked worktree exists.
@@ -159,7 +161,7 @@ pub fn request_finalize(
     let label = format!("{} · finalize", item_label(item));
     let token = agent_token();
     let agent = unique_agent_name(&agent_name_base("finalize", board, item), &herdr)?;
-    let prompt = build_finalize_prompt(board, item, &target, settings, &token, &options.language);
+    let prompt = build_finalize_prompt(board, item, &target, &token, &options.language);
 
     if options.dry_run {
         return Ok(Some(StartOutcome {
@@ -182,12 +184,15 @@ pub fn request_finalize(
         }));
     }
 
-    let spawn = create_finalize_tab(store, &herdr, board, item, &target.source, &label)?;
+    // A test command run without a path has to test the item's checkout.
+    let worktree_path = target.worktree_path();
+    let cwd = worktree_path.as_deref().map(Path::new);
+    let cwd = cwd.unwrap_or(&target.source);
+    let spawn = create_finalize_tab(store, &herdr, board, item, cwd, &label)?;
 
     // Write the pending row before booting the agent: the TUI can then show
     // "finalizing…" as soon as the tab exists, instead of waiting for herdr to
     // start the agent. Roll the row back if the agent cannot be started.
-    let worktree_path = target.worktree_path();
     let source = target.source.to_string_lossy().to_string();
     if let Err(error) = store.start_finalize(NewFinalize {
         board_id: board.id,
@@ -227,7 +232,6 @@ pub fn request_finalize(
         return Err(error).with_context(|| format!("send the finalize brief to agent {agent}"));
     }
 
-    let worktree_path = target.worktree_path();
     Ok(Some(StartOutcome {
         key: item.key.clone(),
         workspace_id: Some(spawn.workspace_id),
@@ -248,18 +252,18 @@ pub fn request_finalize(
     }))
 }
 
-/// Verify the merge, remove the worktree, move the item to Done, then close the
-/// implementation surfaces.
+/// Merge the tested work into the Base Branch, remove the worktree, move the
+/// item to Done, then close the implementation surfaces.
 ///
-/// Done cannot be taken back, so whatever can still fail comes before it: Git
-/// refuses to remove a worktree with uncommitted work, and the item then stays
-/// in Review with nothing closed.
+/// Done cannot be taken back, so whatever can still fail comes before it, and
+/// the item then stays in Review with nothing closed.
 pub fn finish_finalize(
     store: &mut Store,
     board: &Board,
     item: &Item,
     token: &str,
     note: Option<&str>,
+    merge_args: &[String],
 ) -> anyhow::Result<FinalizeFinish> {
     let finalize = store
         .current_finalize(item.id)?
@@ -287,14 +291,17 @@ pub fn finish_finalize(
             .map(PathBuf::from)
             .or_else(|| board.repo_root.as_deref().map(PathBuf::from))
             .ok_or_else(|| anyhow!("no source checkout recorded for this finalize"))?;
-        if !branch_is_merged(&source, head, base)? {
-            return Err(anyhow!(
-                "branch {head} is not merged into {base}; merge it first, then retry finalize"
-            ));
+        let checkout = finalize.worktree_path.as_deref().map(Path::new);
+        match merge_into_base(&source, checkout, head, base, merge_args) {
+            // It also anchors the Increment in the Sprint Review.
+            Ok(commit) => merge_commit = Some(commit),
+            Err(MergeError::Retry(error)) => return Err(error),
+            Err(MergeError::Refused(error)) => {
+                let reason = format!("{error:#}");
+                let _ = store.fail_finalize(board.id, &item.key, token, Some(&reason));
+                return Err(error);
+            }
         }
-        // The base tip right after the verified merge anchors the Increment
-        // in the Sprint Review. Best effort: a missing commit is not fatal.
-        merge_commit = rev_parse(&source, base);
     }
 
     let herdr = Herdr::new();
@@ -324,6 +331,196 @@ pub fn finish_finalize(
         warnings,
         worktree_workspace,
     })
+}
+
+/// Why an item's work did not reach its Base Branch, which has not moved then.
+#[derive(Debug)]
+enum MergeError {
+    /// The finalizer can put it right and finish again: the round goes on.
+    Retry(anyhow::Error),
+    /// Only a human can put it right: the round has failed.
+    Refused(anyhow::Error),
+}
+
+impl From<anyhow::Error> for MergeError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Refused(error)
+    }
+}
+
+/// Merge `head` into `base` and return the new tip of `base`.
+///
+/// The finalizer has merged `base` into `head` and tested the result in
+/// `checkout`. What `base` gets has to be exactly that, so nothing happens if it
+/// has moved on since, and it only moves once everything else is settled.
+fn merge_into_base(
+    repo: &Path,
+    checkout: Option<&Path>,
+    head: &str,
+    base: &str,
+    merge_args: &[String],
+) -> Result<String, MergeError> {
+    let tip = |branch: &str| {
+        rev_parse(repo, &format!("refs/heads/{branch}"))
+            .ok_or_else(|| anyhow!("branch {branch} does not exist in {}", repo.display()))
+    };
+    let _turn = take_turn(repo)?;
+    let old = tip(base)?;
+    let tested = tip(head)?;
+    if branch_is_merged(repo, &tested, &old)? {
+        // An earlier round got this far, or a human merged it.
+        return Ok(old);
+    }
+    let checkout = checkout
+        .filter(|checkout| checkout.is_dir())
+        .ok_or_else(|| anyhow!("the worktree of {head} is gone, so it cannot be merged"))?;
+    let place = checkout.display();
+    let untested = || {
+        MergeError::Retry(anyhow!(
+            "{base} has commits that {head} was not tested with; nothing was changed. \
+             Run `git merge {base}` and the tests again in {place}, then retry finish"
+        ))
+    };
+    if !branch_is_merged(repo, &old, &tested)? {
+        return Err(untested());
+    }
+    if rev_parse(checkout, "HEAD").as_ref() != Some(&tested) {
+        return Err(MergeError::Retry(anyhow!(
+            "{place} is not on {head}, so the tests did not cover that branch; nothing was \
+             changed. Check it out there, run the tests again, then retry finish"
+        )));
+    }
+    let changes = git(checkout, &["status", "--porcelain"])?;
+    if !changes.is_empty() {
+        return Err(MergeError::Refused(anyhow!(
+            "{place} contains modified or untracked files, which would be lost with it; \
+             commit or remove them, then accept the item again:\n{}",
+            String::from_utf8_lossy(&changes).trim_end()
+        )));
+    }
+
+    let merged = merge_in_checkout(checkout, &old, head, &tested, merge_args)?;
+    match advance(repo, base, &old, &merged) {
+        Ok(()) => Ok(merged),
+        Err(_) if tip(base)? != old => Err(untested()),
+        Err(error) => Err(MergeError::Refused(error)),
+    }
+}
+
+/// Wait until no other finalizer merges in this repository, and keep the next one
+/// waiting until the returned file is dropped.
+///
+/// Git releases the index of a checkout before it moves the branch. Two
+/// fast-forwards at once could end with the branch of one and the files of both.
+fn take_turn(repo: &Path) -> anyhow::Result<File> {
+    let directory = git(repo, &["rev-parse", "--git-common-dir"])?;
+    let directory = repo.join(String::from_utf8_lossy(&directory).trim());
+    File::open(&directory)
+        .and_then(|file| file.lock().map(|()| file))
+        .with_context(|| format!("lock {}", directory.display()))
+}
+
+/// Create the commit that merges `head` into `old`, without moving a branch.
+///
+/// `head` already contains `old`, so this cannot conflict; it only gives the
+/// history the shape `merge_args` asks for. It takes a detached HEAD, but only
+/// until this returns: everything else finds the checkout by its branch.
+fn merge_in_checkout(
+    checkout: &Path,
+    old: &str,
+    head: &str,
+    tested: &str,
+    merge_args: &[String],
+) -> anyhow::Result<String> {
+    git_once_unlocked(checkout, &["checkout", "--quiet", "--detach", old])?;
+    // Without this the message would say "into HEAD".
+    let mut merge = vec!["-c", "merge.suppressDest=HEAD", "merge"];
+    merge.extend(merge_args.iter().map(String::as_str));
+    merge.push(head);
+    let outcome = git_once_unlocked(checkout, &merge);
+    let merged = rev_parse(checkout, "HEAD");
+    // Fails when there is no merge left to abort, which is the usual case.
+    let _ = git(checkout, &["merge", "--abort"]);
+    git_once_unlocked(checkout, &["checkout", "--quiet", head, "--"])?;
+    outcome.with_context(|| format!("merge {head} after its tests"))?;
+
+    let merged = merged.ok_or_else(|| anyhow!("no merge commit in {}", checkout.display()))?;
+    let trees = git(
+        checkout,
+        &[
+            "rev-parse",
+            &format!("{merged}^{{tree}}"),
+            &format!("{tested}^{{tree}}"),
+        ],
+    )?;
+    let trees = String::from_utf8_lossy(&trees);
+    let mut trees = trees.lines();
+    if !branch_is_merged(checkout, tested, &merged)? || trees.next() != trees.next() {
+        return Err(anyhow!(
+            "`git merge {}` did not merge {head} as it was tested; check [finalize] merge_args",
+            merge_args.join(" ")
+        ));
+    }
+    Ok(merged)
+}
+
+/// Move `base` from `old` to its descendant `new`, or leave everything alone.
+///
+/// A checkout on `base` has to move along, or its files would look like a
+/// revert of the merge. All other checkouts keep their branch and files.
+fn advance(repo: &Path, base: &str, old: &str, new: &str) -> anyhow::Result<()> {
+    let Some(checkout) = checkout_on(repo, base)? else {
+        let base = format!("refs/heads/{base}");
+        // Naming `old` makes Git refuse if another item was merged just now.
+        git(repo, &["update-ref", "-m", "finalize", &base, new, old])?;
+        return Ok(());
+    };
+    // Git refuses to overwrite uncommitted changes, but not ignored files unless
+    // told so. The last two options rule out what the user may have configured
+    // for their own merges.
+    let forward = [
+        "merge",
+        "--ff-only",
+        "--quiet",
+        "--no-overwrite-ignore",
+        "--no-autostash",
+        "--no-squash",
+        new,
+    ];
+    git_once_unlocked(&checkout, &forward).with_context(|| {
+        format!(
+            "{} is on {base} and could not be fast-forwarded",
+            checkout.display()
+        )
+    })?;
+    Ok(())
+}
+
+/// Like [`git`], but waits up to two seconds for the index of the checkout. An
+/// editor locks it for a moment whenever it refreshes its Git status.
+fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    for _ in 0..20 {
+        match git(checkout, args) {
+            Err(error) if error.to_string().contains("index.lock") => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            outcome => return outcome,
+        }
+    }
+    git(checkout, args)
+}
+
+/// The checkout that is on `branch`, be it the main one or a linked worktree.
+fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
+    let listing = git(repo, &["worktree", "list", "--porcelain"])?;
+    let on_branch = format!("branch refs/heads/{branch}");
+    Ok(String::from_utf8_lossy(&listing)
+        .split("\n\n")
+        .filter(|entry| entry.lines().any(|line| line == on_branch))
+        .filter_map(|entry| entry.lines().next()?.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        // Git also lists worktrees whose directory was deleted.
+        .find(|path| path.is_dir()))
 }
 
 fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<String> {
@@ -452,14 +649,17 @@ pub(super) fn own_command() -> String {
     if found.and_then(|file| file.canonicalize().ok()).as_ref() == Some(&exe) {
         return name.to_string();
     }
-    format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''"))
+    shell_quote(&exe.to_string_lossy())
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 fn build_finalize_prompt(
     board: &Board,
     item: &Item,
     target: &FinalizeTarget,
-    settings: &FinalizeSettings,
     token: &str,
     language: &AgentLanguage,
 ) -> String {
@@ -476,37 +676,28 @@ fn build_finalize_prompt(
         target.base_ref.as_deref(),
         target.worktree_path().as_deref(),
     ) {
-        (Some(branch), Some(base), worktree) => {
-            let args = settings.merge_args.join(" ");
-            let worktree = worktree.unwrap_or(if language.is_chinese() {
-                "（未报告）"
-            } else {
-                "(not reported)"
-            });
+        (Some(branch), Some(base), Some(worktree)) => {
+            let source = target.source.display();
+            let path = shell_quote(worktree);
             if language.is_chinese() {
                 format!(
-                    "该工作项的检出目录是 {worktree}，位于分支 `{branch}` 上。\n\
-在 {source} 中把它合并到 `{base}`。先检出基础分支：\n\
-  git -C {source} checkout {base}\n\
-  git -C {source} merge {args} {branch}\n\
-finish 命令会校验 `{branch}` 是 `{base}` 的祖先，因此请使用合并（而不是 squash 或 cherry-pick）。不要推送，也不要使用 `--force`。",
-                    source = target.source.display(),
-                    args = args,
-                    branch = branch,
-                    base = base,
+                    "该工作项的改动在分支 `{branch}` 上，检出目录是 {worktree}，要合并到的基础分支是 `{base}`。\n\
+先在这个目录里合入 `{base}`，再在这个目录里运行测试：\n\
+  git -C {path} merge {base}\n\
+即使显示 Already up to date 也要测试。只在这个目录里操作：不要检出、合并到或移动 `{base}`，也不要改动 {source}。\
+测试通过后，finish 命令会把 `{branch}` 合并到 `{base}`。\n\
+如果 finish 要求重试（通常是因为 `{base}` 在此期间有了新提交），说明什么都没有改动：按它的提示重新合并和测试，再运行 finish。其他错误都已记录为失败，到此为止即可。"
                 )
             } else {
                 format!(
-                    "The item's checkout is {worktree} on branch `{branch}`.\n\
-Merge it into `{base}` in {source}. Start by checking out the base branch:\n\
-  git -C {source} checkout {base}\n\
-  git -C {source} merge {args} {branch}\n\
-The finish command verifies that `{branch}` is an ancestor of `{base}`, so use a merge \
-(not a squash or cherry-pick). Do not push and do not use `--force`.",
-                    source = target.source.display(),
-                    args = args,
-                    branch = branch,
-                    base = base,
+                    "The item's work is on branch `{branch}`, checked out in {worktree}. Its Base Branch is `{base}`.\n\
+Bring in `{base}` in that checkout, then run the tests there:\n\
+  git -C {path} merge {base}\n\
+Test even if it says Already up to date. Work only in that checkout: do not check out, merge into or \
+move `{base}`, and leave {source} alone. Once your tests have passed, the finish command merges `{branch}` \
+into `{base}`.\n\
+If finish asks you to retry, usually because `{base}` has new commits by now, nothing has changed: merge \
+and test again as it says, then run finish again. Any other error is already recorded as a failure, so stop there."
                 )
             }
         }
@@ -532,14 +723,15 @@ the finish command only closes the implementation workspace/tab/agent."
 {merge}\n\n\
 规则：\n\
 - 只在本地合并。不要推送、不要改写历史、不要强制合并。\n\
-- 如果合并冲突，只在解决方式显然时解决，否则停止并记录失败。\n\
-- 合并后运行相关测试或构建命令。\n\
+- 如果合并冲突，只在解决方式显然时解决并提交，否则用 `git merge --abort` 撤销并记录失败。\n\
+- 合并后运行相关测试或构建命令。没有通过就不要运行 finish。\n\
+- 不要提交或删除不是你产生的未提交改动，应停止并记录失败。\n\
 - 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
 成功时，照抄以下命令记录完成：\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 如果合并或测试失败，让工作项留在 Review 并记录原因：\n\
   {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
-finish 命令会校验合并、移除 Git worktree、把工作项移到 Done，最后关闭实现工作区/标签页/Agent。\
+finish 命令会合并到基础分支、移除 Git worktree、把工作项移到 Done，最后关闭实现工作区/标签页/Agent。\
 如果你就运行在那个工作区里，你会随它一起结束：把 finish 作为最后一步，要交代的都写进 --note。",
             key = item.key,
             title = item.title,
@@ -568,15 +760,16 @@ until your merge and cleanup succeed.\n\n\
 {merge}\n\n\
 Rules:\n\
 - Merge locally only. Do not push, do not rewrite history, and do not force a merge.\n\
-- If the merge conflicts, resolve it only when the resolution is obvious. Otherwise stop \
-and record the failure.\n\
-- Run the relevant tests or build commands after merging.\n\
+- If the merge conflicts, resolve and commit it only when the resolution is obvious. Otherwise \
+undo it with `git merge --abort` and record the failure.\n\
+- Run the relevant tests or build commands after merging. Never run finish unless they pass.\n\
+- Do not commit or delete uncommitted changes that are not yours. Stop and record the failure.\n\
 - Never print or share the token; use it only in the commands below.\n\n\
 On success, record completion with this exact command:\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 If the merge or tests fail, leave the item in Review and record why:\n\
   {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
-The finish command verifies the merge, removes the Git worktree, moves the item to Done, and \
+The finish command merges into the Base Branch, removes the Git worktree, moves the item to Done, and \
 closes the implementation workspace/tab/agent last. If you run in that workspace, you are closed \
 with it: make finish your last step and put everything worth keeping in `--note`.",
             key = item.key,
@@ -691,4 +884,119 @@ fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
         ));
     }
     Ok(output.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A repository on `main`, and a worktree with one commit for each branch.
+    fn repository(branches: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
+        run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["config", "user.email", "test@example.com"]);
+        run(&repo, &["config", "user.name", "Test"]);
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        for branch in branches {
+            let checkout = dir.path().join(branch);
+            let path = checkout.to_str().expect("utf8");
+            run(&repo, &["worktree", "add", "-q", "-b", branch, path]);
+            std::fs::write(checkout.join(branch), "work\n").expect("write");
+            run(&checkout, &["add", "."]);
+            run(&checkout, &["commit", "-q", "-m", branch]);
+        }
+        (dir, repo)
+    }
+
+    fn run(repo: &Path, args: &[&str]) {
+        git(repo, args).expect("git");
+    }
+
+    fn finish(repo: &Path, branch: &str) -> Result<String, MergeError> {
+        let checkout = repo.with_file_name(branch);
+        merge_into_base(
+            repo,
+            Some(&checkout),
+            branch,
+            "main",
+            &["--no-ff".to_string()],
+        )
+    }
+
+    #[test]
+    fn of_two_items_merged_at_once_one_has_to_test_again() {
+        for checked_out in [true, false] {
+            let (dir, repo) = repository(&["one", "two"]);
+            if !checked_out {
+                run(&repo, &["checkout", "-q", "-b", "elsewhere"]);
+            }
+
+            let results = std::thread::scope(|scope| {
+                ["one", "two"]
+                    .map(|branch| (branch, scope.spawn(|| finish(&repo, branch))))
+                    .map(|(branch, thread)| (branch, thread.join().expect("no panic")))
+            });
+
+            let main = rev_parse(&repo, "main");
+            let (mut first, mut second) = (None, None);
+            for (branch, result) in results {
+                match result {
+                    Ok(commit) => first = Some((branch, commit)),
+                    Err(MergeError::Retry(_)) => second = Some(branch),
+                    Err(MergeError::Refused(error)) => panic!("{branch}: {error:#}"),
+                }
+            }
+            let (first, commit) = first.expect("one is merged");
+            let second = second.expect("the other is not");
+            assert_eq!(main.as_deref(), Some(commit.as_str()));
+            assert!(!branch_is_merged(&repo, second, "main").expect("ancestry"));
+
+            run(&dir.path().join(second), &["merge", "-q", "main"]);
+            finish(&repo, second).expect("tested together");
+            for branch in [first, second] {
+                assert!(branch_is_merged(&repo, branch, "main").expect("ancestry"));
+                assert_eq!(repo.join(branch).exists(), checked_out);
+            }
+            let status = git(&repo, &["status", "--porcelain"]).expect("status");
+            assert_eq!(String::from_utf8_lossy(&status), "");
+        }
+    }
+
+    /// Whoever moves the branch without taking turns, for example the user.
+    #[test]
+    fn a_base_that_moved_after_the_checks_is_not_overwritten() {
+        for checked_out in [true, false] {
+            let (_dir, repo) = repository(&["one", "two"]);
+            let old = rev_parse(&repo, "main").expect("main");
+            run(&repo, &["merge", "-q", "two"]);
+            if !checked_out {
+                run(&repo, &["checkout", "-q", "-b", "elsewhere"]);
+            }
+            let one = rev_parse(&repo, "one").expect("one");
+
+            advance(&repo, "main", &old, &one).expect_err("main has moved");
+
+            assert_eq!(rev_parse(&repo, "main"), rev_parse(&repo, "two"));
+            assert!(!repo.join("one").exists());
+        }
+    }
+
+    #[test]
+    fn a_briefly_locked_index_does_not_fail_the_merge() {
+        let (_dir, repo) = repository(&["one"]);
+        let lock = repo.join(".git/index.lock");
+        std::fs::write(&lock, "").expect("lock");
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                std::fs::remove_file(&lock).expect("unlock");
+            });
+            finish(&repo, "one").expect("merged after the wait");
+        });
+
+        assert!(repo.join("one").exists());
+    }
 }
