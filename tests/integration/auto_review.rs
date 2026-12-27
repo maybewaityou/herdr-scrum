@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{fake_herdr, git, git_init, list_agent, write_config, write_script};
+use crate::common::{PATIENCE, fake_herdr, git, git_init, list_agent, write_config, write_script};
 
 pub const AUTO: &str = "[review]\nauto = true\n";
 pub const PANE: &str = "w1:p1";
@@ -251,7 +251,7 @@ impl Board {
     }
 
     pub fn wait_for_round(&self, state: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         while self.round()["state"] != state {
             assert!(Instant::now() < deadline, "{}", self.round());
             std::thread::sleep(Duration::from_millis(20));
@@ -259,7 +259,7 @@ impl Board {
     }
 
     pub fn wait_until_ran(&self, checks: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         while self.ran() != checks {
             assert!(Instant::now() < deadline, "ran: {:?}", self.ran());
             std::thread::sleep(Duration::from_millis(20));
@@ -498,16 +498,19 @@ fn nothing_goes_on_for_an_item_that_left_review() {
     let slow = r#"
         [dod]
         items = [
-          { text = "first", check = "echo first >> ../ran; sleep 1" },
+          { text = "first", check = "echo first >> ../ran; while test -f ../hold; do sleep 0.02; done" },
           { text = "second", check = "echo second >> ../ran" },
         ]
     "#;
     let board = Board::new(&format!("{AUTO}{slow}"));
+    let hold = board.temp.path().join("hold");
+    fs::write(&hold, "").expect("write");
     board.report();
     let tab = board.tab().stdout(Stdio::piped()).spawn().expect("run");
     // A round is running a moment before its first command is.
     board.wait_until_ran("first");
     board.ok(&["item", "move", "S-1", "in-progress"]);
+    fs::remove_file(&hold).expect("let the check finish");
 
     let output = tab.wait_with_output().expect("wait");
     assert!(output.status.success(), "{output:?}");

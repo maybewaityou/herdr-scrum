@@ -2,12 +2,14 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
+use rustix::process::setsid;
 use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 use serde_json::Value;
 
@@ -51,7 +53,8 @@ impl Screen {
 
         let (user, terminal) = open_terminal();
         let end = || terminal.try_clone().expect("clone the terminal");
-        let board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        board
             .arg("board")
             .current_dir(path("project"))
             .env("HERDR_PLUGIN_STATE_DIR", path("state"))
@@ -65,9 +68,16 @@ impl Screen {
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
             .stdin(end())
             .stdout(end())
-            .stderr(end())
-            .spawn()
-            .expect("open the board");
+            .stderr(end());
+        // The board takes its size from the terminal of its session, and from stdout only
+        // if there is none. In the session of the tests, that would be the terminal they
+        // run in. This one cannot take its place: it would end together with the board,
+        // and tests look at what is left in it.
+        // SAFETY: `setsid` may be called between fork and exec.
+        unsafe {
+            board.pre_exec(|| Ok(setsid().map(|_| ())?));
+        }
+        let board = board.spawn().expect("open the board");
 
         let output = Arc::new(Mutex::new(Vec::new()));
         let (mut screen, written) = (user.try_clone().expect("clone"), output.clone());
@@ -123,7 +133,7 @@ impl Screen {
         let start = Instant::now();
         while !is_shown(&self.shown()) {
             let shown = self.shown();
-            assert!(start.elapsed().as_secs() < 10, "not {what}:\n{shown}");
+            assert!(start.elapsed() < PATIENCE, "not {what}:\n{shown}");
             sleep(Duration::from_millis(5));
         }
     }
@@ -138,7 +148,7 @@ impl Screen {
         let start = Instant::now();
         while !self.output().contains(text) {
             let output = self.output();
-            assert!(start.elapsed().as_secs() < 10, "no {text:?}: {output:?}");
+            assert!(start.elapsed() < PATIENCE, "no {text:?}: {output:?}");
             sleep(Duration::from_millis(5));
         }
     }

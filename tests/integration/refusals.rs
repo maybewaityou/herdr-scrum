@@ -8,6 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::auto_review::{Board, succeeded};
+use crate::common::PATIENCE;
 
 /// A board with S-1 in Ready and S-2 in the backlog.
 fn board(config: &str) -> Board {
@@ -105,7 +106,7 @@ items = [{ text = "slow", check = "for i in $(seq 600); do test -f go && exit; s
         .stderr(Stdio::piped())
         .spawn()
         .expect("run the checks");
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + PATIENCE;
     while board.round()["state"] != "running" {
         assert!(Instant::now() < deadline, "the checks do not start");
         sleep(Duration::from_millis(20));

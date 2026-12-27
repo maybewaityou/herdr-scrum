@@ -7,8 +7,8 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git, git_init, git_run, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake,
-    write_config,
+    PATIENCE, fake_herdr, git, git_init, git_run, scrum, scrum_json, scrum_json_with_fake,
+    scrum_with_fake, write_config,
 };
 
 #[test]
@@ -1255,7 +1255,7 @@ fn a_setup_does_not_outlive_the_start() {
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
         .spawn()
         .expect("run herdr-scrum");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + PATIENCE;
     while !board.worktree().join("begun").exists() {
         assert!(std::time::Instant::now() < deadline, "no setup");
         std::thread::sleep(std::time::Duration::from_millis(20));
