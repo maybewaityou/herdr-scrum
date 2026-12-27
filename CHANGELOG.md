@@ -92,6 +92,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   TUI details show that an item was accepted automatically, and which commit had been
   approved. The review brief tells the Reviewer that nobody looks at the work after it.
 - `item review cancel` also stops an acceptance that is about to happen without you.
+- A Finalizer that ends its turn without `item finalize finish` or `fail`, for example
+  with a question, needs you now: the item used to look like it was being merged for good.
+  The card says `⚠ needs you`, the details, `item show` and `item finalize show` name the
+  Finalizer and say how to go on, and with `[notifications] enabled = true` you are told
+  once. It makes no difference whether you or `auto_done` accepted the item. A late result
+  still counts, and if you answer the Finalizer, the card says `finalizing` again.
+- You can accept, return or review an item whose Finalizer has stopped right away, in the
+  TUI and the CLI, without `item finalize cancel`. That ends the old merge.
+- `item show --json` has the current merge in `finalize`, with the time at which its
+  Finalizer stopped in `stopped_at`; the history has a `finalize_stopped` event.
 - The review brief has the results of the Definition of Done checks, if they ran since
   the item entered Review.
 - The Reviewer gives a verdict on every acceptance criterion, not only on the entries
@@ -194,7 +204,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer repeats Definition of Done checks that have passed on
   the commit in its checkout, wherever they ran. With uncommitted changes in the
   checkout, or after a change of the check's command, they run as before.
-- The database moves to schema v25.
+- The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in
   the full details (`Enter`) before the description. Verdicts and other long text no

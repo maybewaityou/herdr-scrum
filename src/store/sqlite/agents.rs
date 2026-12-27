@@ -13,8 +13,8 @@ use super::turns::mark_known;
 use super::{Store, now_rfc3339};
 use crate::config::{own_herdr_socket, socket_path};
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, ItemReview, Status,
-    agent_settles_in, agent_sync_transition, ensure_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, ItemFinalize,
+    ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
 };
 
 /// The items of a board that the agent states of this Herdr server can move.
@@ -114,6 +114,11 @@ impl AgentStateUpdate {
     /// Whether this is the Reviewer of that round.
     pub fn is_reviewer_of(&self, review: &ItemReview) -> bool {
         self.is(review.reviewer_pane.as_deref(), &review.reviewer_agent)
+    }
+
+    /// Whether this is the Finalizer of that round.
+    pub(super) fn is_finalizer_of(&self, finalize: &ItemFinalize) -> bool {
+        self.is(finalize.pane_id.as_deref(), &finalize.agent)
     }
 
     /// Whether this is the agent that a round knows by its pane or its name.

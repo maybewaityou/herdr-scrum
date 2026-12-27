@@ -833,7 +833,8 @@ reason from a file, `-` from stdin.
   the item again. A second agent would work on the same files.
 
 The item also stays in Review while a review or finalize is pending (unless
-[Automatic Review](#automatic-review) stopped without a verdict), and when the reason
+[Automatic Review](#automatic-review) stopped without a verdict or the
+[finalizer](#finalizer-stopped) without a result), and when the reason
 cannot be delivered or the new agent does not start. An open dependency
 stops a Rework like it stops a start; `--force` skips that check.
 
@@ -971,9 +972,9 @@ boards it is on.
   changes in the checkout, the item waits for you, and the finalizer may add nothing but
   merges with the Base Branch. In `shared` and `per-item` mode items share a checkout,
   so changes that belong to another item count too; `worktree` mode avoids that.
-- If the item cannot be accepted or its merge fails, it stays in Review and you are
-  [told once](#notifications) why. Nothing is tried again; go on with `d`, `w` or
-  another review.
+- If the item cannot be accepted, its merge fails or the finalizer [stops without a
+  result](#finalizer-stopped), it stays in Review and you are [told once](#notifications)
+  why. Nothing is tried again; go on with `d`, `w` or another review.
 - You come first. Until it is accepted you can accept or return the item yourself, or
   keep it in Review with `item review cancel`. With `auto` on, a new report starts
   another review.
@@ -1094,6 +1095,7 @@ and neither is what you do yourself. Two settings decide what you are told:
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
 | The merge of an accepted item failed, or [Automatic Acceptance](#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
+| A Finalizer [stopped without a result](#finalizer-stopped) | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 
@@ -1362,6 +1364,21 @@ The Base Branch only moves in that command, after the tests:
   moves, they stay as they are and the finalize fails. Checkouts on other
   branches are not touched.
 
+<a id="finalizer-stopped"></a>
+A finalizer can also end its turn without a result, because it has a question or forgot
+to record one. The card then says `⚠ needs you` instead of `finalizing`, the details and
+`item show` say which finalizer it is, and with `notifications.enabled` you are [told
+once](#notifications). It makes no difference whether you or
+[`auto_done`](#automatic-acceptance) accepted the item. You can:
+
+- answer it in its tab (`f` goes there). It goes on, the card says `finalizing` again, and
+  its result counts as if it had not stopped. You are told again if it stops again.
+- go on without it: accept the item again, return it or ask for another review. There is
+  no need for `item finalize cancel`. That ends the old merge, and a result that comes
+  later changes nothing.
+
+A finalizer that has just got its brief is given 20 seconds to begin.
+
 The item's branch is only deleted while it is exactly what was tested and merged,
 whatever the main checkout is on. If it has a newer commit or is checked out in
 another worktree, it stays and `finish` prints a warning; the item is Done all the
@@ -1375,8 +1392,9 @@ item's branch has to be merged for real.
 
 `item move ... done --force` bypasses the gate, and bulk Done is rejected while
 the gate is enabled. The TUI `d` confirmation runs the same background flow;
-cards show `finalizing` / `finalize failed`. Agent briefs call `herdr-scrum` by
-name if that leads to the running build, and by its full path otherwise.
+cards show `finalizing` / `finalize failed` / `⚠ needs you`. Agent briefs call
+`herdr-scrum` by name if that leads to the running build, and by its full path
+otherwise.
 
 An agent's status reaches the board as soon as it changes, whether or not the
 board is open: Herdr then runs the plugin's event hook. Agents that do not work

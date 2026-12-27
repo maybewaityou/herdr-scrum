@@ -67,6 +67,9 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             for line in json_lines(&changes.items, label) {
                 json_changes.push(serde_json::to_value(line)?);
             }
+            for line in round_lines(changes) {
+                eprintln!("{}{line}", prefix(label));
+            }
         } else {
             if changes.is_empty() {
                 println!("{}no agent-driven status changes", prefix(label));
@@ -366,7 +369,7 @@ fn watch_board(
                 serde_json::to_string(&json_lines(&changes.items, label))?
             );
         }
-        for line in abort_lines(changes) {
+        for line in round_lines(changes) {
             eprintln!("{}{line}", prefix(label));
         }
     } else {
@@ -485,7 +488,7 @@ pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
             no_report_suffix(change)
         );
     }
-    for line in abort_lines(changes) {
+    for line in round_lines(changes) {
         println!("{prefix}{line}");
     }
 }
@@ -512,7 +515,8 @@ fn no_report_suffix(change: &AgentSyncChange) -> &'static str {
     }
 }
 
-fn abort_lines(changes: &AgentChanges) -> impl Iterator<Item = String> {
+/// What became of the reviews and merges whose agents have exited or stopped.
+fn round_lines(changes: &AgentChanges) -> impl Iterator<Item = String> {
     let reviews = changes
         .aborted_reviews
         .iter()
@@ -521,7 +525,7 @@ fn abort_lines(changes: &AgentChanges) -> impl Iterator<Item = String> {
         .aborted_finalizes
         .iter()
         .map(|key| format!("{key}: finalize aborted (finalizer exited)"));
-    reviews.chain(finalizes)
+    reviews.chain(finalizes).chain(changes.stopped_finalizers())
 }
 
 fn parse_interval(value: &str) -> anyhow::Result<Duration> {

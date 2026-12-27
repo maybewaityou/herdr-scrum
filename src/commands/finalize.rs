@@ -231,7 +231,7 @@ fn print_finalize(finalize: &ItemFinalize) {
     println!(
         "  #{} {} · {} · {}",
         finalize.id,
-        finalize.state.label(),
+        finalize.label(),
         finalize.agent,
         finalize.requested_at
     );
@@ -244,6 +244,9 @@ fn print_finalize(finalize: &ItemFinalize) {
     }
     if let Some(path) = &finalize.worktree_path {
         println!("     worktree: {path}");
+    }
+    if finalize.has_stopped() {
+        println!("     note: {}", finalize.stopped_because());
     }
     if let Some(note) = &finalize.note {
         println!("     note: {note}");

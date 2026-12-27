@@ -2,10 +2,10 @@ use serde::{Deserialize, Serialize};
 
 /// Lifecycle of one finalize round (merge + cleanup before Done).
 ///
-/// A pending round belongs to a live finalizer agent. `completed` means the
-/// merge was verified and the implementation surfaces were cleaned up; the
-/// item has moved to Done in the same transaction. `failed` and `cancelled`
-/// rounds leave the item in Review.
+/// A pending round belongs to a live finalizer agent, which may have stopped (see
+/// [`ItemFinalize::has_stopped`]). `completed` means the merge was verified and
+/// the implementation surfaces were cleaned up; the item has moved to Done in the
+/// same transaction. `failed` and `cancelled` rounds leave the item in Review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FinalizeState {
@@ -77,7 +77,13 @@ pub struct ItemFinalize {
     #[serde(default)]
     pub source_checkout: Option<String>,
     pub requested_at: String,
+    /// When the finalizer had its brief; `None` while it is being started.
+    #[serde(default)]
+    pub briefed_at: Option<String>,
     pub state: FinalizeState,
+    /// When a pending round came to need the human, see [`Self::has_stopped`].
+    #[serde(default)]
+    pub stopped_at: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
@@ -92,7 +98,30 @@ pub struct ItemFinalize {
 }
 
 impl ItemFinalize {
+    /// What the human is told once it has stopped. `{}` stands for the finalizer.
+    pub const STOPPED: &str = "{} stopped without a result; answer it in its tab, \
+                               accept the item again, or return it";
+
     pub fn is_pending(&self) -> bool {
         self.state == FinalizeState::Pending
+    }
+
+    /// Whether the finalizer has ended its turn without a result. That can still
+    /// come until a human goes on without it.
+    pub fn has_stopped(&self) -> bool {
+        self.is_pending() && self.stopped_at.is_some()
+    }
+
+    /// Label for the CLI and the details.
+    pub fn label(&self) -> &'static str {
+        if self.has_stopped() {
+            "needs you"
+        } else {
+            self.state.label()
+        }
+    }
+
+    pub fn stopped_because(&self) -> String {
+        Self::STOPPED.replace("{}", &self.agent)
     }
 }

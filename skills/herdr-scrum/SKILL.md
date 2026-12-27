@@ -439,6 +439,12 @@ example uncommitted changes in the worktree or files in the main checkout that
 would be overwritten. Do not work around it; the item stays in Review for the
 human.
 
+Do not end your turn without `finish` or `fail`, except to ask the human a question.
+The board then tells them that you need them. After the answer go on as before: both
+commands still work with the same token. If one of them says that there is no pending
+finalize or that the token does not match, the human went on without you. Then there is
+nothing left to do; do not merge anything.
+
 Humans can inspect or bypass the gate:
 
 ```bash
