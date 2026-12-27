@@ -14,7 +14,7 @@ use crate::domain::{
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
-use crate::store::{NewAgentLink, NewReview, NewRework, Store};
+use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
@@ -24,7 +24,7 @@ use super::dod::{PassedChecks, head};
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
-use super::refusal::NotStartable;
+use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
@@ -135,15 +135,13 @@ pub struct StartOutcome {
 /// An agent may start on an item that is Ready and, unless `force`, waits for
 /// no other item.
 fn guard_start(store: &Store, board: &Board, item: &Item, force: bool) -> anyhow::Result<()> {
+    let key = item.key.clone();
     if item.archived_at.is_some() {
-        return Err(anyhow!("{} is archived; restore it first", item.key));
+        return Err(Refusal::StartArchived { key }.into());
     }
     if item.status != Status::Ready {
-        return Err(anyhow!(
-            "{} is {}; move it to Ready before starting",
-            item.key,
-            item.status.label()
-        ));
+        let status = item.status;
+        return Err(Refusal::StartOutsideReady { key, status }.into());
     }
     guard_blockers(store, board, &item.key, Status::InProgress, force)
 }
@@ -166,7 +164,7 @@ pub fn startable_items(
             continue;
         }
         let Some(item) = store.get_item(board.id, key)? else {
-            problems.push(anyhow!("item not found: {key}"));
+            problems.push(StoreError::ItemNotFound(key.clone()).into());
             continue;
         };
         match guard_start(store, board, &item, force) {
@@ -342,13 +340,13 @@ fn launch(
             left_open.add(&item, &session);
         } else {
             if linked_agent_alive(&herdr, &item) {
-                return Err(anyhow!(
-                    "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
-                    item.key,
-                    item.agent_name.as_deref().unwrap_or("-"),
-                    item.pane_id.as_deref().unwrap_or("-"),
-                    item.key
-                ));
+                let or_none = |name: Option<String>| name.unwrap_or_else(|| "-".to_string());
+                return Err(Refusal::AlreadyLinked {
+                    key: item.key,
+                    agent: or_none(item.agent_name),
+                    pane: or_none(item.pane_id),
+                }
+                .into());
             }
             clear_item_badges(&herdr, store, &item, options.workspace_mode);
             if let Some(tab_id) = item.tab_id.as_deref() {
@@ -544,7 +542,7 @@ fn reload_startable(
 ) -> anyhow::Result<Item> {
     let item = store
         .get_item(board.id, &item.key)?
-        .ok_or_else(|| anyhow!("item not found: {}", item.key))?;
+        .ok_or_else(|| StoreError::ItemNotFound(item.key.clone()))?;
     guard_launch(store, board, &item, rework, force)?;
     Ok(item)
 }
@@ -648,11 +646,11 @@ pub fn request_review(
     options: &ReviewOptions,
 ) -> anyhow::Result<StartOutcome> {
     if item.status != Status::Review {
-        return Err(anyhow!(
-            "{} is {}; move it to Review before requesting a review",
-            item.key,
-            item.status.label()
-        ));
+        return Err(Refusal::ReviewOutsideReview {
+            key: item.key.clone(),
+            status: item.status,
+        }
+        .into());
     }
 
     let Launch {
@@ -719,21 +717,19 @@ pub fn request_review(
     }
 
     if item.archived_at.is_some() {
-        return Err(anyhow!(
-            "{} is archived; unarchive it before requesting a review",
-            item.key
-        ));
+        let key = item.key.clone();
+        return Err(Refusal::ReviewArchived { key }.into());
     }
     store.guard_unattended(item)?;
 
     close_waiting(&herdr, board, item);
     let reviewer_agent = unique_agent_name(&agent_name_base("review", board, item), &herdr)?;
     if item.agent_name.as_deref() == Some(reviewer_agent.as_str()) {
-        return Err(anyhow!(
-            "{} cannot be reviewed by its own implementing agent {}",
-            item.key,
-            reviewer_agent
-        ));
+        return Err(Refusal::OwnReviewer {
+            key: item.key.clone(),
+            agent: reviewer_agent,
+        }
+        .into());
     }
     store.take_over_item(item.id)?;
 
@@ -814,10 +810,8 @@ pub fn request_review(
         .is_some_and(|it| it.is_pending())
     {
         close_start_target(&herdr, &target);
-        return Err(anyhow!(
-            "the review of {} was cancelled while its reviewer started",
-            item.key
-        ));
+        let key = item.key.clone();
+        return Err(Refusal::ReviewCancelled { key }.into());
     }
 
     if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
@@ -1380,15 +1374,14 @@ fn resolve_launch<'a>(
     requested: WorkspaceMode,
     tab_label: String,
 ) -> anyhow::Result<Launch<'a>> {
-    let repo_root = board.repo_root.as_deref().ok_or_else(|| {
-        anyhow!(
-            "board {} has no repo_root; open it from a repository",
-            board.slug
-        )
-    })?;
+    let no_repository = || Refusal::NoRepository {
+        board: board.slug.clone(),
+    };
+    let repo_root = board.repo_root.as_deref().ok_or_else(no_repository)?;
     let repo = Path::new(repo_root);
     if !repo.is_dir() {
-        return Err(anyhow!("repository path does not exist: {repo_root}"));
+        let repo = repo_root.to_string();
+        return Err(Refusal::RepositoryGone { repo }.into());
     }
 
     // A worktree needs a Git working tree. Boards may legitimately point at a
@@ -1743,11 +1736,8 @@ fn is_git_worktree(repo: &Path) -> bool {
 /// may legitimately point at a plain directory, which cannot host worktrees.
 fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
     if error.is_not_git() {
-        return anyhow!(
-            "worktree mode needs a Git repository, but {} is not a Git working tree; \
-             use a Git-backed board, or set workspace_mode = \"shared\" or \"per-item\"",
-            repo.display()
-        );
+        let repo = repo.display().to_string();
+        return Refusal::NotGit { repo }.into();
     }
     anyhow::Error::new(error).context("list herdr worktrees")
 }
@@ -1773,11 +1763,12 @@ fn worktree_target(
         .find(|worktree| worktree.branch.as_deref() == Some(branch))
     {
         if !existing.is_linked_worktree {
-            return Err(anyhow!(
-                "branch {branch} is checked out in the main checkout {}; switch it away before starting {}",
-                existing.path,
-                item.key
-            ));
+            return Err(Refusal::InMainCheckout {
+                key: item.key.clone(),
+                branch: branch.to_string(),
+                checkout: existing.path,
+            }
+            .into());
         }
         let path = existing.path;
         if let Some(workspace_id) = existing
@@ -1906,9 +1897,8 @@ pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<Str
         }
     }
 
-    Err(anyhow!(
-        "cannot find a free agent name (tried {base}, {base}-2..{base}-20)"
-    ))
+    let base = base.to_string();
+    Err(Refusal::NoFreeAgentName { base }.into())
 }
 
 fn shared_workspace_label(board: &Board) -> String {

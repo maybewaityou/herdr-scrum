@@ -668,7 +668,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - With `[ui] locale = "zh"`, everything that the board itself says about an action or a
   reload is in Chinese: in the header and in the standup, Sprint Review and
   Retrospective. Most of it was in English. The errors and warnings of the store, the
-  services and Git that follow it stay in English, as in the CLI.
+  services and Git that follow it stay in English, as in the CLI, except for the next
+  point.
+- With `[ui] locale = "zh"`, the board also says in Chinese why it does not start, review,
+  return or accept an item: because of its status, because it is archived, reviewed or
+  merged already, because its agent is still there or Waiting for Approval, or because of
+  the repository or the Base Branch. In both languages it names the key that helps, such
+  as `U` to unlink an item, where it used to name a command. The errors of the CLI stay as
+  they were, and so does what Git, Herdr and your own commands say when they fail.
 - With `[ui] locale = "zh"`, all other fixed text of the TUI is in Chinese as well: the
   names of the fields in the details, the kind of an item, the state of its agent, due
   dates and points on the cards, the history with the notes that the board itself writes

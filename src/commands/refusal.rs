@@ -3,8 +3,8 @@
 use crate::service::{NotStartable, Refusal, Unsaved};
 use crate::store::StoreError;
 
-/// Add the way out to a [`Refusal`], to an item that somebody is reviewing or merging, or
-/// to one that is [`Unsaved`]. Other errors stay as they are.
+/// Add the way out to a [`Refusal`] that does not say it itself, to an item that somebody
+/// is reviewing or merging, or to one that is [`Unsaved`]. Other errors stay as they are.
 pub fn with_advice(error: anyhow::Error) -> anyhow::Error {
     match explained(&error) {
         Some(text) => anyhow::Error::msg(text),
@@ -51,6 +51,28 @@ fn explained(error: &anyhow::Error) -> Option<String> {
              or pass --force to skip the merge/cleanup gate"
             .to_string(),
         Refusal::InAnotherSession { .. } => "; run this command there".to_string(),
+        Refusal::AlreadyLinked { key, .. } => {
+            format!("; unlink it first (`item unlink {key}`)")
+        }
+        Refusal::StartArchived { .. }
+        | Refusal::ReviewArchived { .. }
+        | Refusal::StartOutsideReady { .. }
+        | Refusal::ReviewOutsideReview { .. }
+        | Refusal::FinalizeOutsideReview { .. }
+        | Refusal::AgentWaiting { .. }
+        | Refusal::AgentUnknown { .. }
+        | Refusal::OwnReviewer { .. }
+        | Refusal::NoFreeAgentName { .. }
+        | Refusal::ReviewCancelled { .. }
+        | Refusal::MergeCancelled { .. }
+        | Refusal::BeingPrepared { .. }
+        | Refusal::NoRepository { .. }
+        | Refusal::RepositoryGone { .. }
+        | Refusal::NotGit { .. }
+        | Refusal::NoBaseBranch { .. }
+        | Refusal::BaseBranchMissing { .. }
+        | Refusal::BaseBranchGone { .. }
+        | Refusal::InMainCheckout { .. } => return None,
     };
     Some(format!("{refusal}{advice}"))
 }

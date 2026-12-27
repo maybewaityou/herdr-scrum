@@ -14,6 +14,7 @@ use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
+use crate::service::refusal::Refusal;
 use crate::service::release::LeftOpen;
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
@@ -140,11 +141,7 @@ pub fn request_finalize(
     options: &FinalizeOptions,
 ) -> anyhow::Result<Option<StartOutcome>> {
     if item.status != Status::Review {
-        return Err(anyhow!(
-            "{} is {}; only Review items can be finalized",
-            item.key,
-            item.status.label()
-        ));
+        return Err(outside_review(item).into());
     }
     let herdr = Herdr::new();
     let target = finalize_target(&herdr, board, item, settings)?;
@@ -255,10 +252,8 @@ pub fn request_finalize(
         .is_some_and(|it| it.is_pending())
     {
         close_start_target(&herdr, &spawn);
-        return Err(anyhow!(
-            "the merge of {} was cancelled while its finalizer started",
-            item.key
-        ));
+        let key = item.key.clone();
+        return Err(Refusal::MergeCancelled { key }.into());
     }
     if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
         if is_waiting(&error) {
@@ -292,6 +287,13 @@ pub fn request_finalize(
         warning: None,
         left_open: LeftOpen::of(store, item)?,
     }))
+}
+
+fn outside_review(item: &Item) -> Refusal {
+    Refusal::FinalizeOutsideReview {
+        key: item.key.clone(),
+        status: item.status,
+    }
 }
 
 /// The commit to merge, if there is nothing left to test: it has passed every check and
@@ -352,11 +354,7 @@ pub fn finish_finalize(
         ));
     }
     if item.status != Status::Review {
-        return Err(anyhow!(
-            "{} is {}; only Review items can be finalized",
-            item.key,
-            item.status.label()
-        ));
+        return Err(outside_review(item).into());
     }
 
     let elsewhere = store.other_session_of_item(item.id)?;
