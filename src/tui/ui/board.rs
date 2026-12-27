@@ -2,7 +2,7 @@
 
 use jiff::ZonedDateTime;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::layout::{Constraint, Layout, Position, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
@@ -18,7 +18,9 @@ use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, Sprint, SprintState,
     Status,
 };
-use crate::tui::app::{BoardView, KeyAction, PendingOperation, SpawnKind, SprintView};
+use crate::tui::app::{
+    BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
+};
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
 /// gap after it. Both selected and unselected rows reserve it, so changing
@@ -486,22 +488,118 @@ fn card_height(lines: &[Line<'_>], width: u16) -> u16 {
     u16::try_from(count).unwrap_or(u16::MAX)
 }
 
-/// Line offset that keeps `selected` inside a `viewport`-row window.
-///
-/// Cards are rendered in order; when the selected card does not fit, anchor
-/// its bottom edge to the bottom of the viewport. Returns 0 when everything
-/// fits or the column is empty.
-fn selected_offset(cards: &[Vec<Line<'_>>], selected: usize, viewport: u16, width: u16) -> u16 {
-    if cards.is_empty() || viewport == 0 {
-        return 0;
+/// The cards of a column and which of them are on the screen, for drawing and for
+/// the mouse alike.
+struct ColumnCards {
+    cards: Vec<Vec<Line<'static>>>,
+    /// Lines that each card takes.
+    heights: Vec<u16>,
+    scroll: ColumnScroll,
+}
+
+impl ColumnCards {
+    /// `inner` is the area inside the frame of the column at `index`.
+    fn new(view: &BoardView, index: usize, column: BoardColumn, inner: Rect) -> Self {
+        let items = view.items_in_column(index).into_iter().enumerate();
+        let cards: Vec<_> = items
+            .map(|(row, item)| card_lines(view, index, row, item, inner.width))
+            .collect();
+        let heights: Vec<u16> = cards
+            .iter()
+            .map(|card| card_height(card, inner.width))
+            .collect();
+        let before = view.column_scroll.borrow().get(&column).copied();
+        let selected = (index == view.selected_col).then_some(view.selected_row);
+        let scroll = scrolled(
+            before.unwrap_or_default(),
+            &heights,
+            selected,
+            inner.as_size(),
+        );
+        Self {
+            cards,
+            heights,
+            scroll,
+        }
     }
-    let selected = selected.min(cards.len() - 1);
-    let mut top = 0u16;
-    for card in &cards[..selected] {
-        top = top.saturating_add(card_height(card, width));
+
+    /// The rows on the screen, each with the line where its card begins. The end of
+    /// the last card may be cut off.
+    fn on_screen(&self) -> impl Iterator<Item = (usize, u16)> {
+        let mut next = 0u16;
+        let rows = self.heights.iter().enumerate().skip(self.scroll.top);
+        rows.map(move |(row, height)| {
+            let line = next;
+            next = next.saturating_add(*height);
+            (row, line)
+        })
+        .take_while(|(_, line)| *line < self.scroll.size.height)
     }
-    let selected_height = card_height(&cards[selected], width);
-    top.saturating_add(selected_height).saturating_sub(viewport)
+
+    /// How many cards are out of sight above and below the screen.
+    fn out_of_sight(&self) -> (usize, usize) {
+        let above = self.scroll.top;
+        (above, self.cards.len() - above - self.on_screen().count())
+    }
+}
+
+/// Scroll a column only as far as its selected card needs to be on the screen as a
+/// whole. A card that is taller than the column shows its beginning.
+fn scrolled(
+    before: ColumnScroll,
+    heights: &[u16],
+    selected: Option<usize>,
+    size: Size,
+) -> ColumnScroll {
+    let cards = heights.len();
+    let last = cards.saturating_sub(1);
+    let mut top = before.top.min(last);
+    // Fewer cards or more room: do not leave rows empty that cards above could take.
+    // A card that only got shorter is no reason to move the others.
+    if (before.cards, before.size) != (cards, size) {
+        top = top.min(first_to_fit(heights, size.height));
+    }
+    if let Some(selected) = selected.map(|row| row.min(last)) {
+        let through_selected = &heights[..cards.min(selected + 1)];
+        top = top.clamp(first_to_fit(through_selected, size.height), selected);
+    }
+    ColumnScroll { top, cards, size }
+}
+
+/// The first row from which on all cards fit into `room` lines. The last card is
+/// there even if it does not fit.
+fn first_to_fit(heights: &[u16], room: u16) -> usize {
+    let mut lines = 0;
+    let fits = |height: &&u16| {
+        lines += usize::from(**height);
+        lines <= usize::from(room)
+    };
+    let fitting = heights.iter().rev().take_while(fits).count();
+    heights.len().saturating_sub(fitting.max(1))
+}
+
+/// How many items are out of sight above and below, in `width` terminal columns.
+/// Both are in the lower border, because the title needs the upper one.
+fn out_of_sight_label((above, below): (usize, usize), width: usize) -> Option<String> {
+    let counts = [("↑", above), ("↓", below)].into_iter();
+    let counts: Vec<_> = counts.filter(|(_, count)| *count > 0).collect();
+    if counts.is_empty() {
+        return None;
+    }
+    let label = |gap: &str, between: &str| {
+        let parts = counts
+            .iter()
+            .map(|(mark, count)| format!("{mark}{gap}{count}"));
+        parts.collect::<Vec<_>>().join(between)
+    };
+    // As in a card, never a part of a number.
+    [
+        format!(" {} ", label(" ", "  ")),
+        label("", " "),
+        label("", ""),
+    ]
+    .into_iter()
+    .find(|label| Span::raw(label).width() <= width)
 }
 
 /// The status of a column and its number of items, in `width` terminal columns.
@@ -519,7 +617,6 @@ fn column_title(status: &str, count: usize, width: usize) -> String {
 /// `areas` are those of the columns in [`board_layout`].
 pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) {
     for (index, (column, column_area)) in view.columns().into_iter().zip(areas).enumerate() {
-        let items = view.items_in_column(index);
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
             Style::default().fg(accent())
@@ -531,35 +628,30 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
             .borders(Borders::ALL)
             .border_style(border_style);
         let inner = block.inner(*column_area);
-        let block = block.title(Span::styled(
-            column_title(tr(column.label()), items.len(), usize::from(inner.width)),
-            if selected_column {
-                Style::default().fg(accent()).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(gray())
-            },
-        ));
+        let cards = ColumnCards::new(view, index, column, inner);
+        view.column_scroll.borrow_mut().insert(column, cards.scroll);
 
-        let cards: Vec<Vec<Line<'static>>> = items
-            .iter()
-            .enumerate()
-            .map(|(row, item)| card_lines(view, index, row, item, inner.width))
-            .collect();
-
-        let offset = if selected_column {
-            selected_offset(&cards, view.selected_row, inner.height, inner.width)
+        let title_style = if selected_column {
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD)
         } else {
-            0
+            Style::default().fg(gray())
         };
+        let width = usize::from(inner.width);
+        let title = column_title(tr(column.label()), cards.cards.len(), width);
+        let mut block = block.title(Span::styled(title, title_style));
+        if let Some(label) = out_of_sight_label(cards.out_of_sight(), width) {
+            let label = Line::from(Span::styled(label, title_style));
+            block = block.title_bottom(label.right_aligned());
+        }
 
         let mut lines: Vec<Line<'static>> = Vec::new();
-        if cards.is_empty() {
+        if cards.cards.is_empty() {
             lines.push(Line::from(Span::styled(
                 format!("  {}", tr("empty")),
                 Style::default().fg(muted_text()),
             )));
         }
-        for card in cards {
+        for card in cards.cards.into_iter().skip(cards.scroll.top) {
             lines.extend(card);
         }
 
@@ -567,8 +659,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         // two leading spaces on unselected rows and reintroduce the jitter.
         let paragraph = Paragraph::new(lines)
             .block(block)
-            .wrap(Wrap { trim: false })
-            .scroll((offset, 0));
+            .wrap(Wrap { trim: false });
         frame.render_widget(paragraph, *column_area);
     }
 }
@@ -583,38 +674,21 @@ pub(super) fn check_color(state: CheckState) -> Color {
 
 /// Map a terminal cell to a (column, card row), or `None` outside the cards.
 pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
-    let columns = board_layout(view, area).columns;
-    let column = columns.iter().position(|rect| contains(*rect, x, y))?;
-    let inner = Block::bordered().inner(columns[column]);
+    let areas = board_layout(view, area).columns;
+    let index = areas.iter().position(|rect| contains(*rect, x, y))?;
+    let inner = Block::bordered().inner(areas[index]);
     if !contains(inner, x, y) {
         return None;
     }
 
-    let items = view.items_in_column(column);
-    if items.is_empty() {
-        return None;
-    }
-    let cards: Vec<Vec<Line<'static>>> = items
-        .iter()
-        .enumerate()
-        .map(|(row, item)| card_lines(view, column, row, item, inner.width))
-        .collect();
-    let offset = if column == view.selected_col {
-        selected_offset(&cards, view.selected_row, inner.height, inner.width)
-    } else {
-        0
-    };
-
-    let target = (y - inner.y).saturating_add(offset);
-    let mut cursor = 0u16;
-    for (row, card) in cards.iter().enumerate() {
-        let height = card_height(card, inner.width);
-        if target >= cursor && target < cursor.saturating_add(height) {
-            return Some((column, row));
-        }
-        cursor = cursor.saturating_add(height);
-    }
-    None
+    let cards = ColumnCards::new(view, index, view.columns()[index], inner);
+    let clicked = y - inner.y;
+    let (row, line) = cards
+        .on_screen()
+        .take_while(|(_, line)| *line <= clicked)
+        .last()?;
+    // Below the last card there is nothing to select.
+    (clicked - line < cards.heights[row]).then_some((index, row))
 }
 
 pub(super) fn contains(rect: Rect, x: u16, y: u16) -> bool {
@@ -1408,28 +1482,6 @@ pub(super) mod tests {
         assert_eq!(text_x(&terminal, "S-2"), second_x);
     }
 
-    #[test]
-    fn selected_offset_keeps_the_last_card_visible() {
-        let cards: Vec<Vec<Line<'static>>> = (0..30)
-            .map(|i| vec![Line::from(format!("item {i}")), Line::from("meta")])
-            .collect();
-
-        // 30 cards * 2 lines = 60 lines; the selected card is row 25 (lines 50-51).
-        // A 20-row viewport must start at line 32 so the card's bottom is visible.
-        assert_eq!(selected_offset(&cards, 25, 20, 80), 32);
-        assert_eq!(selected_offset(&cards, 29, 20, 80), 40);
-    }
-
-    #[test]
-    fn selected_offset_is_zero_when_everything_fits() {
-        let cards: Vec<Vec<Line<'static>>> = (0..3)
-            .map(|i| vec![Line::from(format!("item {i}")), Line::from("meta")])
-            .collect();
-        assert_eq!(selected_offset(&cards, 2, 20, 80), 0);
-        assert_eq!(selected_offset(&[], 0, 20, 80), 0);
-        assert_eq!(selected_offset(&cards, 1, 0, 80), 0);
-    }
-
     /// 30 cards in the Ready column, the 26th selected.
     fn long_column() -> BoardView {
         let mut view = sample_view();
@@ -1447,6 +1499,285 @@ pub(super) mod tests {
         view.selected_col = 1; // Ready is the second column
         view.selected_row = 25;
         view
+    }
+
+    /// The Ready column of [`long_column`] on a screen of 120 by 30.
+    const READY: usize = 1;
+    const SCREEN: Rect = Rect::new(0, 0, 120, 30);
+
+    /// The keys in a column with the screen rows they are in, and what its lower
+    /// border says.
+    fn cards_on_screen(view: &BoardView, column: usize) -> (Vec<(String, usize)>, String) {
+        let cells = screen_cells(SCREEN.width, SCREEN.height, |frame| draw(frame, view));
+        let area = board_layout(view, SCREEN).columns[column];
+        let row =
+            |y: usize| cells[y][usize::from(area.x) + 1..usize::from(area.right()) - 1].concat();
+        let last = usize::from(area.bottom()) - 1;
+        let key = |y: usize| {
+            let row = row(y);
+            let key = row.split_whitespace().find(|word| word.starts_with("S-"));
+            key.map(|key| (key.to_string(), y))
+        };
+        let keys = (usize::from(area.y) + 1..last).filter_map(key).collect();
+        (keys, row(last).trim_matches('─').to_string())
+    }
+
+    fn keys(cards: &[(String, usize)]) -> Vec<&str> {
+        cards.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    /// 30 cards of two to four lines in the Ready column, the first selected.
+    fn uneven_column() -> BoardView {
+        let mut view = long_column();
+        view.selected_row = 0;
+        for item in &mut view.items {
+            if item.id % 3 == 0 {
+                item.title = "a title that needs a second line".to_string();
+            }
+            if item.id % 4 == 0 {
+                item.due_on = Some("2099-01-15".to_string());
+            }
+        }
+        view
+    }
+
+    #[test]
+    fn a_column_only_scrolls_when_the_selected_card_leaves_the_screen() {
+        for show_details in [false, true] {
+            let mut view = uneven_column();
+            view.show_details = show_details;
+            let inner = Block::bordered().inner(board_layout(&view, SCREEN).columns[READY]);
+            let end = usize::from(inner.bottom());
+            let height = |view: &BoardView, row: usize| {
+                let item = view.items_in_column(READY)[row];
+                let lines = card_lines(view, READY, row, item, inner.width);
+                usize::from(card_height(&lines, inner.width))
+            };
+            let (mut before, _) = cards_on_screen(&view, READY);
+            let (mut stayed, mut scrolled) = ([0, 0], [0, 0]);
+            let down = (1..30).map(|row| (0, row));
+            let up = (0..29).rev().map(|row| (1, row));
+            for (direction, row) in down.chain(up) {
+                view.selected_row = row;
+                let key = format!("S-{}", row + 1);
+                let was_whole = before
+                    .iter()
+                    .any(|(shown, y)| *shown == key && y + height(&view, row) <= end);
+                let (now, _) = cards_on_screen(&view, READY);
+                if was_whole {
+                    assert_eq!(now, before, "{key} was on the screen");
+                    stayed[direction] += 1;
+                } else {
+                    assert_ne!(now, before, "{key} was not on the screen");
+                    scrolled[direction] += 1;
+                }
+                let (_, y) = now.iter().find(|(shown, _)| *shown == key).expect("shown");
+                assert!(y + height(&view, row) <= end, "{key} is cut off");
+                if direction == 1 && !was_whole {
+                    assert_eq!(*y, usize::from(inner.y), "{key} came in at the top");
+                }
+                before = now;
+            }
+            assert!(stayed.iter().chain(&scrolled).all(|steps| *steps > 2));
+        }
+    }
+
+    #[test]
+    fn a_card_taller_than_its_column_shows_its_beginning() {
+        let size = Size::new(18, 4);
+        let before = ColumnScroll::default();
+        let at = |selected| scrolled(before, &[2, 9, 2], Some(selected), size).top;
+        assert_eq!([at(0), at(1), at(2)], [0, 1, 2]);
+        assert_eq!(scrolled(before, &[], Some(0), size).top, 0);
+        assert_eq!(scrolled(before, &[2, 2], Some(1), Size::new(18, 0)).top, 1);
+    }
+
+    #[test]
+    fn a_column_says_how_many_items_are_out_of_sight() {
+        let mut view = uneven_column();
+        let (cards, label) = cards_on_screen(&view, READY);
+        assert_eq!(label, format!(" ↓ {} ", 30 - cards.len()));
+
+        for row in (0..30).chain((0..30).rev()) {
+            view.selected_row = row;
+            let (cards, label) = cards_on_screen(&view, READY);
+            let number = |key: &str| key[2..].parse::<usize>().expect("a number");
+            let above = number(&cards[0].0) - 1;
+            let below = 30 - number(&cards[cards.len() - 1].0);
+            let expected = match (above, below) {
+                (0, below) => format!(" ↓ {below} "),
+                (above, 0) => format!(" ↑ {above} "),
+                (above, below) => format!(" ↑ {above}  ↓ {below} "),
+            };
+            assert_eq!(label, expected);
+        }
+
+        view.items.truncate(4);
+        view.selected_row = 0;
+        assert_eq!(
+            cards_on_screen(&view, READY).1,
+            "",
+            "everything is in sight"
+        );
+        assert_eq!(cards_on_screen(&view, 0).1, "", "an empty column");
+    }
+
+    #[test]
+    fn the_numbers_out_of_sight_are_never_cut() {
+        for (counts, width, label) in [
+            ((0, 0), 18, None),
+            ((2, 13), 13, Some(" ↑ 2  ↓ 13 ")),
+            ((2, 13), 10, Some("↑2 ↓13")),
+            ((12, 34), 8, Some("↑12 ↓34")),
+            ((1000, 23), 8, Some("↑1000↓23")),
+            ((1000, 2345), 8, None),
+            ((0, 7), 5, Some(" ↓ 7 ")),
+            ((7, 0), 4, Some("↑7")),
+        ] {
+            let actual = out_of_sight_label(counts, width);
+            assert_eq!(actual.as_deref(), label, "{counts:?} in {width}");
+        }
+    }
+
+    #[test]
+    fn a_refresh_leaves_the_cards_where_they_are() {
+        type Change = fn(&mut Vec<Item>);
+        let changes: [(&str, Change); 6] = [
+            ("nothing", |_| {}),
+            ("a new item above", |items| {
+                let mut item = items[0].clone();
+                (item.id, item.key) = (31, "S-31".to_string());
+                items.insert(3, item);
+            }),
+            ("a new item right above", |items| {
+                let mut item = items[0].clone();
+                (item.id, item.key) = (31, "S-31".to_string());
+                let first = items.iter().position(|item| item.key == "S-12");
+                items.insert(first.expect("S-12"), item);
+            }),
+            ("items above that leave the column", |items| {
+                items[2].status = Status::InProgress;
+                items[5].status = Status::Done;
+            }),
+            ("a taller card above", |items| {
+                items[1].due_on = Some("2099-01-15".to_string());
+            }),
+            ("items above in another order", |items| items.swap(0, 7)),
+        ];
+        for (name, change) in changes {
+            // Ready has the selection, or keeps its place without it.
+            for selected_col in [READY, 0] {
+                let mut view = long_column();
+                cards_on_screen(&view, READY);
+                view.select(READY, 15);
+                view.selected_row = 11;
+                cards_on_screen(&view, READY);
+                view.select_column(selected_col);
+                let selected = view.selected_item().map(|item| item.id);
+                let (before, _) = cards_on_screen(&view, READY);
+                assert_eq!(before[0].0, "S-12");
+
+                let mut items = view.items.clone();
+                change(&mut items);
+                view.refresh_items(items);
+                let (now, label) = cards_on_screen(&view, READY);
+                assert_eq!(now, before, "{name}");
+                let above = view.items_in_column(READY);
+                let above = above.iter().position(|item| item.key == "S-12");
+                let label_start = format!(" ↑ {} ", above.expect("S-12"));
+                assert!(label.starts_with(&label_start), "{name}: {label}");
+                assert_eq!(view.selected_item().map(|item| item.id), selected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_refresh_at_the_end_of_a_column_only_fills_what_items_left_empty() {
+        let mut view = uneven_column();
+        view.selected_row = 29;
+        let (before, label) = cards_on_screen(&view, READY);
+        assert_eq!(before[before.len() - 1].0, "S-30");
+        assert!(!label.contains('↓'), "{label}");
+
+        // The cards are shorter now. The one above them would fit, but it would push
+        // all of them down.
+        let mut items = view.items.clone();
+        for item in &mut items[20..] {
+            item.title = "short".to_string();
+            item.due_on = None;
+        }
+        view.refresh_items(items);
+        let (now, _) = cards_on_screen(&view, READY);
+        assert_eq!(keys(&now), keys(&before));
+        assert_eq!(now[0], before[0]);
+        let [end_before, end_now] = [&before, &now].map(|cards| cards[cards.len() - 1].1);
+        assert!(end_now + 4 <= end_before, "{before:?} {now:?}");
+
+        // Without its last items the column has room for others.
+        let mut items = view.items.clone();
+        items.truncate(26);
+        view.refresh_items(items);
+        let (now, _) = cards_on_screen(&view, READY);
+        assert_eq!(now[now.len() - 1].0, "S-26");
+        assert!(now.len() >= before.len() - 1, "{now:?}");
+        assert_eq!(view.selected_item().expect("selected").key, "S-26");
+    }
+
+    #[test]
+    fn hiding_the_details_fills_the_column() {
+        let mut view = long_column();
+        view.selected_row = 29;
+        view.show_details = true;
+        let (small, _) = cards_on_screen(&view, READY);
+        view.show_details = false;
+        let (large, label) = cards_on_screen(&view, READY);
+        assert!(large.len() > small.len());
+        assert_eq!(large[large.len() - 1].0, "S-30");
+        assert_eq!(label, format!(" ↑ {} ", 30 - large.len()));
+    }
+
+    #[test]
+    fn a_filter_shows_what_it_finds_from_the_top() {
+        let mut view = long_column();
+        cards_on_screen(&view, READY);
+        view.select_column(0);
+        assert_ne!(cards_on_screen(&view, READY).0[0].0, "S-1");
+        view.edit_filter(|filter| filter.push_str("item"));
+        assert_eq!(cards_on_screen(&view, READY).0[0].0, "S-1");
+    }
+
+    #[test]
+    fn a_click_after_scrolling_selects_the_card_under_the_pointer() {
+        // Scrolled down, then up a little, and again without the selection.
+        let mut view = uneven_column();
+        view.selected_row = 25;
+        cards_on_screen(&view, READY);
+        view.selected_row = 20;
+        for selected_col in [READY, 0] {
+            view.select_column(selected_col);
+            let (cards, label) = cards_on_screen(&view, READY);
+            assert!(label.contains('↑') && label.contains('↓'), "{label}");
+            let area = board_layout(&view, SCREEN).columns[READY];
+            for (index, (key, y)) in cards.iter().enumerate() {
+                let end = usize::from(area.bottom()) - 1;
+                let next = cards.get(index + 1).map_or(end, |(_, y)| *y);
+                for y in *y..next {
+                    let hit = hit_test(&view, SCREEN, area.x + 1, y as u16);
+                    let (column, row) = hit.expect("a card");
+                    assert_eq!(column, READY);
+                    assert_eq!(view.items_in_column(READY)[row].key, *key, "row {y}");
+                }
+            }
+        }
+
+        // The click itself does not scroll either.
+        let (before, _) = cards_on_screen(&view, READY);
+        let area = board_layout(&view, SCREEN).columns[READY];
+        let (key, y) = &before[1];
+        let (column, row) = hit_test(&view, SCREEN, area.x + 1, *y as u16).expect("a card");
+        view.select(column, row);
+        assert_eq!(view.selected_item().expect("selected").key, *key);
+        assert_eq!(cards_on_screen(&view, READY).0, before);
     }
 
     #[test]

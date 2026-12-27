@@ -142,6 +142,8 @@ fn run_loop(
 
         if app.refresh_due(refresh) {
             app.reload();
+            // A click belongs to the cards on the screen, so they come first.
+            continue;
         }
 
         if let Some(event) = input.next(Duration::from_millis(250))? {

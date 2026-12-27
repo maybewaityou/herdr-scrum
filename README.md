@@ -442,6 +442,13 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 `5·P1` or only the priority. In its title it shortens the status and keeps the number of
 items: `In Pr… (12)`.
 
+A column that is too long for the screen has the number of items out of sight in its
+lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
+and only when the selected card would leave the screen. A refresh keeps the same cards in
+view and the same item selected; a column that is at its top stays there and shows what is
+new. When you leave a column with `h` or `l` and return, the item you had selected there is
+selected again, or one near it if it has left the column.
+
 <a id="your-turn"></a>
 While items wait for you, the header starts with their number, such as
 `⚠ your turn: 3 (y)`. It counts the whole board, also what is off the screen, hidden by
@@ -1645,9 +1652,15 @@ sprint's real dates, so a day without a snapshot leaves a visible gap.
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
 `I` in progress, `X` blocked, `V` review, `D` done), or JSON with `--format
-json`. It counts items currently in that sprint and not archived; `F` opens the
-same cumulative flow diagram in the TUI. For a closed sprint whose items have
-since moved away, the rebuild undercounts.
+json`. It counts items currently in that sprint and not archived. For a closed
+sprint whose items have since moved away, the rebuild undercounts.
+
+`F` opens the same cumulative flow diagram in the TUI. Each day is a column in
+which the statuses are stacked, from Done at the bottom to Backlog at the top, so
+its height is the total of that day. The legend to the right of the chart shows
+the colour and the pattern of each status, with the counts of the latest day.
+Every status with items gets at least one row if there is room, so with more
+items than rows the heights are approximate.
 
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
