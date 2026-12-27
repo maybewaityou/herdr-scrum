@@ -8,7 +8,7 @@ use super::error::StoreError;
 use super::{Store, now_rfc3339};
 use crate::domain::Board;
 
-fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
+pub(super) fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
     Ok(Board {
         id: row.get("id")?,
         slug: row.get("slug")?,

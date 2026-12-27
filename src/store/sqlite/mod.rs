@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 use crate::store::migrations;
 
@@ -115,11 +115,34 @@ impl Store {
     /// Opening migrates the schema, and the installed release may not know the
     /// new one. A debug build therefore never opens the live board by default.
     pub fn open_default() -> Result<Self, StoreError> {
+        Self::open(&Self::default_path()?)
+    }
+
+    /// Open the database in the plugin's state directory only to look
+    /// something up: it is neither created nor upgraded. `None` if there is
+    /// none yet.
+    pub fn open_default_read_only() -> Result<Option<Self>, StoreError> {
+        let path = Self::default_path()?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(Some(Self {
+            conn,
+            path: Some(path),
+        }))
+    }
+
+    fn default_path() -> Result<PathBuf, StoreError> {
         let path = crate::config::db_path();
         if cfg!(debug_assertions) && !crate::config::state_dir_is_set() {
             return Err(StoreError::LiveBoardInDebugBuild(path));
         }
-        Self::open(&path)
+        Ok(path)
     }
 
     fn from_conn(conn: Connection, path: Option<PathBuf>) -> Result<Self, StoreError> {

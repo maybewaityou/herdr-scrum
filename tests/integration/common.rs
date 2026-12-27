@@ -226,13 +226,17 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+pub fn make_executable(script: &Path) {
+    let mut permissions = fs::metadata(script).expect("stat").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(script, permissions).expect("chmod");
+}
+
 pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     let script = dir.join("herdr");
     let log = dir.join("herdr.log");
     fs::write(&script, FAKE_HERDR).expect("write fake herdr");
-    let mut permissions = fs::metadata(&script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&script, permissions).expect("chmod");
+    make_executable(&script);
     (script, log)
 }
 
@@ -485,8 +489,6 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
         format!("#!/bin/sh\ncat '{}'\n", reply_file.display()),
     )
     .expect("script");
-    let mut permissions = fs::metadata(&script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&script, permissions).expect("chmod");
+    make_executable(&script);
     script
 }

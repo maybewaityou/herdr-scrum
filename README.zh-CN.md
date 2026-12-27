@@ -15,7 +15,7 @@
   (默认每个看板一个工作区;`per-item` 为每个工作项创建独立工作区,
   `worktree` 则为每个工作项提供独立的 Git 检出)
 - Agent 完工时附上总结报告;只是停下的工作项会被标明
-- Agent 状态会回传到看板,但 **Done 默认必须由人工确认**。可选地为 Review
+- Agent 状态一变就会回传到看板,看板关着也一样,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
@@ -641,7 +641,11 @@ enforce = "warn"                     # off | warn(默认)| block
 - `sprint close --goal-met yes|partial|no [--goal-note "..."]` 记录目标达成情况。TUI 的 `X` 对话框会根据目标项进度预填,按 `g` 切换。关闭时会把目标项进度冻结在冲刺上(未完成项回到 Backlog 之前)。
 - `report velocity` 增加「Goal」列与目标达成率;`retro write` 写入目标达成结论与目标项进度。
 
-`sync --watch` 会在不打开 TUI 的情况下按间隔持续同步,因此看板关闭时 Agent 状态仍会写入数据库。`--notify`(或 `notifications.enabled = true`)会在工作项进入 Review 或 Blocked 时发送桌面通知;通知失败只写到 stderr,不会中断监听。默认间隔为 10 秒(`--interval 5s`、`1m`、`1h`)。
+Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
+
+`sync --watch` 按间隔同步(默认 10 秒;`--interval 5s`、`1m`、`1h`)。不由 Agent 触发的事仍然需要它:Facilitator、自动备份和冲刺超期提醒。它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
+
+`notifications.enabled = true` 会在工作项进入 Review 或 Blocked 时发送桌面通知,钩子写入的变化也会通知。没有这项设置时,可以用 `sync --watch --notify`。通知失败只写到 stderr,不会中断监听。
 
 Agent 报告完工或运行 `item block` 时,移动工作项的是这条命令而不是 `sync`,所以通知也由它发出。它不知道 `--notify`:要收到这两种通知,需要设置 `notifications.enabled = true`。只用 `--notify` 时,只有 Agent 没有报告就停下或等待审批才会通知。你自己移动工作项时不会通知。
 

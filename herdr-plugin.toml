@@ -14,6 +14,11 @@ command = ["sh", "scripts/refresh-cli-link.sh"]
 [[startup]]
 command = ["./target/release/herdr-scrum", "startup"]
 
+# Runs for every agent, whether it works on a board or not.
+[[events]]
+on = "pane.agent_status_changed"
+command = ["./target/release/herdr-scrum", "agent-event"]
+
 [[actions]]
 id = "board"
 title = "Scrum: open board"

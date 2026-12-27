@@ -1179,6 +1179,14 @@ pub fn herdr_bin_path() -> String {
     std::env::var("HERDR_BIN_PATH").unwrap_or_else(|_| "herdr".to_string())
 }
 
+/// The socket of the Herdr server this process runs in, `None` outside Herdr.
+///
+/// Every Herdr session is a server of its own and numbers its panes from
+/// `w1:p1`, while all of them share this plugin and its database.
+pub fn own_herdr_socket() -> Option<String> {
+    std::env::var("HERDR_SOCKET_PATH").ok()
+}
+
 pub fn socket_path() -> PathBuf {
     env_path("HERDR_SOCKET_PATH").unwrap_or_else(|| home_dir().join(".config/herdr/herdr.sock"))
 }

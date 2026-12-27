@@ -1,17 +1,42 @@
 //! Agent links, blocks and syncing item state from live agent panes.
 
-use jiff::Timestamp;
-use rusqlite::params;
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::types::Type;
+use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
+use super::boards::map_board;
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::transitions::apply_transition;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, EventKind, Item, Status,
-    agent_sync_transition, ensure_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, Status,
+    agent_settles_in, agent_sync_transition, ensure_transition,
 };
+
+/// The items of a board that agent states can move.
+fn linked_items(conn: &Connection, board_id: i64) -> Result<Vec<Item>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ITEM_COLUMNS} FROM item
+         WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
+           AND archived_at IS NULL"
+    ))?;
+    let rows = stmt.query_map([board_id], map_item)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Which Herdr server a link is about, for `boards_of_agent`.
+fn link_payload() -> Option<String> {
+    let socket = crate::config::own_herdr_socket()?;
+    Some(serde_json::json!({ "herdr_socket": socket }).to_string())
+}
+
+fn status_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Status> {
+    row.get::<_, String>(index)?.parse().map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(error))
+    })
+}
 
 fn find_agent_update<'a>(
     item: &Item,
@@ -54,8 +79,13 @@ pub struct AgentStateUpdate {
     pub status: AgentStatus,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentSyncChange {
+    #[serde(skip)]
+    pub board_id: i64,
+    /// The `agent_sync` event that records the change.
+    #[serde(skip)]
+    pub event_id: i64,
     pub key: String,
     pub from: Status,
     pub to: Status,
@@ -109,9 +139,16 @@ impl Store {
             params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
         tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'started', ?3, 'in_progress', ?4)",
-            params![item.id, now, item.status.as_str(), agent_name],
+            "INSERT INTO item_event
+               (item_id, at, kind, from_status, to_status, note, payload_json)
+             VALUES (?1, ?2, 'started', ?3, 'in_progress', ?4, ?5)",
+            params![
+                item.id,
+                now,
+                item.status.as_str(),
+                agent_name,
+                link_payload()
+            ],
         )?;
 
         tx.commit()?;
@@ -144,9 +181,9 @@ impl Store {
             params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
         tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, note)
-             VALUES (?1, ?2, 'linked', 'workspace/pane/agent link updated')",
-            params![item.id, now],
+            "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+             VALUES (?1, ?2, 'linked', 'workspace/pane/agent link updated', ?3)",
+            params![item.id, now, link_payload()],
         )?;
 
         tx.commit()?;
@@ -266,19 +303,9 @@ impl Store {
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
-        let items: Vec<Item> = {
-            let mut stmt = tx.prepare(&format!(
-                "SELECT {ITEM_COLUMNS} FROM item
-                 WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
-                   AND archived_at IS NULL"
-            ))?;
-            let rows = stmt.query_map([board_id], map_item)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-
         let now = Timestamp::now();
         let mut changes = Vec::new();
-        for item in items {
+        for item in linked_items(&tx, board_id)? {
             let agent = find_agent_update(&item, updates).map(|update| &update.status);
             let decision = agent_sync_transition(&item, agent, now);
             if decision.resume_work {
@@ -290,7 +317,7 @@ impl Store {
             let Some(transition) = decision.transition else {
                 continue;
             };
-            apply_transition(
+            let event_id = apply_transition(
                 &tx,
                 &item,
                 transition.to,
@@ -298,16 +325,120 @@ impl Store {
                 EventKind::AgentSync,
                 Some(transition.note),
             )?;
+            let agent_status = agent.map_or(AGENT_GONE, AgentStatus::as_str);
+            // For `agent_changes_after`; the note does not tell done from idle.
+            tx.execute(
+                "UPDATE item_event SET payload_json = json_object('agent_status', ?1)
+                 WHERE id = ?2",
+                params![agent_status, event_id],
+            )?;
             changes.push(AgentSyncChange {
+                board_id,
+                event_id,
                 key: item.key.clone(),
                 from: item.status,
                 to: transition.to,
-                agent_status: agent.map_or(AGENT_GONE, AgentStatus::as_str).to_string(),
+                agent_status: agent_status.to_string(),
             });
         }
 
         tx.commit()?;
         Ok(changes)
+    }
+
+    /// Id of the newest event on any board, 0 if there is none.
+    pub fn last_event_id(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM item_event", [], |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// What `apply_agent_states` changed on all boards since the event
+    /// `event_id`, no matter which process called it.
+    pub fn agent_changes_after(&self, event_id: i64) -> Result<Vec<AgentSyncChange>, StoreError> {
+        // Only that method writes the payload. `block_item` records an
+        // `agent_sync` event too, but as part of a change of its own.
+        let mut stmt = self.conn.prepare(
+            "SELECT i.board_id, e.id, i.key, e.from_status, e.to_status,
+                    json_extract(e.payload_json, '$.agent_status')
+             FROM item_event e JOIN item i ON i.id = e.item_id
+             WHERE e.id > ?1 AND e.kind = 'agent_sync' AND e.payload_json IS NOT NULL
+             ORDER BY e.id",
+        )?;
+        let rows = stmt.query_map([event_id], |row| {
+            Ok(AgentSyncChange {
+                board_id: row.get(0)?,
+                event_id: row.get(1)?,
+                key: row.get(2)?,
+                from: status_column(row, 3)?,
+                to: status_column(row, 4)?,
+                agent_status: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The boards that an agent of the Herdr server at `herdr_socket` works
+    /// for, as the Developer Agent of an item or in a pending review or
+    /// finalize round.
+    ///
+    /// An agent of another server can have the same pane id. A link made
+    /// outside Herdr or by an older version does not say which server it is
+    /// about, and then belongs to any.
+    pub fn boards_of_agent(
+        &self,
+        herdr_socket: Option<&str>,
+        pane_id: &str,
+        agent_name: Option<&str>,
+    ) -> Result<Vec<Board>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
+             FROM board WHERE id IN (
+               SELECT i.board_id FROM item i
+               WHERE i.id IN (
+                 SELECT id FROM item
+                 WHERE archived_at IS NULL AND (pane_id = ?1 OR agent_name = ?2)
+                 UNION
+                 SELECT item_id FROM item_review
+                 WHERE state = 'pending' AND (reviewer_pane = ?1 OR reviewer_agent = ?2)
+                 UNION
+                 SELECT item_id FROM item_finalize
+                 WHERE state = 'pending' AND (pane_id = ?1 OR agent = ?2)
+               )
+               AND ?3 IS COALESCE(
+                 (SELECT json_extract(e.payload_json, '$.herdr_socket')
+                  FROM item_event e
+                  WHERE e.item_id = i.id AND e.kind IN ('started', 'linked')
+                  ORDER BY e.id DESC LIMIT 1),
+                 ?3)
+             )
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![pane_id, agent_name, herdr_socket], map_board)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// How long until `apply_agent_states` accepts that the agent in `pane_id`
+    /// has stopped, if it has (see [`agent_settles_in`]).
+    pub fn agent_settles_in(
+        &self,
+        board_id: i64,
+        pane_id: &str,
+        updates: &[AgentStateUpdate],
+    ) -> Result<Option<SignedDuration>, StoreError> {
+        let now = Timestamp::now();
+        let pane_id = Some(pane_id);
+        Ok(linked_items(&self.conn, board_id)?
+            .iter()
+            .filter_map(|item| {
+                let agent = find_agent_update(item, updates);
+                let in_pane = item.pane_id.as_deref() == pane_id
+                    || agent.is_some_and(|agent| agent.pane_id.as_deref() == pane_id);
+                in_pane.then(|| agent_settles_in(item, agent.map(|agent| &agent.status), now))?
+            })
+            .max())
     }
 }
 
@@ -405,6 +536,87 @@ mod tests {
 
         // A declared block is not declared twice.
         assert!(store.block_item(board.id, &key, None).is_err());
+    }
+
+    #[test]
+    fn finds_the_boards_an_agent_works_for() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store.get_or_create_board("other", "Other", None).unwrap();
+        // The Developer Agent `scrum-s-1` in w9:p1.
+        let key = item_in_review(&mut store, board.id, "linked").key;
+        let slugs = |store: &Store, pane: &str, name: Option<&str>| {
+            let socket = crate::config::own_herdr_socket();
+            let boards = store
+                .boards_of_agent(socket.as_deref(), pane, name)
+                .unwrap();
+            boards.into_iter().map(|b| b.slug).collect::<Vec<_>>()
+        };
+        assert_eq!(slugs(&store, "w9:p1", None), ["demo"]);
+        assert_eq!(slugs(&store, "w1:p1", Some("scrum-s-1")), ["demo"]);
+        assert!(slugs(&store, "w1:p1", Some("someone")).is_empty());
+        assert!(slugs(&store, "w1:p1", None).is_empty());
+
+        // A Reviewer or Finalizer counts until its round is over.
+        start_test_review(&mut store, board.id, &key);
+        assert_eq!(slugs(&store, "w10:p1", None), ["demo"]);
+        assert_eq!(slugs(&store, "w1:p1", Some("review-s-1")), ["demo"]);
+        store.move_item(board.id, &key, Status::InProgress).unwrap();
+        assert!(slugs(&store, "w10:p1", Some("review-s-1")).is_empty());
+        store.move_item(board.id, &key, Status::Review).unwrap();
+        start_test_finalize(&mut store, board.id, &key);
+        assert_eq!(slugs(&store, "w20:p1", None), ["demo"]);
+        assert_eq!(slugs(&store, "w1:p1", Some("finalize-s-1")), ["demo"]);
+
+        // One agent can be linked on several boards.
+        let elsewhere = store
+            .create_item(other.id, &new_item("elsewhere", None), None)
+            .unwrap();
+        store
+            .link_item(other.id, &elsewhere.key, None, Some("w9:p1"), None, None)
+            .unwrap();
+        assert_eq!(slugs(&store, "w9:p1", None), ["demo", "other"]);
+    }
+
+    #[test]
+    fn lists_what_agent_states_changed_since_an_event() {
+        let mut store = store();
+        let board = board(&mut store);
+        assert_eq!(store.last_event_id().unwrap(), 0);
+        let key = item_in_review(&mut store, board.id, "watched").key;
+        store.move_item(board.id, &key, Status::InProgress).unwrap();
+        let start = store.last_event_id().unwrap();
+
+        let update = |status| AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: None,
+            status,
+        };
+        let first = store
+            .apply_agent_states(board.id, &[update(AgentStatus::Blocked)])
+            .unwrap();
+        // Ends the agent's block as a part of declaring its own.
+        store
+            .block_item(board.id, &key, Some("which key?"))
+            .unwrap();
+        store
+            .unblock_item(board.id, &key, None, Some("w9:p1"))
+            .unwrap();
+        let second = store
+            .apply_agent_states(board.id, &[update(AgentStatus::Done)])
+            .unwrap();
+        assert_eq!((first.len(), second.len()), (1, 1));
+
+        assert_eq!(
+            store.agent_changes_after(start).unwrap(),
+            [first.clone(), second.clone()].concat()
+        );
+        assert_eq!(
+            store.agent_changes_after(first[0].event_id).unwrap(),
+            second
+        );
+        let newest = store.last_event_id().unwrap();
+        assert!(store.agent_changes_after(newest).unwrap().is_empty());
     }
 
     #[test]

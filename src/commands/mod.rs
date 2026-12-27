@@ -1,3 +1,4 @@
+pub mod agent_event;
 pub mod backup;
 pub mod badges;
 pub mod board;

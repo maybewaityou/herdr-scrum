@@ -54,6 +54,8 @@ pub enum Command {
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
     Startup,
+    /// Event hook used by the Herdr plugin manifest when an agent's status changes
+    AgentEvent,
 }
 
 #[derive(Debug, Args)]

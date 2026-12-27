@@ -19,6 +19,7 @@ mod shell;
 pub mod skills;
 pub mod standup;
 pub mod start;
+pub mod sync;
 pub mod worktree;
 
 pub use backup::{auto_backup, build_backup};
@@ -45,5 +46,8 @@ pub use standup::{
 pub use start::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, release_managed_tab, request_review,
     start_item, start_items, startable_items, unknown_prompt_placeholders,
+};
+pub use sync::{
+    AgentChanges, agent_status_by_pane, boards_of_agent, refresh_changed_badges, sync_agents,
 };
 pub use worktree::uncommitted_review_warning;

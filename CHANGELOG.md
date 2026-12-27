@@ -35,6 +35,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Ready. The error shows the end of the command's output, and the item's history
   keeps it as a `preparation_failed` event. Every start does all of this again.
   The TUI shows the current step on the card and the CLI prints it to stderr.
+- An agent's status reaches the board as soon as it changes, even while neither
+  the TUI nor `sync --watch` runs. The plugin has an event hook for Herdr's
+  `pane.agent_status_changed`. Agents that do not work on a board cause no
+  write, even if they have the pane id of a linked agent in another Herdr
+  session. Simultaneous events apply and announce a change only once. With
+  `notifications.enabled = true` the hook sends the notification. Herdr reports
+  no change when the pane of a working agent is closed; the next sync notices.
 - The database is backed up before its schema is upgraded, because an upgrade
   cannot be undone. The backup is a complete SQLite file in the state directory,
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
@@ -43,6 +50,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `sync --watch` reports every change that agents caused since its previous poll,
+  not only those it made itself, because the event hook usually gets there first.
+  This covers its output, `--json`, `--notify` and `--capture`. A `sync` without
+  `--watch` still reports only its own changes.
 - An item that is edited while it starts in `worktree` mode is briefed as it is
   when the agent starts, and one that has left Ready by then is not started.
 - Task briefs tell the agent to report with that command when it is finished,

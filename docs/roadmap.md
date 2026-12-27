@@ -202,7 +202,8 @@ HEAD 切出,却合并进 `base_branch`,两者不同时会带入无关提交;Fina
   跳到它的 tab、工作区或 worktree。
 - [ ] **Automatic Review**(默认关闭):明确移到 Review 后先跑 DoD 检查,再请 Reviewer;退回就自动 Rework,
   最多 2 轮,人手动退回后重新计数。Rework 后没有新提交,或 Reviewer 没给结论就退出时,停下并通知人。
-- [ ] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
+- [x] **即时同步**:用 Herdr 的 `pane.agent_status_changed` 事件钩子,看板关着时也能更新状态。
+  关闭正在工作的 Agent 的窗格不触发这个事件,由下一次同步处理。
 - [ ] **后台定时任务**:`watch install` 安装 launchd / systemd 定时任务,每分钟同步一次并运行 Facilitator。
   不用常驻进程,因为插件更新不会重启旧进程。
 - [ ] **只在轮到人时通知**:审核通过等待接受、Agent 受阻或没有报告就停下、Rework 到上限、合并失败、

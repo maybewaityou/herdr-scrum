@@ -42,5 +42,6 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Restore(args) => commands::restore::run(args),
         cli::Command::Doctor => commands::doctor::run(),
         cli::Command::Startup => commands::startup::run(&config),
+        cli::Command::AgentEvent => commands::agent_event::run(&config),
     }
 }

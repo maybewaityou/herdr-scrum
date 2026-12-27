@@ -1,0 +1,62 @@
+use anyhow::Context;
+
+use super::sync::{print_changes, review_warnings, send_notifications};
+use crate::config::Config;
+use crate::herdr::{Herdr, PluginEvent};
+use crate::service::{
+    boards_of_agent, refresh_changed_badges, refresh_workspace_summary, sync_agents,
+};
+use crate::store::Store;
+
+/// Event hook declared in `herdr-plugin.toml`.
+///
+/// Herdr starts it for every change of any agent, each time as a new process.
+/// What it prints ends up in `herdr plugin log`.
+pub fn run(config: &Config) -> anyhow::Result<()> {
+    // The status in the event may be outdated by now, so only the pane counts.
+    let pane_id = PluginEvent::from_env()
+        .and_then(|event| event.data.pane_id)
+        .context("HERDR_PLUGIN_EVENT_JSON names no pane; only Herdr runs this command")?;
+    let herdr = Herdr::new();
+
+    // Most agents have nothing to do with a board. Their events must not write
+    // anything, and that includes creating or upgrading the database.
+    let Some(store) = Store::open_default_read_only().context("look into scrum database")? else {
+        return Ok(());
+    };
+    let boards = boards_of_agent(&store, &herdr, &pane_id)?;
+    drop(store);
+    if boards.is_empty() {
+        return Ok(());
+    }
+
+    let mut store = Store::open_default().context("open scrum database")?;
+    loop {
+        let sync = sync_agents(&mut store, &herdr, &boards)?;
+        let mut settles_in = None;
+        for (board, changes) in boards.iter().zip(sync.boards) {
+            let changes = changes?;
+            let label = Some(board.slug.as_str());
+            let mode = config.workspace_mode_for(&board.slug);
+            print_changes(&changes, label);
+            for warning in review_warnings(&store, board, &changes.items, mode) {
+                eprintln!("warning: [{}] {warning}", board.slug);
+            }
+            if !changes.items.is_empty() {
+                refresh_changed_badges(&herdr, &store, board, &changes.items, mode);
+                refresh_workspace_summary(&herdr, &store, board, mode);
+            }
+            if config.notifications.enabled {
+                send_notifications(&config.notifications, &changes.items, label);
+            }
+            settles_in =
+                settles_in.max(store.agent_settles_in(board.id, &pane_id, &sync.updates)?);
+        }
+
+        // No event will follow for an agent that has stopped already.
+        let Some(wait) = settles_in else {
+            return Ok(());
+        };
+        std::thread::sleep(wait.unsigned_abs());
+    }
+}

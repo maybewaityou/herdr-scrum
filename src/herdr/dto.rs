@@ -206,6 +206,29 @@ pub struct AgentResult {
     pub agent: Agent,
 }
 
+/// The JSON Herdr injects into the event hooks of a plugin.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginEvent {
+    pub event: String,
+    pub data: PluginEventData,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginEventData {
+    pub pane_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub agent_status: Option<String>,
+}
+
+impl PluginEvent {
+    pub fn from_env() -> Option<Self> {
+        let raw = std::env::var("HERDR_PLUGIN_EVENT_JSON").ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+}
+
 /// The JSON Herdr injects into plugin actions and panes.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]

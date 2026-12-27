@@ -22,8 +22,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   workspace per item and `worktree` gives each item its own Git checkout)
 - Agents report finished work with a summary, and an item whose agent merely
   stopped is marked as such
-- Agent status flows back to the board, but **Done requires human confirmation**
-  by default. Optionally request an independent agent review at Review; an
+- Agent status flows back to the board as soon as it changes, even while the
+  board is closed, but **Done requires human confirmation** by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
 - Optional finalize gate on Review → Done: a configured agent tests the
@@ -1053,12 +1053,21 @@ the gate is enabled. The TUI `d` confirmation runs the same background flow;
 cards show `finalizing` / `finalize failed`. Agent briefs call `herdr-scrum` by
 name if that leads to the running build, and by its full path otherwise.
 
-`sync --watch` keeps syncing on an interval without the TUI open, so agent
-state still lands in the database when the board is closed. `--notify` (or
-`notifications.enabled = true`) sends a desktop notification when an item
-reaches Review or Blocked; notification failures are reported on stderr and
-never stop the watcher. The default interval is 10s (`--interval 5s`, `1m`,
-`1h`).
+An agent's status reaches the board as soon as it changes, whether or not the
+board is open: Herdr then runs the plugin's event hook. Agents that do not work
+on any board cause no write. If an agent goes idle within the grace period, the
+hook waits until it is over. Herdr reports no change when the pane of a working
+agent is closed; the next sync or TUI refresh notices that.
+
+`sync --watch` syncs on an interval (default 10s; `--interval 5s`, `1m`, `1h`).
+It is still needed for what no agent triggers: the Facilitator, automatic
+backups and the reminder about an overdue sprint. It reports every change that
+agents caused since its previous poll, including those the hook or the TUI got to
+first.
+
+`notifications.enabled = true` sends a desktop notification when an item reaches
+Review or Blocked, also from the hook. `sync --watch --notify` does it without
+that setting. Failures are reported on stderr and never stop the watcher.
 
 When an agent reports completion or runs `item block`, that command moves the
 item, not `sync`, so it also sends the notification. It cannot see `--notify`:
