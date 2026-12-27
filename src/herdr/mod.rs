@@ -5,6 +5,10 @@ pub use client::{Herdr, HerdrError};
 pub use dto::*;
 
 /// The Herdr pane this process runs in, if any.
+///
+/// This is the id the pane had when the process started. If it has moved to
+/// another workspace since, Herdr still accepts the id but lists the pane under
+/// a new one, see [`Herdr::pane`].
 pub fn own_pane_id() -> Option<String> {
     std::env::var("HERDR_PANE_ID").ok()
 }

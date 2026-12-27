@@ -56,9 +56,9 @@ to see each board's `slug` and `repo_root`.
 
 - `--board` is a **global** flag and must come before the subcommand:
   `herdr-scrum --board demo item list --json`.
-- In a linked git worktree, the git root is the worktree, not the main
-  checkout, so the CLI may create a second board. Work from the main repository
-  or pin `--board <slug>`.
+- In a linked git worktree the CLI uses the board of the main checkout, unless
+  the worktree has a board of its own from an earlier version. When unsure, pin
+  `--board <slug>`.
 - If `default_board` is configured, it wins when `--board` is omitted.
 
 ## Rules

@@ -158,8 +158,13 @@ for `settings`. You can always open the board with:
 herdr plugin action invoke maybewaityou.scrum.board
 ```
 
-Each board opens in one overlay pane. While it is open, the shortcut returns to
-that pane, even from another tab or workspace, instead of opening a second one.
+Each board opens in one overlay pane, and that pane follows you: while it is open,
+the shortcut brings it to the pane you are in, also in another tab or workspace,
+with everything you have typed or selected. The tab it leaves looks as it did
+before. `q` takes you back to the pane where you pressed the shortcut, and zooms
+it again if it was zoomed. If Herdr cannot move the pane, the shortcut takes you to
+the board instead. When an item's tab or workspace is closed, for example after
+its merge, a board in there moves to a tab of its own first.
 
 ## Commands
 
@@ -537,9 +542,10 @@ Review → Done gate removes the worktree and the item's branch after the merge.
 Otherwise this mode never removes either: finish with `herdr worktree remove
 --workspace <id>` (or `git worktree remove <path>`) and `git branch -d <branch>`
 once the work is merged.
-When running
-`herdr-scrum` from inside a worktree, pin `--board <slug>` or set
-`default_board`, because board resolution uses the worktree's git root. If the
+Inside a worktree, `herdr-scrum` and the board shortcut use the board of the main
+checkout. Only if there is none, or if the worktree already has a board of its own
+from an earlier version, do they use one named after the worktree; archive that one
+with `herdr-scrum boards archive <slug>` to get the repository's board. If the
 board's `repo_root` is not inside a Git work tree (for example a workspace
 directory holding several repositories), the start falls back to the default
 `shared` mode and reports a warning instead of failing.

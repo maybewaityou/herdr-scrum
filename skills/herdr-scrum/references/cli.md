@@ -22,12 +22,14 @@ unless a command is marked otherwise. All commands accept the global flag
 2. Otherwise `default_board` from `config.toml` wins when it exists.
 3. Otherwise the CLI takes the current git root (`git rev-parse
    --show-toplevel`, falling back to the current directory), uses its folder
-   name as the board name, slugifies it, and creates the board on first use.
+   name as the board name, slugifies it, and creates the board on first use. In a
+   linked worktree without a board of its own, or with an archived one, it takes
+   the main checkout's board if that exists.
 
 Consequences for agents:
 
-- Running in a linked worktree creates a board named after the worktree. Use
-  the main checkout or pin `--board`.
+- Running in a linked worktree creates a board named after the worktree only if
+  the repository has none yet. Use the main checkout or pin `--board`.
 - Running outside a repository creates or uses a board named after the current
   directory.
 - `boards --json` lists `id`, `slug`, `name`, `repo_root`, `workspace_id`,
@@ -482,7 +484,7 @@ in one SQLite transaction.
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
 | `doctor` | Print Herdr/plugin diagnostics (read-only) |
-| `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane |
+| `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |
 
@@ -750,7 +752,8 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
    stays and `finish` only warns (`--json`: `.warnings`);
 7. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
-   finalizer keeps its tab until the next `sync` / TUI reload.
+   finalizer keeps its tab until the next `sync` / TUI reload. A board that is
+   open in there moves to a tab of its own first.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
 and its workspace open. `item move <key> done --force` skips the gate and keeps the

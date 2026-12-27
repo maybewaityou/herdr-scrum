@@ -28,11 +28,67 @@ flag_value() {
   printf '%s' "$value"
 }
 
+# The panes that `add_pane` or the plugin opened. $state/panes holds a file with
+# the tokens of each, and $state/tabs a directory for each tab: "focused" names
+# its pane with the focus, "zoomed" exists while that pane fills it. $state/focus
+# is the pane with Herdr's own focus, $state/screen the tab that the user sees.
+tab_of() { cat "$state/pane_tabs/$1" 2>/dev/null || echo w1:t1; }
+panes_in() {
+  for file in "$state"/panes/*; do
+    [ -f "$file" ] || continue
+    [ "$(tab_of "${file##*/}")" = "$1" ] && echo "${file##*/}"
+  done
+  return 0
+}
+# A pane that has moved also answers to its old id.
+current_id() { cat "$state/moved/$1" 2>/dev/null || echo "$1"; }
+need_pane() {
+  if [ ! -f "$state/panes/$1" ]; then
+    echo '{"error":{"code":"pane_not_found","message":"pane not found"}}' >&2
+    exit 1
+  fi
+}
+put_pane() { # ID TAB
+  mkdir -p "$state/panes" "$state/pane_tabs" "$state/tabs/$2"
+  [ -f "$state/panes/$1" ] || : > "$state/panes/$1"
+  echo "$2" > "$state/pane_tabs/$1"
+  echo "$1" > "$state/tabs/$2/focused"
+}
+drop_pane() { # ID
+  left=$(tab_of "$1")
+  rm -f "$state/panes/$1" "$state/pane_tabs/$1"
+  if [ "$(cat "$state/tabs/$left/focused")" = "$1" ]; then
+    panes_in "$left" | tail -n 1 > "$state/tabs/$left/focused"
+    rm -f "$state/tabs/$left/zoomed"
+  fi
+}
+new_pane_id() { # WORKSPACE
+  number=$(($(cat "$state/pane_count" 2>/dev/null || echo 1) + 1))
+  echo "$number" > "$state/pane_count"
+  echo "$1:p$number"
+}
+pane_json() {
+  tab=$(tab_of "$1")
+  if [ "$1" = "$(cat "$state/focus" 2>/dev/null)" ]; then focused=true; else focused=false; fi
+  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"tokens":{%s}}' "$1" "$tab" "${tab%%:*}" "$focused" "$(cat "$state/panes/$1")"
+}
+layout_json() { # TAB
+  ids=""
+  for id in $(panes_in "$1"); do ids="${ids:+$ids,}{\"pane_id\":\"$id\"}"; done
+  if [ -z "$ids" ]; then printf null; return; fi
+  if [ -f "$state/tabs/$1/zoomed" ]; then zoomed=true; else zoomed=false; fi
+  printf '{"tab_id":"%s","workspace_id":"%s","focused_pane_id":"%s","zoomed":%s,"panes":[%s]}' "$1" "${1%%:*}" "$(cat "$state/tabs/$1/focused")" "$zoomed" "$ids"
+}
+
 # Answer `KIND focus ID`. A closed workspace takes its tabs with it.
 focus() {
   if grep -qxF -e "$3" -e "${3%%:*}" "$state/closed" 2>/dev/null; then
     printf '{"error":{"code":"%s_not_found","message":"%s %s not found"}}\n' "$1" "$1" "$3" >&2
     exit 1
+  fi
+  if [ "$1" = tab ]; then
+    echo "$3" > "$state/screen"
+    cat "$state/tabs/$3/focused" > "$state/focus" 2>/dev/null
   fi
   printf '{"id":"cli:%s:focus","result":{"type":"%s_info"}}\n' "$1" "$1"
 }
@@ -68,6 +124,7 @@ case "$1" in
           kill -9 "$PPID"
         fi
         echo "$3" >> "$state/closed"
+        for pane in "$state"/panes/"$3":*; do rm -f "$pane"; done
         echo '{"id":"cli:workspace:close","result":{"type":"ok"}}'
         ;;
       focus)
@@ -97,6 +154,7 @@ case "$1" in
         ;;
       close)
         echo "$3" >> "$state/closed"
+        for pane in $(panes_in "$3"); do rm -f "$state/panes/$pane"; done
         echo '{"id":"cli:tab:close","result":{"type":"ok"}}'
         ;;
       focus)
@@ -114,13 +172,54 @@ case "$1" in
         open=""
         for pane in "$state"/panes/*; do
           [ -f "$pane" ] || continue
-          entry=$(printf '{"pane_id":"%s","label":"Scrum","tokens":{%s}}' "${pane##*/}" "$(cat "$pane")")
-          open="${open:+$open,}$entry"
+          open="${open:+$open,}$(pane_json "${pane##*/}")"
         done
         printf '{"id":"cli:pane:list","result":{"type":"pane_list","panes":[%s]}}\n' "$open"
         ;;
+      get)
+        id=$(current_id "$3")
+        need_pane "$id"
+        printf '{"id":"cli:pane:get","result":{"type":"pane_info","pane":%s}}\n' "$(pane_json "$id")"
+        ;;
+      layout)
+        need_pane "$4"
+        printf '{"id":"cli:pane:layout","result":{"type":"pane_layout","layout":%s}}\n' "$(layout_json "$(tab_of "$4")")"
+        ;;
       zoom)
+        # The focus goes along, but the user keeps seeing the same tab.
+        need_pane "$3"
+        tab=$(tab_of "$3")
+        mkdir -p "$state/tabs/$tab"
+        echo "$3" | tee "$state/focus" > "$state/tabs/$tab/focused"
+        rm -f "$state/tabs/$tab/zoomed"
+        if [ "$4" = --on ] && [ "$(panes_in "$tab" | wc -l)" -gt 1 ]; then : > "$state/tabs/$tab/zoomed"; fi
         echo '{"id":"cli:pane:zoom","result":{"type":"pane_zoom"}}'
+        ;;
+      move)
+        need_pane "$3"
+        from=$(tab_of "$3")
+        tab=$(flag_value --tab "$@")
+        case " $* " in
+          *" --new-tab "*) tab="$(flag_value --workspace "$@"):t9" ;;
+          *" --new-workspace "*) tab="w7:t1" ;;
+        esac
+        # Herdr reports this as a success.
+        if [ -f "$state/tabs/$from/zoomed" ] || [ -f "$state/tabs/$tab/zoomed" ] || [ -f "$state/moves_refused" ]; then
+          printf '{"id":"cli:pane:move","result":{"type":"pane_move","move_result":{"changed":false,"reason":"zoomed_tab","pane":%s}}}\n' "$(pane_json "$3")"
+          exit 0
+        fi
+        id="$3"
+        tokens=$(cat "$state/panes/$3")
+        drop_pane "$3"
+        if [ "${tab%%:*}" != "${from%%:*}" ]; then
+          id=$(new_pane_id "${tab%%:*}")
+          mkdir -p "$state/moved"
+          echo "$id" > "$state/moved/$3"
+        fi
+        put_pane "$id" "$tab"
+        printf '%s' "$tokens" > "$state/panes/$id"
+        case " $* " in *" --focus "*) echo "$id" > "$state/focus"; echo "$tab" > "$state/screen" ;; esac
+        printf '{"id":"cli:pane:move","result":{"type":"pane_move","move_result":{"changed":true,"pane":%s,"source_layout":%s}}}\n' "$(pane_json "$id")" "$(layout_json "$from")"
         ;;
       run)
         echo '{"id":"cli:pane:run","result":{"type":"ok"}}'
@@ -128,7 +227,8 @@ case "$1" in
       report-metadata)
         if [ -f "$state/panes/$3" ]; then
           token=$(flag_value --token "$@")
-          printf '"%s":"%s"' "${token%%=*}" "${token#*=}" > "$state/panes/$3"
+          [ -s "$state/panes/$3" ] && printf ',' >> "$state/panes/$3"
+          printf '"%s":"%s"' "${token%%=*}" "${token#*=}" >> "$state/panes/$3"
         fi
         echo '{"id":"cli:pane:report-metadata","result":{"type":"ok"}}'
         ;;
@@ -141,17 +241,20 @@ case "$1" in
   plugin)
     case "$2 $3" in
       "pane open")
-        mkdir -p "$state/panes"
-        count=$(ls "$state/panes" | wc -l)
-        pane="w1:p$((count + 2))"
-        : > "$state/panes/$pane"
-        printf '{"id":"cli:plugin","result":{"type":"plugin_pane_opened","plugin_pane":{"entrypoint":"board","pane":{"pane_id":"%s"}}}}\n' "$pane"
+        # An overlay opens over the pane that the user is in.
+        tab=$(cat "$state/screen" 2>/dev/null || echo w1:t1)
+        pane=$(new_pane_id "${tab%%:*}")
+        put_pane "$pane" "$tab"
+        : > "$state/tabs/$tab/zoomed"
+        echo "$pane" > "$state/focus"
+        printf '{"id":"cli:plugin","result":{"type":"plugin_pane_opened","plugin_pane":{"entrypoint":"board","pane":%s}}}\n' "$(pane_json "$pane")"
         ;;
       "pane focus")
         if [ ! -f "$state/panes/$4" ]; then
           echo '{"error":{"code":"plugin_pane_not_found","message":"plugin pane not found"}}' >&2
           exit 1
         fi
+        echo "$4" | tee "$state/focus" > "$state/tabs/$(tab_of "$4")/focused"
         echo '{"id":"cli:plugin","result":{"type":"plugin_pane_focused"}}'
         ;;
       *)
@@ -170,9 +273,9 @@ case "$1" in
           ws=$(cat "$state/worktree_workspace" 2>/dev/null || echo "")
           if [ -n "$ws" ]; then open="\"$ws\""; else open="null"; fi
           if [ -d "$path" ]; then prunable=false; else prunable=true; fi
-          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[%s{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":%s}]}}\n' "$(cat "$state/earlier_worktrees" 2>/dev/null)" "$path" "$branch" "$label" "$open" "$prunable"
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":%s}]}}\n' "$(cat "$state/earlier_worktrees" 2>/dev/null)" "$path" "$branch" "$label" "$open" "$prunable"
         else
-          echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[]}}'
+          echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[]}}'
         fi
         ;;
       create|open)
@@ -291,6 +394,18 @@ pub fn list_agents(log: &Path, agents: &[(&str, &str, &str)]) {
     let state = PathBuf::from(format!("{}.state", log.display()));
     fs::create_dir_all(&state).expect("fake herdr state dir");
     fs::write(state.join("agents.json"), list.to_string()).expect("write agent list");
+}
+
+/// Give the fake herdr a pane with these tokens, `"name":"value"` each.
+pub fn add_pane(log: &Path, pane: &str, tab: &str, tokens: &str) {
+    let state = PathBuf::from(format!("{}.state", log.display()));
+    let tab_dir = state.join("tabs").join(tab);
+    for dir in [&state.join("panes"), &state.join("pane_tabs"), &tab_dir] {
+        fs::create_dir_all(dir).expect("fake herdr state dir");
+    }
+    fs::write(state.join("panes").join(pane), tokens).expect("write pane");
+    fs::write(state.join("pane_tabs").join(pane), tab).expect("write its tab");
+    fs::write(tab_dir.join("focused"), pane).expect("write its focus");
 }
 
 /// Close a tab or workspace of the fake herdr, as the user would.

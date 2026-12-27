@@ -284,6 +284,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The TUI no longer misses what another process writes while it reloads. Such a
   change, for example a verdict or a move by an agent, only appeared with the next
   periodic reload, up to `[ui] refresh_secs` (default 10 seconds) later.
+- The board shortcut works from everywhere. While the board was open in another
+  tab or workspace, nothing on the screen changed. Now the open board moves to the
+  pane you are in, with the form you were filling in, the selected item and the
+  view, and the tab it leaves looks as it did before. `q` leads back to the pane
+  where you pressed the shortcut, zoomed if it was. If Herdr cannot move the board,
+  the shortcut takes you to it.
+- Closing the tab or workspace of an item no longer closes a board in it, for
+  example when the item's merge is finished. The board moves to a tab of its own
+  first; if it cannot, the tab or workspace stays open.
+- In the worktree of an item, the board shortcut and the CLI use the board of the
+  repository. They used to create a second one, named after the worktree. A
+  worktree that already has such a board keeps it until you archive it.
 - Processes that run the Facilitator at the same time no longer send a reminder twice.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.

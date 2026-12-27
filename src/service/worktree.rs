@@ -175,6 +175,13 @@ fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
     None
 }
 
+/// The main checkout of the repository that `checkout` belongs to.
+pub fn main_checkout(checkout: &Path) -> Option<PathBuf> {
+    let listing = worktree_listing(checkout)?;
+    let path = listing.lines().next()?.strip_prefix("worktree ")?;
+    Some(PathBuf::from(path))
+}
+
 /// The branch of the main checkout, which `git worktree list` puts first.
 /// `None` when its HEAD is detached.
 fn main_checkout_branch(listing: &str) -> Option<String> {

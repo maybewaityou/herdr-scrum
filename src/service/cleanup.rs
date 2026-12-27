@@ -18,6 +18,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
+use super::board_pane;
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -176,7 +177,7 @@ fn close_tab(herdr: &Herdr, tab_id: Option<&str>) -> bool {
     let Some(tab_id) = tab_id else {
         return false;
     };
-    match herdr.tab_close(tab_id) {
+    match board_pane::close_tab(herdr, tab_id) {
         Ok(()) => true,
         Err(error) => error.to_string().to_ascii_lowercase().contains("not found"),
     }

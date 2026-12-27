@@ -35,7 +35,7 @@ pub use badges::{
     clear_item_badges, refresh_all_badges, refresh_board_badges, refresh_item_badges,
     refresh_workspace_summary,
 };
-pub use board_pane::{BoardPane, show_board_pane};
+pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
 pub use edit::{edit_item_interactive, edit_text_interactive};

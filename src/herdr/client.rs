@@ -6,8 +6,9 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use super::dto::{
-    Agent, AgentList, AgentResult, PaneList, PluginPaneOpened, TabCreated, WorkspaceCreated,
-    WorkspaceList, WorktreeCreated, WorktreeList,
+    Agent, AgentList, AgentResult, Pane, PaneInfo, PaneLayout, PaneLayoutInfo, PaneList, PaneMove,
+    PaneMoveInfo, PluginPaneOpened, TabCreated, WorkspaceCreated, WorkspaceList, WorktreeCreated,
+    WorktreeList,
 };
 use crate::config;
 
@@ -263,6 +264,76 @@ impl Herdr {
         self.run_json(&["pane", "list"])
     }
 
+    pub fn pane(&self, pane_id: &str) -> Result<Pane, HerdrError> {
+        let info: PaneInfo = self.run_json(&["pane", "get", pane_id])?;
+        Ok(info.pane)
+    }
+
+    /// The panes of the tab that `pane_id` is in.
+    pub fn pane_layout(&self, pane_id: &str) -> Result<PaneLayout, HerdrError> {
+        let info: PaneLayoutInfo = self.run_json(&["pane", "layout", "--pane", pane_id])?;
+        Ok(info.layout)
+    }
+
+    /// Move a pane next to `beside` in another tab, and show it to the user.
+    ///
+    /// Refused while a pane in either tab is zoomed.
+    pub fn pane_move_beside(
+        &self,
+        pane_id: &str,
+        tab_id: &str,
+        beside: &str,
+    ) -> Result<PaneMove, HerdrError> {
+        self.pane_move(&[
+            "pane",
+            "move",
+            pane_id,
+            "--tab",
+            tab_id,
+            "--target-pane",
+            beside,
+            "--split",
+            "right",
+            "--focus",
+        ])
+    }
+
+    /// Move a pane to a new tab of `workspace_id`, or of a new workspace, that is
+    /// called `label`. With `focus` the user is taken there.
+    ///
+    /// Refused while a pane in its tab is zoomed.
+    pub fn pane_move_to_new_tab(
+        &self,
+        pane_id: &str,
+        workspace_id: Option<&str>,
+        label: &str,
+        focus: bool,
+    ) -> Result<PaneMove, HerdrError> {
+        let mut args = vec!["pane", "move", pane_id];
+        match workspace_id {
+            Some(workspace) => args.extend(["--new-tab", "--workspace", workspace]),
+            None => args.push("--new-workspace"),
+        }
+        args.extend(["--label", label]);
+        args.push(if focus { "--focus" } else { "--no-focus" });
+        self.pane_move(&args)
+    }
+
+    /// Herdr calls it a success when it refuses to move a pane.
+    fn pane_move(&self, args: &[&str]) -> Result<PaneMove, HerdrError> {
+        let info: PaneMoveInfo = self.run_json(args)?;
+        let moved = info.move_result;
+        if !moved.changed {
+            return Err(HerdrError::Refused {
+                command: format!("{} {}", self.bin, args.join(" ")),
+                reason: moved
+                    .reason
+                    .unwrap_or_else(|| "no reason given".to_string()),
+            });
+        }
+        Ok(moved)
+    }
+
     /// Open one of this plugin's panes, where its manifest entry places it, with
     /// `env` added to its environment.
     pub fn plugin_pane_open(
@@ -299,14 +370,19 @@ impl Herdr {
         self.run_ok(&["pane", "run", pane_id, command])
     }
 
-    /// Focus a plugin pane, switching to its workspace and tab.
+    /// Give a plugin pane the focus. What the user sees stays on the tab it was
+    /// on; only [`Self::tab_focus`] switches that.
     pub fn plugin_pane_focus(&self, pane_id: &str) -> Result<(), HerdrError> {
         self.run_ok(&["plugin", "pane", "focus", pane_id])
     }
 
-    /// Let a pane fill its tab.
-    pub fn pane_zoom(&self, pane_id: &str) -> Result<(), HerdrError> {
-        self.run_ok(&["pane", "zoom", pane_id, "--on"])
+    /// Let a pane fill its tab, or show it next to the others again.
+    ///
+    /// Either way it also gets the focus, even if its zoom does not change. The
+    /// user keeps seeing the tab they are on, as with [`Self::plugin_pane_focus`].
+    pub fn pane_zoom(&self, pane_id: &str, on: bool) -> Result<(), HerdrError> {
+        let mode = if on { "--on" } else { "--off" };
+        self.run_ok(&["pane", "zoom", pane_id, mode])
     }
 
     /// Set a token that stays for as long as the pane does.
@@ -536,6 +612,9 @@ pub enum HerdrError {
         message: String,
     },
 
+    #[error("`{command}` changed nothing: {reason}")]
+    Refused { command: String, reason: String },
+
     #[error("invalid herdr JSON: {0}")]
     Json(#[from] serde_json::Error),
 
@@ -584,6 +663,7 @@ impl HerdrError {
     pub fn reason(&self) -> String {
         match self {
             Self::Command { message, .. } => message.clone(),
+            Self::Refused { reason, .. } => reason.clone(),
             Self::Timeout { secs, .. } => format!("herdr did not answer within {secs}s"),
             _ => self.to_string(),
         }

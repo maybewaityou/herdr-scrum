@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 use crate::common::{
-    close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
+    add_pane, close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
     item_in_review_with_fake, make_executable, review_token_from_log, scrum_json,
     scrum_json_with_fake, scrum_with_fake, write_config,
 };
@@ -599,6 +599,58 @@ fn a_worktree_finalizer_records_done_before_its_workspace_closes() {
     assert_eq!(printed["item"]["status"], "done");
     assert!(!item.worktree_exists());
     assert!(item.herdr_calls().ends_with("workspace close w8\n"));
+}
+
+/// The board follows the user, so it often is where the item is.
+#[test]
+fn a_board_in_the_items_workspace_outlives_it() {
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    let board = "\"scrum_board\":\"demo-project\"";
+    add_pane(&item.log, "w8:p1", "w8:t1", "");
+    add_pane(&item.log, "w8:p5", "w8:t1", board);
+    add_pane(&item.log, "w1:p1", "w1:t1", "");
+    let state = PathBuf::from(format!("{}.state", item.log.display()));
+    fs::write(state.join("focus"), "w1:p1\n").expect("write the focus");
+
+    let output = item.finish();
+
+    assert_eq!(output.status.signal(), Some(9), "not killed: {output:?}");
+    assert_eq!(item.status(), "done");
+    let calls = item.herdr_calls();
+    // The user is elsewhere and must not be interrupted.
+    let moved = "pane move w8:p5 --new-tab --workspace w1 --label Scrum --no-focus\n";
+    let moved_at = calls.find(moved).unwrap_or_else(|| panic!("{calls}"));
+    assert!(
+        calls[moved_at..].ends_with("workspace close w8\n"),
+        "{calls}"
+    );
+    let focus = fs::read_to_string(state.join("focus")).expect("the focus");
+    assert_eq!(focus, "w1:p1\n");
+    let left: Vec<String> = fs::read_dir(state.join("panes"))
+        .expect("panes")
+        .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("tokens"))
+        .collect();
+    assert!(left.iter().any(|tokens| tokens == board), "{left:?}");
+}
+
+/// Closing it would lose what the user has typed there.
+#[test]
+fn a_board_that_cannot_move_keeps_the_items_workspace_open() {
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    let board = "\"scrum_board\":\"demo-project\"";
+    add_pane(&item.log, "w8:p5", "w8:t1", board);
+    let state = PathBuf::from(format!("{}.state", item.log.display()));
+    fs::write(state.join("moves_refused"), "").expect("refuse moves");
+
+    let output = item.finish();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(item.status(), "done");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("warning: close workspace w8"), "{stderr}");
+    assert!(!item.herdr_calls().contains("workspace close w8"));
 }
 
 /// The main checkout often sits on a branch that is ahead of `main`. Those

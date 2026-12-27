@@ -684,7 +684,7 @@ impl<'a> Conductor<'a> {
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
         if let Some(old) = &review.tab_id {
             // Its step is long done; only one tab is kept on record.
-            let _ = herdr.tab_close(old);
+            let _ = super::board_pane::close_tab(herdr, old);
         }
         let tab = target.tab_id.as_deref();
         self.store
