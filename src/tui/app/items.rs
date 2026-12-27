@@ -282,12 +282,15 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
+        // The ids of another Herdr session are of no use here, where this links to.
+        let is_here = self.store.is_in_this_session(item.id).unwrap_or(true);
+        let known = |id: &Option<String>| id.clone().filter(|_| is_here).unwrap_or_default();
         self.view.link_form = Some(LinkForm {
             item_key: item.key.clone(),
-            workspace: item.workspace_id.clone().unwrap_or_default(),
-            tab: item.tab_id.clone().unwrap_or_default(),
-            pane: item.pane_id.clone().unwrap_or_default(),
-            agent: item.agent_name.clone().unwrap_or_default(),
+            workspace: known(&item.workspace_id),
+            tab: known(&item.tab_id),
+            pane: known(&item.pane_id),
+            agent: known(&item.agent_name),
             field: LinkField::Workspace,
         });
     }

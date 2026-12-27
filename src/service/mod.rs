@@ -22,6 +22,7 @@ mod prepare;
 pub mod prompt;
 pub mod refine;
 mod refusal;
+pub mod release;
 mod repo_board;
 pub mod retro;
 pub mod rework;
@@ -38,8 +39,7 @@ pub mod worktree;
 
 pub use backup::{auto_backup, build_backup};
 pub use badges::{
-    clear_item_badges, refresh_all_badges, refresh_board_badges, refresh_item_badges,
-    refresh_workspace_summary,
+    refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
 pub use board_pane::{BoardPane, close_workspace, leave_board_pane, show_board_pane};
 pub use cleanup::cleanup_finished_rounds;
@@ -56,6 +56,7 @@ pub use planner::{
 pub use prepare::PreparationStep;
 pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
+pub use release::{LeftOpen, release_items};
 pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
     repo_root, unsaved_repo_board,
@@ -69,8 +70,8 @@ pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
 };
 pub use start::{
-    ReviewOptions, StartOptions, StartOutcome, StartUpdate, release_managed_tab, request_review,
-    start_item, start_items, startable_items, unknown_prompt_placeholders,
+    ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,
+    start_items, startable_items, unknown_prompt_placeholders,
 };
 pub use sync::{
     AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,

@@ -922,6 +922,8 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。
 
+每个会话都从 1 开始给工作区、标签页和窗格编号,所以工作项在另一个会话里的东西不会被碰:在这里完成、取消、归档、转移工作项,取消它的关联,或关闭它所在的冲刺时,它的标签页保持打开,也不写徽章,并有一行提示(例如 `the tab of S-1 stays open in the Herdr session work`)说明要到哪个会话里关闭。自动审核接受或退回这样的工作项时,这行提示写在它的标签页里,也作为 `tab_left_open` 事件留在工作项的历史和详情里。`item prompt` 和 `item focus` 只说明在哪个会话。`item start` 和 `item rework` 会在当前会话里启动新的 Agent,工作项从此属于当前会话;原来的 Agent 会继续运行,直到你停止它。`shared` 模式下,看板在每个会话里各有一个工作区。
+
 在 Herdr 之外启动或关联的工作项,属于 `herdr` 命令在那里使用的会话:默认会话,或 `HERDR_SESSION` 指定的会话。
 
 设置 `notifications.enabled = true` 后,工作项轮到你处理时会发送桌面通知,见[通知](#通知)。
@@ -979,15 +981,23 @@ auto_done = false   # true:审核通过后自动接受,不需要你操作(自动
 # merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
 ```
 
-`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在另一个 Herdr 会话里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在另一个 Herdr 会话里。
 
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
-`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。在 TUI 中,`B` 会在看板上打开同一份燃尽图;Esc 或 `q` 关闭。它读取由 `sync`、TUI 刷新和 `sprint close` 写入的快照。
+`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。
 
-`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。快照按冲刺的真实日期绘图,缺天会留下可见的间隔。TUI 中的 `B` 打开同一份燃尽图,同时画出实际线与理想线。
+`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。
+
+TUI 中按 `B` 打开同一份燃尽图,Esc 或 `q` 关闭。图中有三条线,图例在图的右侧,窗口较窄时在图的上方,并写明最近一次快照当天的数值:
+
+- `●` 和实线:剩余点数。
+- `◇` 和虚线:范围,即剩余点数加已完成点数。
+- 点线:理想线,从第一天的容量降到冲刺最后一天的 0。
+
+每个 `●` 和 `◇` 是一次快照,画在它的真实日期上,所以没有标记的那天就没有快照。图下方的第一个和最后一个日期是冲刺的开始和结束,竖线标出今天。逾期的冲刺会继续画到结束日期的右边。
 
 `report cfd` 从工作项的事件历史重建冲刺内每天各状态的数量,输出 Markdown 表格 + 堆叠条形图(`B` 待办、`R` 就绪、`I` 进行中、`X` 阻塞、`V` 评审、`D` 完成),或用 `--format json` 输出 JSON。它统计当前仍属于该冲刺、未归档的工作项。历史冲刺若其工作项已移出,重建结果会偏少。
 

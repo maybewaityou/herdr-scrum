@@ -8,11 +8,11 @@ use crate::cli::{
     SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
 use crate::commands::context::{Ctx, look_up_board, resolve_board};
+use crate::commands::item::warn_left_open;
 use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
 use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
-use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
-use crate::service::{flow, increment};
+use crate::service::{flow, increment, refresh_workspace_summary, release_items};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
 pub fn run(args: SprintArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -73,10 +73,7 @@ fn release_carryover(
     mode: crate::config::WorkspaceMode,
 ) {
     let herdr = Herdr::new();
-    for item in carryover {
-        clear_item_badges(&herdr, store, item, mode);
-        release_managed_tab(&herdr, store, item, mode);
-    }
+    warn_left_open(&release_items(&herdr, store, carryover, mode));
     refresh_workspace_summary(&herdr, store, board, mode);
 }
 

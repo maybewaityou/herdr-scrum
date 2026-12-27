@@ -296,6 +296,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   of the latest day. It used to cover the latest days, or was missing in a small window.
   Each status has a pattern as well as a colour, and a sprint with a single day fills the
   chart instead of showing a few dots.
+- The burndown (`B`) has its legend beside the chart, or above it in a narrow window,
+  instead of over the lines, with the values on the day of the latest snapshot. The axis
+  has whole, round numbers between 0 and the top. The dates start and end with those of
+  the sprint and are no longer cut off, and a vertical line marks today. What was recorded
+  after the end of an overdue sprint is now shown as well. The lines differ in their marks
+  and dashes, not only in colour. What remains is no longer blue, which is Done in the
+  cumulative flow.
 - The board opens without the Details panel, whose nine rows go to the columns. `i`
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
@@ -511,6 +518,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item. Now each records the session that it was started in, and only a sync there says
   that it has exited or closes its tab. The database moves to schema v28. What was
   started before the upgrade is treated as before.
+- What you do with an item no longer closes or marks what belongs to somebody else in this
+  Herdr session. Every session numbers its workspaces, tabs and panes from 1, so the tab
+  of an item that was started in another session has the number of some other tab here.
+  Done, Cancelled, a merge, `item unlink`, archiving, a transfer and the end of a sprint
+  closed that one, and badges were written to its pane. Now the tab of the item stays
+  open, and a line such as `the tab of S-1 stays open in the Herdr session work` says
+  where; on the command line it is a warning on stderr. When Automatic Review accepts or
+  returns such an item, the history (`tab_left_open`) and the details keep the line. Within
+  one session, and for items that were started before sessions were recorded, nothing
+  changes.
+- From another session, `item prompt` and `p` refuse to send a message, which could reach
+  somebody else's agent, and `item focus` and `f` say in which session the item is. Start
+  and Rework begin with a new agent, as before, and no longer ask or close what has the
+  same numbers here. A Finalizer or a tab for checks is not opened in somebody else's
+  workspace. `item link` drops what the item had in the other session.
+- In `shared` mode a board has one workspace in each Herdr session. It used to take a
+  workspace of another session with the same number for its own, renamed it, opened tabs
+  in it and wrote its summary there. The database moves to schema v30, which records the
+  workspace for each session.
 - Outside Herdr, `HERDR_SESSION` selects the session for `watch install` and `doctor` as
   it does for the `herdr` command. They always took the default session.
 - The TUI no longer misses what another process writes while it reloads. Such a

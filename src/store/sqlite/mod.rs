@@ -51,6 +51,8 @@ pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
+#[cfg(test)]
+pub use self::test_support::link_in_session;
 
 /// How long to wait for another process that holds the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -456,6 +458,32 @@ mod tests {
             .expect("parked");
         assert_eq!(parked.sprint_id, Some(sprint.id));
         assert_eq!(parked.status, Status::Ready);
+    }
+
+    #[test]
+    fn migration_v30_keeps_the_shared_workspaces() {
+        let mut store = store();
+        let board = board(&mut store);
+        store.get_or_create_board("other", "Other", None).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "UPDATE board SET workspace_id = 'w9' WHERE slug = 'demo';
+                 DROP TABLE board_workspace;
+                 PRAGMA user_version = 29;",
+            )
+            .expect("downgrade");
+
+        migrations::migrate(&store.conn).expect("migrate");
+
+        let workspaces: Vec<Option<String>> = store
+            .list_boards()
+            .unwrap()
+            .into_iter()
+            .map(|board| board.workspace_id)
+            .collect();
+        assert_eq!(workspaces, [Some("w9".to_string()), None]);
+        assert!(store.claim_board_workspace(board.id, "w9").unwrap());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::view::{SprintHistory, SprintView};
 use super::{App, clean_option};
 use crate::domain::{GoalProgress, Status};
 use crate::herdr::Herdr;
-use crate::service::{clear_item_badges, refresh_workspace_summary, release_managed_tab};
+use crate::service::{refresh_workspace_summary, release_items};
 use crate::store::SprintEdit;
 use crate::tui::ui::{self, status_text};
 
@@ -217,10 +217,8 @@ impl App {
         {
             Ok(summary) => {
                 let herdr = Herdr::new();
-                for item in &summary.carryover {
-                    clear_item_badges(&herdr, &self.store, item, self.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, item, self.workspace_mode());
-                }
+                let mode = self.workspace_mode();
+                let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
                 refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
                 self.view.pending_close_sprint = None;
@@ -232,6 +230,7 @@ impl App {
                     summary.carryover_count,
                     summary.archived_count
                 );
+                message.push_left_open(&left_open);
                 match crate::service::increment::tag_increment(
                     &self.config,
                     &self.board,

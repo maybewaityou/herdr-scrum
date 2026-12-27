@@ -1607,6 +1607,17 @@ does their Automatic Review. The same goes for a Reviewer or Finalizer, which ca
 another session than the item's agent: it belongs to the session that you started it
 from. The board shows the state of all of them.
 
+Every session numbers its workspaces, tabs and panes from 1. What an item has in another
+session is therefore left alone: when you finish, cancel, archive, unlink or transfer the
+item, or close its sprint, its tab stays open and gets no badges, and a line such as
+`the tab of S-1 stays open in the Herdr session work` says where to close it. When
+Automatic Review accepts or returns such an item, the line is in its tab and, as a
+`tab_left_open` event, in the item's history and details.
+`item prompt` and `item focus` name the session and do nothing else. `item start` and
+`item rework` begin with a new agent in this session, to which the item belongs from then
+on; the old agent goes on until you stop it. In `shared` mode the board has a workspace
+in each session.
+
 What you start or link outside Herdr belongs to the session that the `herdr` command
 uses there: the default one, or the one that `HERDR_SESSION` names.
 
@@ -1652,8 +1663,9 @@ command = "my-notifier"
 
 `item prompt` sends a follow-up message to the agent already linked to an item
 and records a `prompted` event. `--from-file -` reads stdin. It fails when the
-item has no linked agent, and it does **not** retry `agent_blocked` or
-`agent_prompt_stalled`; inspect the pane before resending. The TUI `p` key
+item has no linked agent or its agent is in another Herdr session, and it does
+**not** retry `agent_blocked` or `agent_prompt_stalled`; inspect the pane before
+resending. The TUI `p` key
 opens a form for the message and sends it in the background. If it does not arrive,
 the board says why, and `p` brings the text back until a message for that item has
 arrived or you quit the board.
@@ -1665,8 +1677,8 @@ otherwise to the Developer Agent. An agent that
 before all of them. If the agent is not running, it goes to the tab the agent was
 in, then to its workspace. If the workspace is closed as well but the item's
 worktree still exists, the worktree is opened again. When there is nowhere to go,
-the message says why: the item has not been started, for example, or its worktree
-was removed after the merge.
+the message says why: the item has not been started, for example, its worktree
+was removed after the merge, or it is worked on in another Herdr session.
 
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,
@@ -1680,9 +1692,22 @@ Snapshots also happen automatically (best effort) on `sync`, TUI reloads and
 burndown` defaults to the active sprint (then the most recently closed one),
 supports `--sprint NAME` and renders a Markdown table plus ASCII bars whose `|`
 marks the ideal burndown position, or JSON with `--format json`. `--out` writes
-to a file. In the TUI, `B` opens the same burndown as a chart (actual and ideal
-lines) over the board; Esc or `q` closes it. Snapshots are plotted against the
-sprint's real dates, so a day without a snapshot leaves a visible gap.
+to a file.
+
+`B` opens the same burndown as a chart in the TUI; Esc or `q` closes it. It has
+three lines, and the legend beside the chart, or above it in a narrow window,
+shows their values on the day of the latest snapshot:
+
+- `●` and a solid line: the remaining points.
+- `◇` and a dashed line: the scope, which is the remaining and the done points
+  together.
+- a dotted line: the ideal, from the capacity on the first day to 0 on the last
+  day of the sprint.
+
+Each `●` and `◇` is a snapshot, at its real date, so a day without a mark has no
+snapshot. The first and the last date under the chart are the start and the end
+of the sprint, and a vertical line marks today. An overdue sprint goes on to the
+right of its end.
 
 `report cfd` rebuilds the per-day status counts of a sprint from the item event
 log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,

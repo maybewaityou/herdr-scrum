@@ -25,6 +25,7 @@ use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
 use super::refusal::NotStartable;
+use super::release::LeftOpen;
 use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
@@ -126,6 +127,9 @@ pub struct StartOutcome {
     /// Non-fatal notice, for example a worktree start falling back to the
     /// default mode because the board is not a Git working tree.
     pub warning: Option<String>,
+    /// What an earlier agent of the item has in another Herdr session.
+    #[serde(skip)]
+    pub left_open: LeftOpen,
 }
 
 /// An agent may start on an item that is Ready and, unless `force`, waits for
@@ -323,6 +327,7 @@ fn launch(
             dry_run: true,
             prompt_error: None,
             warning,
+            left_open: LeftOpen::default(),
         });
     }
 
@@ -330,20 +335,26 @@ fn launch(
     // that was closed (or an agent that exited) leaves a stale link behind;
     // clear it so the item can be restarted instead of dead-ending here.
     let mut item = item.clone();
+    let mut left_open = LeftOpen::default();
     if item.agent_name.is_some() || item.pane_id.is_some() || item.tab_id.is_some() {
-        if linked_agent_alive(&herdr, &item) {
-            return Err(anyhow!(
-                "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
-                item.key,
-                item.agent_name.as_deref().unwrap_or("-"),
-                item.pane_id.as_deref().unwrap_or("-"),
-                item.key
-            ));
-        }
-        clear_item_badges(&herdr, store, &item, options.workspace_mode);
-        if let Some(tab_id) = item.tab_id.as_deref() {
-            // Shared mode leaves the tab behind when its agent exits.
-            let _ = close_tab(&herdr, tab_id);
+        if let Some(session) = store.other_session_of_item(item.id)? {
+            // Over there it may even be alive. It is not asked, and its tab stays.
+            left_open.add(&item, &session);
+        } else {
+            if linked_agent_alive(&herdr, &item) {
+                return Err(anyhow!(
+                    "{} is already linked to agent {} / pane {}; unlink it first (`item unlink {}`)",
+                    item.key,
+                    item.agent_name.as_deref().unwrap_or("-"),
+                    item.pane_id.as_deref().unwrap_or("-"),
+                    item.key
+                ));
+            }
+            clear_item_badges(&herdr, store, &item, options.workspace_mode);
+            if let Some(tab_id) = item.tab_id.as_deref() {
+                // Shared mode leaves the tab behind when its agent exits.
+                let _ = close_tab(&herdr, tab_id);
+            }
         }
         item = store.unlink_item(board.id, &item.key)?;
     }
@@ -499,6 +510,7 @@ fn launch(
         dry_run: false,
         prompt_error,
         warning: warning.or(prepared.warning.take()),
+        left_open,
     })
 }
 
@@ -702,6 +714,7 @@ pub fn request_review(
             dry_run: true,
             prompt_error: None,
             warning,
+            left_open: LeftOpen::default(),
         });
     }
 
@@ -848,6 +861,7 @@ pub fn request_review(
         dry_run: false,
         prompt_error: None,
         warning,
+        left_open: LeftOpen::default(),
     })
 }
 
@@ -1530,6 +1544,8 @@ fn ensure_shared_workspace(
             .iter()
             .find(|workspace| workspace.workspace_id == workspace_id)
         {
+            // An older version did not record which session it is in.
+            store.claim_board_workspace(board.id, workspace_id)?;
             // Keep the label in sync if the board was renamed.
             if workspace.label.as_deref() != Some(label.as_str()) {
                 let _ = herdr.workspace_rename(workspace_id, &label);
@@ -1653,6 +1669,7 @@ pub(crate) fn create_side_tab(
 ) -> anyhow::Result<StartTarget> {
     if let Some(workspace_id) = item.workspace_id.as_deref()
         && Some(workspace_id) != board.workspace_id.as_deref()
+        && store.is_in_this_session(item.id)?
         && let Ok(workspaces) = herdr.workspaces()
         && workspaces
             .workspaces
@@ -1837,18 +1854,6 @@ fn target_from_worktree(
         worktree_path,
         cleanup: StartCleanup::Workspace,
     })
-}
-
-/// Close the tab scrum created for an item when the shared workspace owns it.
-/// Dedicated modes (per-item and worktree) never close on unlink: the
-/// workspace or checkout may still hold work the user wants to keep.
-pub fn release_managed_tab(herdr: &Herdr, store: &Store, item: &Item, configured: WorkspaceMode) {
-    if super::badges::item_workspace_mode(store, item, configured) != WorkspaceMode::Shared {
-        return;
-    }
-    if let Some(tab_id) = item.tab_id.as_deref() {
-        let _ = close_tab(herdr, tab_id);
-    }
 }
 
 /// Herdr accepts names of up to 32 characters, and `unique_agent_name` may add

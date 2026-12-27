@@ -1,13 +1,15 @@
 //! Moving items: status moves, ranking, marks, batch moves, archiving and undo.
 
+use std::slice;
+
 use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use crate::domain::{Item, Status, allowed_transitions};
 use crate::herdr::Herdr;
 use crate::service::moves;
 use crate::service::{
-    MoveOptions, MoveOutcome, clear_item_badges, move_many, move_one, refresh_workspace_summary,
-    release_managed_tab,
+    LeftOpen, MoveOptions, MoveOutcome, move_many, move_one, refresh_workspace_summary,
+    release_items,
 };
 use crate::store::ReorderTarget;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -182,6 +184,7 @@ impl App {
                 if !outcome.warnings.is_empty() {
                     message.push(StatusText::verbatim(outcome.warnings.join("; ")));
                 }
+                message.push_left_open(&outcome.left_open);
                 for notice in &outcome.review_notices {
                     message.push(StatusText::verbatim(notice.to_string()));
                 }
@@ -231,6 +234,7 @@ impl App {
         let mut archived = 0;
         let mut restored = 0;
         let mut restored_from_closed = 0;
+        let mut left_open = LeftOpen::default();
         for key in &keys {
             let Ok(Some(before)) = self.store.get_item(self.board.id, key) else {
                 continue;
@@ -255,8 +259,9 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    clear_item_badges(&herdr, &self.store, &before, self.workspace_mode());
-                    release_managed_tab(&herdr, &self.store, &before, self.workspace_mode());
+                    let released = slice::from_ref(&before);
+                    let mode = self.workspace_mode();
+                    left_open.append(release_items(&herdr, &self.store, released, mode));
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()
                         || item.pane_id.is_some()
@@ -287,6 +292,7 @@ impl App {
                 restored_from_closed
             ));
         }
+        message.push_left_open(&left_open);
         self.view.info(message);
         self.reload_requested = true;
     }
@@ -325,19 +331,18 @@ impl App {
             Ok(Some(item)) if item.status == undo.to => {
                 match self
                     .move_with_side_effects(&undo.key, undo.from, true)
-                    .map(|outcome| outcome.items.into_iter().next())
+                    .map(|outcome| (outcome.items.into_iter().next(), outcome.left_open))
                 {
-                    Ok(Some(item)) => {
+                    Ok((Some(item), left_open)) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
-                        self.view.info(status_text!(
-                            "undid {} -> {}",
-                            item.key,
-                            ui::status_label(item.status)
-                        ));
+                        let mut message =
+                            status_text!("undid {} -> {}", item.key, ui::status_label(item.status));
+                        message.push_left_open(&left_open);
+                        self.view.info(message);
                         self.reload_requested = true;
                     }
-                    Ok(None) => self.reload_requested = true,
+                    Ok((None, _)) => self.reload_requested = true,
                     Err(error) => self.view.error(status_text!("undo: {}", error)),
                 }
             }

@@ -776,6 +776,7 @@ fn charts(screens: &mut Screens) {
         screens.overlay(Modal::Burndown, &format!("{state}"), |view| {
             let burndown = view.burndown.as_mut().unwrap();
             burndown.sprint = sprint(1, state);
+            burndown.today = ZonedDateTime::now().date();
             burndown.snapshots = (0..3)
                 .map(|offset| SprintSnapshot {
                     sprint_id: 1,
@@ -1039,6 +1040,7 @@ const KEPT: &[&str] = &[
     "End",
     "Enter",
     "Esc",
+    "Herdr",
     "Home",
     "Markdown",
     "PgDn",

@@ -2,11 +2,20 @@
 
 use std::path::Path;
 
+use rusqlite::types::Null;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use super::agents::this_server;
 use super::error::StoreError;
 use super::{Store, now_rfc3339};
 use crate::domain::Board;
+
+/// The columns of `board` for [`map_board`]. `?2` is the Herdr server that the shared
+/// workspace has to be on, for which the caller passes [`this_server`].
+pub(super) const BOARD_COLUMNS: &str = "id, slug, name, repo_root, created_at, archived_at, \
+     (SELECT w.workspace_id FROM board_workspace w \
+      WHERE w.board_id = board.id AND w.herdr_socket IN (?2, '') \
+      ORDER BY w.herdr_socket DESC LIMIT 1) AS workspace_here";
 
 pub(super) fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
     Ok(Board {
@@ -14,7 +23,7 @@ pub(super) fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
         slug: row.get("slug")?,
         name: row.get("name")?,
         repo_root: row.get("repo_root")?,
-        workspace_id: row.get("workspace_id")?,
+        workspace_id: row.get("workspace_here")?,
         created_at: row.get("created_at")?,
         archived_at: row.get("archived_at")?,
     })
@@ -50,10 +59,12 @@ impl Store {
         let tx = self.write_tx()?;
         let existing = tx
             .query_row(
-                "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
-                 FROM board WHERE repo_root = ?1 OR (?1 IS NULL AND slug = ?2)
-                 ORDER BY id LIMIT 1",
-                params![repo_root, slug],
+                &format!(
+                    "SELECT {BOARD_COLUMNS} FROM board
+                     WHERE repo_root = ?1 OR (?1 IS NULL AND slug = ?3)
+                     ORDER BY id LIMIT 1"
+                ),
+                params![repo_root, this_server(), slug],
                 map_board,
             )
             .optional()?;
@@ -111,9 +122,8 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
-                 FROM board WHERE slug = ?1",
-                [slug],
+                &format!("SELECT {BOARD_COLUMNS} FROM board WHERE slug = ?1"),
+                params![slug, this_server()],
                 map_board,
             )
             .optional()?)
@@ -123,40 +133,67 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
-                 FROM board WHERE id = ?1",
-                [id],
+                &format!("SELECT {BOARD_COLUMNS} FROM board WHERE id = ?1"),
+                params![id, this_server()],
                 map_board,
             )
             .optional()?)
     }
 
-    /// Bind (or clear) the shared workspace used by this board.
+    /// Bind (or clear) the shared workspace that this board uses in this Herdr
+    /// session. Those of other sessions stay as they are.
     pub fn set_board_workspace(
         &mut self,
         board_id: i64,
         workspace_id: Option<&str>,
     ) -> Result<(), StoreError> {
-        self.conn.execute(
-            "UPDATE board SET workspace_id = ?1 WHERE id = ?2",
-            params![workspace_id, board_id],
+        let tx = self.write_tx()?;
+        tx.execute(
+            "DELETE FROM board_workspace WHERE board_id = ?1 AND herdr_socket IN (?2, '')",
+            params![board_id, this_server()],
         )?;
+        if let Some(workspace_id) = workspace_id {
+            tx.execute(
+                "INSERT INTO board_workspace (board_id, herdr_socket, workspace_id)
+                 VALUES (?1, ?2, ?3)",
+                params![board_id, this_server(), workspace_id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
-    /// Atomically claim the board's shared workspace slot. Returns false when
-    /// another process won the race, so the caller can close its extra
-    /// workspace and reuse the winner's.
+    /// Atomically claim the board's shared workspace slot in this Herdr session.
+    /// Returns false when another process won the race, so the caller can close its
+    /// extra workspace and reuse the winner's.
     pub fn claim_board_workspace(
         &mut self,
         board_id: i64,
         workspace_id: &str,
     ) -> Result<bool, StoreError> {
-        let changed = self.conn.execute(
-            "UPDATE board SET workspace_id = ?1 WHERE id = ?2 AND workspace_id IS NULL",
-            params![workspace_id, board_id],
+        let claim = params![board_id, this_server(), workspace_id];
+        let tx = self.write_tx()?;
+        // The one that an older version recorded turns out to be in this session.
+        tx.execute(
+            "UPDATE OR REPLACE board_workspace SET herdr_socket = ?2
+             WHERE board_id = ?1 AND herdr_socket = '' AND workspace_id = ?3",
+            claim,
         )?;
-        Ok(changed == 1)
+        tx.execute(
+            "INSERT INTO board_workspace (board_id, herdr_socket, workspace_id)
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+               SELECT 1 FROM board_workspace
+               WHERE board_id = ?1 AND herdr_socket IN (?2, ''))",
+            claim,
+        )?;
+        let is_claimed = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM board_workspace
+                            WHERE board_id = ?1 AND herdr_socket = ?2 AND workspace_id = ?3)",
+            claim,
+            |row| row.get(0),
+        )?;
+        tx.commit()?;
+        Ok(is_claimed)
     }
 
     pub fn board_by_slug_or_id(&self, value: &str) -> Result<Option<Board>, StoreError> {
@@ -218,11 +255,10 @@ impl Store {
     }
 
     pub fn list_boards(&self) -> Result<Vec<Board>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
-             FROM board ORDER BY id ASC",
-        )?;
-        let rows = stmt.query_map([], map_board)?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {BOARD_COLUMNS} FROM board ORDER BY id ASC"
+        ))?;
+        let rows = stmt.query_map(params![Null, this_server()], map_board)?;
         let mut boards = Vec::new();
         for row in rows {
             boards.push(row?);
@@ -233,8 +269,76 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::params;
+
+    use crate::store::Store;
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
+
+    /// Record a shared workspace as another session does, or, with an empty
+    /// `socket`, as a version before v30 did.
+    fn workspace_in(store: &Store, board_id: i64, socket: &str, workspace: &str) {
+        store
+            .conn
+            .execute(
+                "INSERT INTO board_workspace (board_id, herdr_socket, workspace_id)
+                 VALUES (?1, ?2, ?3)",
+                params![board_id, socket, workspace],
+            )
+            .expect("record a workspace");
+    }
+
+    fn workspace(store: &Store, board_id: i64) -> Option<String> {
+        let board = store.board_by_id(board_id).unwrap().expect("board");
+        let listed = store.list_boards().unwrap().remove(0);
+        let by_slug = store.board_by_slug(&board.slug).unwrap().expect("board");
+        assert_eq!(listed.workspace_id, board.workspace_id);
+        assert_eq!(by_slug.workspace_id, board.workspace_id);
+        board.workspace_id
+    }
+
+    #[test]
+    fn a_board_has_a_shared_workspace_in_each_session() {
+        let mut store = store();
+        let board = board(&mut store).id;
+        let elsewhere = ELSEWHERE.expect("a session");
+        workspace_in(&store, board, elsewhere, "w9");
+        assert_eq!(workspace(&store, board), None);
+
+        assert!(store.claim_board_workspace(board, "w2").unwrap());
+        assert!(!store.claim_board_workspace(board, "w3").unwrap());
+        assert_eq!(workspace(&store, board).as_deref(), Some("w2"));
+        store.set_board_workspace(board, Some("w4")).unwrap();
+        assert_eq!(workspace(&store, board).as_deref(), Some("w4"));
+        store.set_board_workspace(board, None).unwrap();
+        assert_eq!(workspace(&store, board), None);
+
+        let query = "SELECT herdr_socket, workspace_id FROM board_workspace";
+        let left: (String, String) = store
+            .conn
+            .query_row(query, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("only that of the other session");
+        assert_eq!(left, (elsewhere.to_string(), "w9".to_string()));
+    }
+
+    #[test]
+    fn a_workspace_from_before_v30_belongs_to_the_session_that_finds_it() {
+        let mut store = store();
+        let board = board(&mut store).id;
+        workspace_in(&store, board, "", "w9");
+        assert_eq!(workspace(&store, board).as_deref(), Some("w9"));
+        // Nobody knows yet that it is gone.
+        assert!(!store.claim_board_workspace(board, "w2").unwrap());
+
+        let unclaimed = |store: &Store| -> i64 {
+            let query = "SELECT count(*) FROM board_workspace WHERE herdr_socket = ''";
+            store.conn.query_row(query, [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(unclaimed(&store), 1);
+        assert!(store.claim_board_workspace(board, "w9").unwrap());
+        assert_eq!(unclaimed(&store), 0, "other sessions have none now");
+        assert_eq!(workspace(&store, board).as_deref(), Some("w9"));
+    }
 
     #[test]
     fn archives_and_unarchives_boards() {
