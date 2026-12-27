@@ -413,6 +413,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closed. `item move KEY in-progress`, `item unblock` and `item rework` now look at
   what the agent is doing, as do the same actions in the TUI. If it is Waiting for
   Approval, the item shows as Blocked at once and the command says so.
+- The TUI no longer advises `--force`, which only the CLI has, when it refuses to move,
+  start, return or accept an item: because of open dependencies, the Definition of
+  Ready, the Definition of Done, checks that are still running, or a finalizer that
+  rules out bulk Done. It says what you can do on the board instead, with your own key
+  bindings, and in Chinese with `[ui] locale = "zh"`. The rules a card misses are
+  translated in the details, too. The errors of the CLI stay as they were.
 
 ## [0.3.0] - 2026-12-26
 

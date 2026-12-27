@@ -887,7 +887,7 @@ The item also stays in Review while a review or finalize is pending (unless
 [Automatic Review](#automatic-review) stopped without a verdict or the
 [finalizer](#finalizer-stopped) without a result), and when the reason
 cannot be delivered or the new agent does not start. An open dependency
-stops a Rework like it stops a start; `--force` skips that check.
+stops a Rework like it stops a start; in the CLI, `--force` skips that check.
 
 In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
 Reviewer said, with the unmet Definition of Done entries, which checks failed, or why
@@ -930,7 +930,7 @@ enforce = "block"
   checkout (its worktree in `worktree` mode, otherwise the board repository).
   Failed checks and entries the reviewer marked unmet are failures: `warn`
   prints them and still moves the item, `block` refuses the move.
-  `--force` skips the gate and records a `dod_bypassed` event. Each run is
+  In the CLI, `--force` skips the gate and records a `dod_bypassed` event. Each run is
   stored as a `dod_checked` event with the commit it ran on.
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](#path-of-setup-and-checks).
@@ -990,8 +990,8 @@ Good to know:
   which the event hook, the TUI and `sync` all do, then takes the next step.
 - A tab closes once it is done. One with failed checks, or in which something else went
   wrong, stays open until the item leaves Review or is reported again.
-- An item whose checks are running cannot be accepted without `--force`. If their tab
-  is closed before the end, the card says `checks interrupted`.
+- An item whose checks are running cannot be accepted, except with `--force` in the CLI.
+  If their tab is closed before the end, the card says `checks interrupted`.
 - After an `item review start` of your own, a rejection waits for you.
 - With `auto_done` on as well, an approved item does not wait for you either, see
   [Automatic Acceptance](#automatic-acceptance).
@@ -1240,8 +1240,8 @@ Rules are off until configured (and `[boards.<slug>.dor]` overrides them per
 board). Backlog/Ready items that miss a rule show `⚠ not ready` on their TUI
 card and the missing rules in the details panel, `item show` reports them
 (`--json` → `"dor"`), and `item list --not-ready` lists them. Moving Backlog →
-Ready warns (`warn`) or is refused (`block`); `--force` bypasses and records a
-`dor_bypassed` event.
+Ready warns (`warn`) or is refused (`block`); in the CLI, `--force` bypasses and records
+a `dor_bypassed` event.
 
 `item refine KEY` asks the sprint planner's headless backend (read-only) to
 complete the acceptance criteria, estimate the points and, when the item is
@@ -1745,6 +1745,10 @@ TUI item actions mirror the CLI:
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |
+
+Both have the same rules for a move, a start, a Rework and an acceptance. If one of them
+is in the way, the TUI says what you can do about it on the board. There is no `--force`
+in the TUI; use the CLI for that.
 
 Start, review and finalize runs happen on background workers. After you
 confirm, the card immediately shows `starting…`, `reviewing…` or

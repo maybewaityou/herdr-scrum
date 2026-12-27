@@ -451,7 +451,13 @@ impl DorConfig {
 
     /// Unmet rules for `item`; `open_blockers` counts its unfinished
     /// dependencies.
-    pub fn problems_for(&self, item: &crate::domain::Item, open_blockers: usize) -> Vec<String> {
+    pub fn problems_for(
+        &self,
+        item: &crate::domain::Item,
+        open_blockers: usize,
+    ) -> Vec<crate::domain::Message> {
+        use crate::domain::Message;
+
         if !self.is_active() {
             return Vec::new();
         }
@@ -459,24 +465,29 @@ impl DorConfig {
             |value: &Option<String>| value.as_deref().is_none_or(|text| text.trim().is_empty());
         let mut problems = Vec::new();
         if self.require_acceptance && blank(&item.acceptance) {
-            problems.push("no acceptance criteria".to_string());
+            problems.push(Message::new("no acceptance criteria", []));
         }
         if self.require_description && blank(&item.description) {
-            problems.push("no description".to_string());
+            problems.push(Message::new("no description", []));
         }
         if self.require_points && item.points.is_none() {
-            problems.push("not estimated".to_string());
+            problems.push(Message::new("not estimated", []));
         }
         if let (Some(max), Some(points)) = (self.max_points, item.points)
             && points > max
         {
-            problems.push(format!("{points} points is above {max}; split it"));
+            problems.push(Message::new(
+                "{} points is above {}; split it",
+                [points.to_string(), max.to_string()],
+            ));
         }
         if self.require_dependencies_done && open_blockers > 0 {
-            problems.push(format!(
-                "{open_blockers} open dependenc{}",
-                if open_blockers == 1 { "y" } else { "ies" }
-            ));
+            let template = if open_blockers == 1 {
+                "{} open dependency"
+            } else {
+                "{} open dependencies"
+            };
+            problems.push(Message::new(template, [open_blockers.to_string()]));
         }
         problems
     }
@@ -1657,9 +1668,9 @@ mod tests {
         .expect("item");
         let problems = dor.problems_for(&item, 1);
         assert_eq!(problems.len(), 3, "{problems:?}");
-        assert!(problems[0].contains("acceptance"));
-        assert!(problems[1].contains("split"));
-        assert!(problems[2].contains("1 open dependency"));
+        assert_eq!(problems[0].to_string(), "no acceptance criteria");
+        assert_eq!(problems[1].to_string(), "13 points is above 8; split it");
+        assert_eq!(problems[2].to_string(), "1 open dependency");
         item.acceptance = Some("works".to_string());
         item.points = Some(3);
         assert!(dor.problems_for(&item, 0).is_empty());

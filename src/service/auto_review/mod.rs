@@ -28,6 +28,7 @@ use super::boot::is_waiting;
 use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
+use super::refusal::Refusal;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::{Config, ReviewSettings};
@@ -1005,7 +1006,7 @@ impl<'a> Conductor<'a> {
                 Ok(false)
             }
             Err(error) => {
-                let note = format!("{error:#}");
+                let note = refused_because(&error);
                 let known = format!("{key} stays in Review: ");
                 let note = note.strip_prefix(&known).unwrap_or(&note);
                 self.stop(review, StopCause::Failed, Some(note))
@@ -1053,7 +1054,7 @@ impl<'a> Conductor<'a> {
             Ok(outcome) => outcome,
             // This changes nothing if somebody else has begun to deal with it.
             Err(error) => {
-                let why = format!("{error:#}");
+                let why = refused_because(&error);
                 return self.stop(review, StopCause::NotAccepted, Some(&why));
             }
         };
@@ -1069,6 +1070,17 @@ impl<'a> Conductor<'a> {
             None => writeln!(out, "{key} is Done"),
         };
         Ok(false)
+    }
+}
+
+/// Why an item could not be returned or accepted. The TUI translates what
+/// [`AutoReview`] has words for.
+fn refused_because(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<Refusal>() {
+        Some(Refusal::OpenDependencies { blockers, .. }) => {
+            AutoReview::OPEN_DEPENDENCIES.replace("{}", &blockers.join(", "))
+        }
+        _ => format!("{error:#}"),
     }
 }
 

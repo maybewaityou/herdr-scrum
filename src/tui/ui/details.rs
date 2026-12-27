@@ -10,6 +10,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines};
 use super::i18n::{fill, tr};
+use super::refusal::joined;
 use super::theme::accent;
 use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
@@ -126,7 +127,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(problems) = view.not_ready.get(&item.id) {
             lines.push(Line::from(Span::styled(
-                format!("not ready:   {}", problems.join(", ")),
+                format!("not ready:   {}", joined(problems, ", ")),
                 Style::default().fg(Color::Yellow),
             )));
         }

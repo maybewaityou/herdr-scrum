@@ -24,6 +24,7 @@ use super::dod::head;
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
+use super::refusal::NotStartable;
 use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
@@ -140,14 +141,14 @@ fn guard_start(store: &Store, board: &Board, item: &Item, force: bool) -> anyhow
             item.status.label()
         ));
     }
-    guard_blockers(store, board, item, Status::InProgress, force)
+    guard_blockers(store, board, &item.key, Status::InProgress, force)
 }
 
 /// Load the items for `keys`, provided that every one of them may start.
 ///
 /// Checking them all before the first agent starts keeps one wrong key from
-/// leaving half a batch running. The error names every item that may not
-/// start, one per line.
+/// leaving half a batch running. The error is [`NotStartable`], with every item
+/// that may not start.
 pub fn startable_items(
     store: &Store,
     board: &Board,
@@ -161,18 +162,18 @@ pub fn startable_items(
             continue;
         }
         let Some(item) = store.get_item(board.id, key)? else {
-            problems.push(format!("item not found: {key}"));
+            problems.push(anyhow!("item not found: {key}"));
             continue;
         };
         match guard_start(store, board, &item, force) {
             Ok(()) => items.push(item),
-            Err(problem) => problems.push(problem.to_string()),
+            Err(problem) => problems.push(problem),
         }
     }
     if problems.is_empty() {
         Ok(items)
     } else {
-        Err(anyhow!(problems.join("\n")))
+        Err(NotStartable(problems).into())
     }
 }
 

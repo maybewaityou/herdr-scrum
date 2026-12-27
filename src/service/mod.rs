@@ -21,6 +21,7 @@ pub mod planner;
 mod prepare;
 pub mod prompt;
 pub mod refine;
+mod refusal;
 pub mod retro;
 pub mod rework;
 mod running_build;
@@ -52,6 +53,7 @@ pub use planner::{
 };
 pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
+pub use refusal::{NotStartable, Refusal};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]
