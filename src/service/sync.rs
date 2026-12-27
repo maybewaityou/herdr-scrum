@@ -9,7 +9,7 @@ use std::fs::File;
 use anyhow::Context;
 
 use crate::config::{self, WorkspaceMode};
-use crate::domain::Board;
+use crate::domain::{Board, Item, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::refresh_item_badges;
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
@@ -39,6 +39,34 @@ impl AgentChanges {
     }
 }
 
+/// Herdr's agents at one moment. Until this is dropped, no other process
+/// carries their states over to a board.
+struct Observation {
+    agents: Vec<Agent>,
+    updates: Vec<AgentStateUpdate>,
+    _lock: Option<File>,
+}
+
+impl Observation {
+    fn new(store: &Store, herdr: &Herdr) -> anyhow::Result<Self> {
+        let lock = lock(store).context("lock the agent sync")?;
+        let agents = herdr.agents().context("read herdr agents")?.agents;
+        let updates = agents
+            .iter()
+            .map(|agent| AgentStateUpdate {
+                pane_id: agent.pane_id.clone(),
+                agent_name: agent.name.clone(),
+                status: agent.status(),
+            })
+            .collect();
+        Ok(Self {
+            agents,
+            updates,
+            _lock: lock,
+        })
+    }
+}
+
 /// Read Herdr's agents once and apply their states to every board.
 ///
 /// Only one process at a time does this. Without the lock, one that read first
@@ -49,25 +77,89 @@ pub fn sync_agents(
     herdr: &Herdr,
     boards: &[Board],
 ) -> anyhow::Result<AgentSync> {
-    let _lock = lock(store).context("lock the agent sync")?;
-    let agents = herdr.agents().context("read herdr agents")?.agents;
-    let updates: Vec<AgentStateUpdate> = agents
-        .iter()
-        .map(|agent| AgentStateUpdate {
-            pane_id: agent.pane_id.clone(),
-            agent_name: agent.name.clone(),
-            status: agent.status(),
-        })
-        .collect();
+    let seen = Observation::new(store, herdr)?;
     let boards = boards
         .iter()
-        .map(|board| apply(store, board, &updates))
+        .map(|board| apply(store, board, &seen.updates))
         .collect();
     Ok(AgentSync {
-        agents,
-        updates,
+        agents: seen.agents,
+        updates: seen.updates,
         boards,
     })
+}
+
+/// Items on their way back to agents that may be at work already.
+///
+/// An item that goes back to In Progress waits for its agent to start working,
+/// and until then the board ignores that the agent stops. An agent that is at
+/// work already causes no event that would end the wait, so what it is doing has
+/// to be read here.
+///
+/// Call [`begin`](Self::begin) before the change and [`finish`](Self::finish)
+/// after it. The agents are read first and the lock is held in between, so an
+/// event hook for anything they do later finds the wait settled.
+pub(super) struct HandBack {
+    /// `None` if none of the items has an agent.
+    seen: Option<anyhow::Result<Observation>>,
+}
+
+impl HandBack {
+    pub(super) fn begin(store: &Store, herdr: &Herdr, items: &[Item]) -> Self {
+        let any_agent = items
+            .iter()
+            .any(|item| item.pane_id.is_some() || item.agent_name.is_some());
+        Self {
+            seen: any_agent.then(|| Observation::new(store, herdr)),
+        }
+    }
+
+    /// Apply what was read to `items`, which are in progress again, and return
+    /// warnings about them.
+    ///
+    /// Every other item is left alone, even if its agent has stopped: the sync
+    /// that moves it also has to announce it.
+    pub(super) fn finish(self, store: &mut Store, items: &mut [Item]) -> Vec<String> {
+        let waiting: Vec<&str> = items
+            .iter()
+            .filter(|item| item.awaiting_agent_work)
+            .map(|item| item.key.as_str())
+            .collect();
+        let (Some(seen), Some(board_id)) = (self.seen, items.first().map(|item| item.board_id))
+        else {
+            return Vec::new();
+        };
+        if waiting.is_empty() {
+            return Vec::new();
+        }
+
+        let changes = seen.and_then(|seen| {
+            Ok(store.apply_agent_states_to_waiting(board_id, &waiting, &seen.updates)?)
+        });
+        let warnings = match changes {
+            Ok(changes) => changes
+                .iter()
+                .filter(|change| change.to == Status::Blocked)
+                .map(|change| {
+                    format!(
+                        "{} is Blocked: its agent is Waiting for Approval",
+                        change.key
+                    )
+                })
+                .collect(),
+            Err(error) => vec![format!(
+                "cannot tell whether the agent of {} is working: {error:#}; \
+                 if it is, run `sync` before it stops, or the board will miss that",
+                waiting.join(", ")
+            )],
+        };
+        for item in items {
+            if let Ok(Some(current)) = store.get_item(item.board_id, &item.key) {
+                *item = current;
+            }
+        }
+        warnings
+    }
 }
 
 /// Held until the file is dropped. An in-memory database has no other process.

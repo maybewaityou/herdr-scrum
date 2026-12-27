@@ -29,8 +29,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 - See what an item changed, with the diff tool of your choice, before you accept it
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
-  the worktree, moves the item to Done, and closes the implementation
-  workspace/tab/agent.
+  the worktree, moves the item to Done, deletes the merged branch, and closes the
+  implementation workspace/tab/agent.
 - Pane metadata badges per tab, plus a workspace-level summary, so task state
   is visible in the Herdr sidebar
 - CLI with `--json`, so agents can create and move work items too
@@ -510,9 +510,10 @@ task brief's `{repo_root}` points at the worktree path. Restarting the same
 item reuses its worktree by branch instead of creating another checkout, and a
 failed start only closes the Herdr tab/workspace — the checkout and any
 uncommitted work are left on disk. With `[finalize] agent` configured, the
-Review → Done gate removes the worktree after the merge. Otherwise this mode
-never removes a worktree automatically: finish with `herdr worktree remove
---workspace <id>` (or `git worktree remove <path>`) once the work is merged.
+Review → Done gate removes the worktree and the item's branch after the merge.
+Otherwise this mode never removes either: finish with `herdr worktree remove
+--workspace <id>` (or `git worktree remove <path>`) and `git branch -d <branch>`
+once the work is merged.
 When running
 `herdr-scrum` from inside a worktree, pin `--board <slug>` or set
 `default_board`, because board resolution uses the worktree's git root. If the
@@ -751,6 +752,10 @@ diff_command = "git diff {base}...{branch}"   # default
   not in it.
 - Only items started in `worktree` mode have a branch to compare. After the worktree
   is removed, commands without `{worktree}` still work, in the main checkout.
+- For a Done item that the finalizer merged, `{base}` and `{branch}` are the two
+  commits that its merge joined, so the default shows what the merge brought in. The
+  branch itself is gone by then. If `[finalize] merge_args` made it a fast-forward,
+  there is no merge commit to go by, and `D` says so.
 - The pane waits for Enter if the command fails or ends within two seconds, as a pager
   does when the diff fits on the screen.
 
@@ -1118,8 +1123,8 @@ the item's Base Branch into its branch and runs the tests, then calls `item
 finalize finish`. An item that an older version started has no recorded Base
 Branch and gets the one a start would use now. The finish command merges the
 tested work into the Base Branch with `merge_args` (default `--no-ff`), removes
-the Git worktree, clears the item link, moves Review → Done, and closes the
-implementation workspace/tab/agent last.
+the Git worktree, clears the item link, moves Review → Done, deletes the item's
+local branch, and closes the implementation workspace/tab/agent last.
 
 The Base Branch only moves in that command, after the tests:
 
@@ -1132,6 +1137,13 @@ The Base Branch only moves in that command, after the tests:
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other
   branches are not touched.
+
+The item's branch is only deleted while it is exactly what was tested and merged,
+whatever the main checkout is on. If it has a newer commit or is checked out in
+another worktree, it stays and `finish` prints a warning; the item is Done all the
+same. An item that gets to Done without a merge keeps its branch: with `--force`,
+or on a board without a finalizer. When you reopen an item whose branch is gone,
+its next start cuts a new one from the current Base Branch.
 
 `merge_args` cannot influence how conflicts are resolved, because the agent does
 that before, on the item's branch. `--squash` and `--no-commit` do not work: the
@@ -1147,6 +1159,11 @@ board is open: Herdr then runs the plugin's event hook. Agents that do not work
 on any board cause no write. If an agent goes idle within the grace period, the
 hook waits until it is over. Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
+
+An item that you hand back to its agent, with `item move KEY in-progress`,
+`item unblock` or `item rework`, stays In Progress until the agent has worked on
+it and stopped, even if it had stopped before. If the agent is Waiting for
+Approval at that moment, the item becomes Blocked and the command says so.
 
 `sync --watch` syncs on an interval (default 10s; `--interval 5s`, `1m`, `1h`).
 It is still needed for what no agent triggers: the Facilitator, automatic

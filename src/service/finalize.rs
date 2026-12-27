@@ -255,9 +255,9 @@ pub fn request_finalize(
 }
 
 /// Merge the tested work into the Base Branch, remove the worktree, move the
-/// item to Done, then close the implementation surfaces.
+/// item to Done, then delete its branch and close the implementation surfaces.
 ///
-/// Done cannot be taken back, so whatever can still fail comes before it, and
+/// Done cannot be taken back, so whatever has to succeed comes before it, and
 /// the item then stays in Review with nothing closed.
 pub fn finish_finalize(
     store: &mut Store,
@@ -285,7 +285,7 @@ pub fn finish_finalize(
         ));
     }
 
-    let mut merge_commit = None;
+    let mut merge = None;
     if let (Some(head), Some(base)) = (finalize.head_ref.as_deref(), finalize.base_ref.as_deref()) {
         let source = finalize
             .source_checkout
@@ -295,8 +295,7 @@ pub fn finish_finalize(
             .ok_or_else(|| anyhow!("no source checkout recorded for this finalize"))?;
         let checkout = finalize.worktree_path.as_deref().map(Path::new);
         match merge_into_base(&source, checkout, head, base, merge_args) {
-            // It also anchors the Increment in the Sprint Review.
-            Ok(commit) => merge_commit = Some(commit),
+            Ok(merged) => merge = Some((source, head, merged)),
             Err(MergeError::Retry(error)) => return Err(error),
             Err(MergeError::Refused(error)) => {
                 let reason = format!("{error:#}");
@@ -316,9 +315,16 @@ pub fn finish_finalize(
         }
     };
 
+    // The commit also anchors the Increment in the Sprint Review.
+    let commit = merge.as_ref().map(|(_, _, merged)| merged.commit.as_str());
     let outcome = store
-        .finish_finalize(board.id, &item.key, token, note, merge_commit.as_deref())
+        .finish_finalize(board.id, &item.key, token, note, commit)
         .context("complete finalize")?;
+    if let Some((repo, branch, merged)) = &merge
+        && let Err(error) = delete_branch(repo, branch, &merged.tested)
+    {
+        warnings.push(format!("branch {branch} was not deleted: {error:#}"));
+    }
     close_implementation_surfaces(
         &herdr,
         board,
@@ -350,7 +356,16 @@ impl From<anyhow::Error> for MergeError {
     }
 }
 
-/// Merge `head` into `base` and return the new tip of `base`.
+/// An item's work in its Base Branch.
+#[derive(Debug)]
+struct Merged {
+    /// The tip of the Base Branch, which contains `tested`.
+    commit: String,
+    /// The tip of the item's branch that was tested and merged.
+    tested: String,
+}
+
+/// Merge `head` into `base`.
 ///
 /// The finalizer has merged `base` into `head` and tested the result in
 /// `checkout`. What `base` gets has to be exactly that, so nothing happens if it
@@ -361,7 +376,7 @@ fn merge_into_base(
     head: &str,
     base: &str,
     merge_args: &[String],
-) -> Result<String, MergeError> {
+) -> Result<Merged, MergeError> {
     let tip = |branch: &str| {
         rev_parse(repo, &format!("refs/heads/{branch}"))
             .ok_or_else(|| anyhow!("branch {branch} does not exist in {}", repo.display()))
@@ -371,7 +386,10 @@ fn merge_into_base(
     let tested = tip(head)?;
     if branch_is_merged(repo, &tested, &old)? {
         // An earlier round got this far, or a human merged it.
-        return Ok(old);
+        return Ok(Merged {
+            commit: old,
+            tested,
+        });
     }
     let checkout = checkout
         .filter(|checkout| checkout.is_dir())
@@ -403,7 +421,10 @@ fn merge_into_base(
 
     let merged = merge_in_checkout(checkout, &old, head, &tested, merge_args)?;
     match advance(repo, base, &old, &merged) {
-        Ok(()) => Ok(merged),
+        Ok(()) => Ok(Merged {
+            commit: merged,
+            tested,
+        }),
         Err(_) if tip(base)? != old => Err(untested()),
         Err(error) => Err(MergeError::Refused(error)),
     }
@@ -443,7 +464,15 @@ fn merge_in_checkout(
     let merged = rev_parse(checkout, "HEAD");
     // Fails when there is no merge left to abort, which is the usual case.
     let _ = git(checkout, &["merge", "--abort"]);
-    git_once_unlocked(checkout, &["checkout", "--quiet", head, "--"])?;
+    // Someone may have `head` checked out elsewhere as well.
+    let back = [
+        "checkout",
+        "--quiet",
+        "--ignore-other-worktrees",
+        head,
+        "--",
+    ];
+    git_once_unlocked(checkout, &back)?;
     outcome.with_context(|| format!("merge {head} after its tests"))?;
 
     let merged = merged.ok_or_else(|| anyhow!("no merge commit in {}", checkout.display()))?;
@@ -495,6 +524,31 @@ fn advance(repo: &Path, base: &str, old: &str, new: &str) -> anyhow::Result<()> 
             checkout.display()
         )
     })?;
+    Ok(())
+}
+
+/// Delete `branch`, unless it is checked out or no longer on `tested`, which is
+/// all that is known to be merged.
+///
+/// `git branch -d` is no help: it wants the branch merged into whatever the main
+/// checkout is on, and `-D` would drop a commit made in the meantime.
+fn delete_branch(repo: &Path, branch: &str, tested: &str) -> anyhow::Result<()> {
+    if let Some(checkout) = checkout_on(repo, branch)? {
+        return Err(anyhow!("it is checked out in {}", checkout.display()));
+    }
+    let reference = format!("refs/heads/{branch}");
+    // Naming `tested` makes Git compare and delete in one step.
+    match git(repo, &["update-ref", "-d", &reference, tested]) {
+        Ok(_) => {}
+        Err(_) if rev_parse(repo, &reference).is_some_and(|tip| tip != tested) => {
+            return Err(anyhow!("it has changed since it was tested and merged"));
+        }
+        Err(error) => return Err(error),
+    }
+    // A new branch of that name would inherit its settings, such as the upstream.
+    // Most branches have none, and then this fails.
+    let settings = format!("branch.{branch}");
+    let _ = git(repo, &["config", "--local", "--remove-section", &settings]);
     Ok(())
 }
 
@@ -560,12 +614,20 @@ fn remove_worktree(
             None
         }
     };
+    // The path comes first: the branch may be checked out elsewhere as well, and
+    // that checkout is not the item's.
+    let path = finalize.worktree_path.as_deref();
+    let branch = finalize.head_ref.as_deref();
     let entry = listed.as_ref().and_then(|listed| {
-        listed.worktrees.iter().find(|entry| {
-            (finalize.head_ref.is_some() && entry.branch.as_deref() == finalize.head_ref.as_deref())
-                || (finalize.worktree_path.is_some()
-                    && Some(entry.path.as_str()) == finalize.worktree_path.as_deref())
-        })
+        let worktrees = &listed.worktrees;
+        worktrees
+            .iter()
+            .find(|entry| path == Some(entry.path.as_str()))
+            .or_else(|| {
+                worktrees
+                    .iter()
+                    .find(|entry| branch.is_some() && entry.branch.as_deref() == branch)
+            })
     });
     let Some(entry) = entry else {
         // Herdr no longer knows the worktree; make sure Git does not either.
@@ -733,7 +795,7 @@ the finish command only closes the implementation workspace/tab/agent."
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 如果合并或测试失败，让工作项留在 Review 并记录原因：\n\
   {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
-finish 命令会合并到基础分支、移除 Git worktree、把工作项移到 Done，最后关闭实现工作区/标签页/Agent。\
+finish 命令会合并到基础分支、移除 Git worktree、把工作项移到 Done、删除已合并的工作项分支，最后关闭实现工作区/标签页/Agent。\
 如果你就运行在那个工作区里，你会随它一起结束：把 finish 作为最后一步，要交代的都写进 --note。",
             key = item.key,
             title = item.title,
@@ -771,9 +833,10 @@ On success, record completion with this exact command:\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 If the merge or tests fail, leave the item in Review and record why:\n\
   {scrum} --board {board} item finalize fail {key} --note \"...\" --token {token}\n\n\
-The finish command merges into the Base Branch, removes the Git worktree, moves the item to Done, and \
-closes the implementation workspace/tab/agent last. If you run in that workspace, you are closed \
-with it: make finish your last step and put everything worth keeping in `--note`.",
+The finish command merges into the Base Branch, removes the Git worktree, moves the item to Done, \
+deletes the item's merged branch, and closes the implementation workspace/tab/agent last. If you run \
+in that workspace, you are closed with it: make finish your last step and put everything worth \
+keeping in `--note`.",
             key = item.key,
             title = item.title,
             kind = item.kind,
@@ -916,7 +979,7 @@ mod tests {
         git(repo, args).expect("git");
     }
 
-    fn finish(repo: &Path, branch: &str) -> Result<String, MergeError> {
+    fn finish(repo: &Path, branch: &str) -> Result<Merged, MergeError> {
         let checkout = repo.with_file_name(branch);
         merge_into_base(
             repo,
@@ -945,7 +1008,7 @@ mod tests {
             let (mut first, mut second) = (None, None);
             for (branch, result) in results {
                 match result {
-                    Ok(commit) => first = Some((branch, commit)),
+                    Ok(merged) => first = Some((branch, merged.commit)),
                     Err(MergeError::Retry(_)) => second = Some(branch),
                     Err(MergeError::Refused(error)) => panic!("{branch}: {error:#}"),
                 }
@@ -1000,5 +1063,28 @@ mod tests {
         });
 
         assert!(repo.join("one").exists());
+    }
+
+    #[test]
+    fn only_a_merged_branch_that_nobody_uses_is_deleted() {
+        let (dir, repo) = repository(&["one"]);
+        let checkout = dir.path().join("one");
+        let tested = finish(&repo, "one").expect("merged").tested;
+
+        let error = delete_branch(&repo, "one", &tested).expect_err("in use");
+        assert!(error.to_string().contains("checked out in"), "{error}");
+
+        run(&checkout, &["commit", "-q", "--allow-empty", "-m", "more"]);
+        run(&checkout, &["checkout", "-q", "--detach"]);
+        let more = rev_parse(&repo, "one");
+        let error = delete_branch(&repo, "one", &tested).expect_err("a new commit");
+        assert!(error.to_string().contains("has changed"), "{error}");
+        assert_eq!(rev_parse(&repo, "one"), more);
+
+        run(&repo, &["branch", "-q", "-f", "one", &tested]);
+        run(&repo, &["config", "branch.one.remote", "origin"]);
+        delete_branch(&repo, "one", &tested).expect("deleted");
+        assert_eq!(rev_parse(&repo, "refs/heads/one"), None);
+        git(&repo, &["config", "branch.one.remote"]).expect_err("its settings are gone");
     }
 }
