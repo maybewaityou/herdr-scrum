@@ -382,13 +382,16 @@ impl App {
                 self.view.agent_status = agent_status_by_pane(&sync.agents);
                 for changes in sync.boards {
                     match changes {
-                        Ok(changes) => refresh_changed_badges(
-                            &herdr,
-                            &self.store,
-                            &self.board,
-                            &changes.items,
-                            self.workspace_mode(),
-                        ),
+                        Ok(changes) => {
+                            problems.extend(changes.stopped_finalizers());
+                            refresh_changed_badges(
+                                &herdr,
+                                &self.store,
+                                &self.board,
+                                &changes.items,
+                                self.workspace_mode(),
+                            );
+                        }
                         Err(error) => problems.push(format!("agent sync: {error:#}")),
                     }
                 }

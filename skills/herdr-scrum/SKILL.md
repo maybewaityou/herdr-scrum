@@ -80,7 +80,9 @@ to see each board's `slug` and `repo_root`.
    `item move ... in-progress`. The same applies to `item review start`,
    `item finalize start` and `item rework`: they spawn or instruct another agent,
    so run them only when the user explicitly asks. If the user asks you to start several items, pass all
-   keys to one `item start S-1 S-2`; the agents start in parallel.
+   keys to one `item start S-1 S-2`; the agents start in parallel. If a command
+   says that the new agent is Waiting for Approval, tell the user and wait: only they
+   may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`
@@ -452,6 +454,12 @@ with the same token. Any other error ends the round with the reason recorded, fo
 example uncommitted changes in the worktree or files in the main checkout that
 would be overwritten. Do not work around it; the item stays in Review for the
 human.
+
+Do not end your turn without `finish` or `fail`, except to ask the human a question.
+The board then tells them that you need them. After the answer go on as before: both
+commands still work with the same token. If one of them says that there is no pending
+finalize or that the token does not match, the human went on without you. Then there is
+nothing left to do; do not merge anything.
 
 Humans can inspect or bypass the gate:
 

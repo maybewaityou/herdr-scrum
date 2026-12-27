@@ -150,6 +150,7 @@ pub struct Pane {
     pub workspace_id: Option<String>,
     pub label: Option<String>,
     pub focused: bool,
+    pub agent_status: Option<String>,
     pub tokens: HashMap<String, String>,
 }
 

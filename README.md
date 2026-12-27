@@ -742,6 +742,36 @@ agent = ""           # this board accepts into Done without a finalizer
   wins over a global one.
 - `doctor` warns about an override whose slug matches no board.
 
+### When an agent asks something at its start
+
+An agent can have a question of its own before it takes any work. Codex, for example,
+asks whether you trust the folder the first time it runs in a repository. Only you
+answer that: the brief is not sent, and the board stops with a message such as:
+
+> S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it
+> (`f` on the board), then start the review again (`v`)
+
+1. Press `f` on the item, or run `herdr-scrum item focus S-1`, to get to the agent,
+   whose tab is still open. Answer it there.
+2. Start it again with the key in the message. That closes the old tab and starts a new
+   agent, which gets the brief:
+
+| Who asked | The item stays in | Start it again |
+|---|---|---|
+| The Reviewer, also that of [Automatic Review](#automatic-review) | Review | `v`, or `item review start S-1` |
+| The Developer Agent of an item you started | Ready | `s`, or `item start S-1` |
+| A new Developer Agent for a [Rework](#rework) | Review | `w`, or `item rework S-1 "reason"` |
+| The Finalizer | Review | `d`, or `item move S-1 done` |
+
+Codex remembers its answer for the whole repository, including the worktrees of all its
+items, so this happens once per repository. The item's history keeps the message. You
+are only [notified](#notifications) when nobody had asked for the agent just then, as
+with Automatic Review; otherwise the command or the board shows it.
+
+To notice such a question, every start watches a new agent for five more seconds before
+it sends the brief. When an agent does not start for another reason, the message says
+which, and its tab is closed.
+
 ### Completion Report
 
 An agent that stops is not necessarily finished: it may be asking a question. The
@@ -833,7 +863,8 @@ reason from a file, `-` from stdin.
   the item again. A second agent would work on the same files.
 
 The item also stays in Review while a review or finalize is pending (unless
-[Automatic Review](#automatic-review) stopped without a verdict), and when the reason
+[Automatic Review](#automatic-review) stopped without a verdict or the
+[finalizer](#finalizer-stopped) without a result), and when the reason
 cannot be delivered or the new agent does not start. An open dependency
 stops a Rework like it stops a start; `--force` skips that check.
 
@@ -925,6 +956,8 @@ you`, `item show` and the top of the details say why, and with
   That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
   returned, for example because its agent is Waiting for Approval.
+- The Reviewer [has a question at its start](#when-an-agent-asks-something-at-its-start).
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
 
 Good to know:
 
@@ -976,9 +1009,9 @@ boards it is on.
   that. While the repository has no commit at all, every item waits for you.
 - An item that depends on unfinished ones (`item depend`) waits for you as well. `d`
   does not check that; it is up to you whether to accept the item before them.
-- If the item cannot be accepted or its merge fails, it stays in Review and you are
-  [told once](#notifications) why. Nothing is tried again; go on with `d`, `w` or
-  another review.
+- If the item cannot be accepted, its merge fails or the finalizer [stops without a
+  result](#finalizer-stopped), it stays in Review and you are [told once](#notifications)
+  why. Nothing is tried again; go on with `d`, `w` or another review.
 - You come first. Until it is accepted you can accept or return the item yourself, or
   keep it in Review with `item review cancel`. Once the finalizer has started, that
   command refuses, and `item finalize cancel` stops the merge. With `auto` on, a new
@@ -1100,6 +1133,7 @@ and neither is what you do yourself. Two settings decide what you are told:
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
 | The merge of an accepted item failed, or [Automatic Acceptance](#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
+| A Finalizer [stopped without a result](#finalizer-stopped) | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 
@@ -1392,6 +1426,21 @@ The Base Branch only moves in that command, after the tests:
   moves, they stay as they are and the finalize fails. Checkouts on other
   branches are not touched.
 
+<a id="finalizer-stopped"></a>
+A finalizer can also end its turn without a result, because it has a question or forgot
+to record one. The card then says `⚠ needs you` instead of `finalizing`, the details and
+`item show` say which finalizer it is, and with `notifications.enabled` you are [told
+once](#notifications). It makes no difference whether you or
+[`auto_done`](#automatic-acceptance) accepted the item. You can:
+
+- answer it in its tab (`f` goes there). It goes on, the card says `finalizing` again, and
+  its result counts as if it had not stopped. You are told again if it stops again.
+- go on without it: accept the item again, return it or ask for another review. There is
+  no need for `item finalize cancel`. That ends the old merge, and a result that comes
+  later changes nothing.
+
+A finalizer that has just got its brief is given 20 seconds to begin.
+
 The item's branch is only deleted while it is exactly what was tested and merged,
 whatever the main checkout is on. If it has a newer commit or is checked out in
 another worktree, it stays and `finish` prints a warning; the item is Done all the
@@ -1405,8 +1454,9 @@ item's branch has to be merged for real.
 
 `item move ... done --force` bypasses the gate, and bulk Done is rejected while
 the gate is enabled. The TUI `d` confirmation runs the same background flow;
-cards show `finalizing` / `finalize failed`. Agent briefs call `herdr-scrum` by
-name if that leads to the running build, and by its full path otherwise.
+cards show `finalizing` / `finalize failed` / `⚠ needs you`. Agent briefs call
+`herdr-scrum` by name if that leads to the running build, and by its full path
+otherwise.
 
 An agent's status reaches the board as soon as it changes, whether or not the
 board is open: Herdr then runs the plugin's event hook. Agents that do not work
@@ -1477,11 +1527,13 @@ opens the same prompt form.
 
 `item focus`, or `f` in the TUI, jumps to where an item is being worked on: to
 the Finalizer while a merge is under way, to the Reviewer during a review, and
-otherwise to the Developer Agent. If that agent is not running, it goes to the
-tab the agent was in, then to its workspace. If the workspace is closed as well
-but the item's worktree still exists, the worktree is opened again. When there
-is nowhere to go, the message says why: the item has not been started, for
-example, or its worktree was removed after the merge.
+otherwise to the Developer Agent. An agent that
+[has a question at its start](#when-an-agent-asks-something-at-its-start) comes
+before all of them. If the agent is not running, it goes to the tab the agent was
+in, then to its workspace. If the workspace is closed as well but the item's
+worktree still exists, the worktree is opened again. When there is nowhere to go,
+the message says why: the item has not been started, for example, or its worktree
+was removed after the merge.
 
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,

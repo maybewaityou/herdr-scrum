@@ -45,6 +45,9 @@ pub enum EventKind {
     /// An item's worktree could not be prepared, so no agent was started; the
     /// note says why.
     PreparationFailed,
+    /// No Developer Agent has begun with the item, although its worktree was ready;
+    /// the note says why.
+    StartFailed,
     Linked,
     Unlinked,
     Ranked,
@@ -77,6 +80,8 @@ pub enum EventKind {
     /// The same, by Automatic Review.
     AutoReworkRequested,
     FinalizeRequested,
+    /// The Finalizer ended its turn without a result; the note names it.
+    FinalizeStopped,
     FinalizeCancelled,
     FinalizeAborted,
     FinalizeFailed,
@@ -96,7 +101,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 46] = [
+    pub const ALL: [EventKind; 48] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -107,6 +112,7 @@ impl EventKind {
         EventKind::SprintCancelled,
         EventKind::Started,
         EventKind::PreparationFailed,
+        EventKind::StartFailed,
         EventKind::Linked,
         EventKind::Unlinked,
         EventKind::Ranked,
@@ -132,6 +138,7 @@ impl EventKind {
         EventKind::ReworkRequested,
         EventKind::AutoReworkRequested,
         EventKind::FinalizeRequested,
+        EventKind::FinalizeStopped,
         EventKind::FinalizeCancelled,
         EventKind::FinalizeAborted,
         EventKind::FinalizeFailed,
@@ -157,6 +164,7 @@ impl EventKind {
             EventKind::SprintCancelled => "sprint_cancelled",
             EventKind::Started => "started",
             EventKind::PreparationFailed => "preparation_failed",
+            EventKind::StartFailed => "start_failed",
             EventKind::Linked => "linked",
             EventKind::Unlinked => "unlinked",
             EventKind::Ranked => "ranked",
@@ -182,6 +190,7 @@ impl EventKind {
             EventKind::ReworkRequested => "rework_requested",
             EventKind::AutoReworkRequested => "auto_rework_requested",
             EventKind::FinalizeRequested => "finalize_requested",
+            EventKind::FinalizeStopped => "finalize_stopped",
             EventKind::FinalizeCancelled => "finalize_cancelled",
             EventKind::FinalizeAborted => "finalize_aborted",
             EventKind::FinalizeFailed => "finalize_failed",

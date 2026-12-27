@@ -207,10 +207,14 @@ impl App {
             .finalizes
             .get(&item_id)
             .map(|finalize| {
+                let changed_at = finalize
+                    .finished_at
+                    .as_ref()
+                    .or(finalize.stopped_at.as_ref());
                 format!(
                     "{}:{}",
                     finalize.state.as_str(),
-                    finalize.finished_at.as_deref().unwrap_or("")
+                    changed_at.map_or("", String::as_str)
                 )
             })
             .unwrap_or_default();

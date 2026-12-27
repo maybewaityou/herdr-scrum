@@ -58,6 +58,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
             }
             settles_in = settles_in
                 .max(store.agent_settles_in(board.id, &pane_id, &sync.updates)?)
+                .max(store.finalizer_settles_in(board.id, &pane_id, &sync.updates)?)
                 .max(auto_review::reviewer_settles_in(
                     &store,
                     config,

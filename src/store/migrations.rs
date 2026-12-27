@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -161,6 +161,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             "CHECK(step IN ('checking','asking','reviewing','returning','accepting','approved','stopped'))",
         )?;
         add_columns(conn, SCHEMA_V26_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 26)?;
+    }
+
+    if version < 27 {
+        add_columns(conn, SCHEMA_V27_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -715,4 +720,16 @@ const SCHEMA_V25: &str = "UPDATE item_event SET announced_at = at WHERE announce
 const SCHEMA_V26_COLUMNS: &[(&str, &str, &str)] = &[
     ("item_review", "head_commit", "TEXT"),
     ("item_finalize", "reviewed_commit", "TEXT"),
+];
+
+/// v27 (M14) records in `item_finalize` when a pending round came to need the
+/// human, because its Finalizer had ended its turn without a result: `stopped_at`.
+/// It is empty again once the Finalizer goes on.
+///
+/// `briefed_at` is when the Finalizer had its brief. Until then it is idle because
+/// it is still being started. Rounds from before the upgrade do not have it. Like
+/// the rest of these rounds, neither is backed up or restored.
+const SCHEMA_V27_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_finalize", "briefed_at", "TEXT"),
+    ("item_finalize", "stopped_at", "TEXT"),
 ];

@@ -557,6 +557,20 @@ impl BoardView {
         self.reviews.get(&item_id).filter(|round| !given_up(round))
     }
 
+    /// The finalize round of an item, unless its Finalizer has stopped: see
+    /// [`Self::stopped_finalize`].
+    pub fn finalize(&self, item_id: i64) -> Option<&ItemFinalize> {
+        let finalize = self.finalizes.get(&item_id);
+        finalize.filter(|round| !round.has_stopped())
+    }
+
+    /// The finalize round of an item that needs the human, because its Finalizer has
+    /// stopped without a result. It does not need one who is at it.
+    pub fn stopped_finalize(&self, item: &Item) -> Option<&ItemFinalize> {
+        let finalize = self.finalizes.get(&item.id);
+        finalize.filter(|round| round.has_stopped() && !self.pending.contains_key(&item.key))
+    }
+
     /// The Automatic Review of an item, while it says more than the checks and
     /// the review that belong to it. It does not need a human who is at it.
     pub fn auto_review(&self, item: &Item) -> Option<&AutoReview> {
@@ -743,6 +757,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "auto_accepted"
             | "auto_done_failed"
             | "finalize_failed"
+            | "finalize_stopped"
             | "rework_requested"
             | "auto_rework_requested"
             | "dod_checked"

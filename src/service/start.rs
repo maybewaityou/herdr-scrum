@@ -9,8 +9,8 @@ use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
-    Acceptance, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem, EventKind,
-    Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
+    Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
+    EventKind, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -18,6 +18,7 @@ use crate::store::{NewAgentLink, NewReview, NewRework, Store};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
+use super::boot::{Boot, close_waiting, is_waiting};
 use super::completion::{report_instructions, review_section};
 use super::dod::head;
 use super::finalize::own_command;
@@ -340,6 +341,7 @@ fn launch(
         }
         item = store.unlink_item(board.id, &item.key)?;
     }
+    close_waiting(&herdr, board, &item);
 
     let agent_name = unique_agent_name(&agent_name_base("scrum", board, &item), &herdr)?;
 
@@ -415,36 +417,34 @@ fn launch(
         &reworks,
     );
 
-    if let Err(error) = herdr.agent_start(
-        &agent_name,
-        &options.agent_kind,
-        &target.pane_id,
-        &options.agent_args,
-    ) {
-        close_start_target(&herdr, &target);
-        return Err(error).with_context(|| {
-            format!(
-                "start {} agent {} in workspace {}",
-                options.agent_kind, agent_name, target.workspace_id
-            )
-        });
-    }
-
-    let prompt_error = herdr
-        .agent_prompt(&agent_name, &prompt)
-        .err()
-        .map(|error| error.reason());
-    // An agent on a Ready item can be briefed by hand. A Rework is nothing but
-    // its reasons, so without them the item stays where it was.
-    if rework.is_some()
-        && let Some(error) = prompt_error
-    {
-        close_start_target(&herdr, &target);
-        return Err(anyhow!(
-            "{} stays in Review: cannot send the brief to {agent_name}: {error}",
-            item.key
-        ));
-    }
+    let boot = Boot {
+        herdr: &herdr,
+        board,
+        item: &item,
+        assignment: match rework {
+            Some(_) => Assignment::Rework,
+            None => Assignment::Start,
+        },
+        kind: &options.agent_kind,
+        args: &options.agent_args,
+        name: &agent_name,
+        target: &target,
+    };
+    let briefed = boot.start().and_then(|()| match boot.brief(&prompt) {
+        // An agent on a Ready item can be briefed by hand. A Rework is nothing but
+        // its reasons, so without them the item stays where it was.
+        Err(error) if rework.is_none() && !is_waiting(&error) => Ok(Some(error.to_string())),
+        briefed => briefed.map(|()| None),
+    });
+    let prompt_error = match briefed {
+        Ok(prompt_error) => prompt_error,
+        Err(error) => {
+            boot.give_up(&error);
+            let (kind, note) = (EventKind::StartFailed, error.to_string());
+            let _ = store.record_item_event(board.id, &item.key, kind, Some(&note));
+            return Err(error);
+        }
+    };
 
     let linked = match rework {
         Some(rework) => {
@@ -703,9 +703,7 @@ pub fn request_review(
             review.reviewer_agent
         ));
     }
-    if let Some(finalize) = store.current_finalize(item.id)?
-        && finalize.is_pending()
-    {
+    if let Some(finalize) = store.blocking_finalize(item.id)? {
         return Err(anyhow!(
             "{} has a pending finalize by {}; wait for it or cancel it before reviewing",
             item.key,
@@ -713,6 +711,7 @@ pub fn request_review(
         ));
     }
 
+    close_waiting(&herdr, board, item);
     let reviewer_agent = unique_agent_name(&agent_name_base("review", board, item), &herdr)?;
     if item.agent_name.as_deref() == Some(reviewer_agent.as_str()) {
         return Err(anyhow!(
@@ -721,7 +720,7 @@ pub fn request_review(
             reviewer_agent
         ));
     }
-    store.take_over_review(item.id)?;
+    store.take_over_item(item.id)?;
 
     let target = create_target(
         store,
@@ -778,22 +777,17 @@ pub fn request_review(
         }
     };
 
-    if let Err(error) = herdr.agent_start(
-        &reviewer_agent,
-        &options.agent_kind,
-        &target.pane_id,
-        &options.agent_args,
-    ) {
-        let _ = store.abandon_review(round.id, "reviewer agent failed to start");
-        close_start_target(&herdr, &target);
-        return Err(error).with_context(|| {
-            format!(
-                "start reviewer agent {} in workspace {}",
-                reviewer_agent, target.workspace_id
-            )
-        });
-    }
-
+    let boot = Boot {
+        herdr: &herdr,
+        board,
+        item,
+        assignment: Assignment::Review,
+        kind: &options.agent_kind,
+        args: &options.agent_args,
+        name: &reviewer_agent,
+        target: &target,
+    };
+    let started = boot.start();
     // Booting takes a while, in which the item may have left Review.
     if !store
         .review_by_id(round.id)?
@@ -806,11 +800,14 @@ pub fn request_review(
         ));
     }
 
-    if let Err(error) = herdr.agent_prompt(&reviewer_agent, &prompt) {
-        let _ = store.abandon_review(round.id, "reviewer prompt delivery failed");
-        close_start_target(&herdr, &target);
-        return Err(error)
-            .with_context(|| format!("send the review brief to agent {reviewer_agent}"));
+    if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
+        if is_waiting(&error) {
+            // The tab of a finished round is closed.
+            let _ = store.clear_review_tab(round.id);
+        }
+        let _ = store.abandon_review(round.id, &error.to_string());
+        boot.give_up(&error);
+        return Err(error);
     }
 
     Ok(StartOutcome {

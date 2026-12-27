@@ -1,6 +1,6 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::Status;
+use crate::domain::{ItemFinalize, Status};
 use crate::service::focus::Message;
 
 /// Localized label for a status, for use in TUI messages.
@@ -255,6 +255,23 @@ pub fn tr(text: &'static str) -> &'static str {
         "{} rejected it: {}" => "{} 驳回：{}",
         "{} rejected it" => "{} 已驳回",
         "cannot start a Reviewer: {}" => "无法启动审核者：{}",
+        "the Developer Agent {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then start the item again (`s`)" => {
+            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新启动工作项（`s`）"
+        }
+        "the Developer Agent {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then return the item again (`w`)" => {
+            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新退回工作项（`w`）"
+        }
+        "the Reviewer {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then start the review again (`v`)" => {
+            "审核者 {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新开始审核（`v`）"
+        }
+        "the Finalizer {} is Waiting for Approval in {}; \
+         answer it (`f` on the board), then accept the item again (`d`)" => {
+            "Finalizer {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
+        }
+        "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
         "approved, but it could not be accepted: {}" => "已通过，但无法接受：{}",
@@ -294,6 +311,10 @@ pub fn tr(text: &'static str) -> &'static str {
         "finalized" => "已完成合并与清理",
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
+        "Finalizer" => "收尾 Agent",
+        ItemFinalize::STOPPED => {
+            "{} 没有给出结果就停下了；请到它的标签页里答复，或者重新接受、退回工作项"
+        }
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",
