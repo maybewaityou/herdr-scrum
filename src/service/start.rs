@@ -1248,13 +1248,14 @@ pub(crate) fn create_shared_tab(
     open_tab(herdr, &shared.workspace_id, cwd, label, None)
 }
 
-/// Create the finalizer's tab.
+/// Create a tab for something that works on an item besides its agent: the
+/// finalizer or the Definition of Done checks.
 ///
 /// Prefer the item's own workspace when it is dedicated and still open, so
-/// finalize runs next to the implementation instead of in the shared board
+/// it runs next to the implementation instead of in the shared board
 /// workspace. Shared-mode items already use the board workspace, and a closed
 /// dedicated workspace falls back to the shared one.
-pub(crate) fn create_finalize_tab(
+pub(crate) fn create_side_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
@@ -1271,7 +1272,7 @@ pub(crate) fn create_finalize_tab(
             .any(|workspace| workspace.workspace_id == workspace_id)
     {
         // A worktree workspace may reject a cwd outside its checkout; fall
-        // through to the shared workspace instead of failing the finalize.
+        // through to the shared workspace instead of failing.
         if let Ok(target) = open_tab(herdr, workspace_id, cwd, label, None) {
             return Ok(target);
         }

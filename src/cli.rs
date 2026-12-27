@@ -138,6 +138,8 @@ pub enum ItemCommand {
     Start(ItemStartArgs),
     /// Request, record or inspect an independent agent review
     Review(ItemReviewArgs),
+    /// Run the Definition of Done checks of a Review item
+    Check(ItemCheckArgs),
     /// Merge, clean up and accept a Review item into Done
     Finalize(ItemFinalizeArgs),
     /// Return a Review item to In Progress and tell its agent why
@@ -636,6 +638,20 @@ pub struct ItemPromptArgs {
     )]
     pub capture: Option<u32>,
 
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemCheckArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// The check round this run belongs to (passed by Automatic Review)
+    #[arg(long, hide = true, value_name = "ID")]
+    pub round: Option<i64>,
+
+    /// Print the results as JSON; the output of the checks goes to stderr
     #[arg(long)]
     pub json: bool,
 }

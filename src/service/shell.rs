@@ -39,8 +39,14 @@ pub(super) struct ShellRun {
     pub output: String,
 }
 
-/// Run `command` with `sh` in `cwd`. Its stdin is empty.
-pub(super) fn run(command: &str, cwd: &Path, timeout: Duration) -> io::Result<ShellRun> {
+/// Run `command` with `sh` in `cwd`. Its stdin is empty, and what it writes also
+/// goes to `live` while it runs.
+pub(super) fn run(
+    command: &str,
+    cwd: &Path,
+    timeout: Duration,
+    live: &mut dyn Write,
+) -> io::Result<ShellRun> {
     let (log, mut output) = output_file()?;
     let mut child = Command::new("sh")
         .args(["-c", SUPERVISOR, "sh", command])
@@ -54,9 +60,16 @@ pub(super) fn run(command: &str, cwd: &Path, timeout: Duration) -> io::Result<Sh
 
     let started = Instant::now();
     let mut status = None;
+    let mut shown = 0;
     while status.is_none() && started.elapsed() < timeout {
         std::thread::sleep(Duration::from_millis(50));
         status = child.try_wait()?;
+        // Only what is there now: a command can write faster than this copies.
+        let size = output.metadata()?.len();
+        let mut new = Read::by_ref(&mut output).take(size - shown);
+        shown = size;
+        // Nobody may be there to see it, which is no reason to stop.
+        let _ = io::copy(&mut new, live).and_then(|_| live.flush());
     }
     // Shells may report there which of their children were killed, so this comes
     // before the kill.
@@ -116,9 +129,12 @@ mod tests {
     #[test]
     fn a_command_gives_its_exit_code_and_both_streams_in_order() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let run = run("echo one; echo two >&2; cat; exit 3", dir.path(), LONG).expect("run");
+        let command = "echo one; echo two >&2; cat; exit 3";
+        let mut live = Vec::new();
+        let run = run(command, dir.path(), LONG, &mut live).expect("run");
         assert_eq!(run.status.and_then(|status| status.code()), Some(3));
         assert_eq!(run.output, "one\ntwo");
+        assert_eq!(live, b"one\ntwo\n");
     }
 
     #[test]
@@ -126,7 +142,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let started = Instant::now();
         let command = "echo begun; (sleep 3; touch late) & sleep 60; true";
-        let run = run(command, dir.path(), Duration::from_secs(1)).expect("run");
+        let limit = Duration::from_secs(1);
+        let run = run(command, dir.path(), limit, &mut io::sink()).expect("run");
 
         assert!(run.status.is_none());
         assert_eq!(run.output, "begun");
@@ -139,7 +156,7 @@ mod tests {
     fn a_command_may_leave_a_process_behind() {
         let dir = tempfile::tempdir().expect("tempdir");
         let command = "(sleep 1; touch late) & echo started";
-        let run = run(command, dir.path(), LONG).expect("run");
+        let run = run(command, dir.path(), LONG, &mut io::sink()).expect("run");
         assert!(run.status.is_some_and(|status| status.success()));
         assert_eq!(run.output, "started");
 
@@ -157,7 +174,7 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let command = "yes 0123456789 | head -n 100000; echo the cause";
-        let run = run(command, dir.path(), LONG).expect("run");
+        let run = run(command, dir.path(), LONG, &mut io::sink()).expect("run");
         assert!(run.output.starts_with('…'), "{}", run.output);
         assert!(run.output.ends_with("0123456789\nthe cause"));
         assert_eq!(run.output.chars().count(), OUTPUT_TAIL_CHARS + 1);

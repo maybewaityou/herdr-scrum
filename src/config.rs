@@ -613,7 +613,8 @@ pub struct StartConfig {
 /// approval leaves the item in Review with an "agent approved" marker, and a
 /// human accepts it. Enabling it lets an approved verdict move Review -> Done
 /// directly. Rejections never change the status; the reviewer's note stays for
-/// a human to act on.
+/// a human to act on. `auto` turns on Automatic Review: an item that is moved
+/// to Review explicitly has its Definition of Done checks run right away.
 ///
 /// Every field is optional so `[boards.<slug>.review]` can override single
 /// settings; [`Config::review_for`] resolves the defaults.
@@ -623,6 +624,8 @@ pub struct ReviewConfig {
     /// Herdr agent kind pre-selected by the TUI review form and
     /// `item review start`.
     pub agent: Option<String>,
+    /// Default `false`.
+    pub auto: Option<bool>,
     /// Default `false`.
     pub auto_done: Option<bool>,
 }
@@ -634,7 +637,22 @@ pub struct ReviewSettings {
     /// then `claude`. An explicit `--agent` on the CLI or the TUI dropdown
     /// overrides it.
     pub agent: String,
+    /// What the config says; [`ReviewSettings::automatic`] is what happens.
+    pub auto: bool,
     pub auto_done: bool,
+}
+
+impl ReviewSettings {
+    /// Whether Automatic Review runs. Together with `auto_done`, an item would
+    /// get from its agent to Done without a human, so then it does not.
+    pub fn automatic(&self) -> bool {
+        self.auto && !self.auto_done
+    }
+
+    /// The contradiction that [`ReviewSettings::automatic`] resolves.
+    pub fn conflicts(&self) -> bool {
+        self.auto && self.auto_done
+    }
 }
 
 /// Settings for the Git side of an item's work.
@@ -1101,6 +1119,10 @@ impl Config {
             )
             .or_else(|| self.default_agent_kind.clone())
             .unwrap_or_else(|| "claude".to_string()),
+            auto: board
+                .and_then(|board| board.auto)
+                .or(self.review.auto)
+                .unwrap_or(false),
             auto_done: board
                 .and_then(|board| board.auto_done)
                 .or(self.review.auto_done)
@@ -1205,26 +1227,48 @@ pub fn socket_path() -> PathBuf {
     env_path("HERDR_SOCKET_PATH").unwrap_or_else(|| home_dir().join(".config/herdr/herdr.sock"))
 }
 
+const CONFIG_DIR: &str = "HERDR_PLUGIN_CONFIG_DIR";
+const STATE_DIR: &str = "HERDR_PLUGIN_STATE_DIR";
+
 pub fn plugin_config_dir() -> PathBuf {
-    env_path("HERDR_PLUGIN_CONFIG_DIR").unwrap_or_else(|| {
-        home_dir()
-            .join(".config/herdr/plugins/config")
-            .join(PLUGIN_ID)
-    })
+    env_path(CONFIG_DIR).unwrap_or_else(default_config_dir)
 }
 
 pub fn plugin_state_dir() -> PathBuf {
-    env_path("HERDR_PLUGIN_STATE_DIR").unwrap_or_else(|| {
-        home_dir()
-            .join(".local/state/herdr/plugins")
-            .join(PLUGIN_ID)
+    env_path(STATE_DIR).unwrap_or_else(default_state_dir)
+}
+
+fn default_config_dir() -> PathBuf {
+    home_dir()
+        .join(".config/herdr/plugins/config")
+        .join(PLUGIN_ID)
+}
+
+fn default_state_dir() -> PathBuf {
+    home_dir()
+        .join(".local/state/herdr/plugins")
+        .join(PLUGIN_ID)
+}
+
+/// The directories that the environment moves away from their default place, as
+/// variables for a process that does not inherit it.
+pub fn moved_plugin_dirs() -> Vec<(&'static str, PathBuf)> {
+    [
+        (STATE_DIR, default_state_dir()),
+        (CONFIG_DIR, default_config_dir()),
+    ]
+    .into_iter()
+    .filter_map(|(name, default)| {
+        let dir = env_path(name).filter(|dir| *dir != default)?;
+        Some((name, std::path::absolute(&dir).unwrap_or(dir)))
     })
+    .collect()
 }
 
 /// Whether the environment names the state directory, as Herdr does for
 /// plugins. Otherwise it is the default one, which holds the live board.
 pub fn state_dir_is_set() -> bool {
-    env_path("HERDR_PLUGIN_STATE_DIR").is_some()
+    env_path(STATE_DIR).is_some()
 }
 
 pub fn db_path() -> PathBuf {
@@ -1834,6 +1878,29 @@ mod tests {
         std::fs::write(&path, "[review]\nauto_done = true\n").expect("write");
         let config = Config::load_from(&path).expect("config");
         assert!(config.review_for("any").auto_done);
+    }
+
+    #[test]
+    fn automatic_review_is_off_by_default_and_never_joins_auto_done() {
+        assert!(!Config::default().review_for("any").automatic());
+        let config: Config = toml::from_str(
+            r#"
+            [review]
+            auto = true
+
+            [boards.docs.review]
+            auto = false
+
+            [boards.hands-off.review]
+            auto_done = true
+            "#,
+        )
+        .expect("config");
+        assert!(config.review_for("any").automatic());
+        assert!(!config.review_for("any").conflicts());
+        assert!(!config.review_for("docs").automatic());
+        let both = config.review_for("hands-off");
+        assert!(both.conflicts() && !both.automatic());
     }
 
     #[test]

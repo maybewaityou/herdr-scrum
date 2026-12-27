@@ -1,10 +1,10 @@
 //! Definition of Done checks and the Product Goal.
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{DodCheckResult, DomainError, ItemEvent, ProductGoal, ProductGoalState};
+use crate::domain::{DodCheckResult, DomainError, ProductGoal, ProductGoalState, short_commit};
 
 fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
     let state: String = row.get("state")?;
@@ -19,50 +19,53 @@ fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
     })
 }
 
+/// Write a `dod_checked` event.
+///
+/// The full results are kept in the event payload so later views can show
+/// which entries passed; the note is a one-line summary for the history.
+pub(super) fn insert_dod_check(
+    conn: &Connection,
+    item_id: i64,
+    results: &[DodCheckResult],
+) -> Result<(), StoreError> {
+    let passed = results.iter().filter(|result| result.passed).count();
+    let mut note = format!("{passed}/{} DoD checks passed", results.len());
+    if let Some(commit) = results.iter().find_map(|result| result.commit.as_deref()) {
+        note.push_str(&format!(" on {}", short_commit(commit)));
+    }
+    let failed: Vec<&str> = results
+        .iter()
+        .filter(|result| !result.passed)
+        .map(|result| result.text.as_str())
+        .collect();
+    if !failed.is_empty() {
+        note.push_str(&format!("; failed: {}", failed.join(", ")));
+    }
+    conn.execute(
+        "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+         VALUES (?1, ?2, 'dod_checked', ?3, ?4)",
+        params![
+            item_id,
+            now_rfc3339(),
+            note,
+            serde_json::to_string(results)?
+        ],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Record a Definition of Done check run as a `dod_checked` event.
-    ///
-    /// The full results are kept in the event payload so later views can show
-    /// which entries passed; the note is a one-line summary for the history.
     pub fn record_dod_check(
         &mut self,
         board_id: i64,
         key: &str,
         results: &[DodCheckResult],
-    ) -> Result<ItemEvent, StoreError> {
+    ) -> Result<(), StoreError> {
         let item = self
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let passed = results.iter().filter(|result| result.passed).count();
-        let failed: Vec<&str> = results
-            .iter()
-            .filter(|result| !result.passed)
-            .map(|result| result.text.as_str())
-            .collect();
-        let note = if failed.is_empty() {
-            format!("{passed}/{} DoD checks passed", results.len())
-        } else {
-            format!(
-                "{passed}/{} DoD checks passed; failed: {}",
-                results.len(),
-                failed.join(", ")
-            )
-        };
-        let at = now_rfc3339();
-        self.conn.execute(
-            "INSERT INTO item_event (item_id, at, kind, note, payload_json)
-             VALUES (?1, ?2, 'dod_checked', ?3, ?4)",
-            params![item.id, at, note, serde_json::to_string(results)?],
-        )?;
-        Ok(ItemEvent {
-            id: self.conn.last_insert_rowid(),
-            item_id: item.id,
-            at,
-            kind: "dod_checked".to_string(),
-            from_status: None,
-            to_status: None,
-            note: Some(note),
-        })
+        insert_dod_check(&self.conn, item.id, results)
     }
 
     /// The latest DoD check run during the item's current Review visit.

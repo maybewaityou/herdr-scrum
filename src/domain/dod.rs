@@ -69,6 +69,45 @@ pub struct DodCheckResult {
     /// Tail of combined stdout/stderr, for diagnosing a failure.
     #[serde(default)]
     pub output: String,
+    /// The commit that was checked. `None` without Git, and when the checkout
+    /// had uncommitted changes or got another commit during the check: the
+    /// result then says nothing certain about any commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+/// How a check failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckFailure {
+    pub command: String,
+    /// `None` when the command did not finish.
+    pub exit_code: Option<i32>,
+    /// The end of what it printed.
+    pub output: String,
+}
+
+impl CheckFailure {
+    fn of(result: &DodCheckResult) -> Option<Self> {
+        (!result.passed).then(|| Self {
+            command: result.command.clone(),
+            exit_code: result.exit_code,
+            output: result.output.clone(),
+        })
+    }
+
+    /// The command and how it ended.
+    pub fn summary(&self) -> String {
+        match self.exit_code {
+            Some(code) => format!("`{}` exit {code}", self.command),
+            None => format!("`{}` did not finish", self.command),
+        }
+    }
+
+    /// The last `count` lines of the output; the cause is usually there.
+    pub fn last_lines(&self, count: usize) -> Vec<&str> {
+        let lines: Vec<&str> = self.output.lines().collect();
+        lines[lines.len().saturating_sub(count)..].to_vec()
+    }
 }
 
 /// Display state of one entry, merged from the reviewer and the check run.
@@ -83,6 +122,8 @@ pub struct DodEntryStatus {
     pub review_note: Option<String>,
     /// Result of the last check run in this Review visit, if any.
     pub check_passed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_failure: Option<CheckFailure>,
 }
 
 impl DodEntryStatus {
@@ -113,6 +154,9 @@ pub struct DodStatus {
     /// When the checks shown in `entries` last ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<String>,
+    /// The commit they ran on; see [`DodCheckResult::commit`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_commit: Option<String>,
 }
 
 impl DodStatus {
@@ -139,6 +183,7 @@ impl DodStatus {
                     review: verdict.map(|verdict| verdict.met),
                     review_note: verdict.and_then(|verdict| verdict.note.clone()),
                     check_passed: check.map(|result| result.passed),
+                    check_failure: check.and_then(CheckFailure::of),
                 }
             })
             .collect();
@@ -146,6 +191,8 @@ impl DodStatus {
             enforce: Some(enforce),
             entries,
             checked_at: checks.map(|(at, _)| at.to_string()),
+            checked_commit: checks
+                .and_then(|(_, results)| results.iter().find_map(|result| result.commit.clone())),
         }
     }
 
@@ -323,7 +370,8 @@ mod tests {
             command: "cargo test".to_string(),
             passed: false,
             exit_code: Some(101),
-            output: String::new(),
+            output: "test a\n1 failed".to_string(),
+            commit: Some("abc".to_string()),
         }];
         let status = DodStatus::build(
             &items(),
@@ -334,6 +382,12 @@ mod tests {
         assert_eq!(status.summary(), "1/2");
         assert_eq!(status.entries[0].mark(), "[!]");
         assert_eq!(status.entries[1].mark(), "[x]");
+        assert_eq!(status.checked_commit.as_deref(), Some("abc"));
+        let failure = status.entries[0].check_failure.as_ref().expect("failure");
+        assert_eq!(failure.summary(), "`cargo test` exit 101");
+        assert_eq!(failure.last_lines(1), ["1 failed"]);
+        assert_eq!(failure.last_lines(9), ["test a", "1 failed"]);
+        assert!(status.entries[1].check_failure.is_none());
     }
 
     #[test]

@@ -1,8 +1,9 @@
 use anyhow::Context;
 
-use super::sync::{print_changes, review_warnings, send_notifications};
+use super::sync::{print_changes, print_check_steps, review_warnings, send_notifications};
 use crate::config::Config;
 use crate::herdr::{Herdr, PluginEvent};
+use crate::service::auto_review;
 use crate::service::{
     boards_of_agent, refresh_changed_badges, refresh_workspace_summary, sync_agents,
 };
@@ -45,6 +46,12 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
             if !changes.items.is_empty() {
                 refresh_changed_badges(&herdr, &store, board, &changes.items, mode);
                 refresh_workspace_summary(&herdr, &store, board, mode);
+            }
+            // An agent that could not reach Herdr itself reported completion.
+            let checks = auto_review::advance(&mut store, &herdr, board, config)?;
+            print_check_steps(&checks.steps, label, false);
+            for warning in &checks.warnings {
+                eprintln!("warning: [{}] {warning}", board.slug);
             }
             if config.notifications.enabled {
                 send_notifications(&config.notifications, &changes.items, label);

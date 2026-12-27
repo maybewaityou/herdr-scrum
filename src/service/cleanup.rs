@@ -1,8 +1,10 @@
-//! Release Herdr surfaces owned by finished review and finalize rounds.
+//! Release Herdr surfaces owned by finished review, finalize and check rounds.
 //!
-//! Review and finalize agents run in their own tabs. Once a round reaches a
-//! terminal state (approved, completed, failed, cancelled, or aborted), the tab
-//! has no further use and would otherwise accumulate in the board workspace.
+//! Review and finalize agents and the Definition of Done checks run in their own
+//! tabs. Once a round reaches a terminal state (approved, completed, failed,
+//! cancelled, or aborted), the tab has no further use and would otherwise
+//! accumulate in the board workspace. Failed checks are the exception: their
+//! output stays until the item leaves Review or is checked again.
 //!
 //! The cleanup deliberately runs from the orchestrator (the TUI reload loop and
 //! `sync`), never from the round's own command: closing a tab kills the pane's
@@ -14,6 +16,7 @@
 use anyhow::Context;
 use jiff::Timestamp;
 
+use super::auto_review::forget_runner;
 use crate::domain::Board;
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -68,6 +71,22 @@ pub fn cleanup_finished_rounds(
             store
                 .clear_finalize_tab(finalize.id)
                 .context("clear finalizer tab")?;
+            closed += 1;
+        }
+    }
+
+    for check in store
+        .checks_with_unused_tabs(board.id)
+        .context("list finished check rounds")?
+    {
+        if !old_enough(check.finished_at.as_deref(), now) {
+            continue;
+        }
+        touched_workspaces.extend(check.workspace_id.clone());
+        if close_tab(herdr, check.tab_id.as_deref()) {
+            store.clear_check_tab(check.id).context("clear check tab")?;
+            // The checks may still have been running in it.
+            forget_runner(store, check.id);
             closed += 1;
         }
     }

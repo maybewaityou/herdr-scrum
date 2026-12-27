@@ -26,6 +26,8 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
   board is closed, but **Done requires human confirmation** by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
   accept it directly.
+- Optionally run the Definition of Done checks in a visible tab as soon as an agent
+  reports (`[review] auto`)
 - See what an item changed, with the diff tool of your choice, before you accept it
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
@@ -178,6 +180,7 @@ herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 review --summary "Added a retry; tests pass"   # Completion Report
 herdr-scrum item move S-1 review --summary-file -   # read the summary from stdin
+herdr-scrum item check S-1              # run the Definition of Done checks in Review
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
@@ -654,6 +657,7 @@ verdict to move the item to Done:
 ```toml
 [review]
 agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
+auto = false        # true: run the Definition of Done checks as soon as an item is reported
 auto_done = false   # true: Review -> Done on an approved agent verdict
 
 [worktree]
@@ -834,13 +838,43 @@ enforce = "block"
   Failed checks and entries the reviewer marked unmet are failures: `warn`
   prints them and still moves the item, `block` refuses the move.
   `--force` skips the gate and records a `dod_bypassed` event. Each run is
-  stored as a `dod_checked` event.
+  stored as a `dod_checked` event with the commit it ran on.
+- A check that has passed on the commit in the checkout is not run on it again.
+  That needs a checkout without uncommitted changes, untracked files included;
+  a changed command counts as another check.
 - `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
-  show each entry as `[x]` met, `[!]` failing or `[ ]` unverified.
+  show each entry as `[x]` met, `[!]` failing or `[ ]` unverified. `item show` and
+  the details also show the command of a failed check and the end of its output.
 - `doctor` reports empty or duplicate entries and `block` without any check.
 
 The TUI refuses batch Done while DoD checks are enabled, so checks always run
 in the background for one item at a time.
+
+#### Automatic Review
+
+With `auto = true` under `[review]`, or under `[boards.<slug>.review]` for one
+board, the checks do not wait until you accept. Moving an item to Review, by its
+agent's [Completion Report](#completion-report) or by you, runs them at once in a
+Herdr tab next to the item's work, where you can watch them:
+
+- The card says `checking`, then `checks passed` or `checks failed`. A passed tab
+  closes itself; a failed one stays open until the item leaves Review or is checked
+  again.
+- The item stays in Review either way. If a check fails and `notifications.enabled`
+  is on, you get a notification. Return the item with [`item rework`](#rework), or
+  let its agent fix it and report again, which runs the checks on the new commit.
+- An item whose agent only stopped, without a report, is not checked: the agent may
+  just have a question.
+- An agent's sandbox may keep it from reaching Herdr. The next sync, which the event
+  hook, the TUI and `sync` all do, then opens the tab.
+- An item whose checks are running cannot be accepted without `--force`. If their tab
+  is closed before the end, the card says `checks interrupted`.
+
+`item check S-1` runs the checks in your own terminal, also with `auto` off, and
+exits with an error if one fails. Automatic Review needs at least one entry with a
+`check` and an `enforce` other than `off`. It does not run together with
+`auto_done`, because an item could then reach Done without you; `doctor` reports
+that.
 
 ### Sprint timebox, scope and flow
 
@@ -1341,6 +1375,7 @@ TUI item actions mirror the CLI:
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item review start` | `v` on a Review item (same agent/dry-run form) |
 | — | `D` (the item's changes; see [Looking at the changes](#looking-at-the-changes)) |
+| `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item prompt` | `p` (send a message to the linked agent) |

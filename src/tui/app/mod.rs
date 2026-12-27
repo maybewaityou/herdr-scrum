@@ -14,6 +14,7 @@ use jiff::ZonedDateTime;
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Status};
 use crate::herdr::Herdr;
+use crate::service::auto_review;
 use crate::service::moves;
 use crate::service::{
     PreparationStep, ReworkOutcome, StartOutcome, agent_status_by_pane, cleanup_finished_rounds,
@@ -379,6 +380,15 @@ impl App {
                         Err(error) => problems.push(format!("agent sync: {error:#}")),
                     }
                 }
+                match auto_review::advance(&mut self.store, &herdr, &self.board, &self.config) {
+                    Ok(checks) => {
+                        // The cards show the rounds that go well.
+                        let steps = checks.steps.iter().filter(|step| step.is_problem());
+                        problems.extend(steps.map(ToString::to_string));
+                        problems.extend(checks.warnings);
+                    }
+                    Err(error) => problems.push(format!("DoD checks: {error:#}")),
+                }
             }
             Err(error) => {
                 self.view.agent_status.clear();
@@ -432,6 +442,10 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(format!("finalizes: {error}")),
         }
+        match self.store.current_checks(self.board.id) {
+            Ok(checks) => self.view.checks = checks,
+            Err(error) => problems.push(format!("check rounds: {error}")),
+        }
         self.view.completions.clear();
         for item in &self.view.items {
             match self.store.completion(item) {
@@ -476,7 +490,7 @@ impl App {
                 }
             }
         }
-        // Review/finalize tabs outlive their round unless somebody closes
+        // Review, finalize and check tabs outlive their round unless somebody closes
         // them; do it here (outside those tabs) instead of inside the round's
         // own command, which would terminate itself.
         if let Err(error) = cleanup_finished_rounds(&mut self.store, &herdr, &self.board) {

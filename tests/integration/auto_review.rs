@@ -1,0 +1,533 @@
+//! Automatic Review: an explicit move to Review starts the Definition of Done
+//! checks in a tab.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
+use serde_json::Value;
+
+use crate::common::{fake_herdr, git, git_init, list_agent, make_executable, write_config};
+
+const AUTO: &str = "[review]\nauto = true\n";
+const PANE: &str = "w1:p1";
+
+/// The first check always passes, the second one once `ok` exists. Both leave a
+/// line in `ran`, outside of the repository.
+const CHECKS: &str = r#"
+[dod]
+items = [
+  { text = "lint clean", check = "echo lint >> ../ran" },
+  { text = "tests pass", check = "echo test >> ../ran; echo 'the cause' >&2; test -f ok" },
+  { text = "docs updated" },
+]
+"#;
+
+/// A Git repository whose board has S-1 in progress, done by the agent `dev`.
+struct Board {
+    temp: tempfile::TempDir,
+    project: PathBuf,
+    herdr: PathBuf,
+    log: PathBuf,
+}
+
+impl Board {
+    fn new(config: &str) -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project = temp.path().join("demo");
+        fs::create_dir_all(&project).expect("project dir");
+        git_init(&project);
+        let (herdr, log) = fake_herdr(temp.path());
+        let board = Self {
+            temp,
+            project,
+            herdr,
+            log,
+        };
+        board.configure(config);
+        for args in [
+            &["item", "new", "retry uploads"][..],
+            &["item", "move", "S-1", "ready"],
+            &["item", "move", "S-1", "in-progress"],
+            &["item", "link", "S-1", "--pane", PANE, "--agent", "dev"],
+        ] {
+            board.ok(args);
+        }
+        board
+    }
+
+    /// Notifications are appended to a file; see [`Board::notifications`].
+    fn configure(&self, config: &str) {
+        let script = self.temp.path().join("notify.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
+                self.temp.path().join("notifications").display()
+            ),
+        )
+        .expect("write notifier");
+        make_executable(&script);
+        let notifications = format!(
+            "[notifications]\nenabled = true\ncommand = \"{}\"\n",
+            script.display()
+        );
+        write_config(&self.temp.path().join("config"), &(notifications + config));
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        command
+            .args(args)
+            .current_dir(&self.project)
+            .env("HERDR_PLUGIN_STATE_DIR", self.temp.path().join("state"))
+            .env("HERDR_PLUGIN_CONFIG_DIR", self.temp.path().join("config"))
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PANE_ID")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run herdr-scrum")
+    }
+
+    /// What a command that succeeds prints.
+    fn ok(&self, args: &[&str]) -> String {
+        succeeded(self.run(args))
+    }
+
+    fn fails(&self, args: &[&str]) -> String {
+        let output = self.run(args);
+        assert!(!output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    fn report(&self) -> String {
+        self.ok(&["item", "move", "S-1", "review", "--summary", "it works"])
+    }
+
+    fn show(&self) -> Value {
+        let shown = self.ok(&["item", "show", "S-1", "--json"]);
+        serde_json::from_str(&shown).expect("valid json")
+    }
+
+    fn round(&self) -> Value {
+        self.show()["check_round"].clone()
+    }
+
+    /// The commands that tabs were told to run, oldest first.
+    fn tab_commands(&self) -> Vec<String> {
+        let log = fs::read_to_string(&self.log).unwrap_or_default();
+        log.lines()
+            .filter_map(|line| line.strip_prefix("pane run "))
+            .map(|line| line.split_once(' ').expect("a command").1.to_string())
+            .collect()
+    }
+
+    /// The shell of the newest tab. It does not have the environment of the
+    /// process that opened it.
+    fn tab(&self) -> Command {
+        let commands = self.tab_commands();
+        // `exec` lets a test kill the command without a shell around it.
+        let command = format!("exec {}", commands.last().expect("a tab"));
+        let mut shell = Command::new("sh");
+        shell
+            .args(["-c", &command])
+            .current_dir(&self.project)
+            .env("HOME", self.temp.path())
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PLUGIN_STATE_DIR")
+            .env_remove("HERDR_PLUGIN_CONFIG_DIR")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        shell
+    }
+
+    fn run_tab(&self) -> Output {
+        self.tab().output().expect("run the tab's command")
+    }
+
+    fn commit(&self, file: &str) -> String {
+        fs::write(self.project.join(file), "").expect("write");
+        git(&self.project, &["add", "."]);
+        git(&self.project, &["commit", "--quiet", "-m", file]);
+        git(&self.project, &["rev-parse", "HEAD"])
+    }
+
+    /// Which checks ran so far.
+    fn ran(&self) -> String {
+        let ran = fs::read_to_string(self.temp.path().join("ran")).unwrap_or_default();
+        ran.lines().collect::<Vec<_>>().join(" ")
+    }
+
+    fn notifications(&self) -> String {
+        fs::read_to_string(self.temp.path().join("notifications")).unwrap_or_default()
+    }
+
+    /// Pretend that a point in time stored in `column` is `secs` seconds older.
+    fn age(&self, table: &str, column: &str, secs: u32) {
+        Connection::open(self.temp.path().join("state/scrum.db"))
+            .expect("open database")
+            .execute(
+                &format!(
+                    "UPDATE {table} SET {column} = strftime('%Y-%m-%dT%H:%M:%SZ', {column}, ?1)"
+                ),
+                [format!("-{secs} seconds")],
+            )
+            .expect("age");
+    }
+
+    fn wait_for_round(&self, state: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.round()["state"] != state {
+            assert!(Instant::now() < deadline, "{}", self.round());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn closed(&self) -> String {
+        let closed = PathBuf::from(format!("{}.state", self.log.display())).join("closed");
+        fs::read_to_string(closed).unwrap_or_default()
+    }
+}
+
+fn succeeded(output: Output) -> String {
+    assert!(output.status.success(), "command failed: {output:?}");
+    String::from_utf8(output.stdout).expect("UTF-8")
+}
+
+#[test]
+fn a_reported_item_is_checked_in_a_tab_and_stays_in_review() {
+    let board = Board::new(&format!("{AUTO}{CHECKS}"));
+    let first = git(&board.project, &["rev-parse", "HEAD"]);
+
+    let output = board.report();
+    assert!(
+        output.contains("S-1: running the DoD checks in tab w9:t1"),
+        "{output}"
+    );
+    assert_eq!(board.round()["state"], "pending");
+    assert_eq!(board.ran(), "", "the move does not wait for them");
+
+    let output = board.run_tab();
+    assert!(!output.status.success());
+    let transcript = String::from_utf8_lossy(&output.stdout);
+    assert!(transcript.contains("[1/2] lint clean"), "{transcript}");
+    assert!(transcript.contains("the cause\n✗ failed"), "{transcript}");
+    assert!(transcript.contains("1/2 DoD checks passed"), "{transcript}");
+
+    let shown = board.show();
+    assert_eq!(shown["item"]["status"], "review");
+    assert_eq!(shown["check_round"]["state"], "failed");
+    assert_eq!(shown["check_round"]["commit"], first);
+    assert_eq!(shown["dod"]["checked_commit"], first);
+    let failure = &shown["dod"]["entries"][1]["check_failure"];
+    assert_eq!(failure["exit_code"], 1);
+    assert_eq!(failure["output"], "the cause");
+    let text = board.ok(&["item", "show", "S-1"]);
+    let on = format!("(commit {})", &first[..7]);
+    assert!(
+        text.contains(&format!("dod checks:  failed {on}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("test -f ok` exit 1\n        | the cause"),
+        "{text}"
+    );
+    assert_eq!(
+        board.notifications(),
+        "herdr-scrum · demo|S-1: DoD checks failed: tests pass\n"
+    );
+
+    // The agent goes on and reports again: that is another commit.
+    let second = board.commit("ok");
+    board.report();
+    let transcript = succeeded(board.run_tab());
+    assert!(transcript.contains("2/2 DoD checks passed"), "{transcript}");
+    assert_eq!(board.round()["state"], "passed");
+    assert_eq!(board.round()["commit"], second);
+    assert_eq!(board.show()["item"]["status"], "review");
+    assert_eq!(board.ran(), "lint test lint test");
+    assert_eq!(board.notifications().lines().count(), 1, "only failures");
+
+    // Nobody needs the tabs any more: one was replaced, one has passed.
+    board.age("item_check", "finished_at", 10);
+    board.ok(&["sync"]);
+    assert_eq!(board.closed(), "w9:t1\nw9:t2\n");
+}
+
+#[test]
+fn it_is_off_by_default_and_every_board_can_decide() {
+    for (config, checks) in [
+        ("", false),
+        (AUTO, true),
+        ("[boards.demo.review]\nauto = true\n", true),
+        (
+            "[review]\nauto = true\n[boards.demo.review]\nauto = false\n",
+            false,
+        ),
+        // An item would get to Done without a human.
+        ("[review]\nauto = true\nauto_done = true\n", false),
+    ] {
+        let board = Board::new(&format!("{config}{CHECKS}"));
+        board.report();
+        assert_eq!(!board.tab_commands().is_empty(), checks, "{config}");
+        assert_eq!(!board.round().is_null(), checks, "{config}");
+    }
+    let board = Board::new(AUTO);
+    board.report();
+    assert!(board.tab_commands().is_empty(), "nothing to run");
+}
+
+#[test]
+fn moves_by_a_human_are_checked_and_moves_by_the_sync_are_not() {
+    let board = Board::new(&format!("{AUTO}{CHECKS}"));
+    board.age("item", "updated_at", 60);
+    list_agent(&board.log, "dev", PANE, "done");
+    board.ok(&["sync"]);
+    assert_eq!(board.show()["item"]["status"], "review");
+    assert!(board.round().is_null(), "the agent has not reported");
+
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+    board.ok(&["item", "move", "S-1", "review"]);
+    assert_eq!(board.tab_commands().len(), 1);
+
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+    assert!(board.round().is_null(), "that round is over");
+    let many = ["item", "move", "--to", "review", "--key", "S-1"];
+    let output = board.ok(&many);
+    assert!(output.contains("running the DoD checks"), "{output}");
+    assert_eq!(board.tab_commands().len(), 2);
+}
+
+#[test]
+fn what_a_sandbox_cannot_start_the_next_sync_does() {
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    let hook_event = serde_json::json!({
+        "event": "pane_agent_status_changed",
+        "data": { "pane_id": PANE, "agent_status": "done" },
+    });
+
+    for hook in [false, true] {
+        let board = Board::new(&format!("{AUTO}{CHECKS}"));
+        // The sandbox does not let the agent reach the Herdr socket.
+        let output = succeeded(
+            board
+                .command(&report)
+                .env("HERDR_BIN_PATH", "/usr/bin/false")
+                .output()
+                .expect("run herdr-scrum"),
+        );
+        assert!(
+            output.contains("S-1: the next sync starts the DoD checks"),
+            "{output}"
+        );
+        assert!(board.tab_commands().is_empty());
+        let text = board.ok(&["item", "show", "S-1"]);
+        assert!(
+            text.contains("checking (the next sync starts them)"),
+            "{text}"
+        );
+
+        list_agent(&board.log, "dev", PANE, "done");
+        let output = if hook {
+            let mut command = board.command(&["agent-event"]);
+            command.env("HERDR_PLUGIN_EVENT_JSON", hook_event.to_string());
+            succeeded(command.output().expect("run the hook"))
+        } else {
+            board.ok(&["sync"])
+        };
+        assert!(output.contains("running the DoD checks in tab"), "{output}");
+        board.ok(&["sync"]);
+        assert_eq!(board.tab_commands().len(), 1, "one tab is enough");
+        assert!(!board.run_tab().status.success());
+        assert_eq!(board.round()["state"], "failed");
+    }
+}
+
+#[test]
+fn what_has_passed_on_a_commit_does_not_run_on_it_again() {
+    let block = CHECKS.replace("[dod]", "[dod]\nenforce = \"block\"");
+    let board = Board::new(&format!("{AUTO}{block}"));
+    let commit = board.commit("ok");
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.ran(), "lint test");
+
+    let output = board.report();
+    let expected = format!("already passed on commit {}", &commit[..7]);
+    assert!(output.contains(&expected), "{output}");
+    assert_eq!(board.tab_commands().len(), 1, "nothing to watch");
+    assert_eq!(board.round()["state"], "passed");
+
+    // With something uncommitted, the checkout is not that commit.
+    fs::write(board.project.join("draft"), "").expect("write");
+    let output = board.report();
+    assert!(output.contains("running the DoD checks"), "{output}");
+    succeeded(board.run_tab());
+    assert_eq!(board.ran(), "lint test lint test");
+    assert!(board.round()["commit"].is_null());
+
+    // The Done gate goes by the same results.
+    fs::remove_file(board.project.join("draft")).expect("remove");
+    let output = board.ok(&["item", "move", "S-1", "done"]);
+    assert!(output.contains("2/2 DoD checks passed"), "{output}");
+    assert_eq!(board.ran(), "lint test lint test");
+}
+
+#[test]
+fn a_run_that_was_stopped_is_reported_once() {
+    let slow = r#"
+        [dod]
+        items = [{ text = "tests pass", check = "echo test >> ../ran; sleep 60" }]
+    "#;
+    let board = Board::new(&format!("{AUTO}{slow}"));
+    board.report();
+    let mut tab = board
+        .tab()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run the tab's command");
+    board.wait_for_round("running");
+
+    let refused = board.fails(&["item", "move", "S-1", "done"]);
+    assert!(refused.contains("are running in tab w9:t1"), "{refused}");
+    let refused = board.fails(&["item", "check", "S-1"]);
+    assert!(
+        refused.contains("already running in tab w9:t1"),
+        "{refused}"
+    );
+    board.ok(&["sync"]);
+    assert_eq!(board.round()["state"], "running", "it is alive");
+
+    tab.kill().expect("kill");
+    tab.wait().expect("wait");
+    let output = board.ok(&["sync"]);
+    assert!(
+        output.contains("they were stopped before the end"),
+        "{output}"
+    );
+    let text = board.ok(&["item", "show", "S-1"]);
+    assert!(text.contains("dod checks:  interrupted"), "{text}");
+    assert!(!board.ok(&["sync"]).contains("DoD checks"));
+    assert_eq!(board.notifications().lines().count(), 1);
+    assert_eq!(board.tab_commands().len(), 1, "it is up to the user now");
+}
+
+#[test]
+fn nothing_goes_on_for_an_item_that_left_review() {
+    let slow = r#"
+        [dod]
+        items = [
+          { text = "first", check = "echo first >> ../ran; sleep 1" },
+          { text = "second", check = "echo second >> ../ran" },
+        ]
+    "#;
+    let board = Board::new(&format!("{AUTO}{slow}"));
+    board.report();
+    let tab = board.tab().stdout(Stdio::piped()).spawn().expect("run");
+    board.wait_for_round("running");
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+
+    let output = tab.wait_with_output().expect("wait");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(board.ran(), "first");
+    let shown = board.show();
+    assert!(shown["check_round"].is_null());
+    assert_eq!(shown["item"]["status"], "in_progress");
+    let events = shown["events"].as_array().expect("events");
+    assert!(events.iter().all(|event| event["kind"] != "dod_checked"));
+
+    board.age("item_check", "finished_at", 10);
+    board.ok(&["sync"]);
+    assert_eq!(board.closed(), "w9:t1\n");
+    let state = fs::read_dir(board.temp.path().join("state")).expect("state");
+    let left = state.filter_map(|file| file.ok()?.file_name().into_string().ok());
+    assert_eq!(left.filter(|name| name.contains("check-")).count(), 0);
+}
+
+#[test]
+fn a_tab_that_never_ran_the_checks_does_not_block_the_item() {
+    let board = Board::new(&format!("{AUTO}{CHECKS}"));
+    board.report();
+    board.ok(&["sync"]);
+    assert_eq!(board.round()["state"], "pending", "the shell is starting");
+    board.age("item_check", "opened_at", 180);
+    let output = board.ok(&["sync"]);
+    assert!(output.contains("their tab never ran them"), "{output}");
+    assert_eq!(board.round()["state"], "cancelled");
+
+    // It does so after all, but nobody waits for it any more.
+    let late = board.run_tab();
+    assert!(late.status.success(), "{late:?}");
+    assert_eq!(board.ran(), "");
+}
+
+#[test]
+fn a_run_that_cannot_begin_is_announced() {
+    let board = Board::new(&format!("{AUTO}{CHECKS}"));
+    board.report();
+    board.configure(AUTO);
+    let output = board.run_tab();
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(board.round()["state"], "cancelled");
+    let notifications = board.notifications();
+    assert!(
+        notifications.contains("has no checks any more"),
+        "{notifications}"
+    );
+}
+
+#[test]
+fn a_human_can_run_the_checks_at_any_time_in_review() {
+    let board = Board::new(CHECKS);
+    let refused = board.fails(&["item", "check", "S-1"]);
+    assert!(refused.contains("only Review items"), "{refused}");
+
+    board.report();
+    let output = board.run(&["item", "check", "S-1", "--json"]);
+    assert!(!output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    assert_eq!(result["passed"], false);
+    assert_eq!(result["results"][1]["output"], "the cause");
+    assert_eq!(board.round()["state"], "failed");
+    assert_eq!(board.notifications(), "", "they are looking at it");
+
+    board.commit("ok");
+    let output = board.ok(&["item", "check", "S-1"]);
+    assert!(output.contains("2/2 DoD checks passed"), "{output}");
+    assert!(board.tab_commands().is_empty());
+
+    board.configure("");
+    let refused = board.fails(&["item", "check", "S-1"]);
+    assert!(refused.contains("has a `check`"), "{refused}");
+}
+
+#[test]
+fn doctor_tells_where_automatic_review_does_not_run() {
+    let doctor = |config: &str| {
+        let board = Board::new(config);
+        let output = board.ok(&["doctor"]);
+        let lines = output.lines().filter(|line| line.contains("review]"));
+        lines.map(str::to_string).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(doctor(CHECKS), "");
+    assert_eq!(
+        doctor(&format!("{AUTO}{CHECKS}")),
+        "[review]: OK (auto = true)"
+    );
+    assert!(doctor(AUTO).contains("[review]: WARNING auto has nothing to run"));
+    let both = doctor(&format!(
+        "{AUTO}[boards.demo.review]\nauto_done = true\n{CHECKS}"
+    ));
+    assert!(both.contains("[review]: OK"), "{both}");
+    assert!(
+        both.contains("[boards.demo.review]: WARNING auto does not run together with auto_done"),
+        "{both}"
+    );
+}

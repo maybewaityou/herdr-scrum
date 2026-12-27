@@ -14,6 +14,7 @@ use crate::store::migrations;
 
 mod agents;
 mod boards;
+mod checks;
 mod completion;
 mod error;
 mod events;
@@ -194,6 +195,8 @@ mod tests {
             include_str!("mod.rs"),
             include_str!("agents.rs"),
             include_str!("boards.rs"),
+            include_str!("checks.rs"),
+            include_str!("completion.rs"),
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),

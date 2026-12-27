@@ -156,7 +156,19 @@ pub fn tr(text: &'static str) -> &'static str {
         "Goal outcome" => "目标达成",
         "change" => "切换",
         "DoD" => "完成定义",
-        "checks run when you accept" => "接受时运行校验命令",
+        "accepting runs the checks not yet passed on this commit" => {
+            "接受时会运行在当前提交上尚未通过的校验"
+        }
+        "the checks are running; accept once they are done" => "校验正在运行；请等它们结束后再接受",
+        "checking" => "校验中",
+        "checks passed" => "校验已通过",
+        "checks failed" => "校验未通过",
+        "checks interrupted" => "校验被中断",
+        "the next sync starts them" => "由下一次同步启动",
+        "tab {}" => "标签页 {}",
+        "commit {}" => "提交 {}",
+        "they were stopped before the end" => "结束前被停止",
+        "their tab never ran them" => "标签页一直没有运行它们",
         "serves the Sprint Goal" => "服务于冲刺目标",
         "Agent review approved; verify the acceptance criteria." => {
             "Agent 审核已通过；请核对验收标准。"

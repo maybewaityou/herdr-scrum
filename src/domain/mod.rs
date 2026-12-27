@@ -1,5 +1,6 @@
 pub mod agent_sync;
 pub mod board;
+pub mod check;
 pub mod completion;
 pub mod dod;
 pub mod event;
@@ -17,9 +18,11 @@ pub use agent_sync::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, agent_settles_in, agent_sync_transition,
 };
 pub use board::Board;
+pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::Completion;
 pub use dod::{
-    DodCheckResult, DodEntryStatus, DodItem, DodStatus, DodVerdict, Enforce, parse_dod_verdicts,
+    CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, DodVerdict, Enforce,
+    parse_dod_verdicts, same_text,
 };
 pub use event::{EventKind, ItemEvent};
 pub use finalize::{FinalizeState, ItemFinalize};

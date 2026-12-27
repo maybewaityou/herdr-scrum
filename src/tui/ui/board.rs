@@ -11,8 +11,8 @@ use super::i18n::{fill, tr};
 use super::theme::{accent, on_accent, selection_bg};
 use super::{pending_label, truncate_chars};
 use crate::domain::{
-    Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint, SprintState,
-    Status,
+    CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint,
+    SprintState, Status,
 };
 use crate::tui::app::{BoardView, PendingOperation, SpawnKind, SprintView};
 
@@ -387,6 +387,12 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             Style::default().fg(Color::Yellow),
         ));
     }
+    if let Some(round) = view.checks.get(&item.id) {
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}{}", tr(round.state.label())),
+            Style::default().fg(check_color(round.state)),
+        )));
+    }
     if view.completions.get(&item.id) == Some(&Completion::Missing) {
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}⚠ {}", tr("no report")),
@@ -394,6 +400,14 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         )));
     }
     lines
+}
+
+pub(super) fn check_color(state: CheckState) -> Color {
+    match state {
+        CheckState::Pending | CheckState::Running | CheckState::Cancelled => Color::Yellow,
+        CheckState::Passed => Color::Green,
+        CheckState::Failed => Color::Red,
+    }
 }
 
 /// Map a terminal cell to a (column, card row), or `None` outside the board.

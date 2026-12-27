@@ -10,7 +10,7 @@ use crate::config::{AgentLanguage, FinalizeSettings};
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::start::{
-    StartOutcome, agent_name_base, agent_token, close_start_target, create_finalize_tab,
+    StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
 };
 use crate::service::worktree::started_base_branch;
@@ -189,7 +189,7 @@ pub fn request_finalize(
     let worktree_path = target.worktree_path();
     let cwd = worktree_path.as_deref().map(Path::new);
     let cwd = cwd.unwrap_or(&target.source);
-    let spawn = create_finalize_tab(store, &herdr, board, item, cwd, &label)?;
+    let spawn = create_side_tab(store, &herdr, board, item, cwd, &label)?;
 
     // Write the pending row before booting the agent: the TUI can then show
     // "finalizing…" as soon as the tab exists, instead of waiting for herdr to

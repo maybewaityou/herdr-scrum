@@ -178,8 +178,8 @@ impl App {
         }
     }
 
-    /// Stamp identifying the current Completion Report and review/finalize
-    /// round for an item.
+    /// Stamp identifying the current Completion Report, the review, finalize
+    /// and check rounds and the latest check run for an item.
     ///
     /// The detail overlay is a snapshot; comparing this before and after a
     /// reload lets a new report or an async verdict (`finalized`, `finalize
@@ -215,7 +215,19 @@ impl App {
             Some(Completion::Missing) => "missing".to_string(),
             None => String::new(),
         };
-        format!("{review}|{finalize}|{completion}")
+        let check = self
+            .view
+            .checks
+            .get(&item_id)
+            .map(|round| format!("{}:{}", round.id, round.state.as_str()))
+            .unwrap_or_default();
+        let checked_at = self
+            .view
+            .dod
+            .get(&item_id)
+            .and_then(|dod| dod.checked_at.as_deref())
+            .unwrap_or_default();
+        format!("{review}|{finalize}|{completion}|{check}|{checked_at}")
     }
 
     /// Reload an open detail overlay from the store, keeping its scroll offset.

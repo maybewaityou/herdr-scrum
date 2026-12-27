@@ -11,7 +11,7 @@ use ratatui::widgets::{
 use super::i18n::{Locale, fill, locale, status_label, tr};
 use super::theme::accent;
 use super::{active_style, centered_rect, centered_rect_fixed};
-use crate::domain::{Completion, DodEntryStatus, DodStatus, GoalOutcome, Sprint};
+use crate::domain::{CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome, Sprint};
 use crate::tui::app::{
     BatchMovePicker, CloseSprintPreview, MovePicker, PendingArchive, PromptPreview, SprintHistory,
     SprintView,
@@ -66,6 +66,7 @@ pub(super) fn draw_done_modal(
     agent_approved: bool,
     completion: Option<&Completion>,
     dod: Option<&DodStatus>,
+    checks_running: bool,
     area: Rect,
 ) {
     let mut lines = vec![
@@ -98,10 +99,17 @@ pub(super) fn draw_done_modal(
             lines.push(dod_entry_line(entry));
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
-            lines.push(Line::from(Span::styled(
-                tr("checks run when you accept"),
-                Style::default().fg(Color::DarkGray),
-            )));
+            lines.push(if checks_running {
+                Line::from(Span::styled(
+                    tr("the checks are running; accept once they are done"),
+                    Style::default().fg(Color::Yellow),
+                ))
+            } else {
+                Line::from(Span::styled(
+                    tr("accepting runs the checks not yet passed on this commit"),
+                    Style::default().fg(Color::DarkGray),
+                ))
+            });
         }
     }
     lines.push(Line::from(""));
@@ -143,6 +151,22 @@ pub(super) fn dod_entry_line(entry: &DodEntryStatus) -> Line<'static> {
         Span::raw(entry.text.clone()),
         Span::styled(suffix, Style::default().fg(Color::DarkGray)),
     ])
+}
+
+/// Why a check failed: the command and the end of its output.
+pub(super) fn check_failure_lines(failure: &CheckFailure, count: usize) -> Vec<Line<'static>> {
+    let summary = format!("      {}", failure.summary());
+    let output = failure
+        .last_lines(count)
+        .into_iter()
+        // A terminal cell cannot hold a tab.
+        .map(|line| format!("      │ {}", line.replace('\t', "    ")));
+    std::iter::once(Line::from(Span::styled(
+        summary,
+        Style::default().fg(Color::Red),
+    )))
+    .chain(output.map(|line| Line::from(Span::styled(line, Style::default().fg(Color::Gray)))))
+    .collect()
 }
 
 pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {

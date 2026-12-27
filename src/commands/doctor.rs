@@ -37,6 +37,7 @@ pub fn run() -> anyhow::Result<()> {
             println!("agent language: {}", config.agent_language().label());
             report_dod(config);
             report_dor(&config.dor);
+            report_automatic_review(config);
             report_facilitator(config);
             report_unknown_boards(config);
         }
@@ -130,6 +131,36 @@ fn report_dod(config: &config::Config) {
             );
         } else {
             println!("[{name}]: WARNING {}", problems.join("; "));
+        }
+    }
+}
+
+/// Where Automatic Review is on, whether it has something to do.
+fn report_automatic_review(config: &config::Config) {
+    let mut boards: Vec<_> = config
+        .boards
+        .iter()
+        .filter(|(_, board)| board.review.auto.is_some() || board.review.auto_done.is_some())
+        .map(|(slug, _)| (format!("boards.{slug}.review"), slug.as_str()))
+        .collect();
+    boards.sort();
+    // No board has an empty slug, so that gives the settings all of them share.
+    boards.insert(0, ("review".to_string(), ""));
+
+    for (name, slug) in boards {
+        let review = config.review_for(slug);
+        if review.conflicts() {
+            println!(
+                "[{name}]: WARNING auto does not run together with auto_done, which would \
+                 take items to Done without a human; turn one of them off"
+            );
+        } else if review.automatic() && !config.dod_for(slug).gate_active() {
+            println!(
+                "[{name}]: WARNING auto has nothing to run; the Definition of Done has no \
+                 checks or enforce = off"
+            );
+        } else if review.automatic() {
+            println!("[{name}]: OK (auto = true)");
         }
     }
 }

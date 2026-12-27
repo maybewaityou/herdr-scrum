@@ -18,6 +18,7 @@
 - Agent 状态一变就会回传到看板,看板关着也一样,但 **Done 默认必须由人工确认**。可选地为 Review
   工作项启动独立的 Agent 审核;审核通过仍可保留人工确认,或通过
   `review.auto_done` 直接接受。
+- 可选:Agent 一报告完工,就在看得见的标签页里运行完成定义的校验(`[review] auto`)
 - 接受之前,用你自己选的 diff 工具查看工作项的改动
 - 可选的 Review → Done 收尾门禁:配置的 Agent 先把 worktree 分支与基础分支合在一起测试,
   随后由 CLI 合并、移除 worktree、把工作项移入 Done,最后关闭实现 agent 的 workspace/tab/pane。
@@ -146,6 +147,7 @@ herdr-scrum item move S-1 in-progress
 herdr-scrum item move S-1 review
 herdr-scrum item move S-1 review --summary "加了重试;测试通过"   # Completion Report
 herdr-scrum item move S-1 review --summary-file -   # 从标准输入读取总结
+herdr-scrum item check S-1              # 在 Review 中运行完成定义的校验
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1
@@ -598,11 +600,24 @@ enforce = "block"
 
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
-- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验记录为 `dod_checked` 事件。
-- `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。
+- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。`--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
+- 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
+- `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
 - `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。
 
 启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
+
+#### 自动审核(Automatic Review)
+
+在 `[review]` 里设置 `auto = true`(只对一个看板启用时写在 `[boards.<slug>.review]` 里),校验就不必等到接受时才运行。工作项移到 Review 时,不管是 Agent 提交[完工报告](#完工报告completion-report)还是你自己移动,校验都会马上在 Herdr 里单独的标签页中运行,你可以看着它们跑:
+
+- 卡片先显示「校验中」,然后显示「校验已通过」或「校验未通过」。通过后标签页自动关闭;未通过的会一直开着,直到工作项离开 Review 或重新校验。
+- 不管结果如何,工作项都留在 Review。有校验失败且 `notifications.enabled` 开启时,你会收到通知。可以用 [`item rework`](#返工rework) 退回,也可以让 Agent 修好后重新报告,校验会在新提交上再运行。
+- Agent 没有报告、只是停下的工作项不会校验,因为它可能只是有问题要问。
+- Agent 所在的沙箱可能访问不到 Herdr。这时由下一次同步打开标签页,事件钩子、TUI 和 `sync` 都会同步。
+- 校验正在运行的工作项不能接受,除非加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
+
+`item check S-1` 在你自己的终端里运行校验,`auto` 没开也能用,有校验失败时以错误退出。自动审核要求至少一条带 `check`,且 `enforce` 不为 `off`。它不会和 `auto_done` 同时生效,否则工作项可能不经过你就进入 Done;遇到这种设置 `doctor` 会提示。
 
 ### 冲刺时间盒、范围与流动
 
@@ -744,6 +759,7 @@ command = "my-notifier"
 
 [review]
 agent = "codex"     # 默认审核 Agent;未设置时回退到 default_agent_kind,再回退到 claude
+auto = false        # true:工作项一报告完工就运行完成定义的校验
 auto_done = false   # true:Agent 审核通过后直接从 Review 进入 Done
 
 [worktree]
@@ -818,6 +834,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item start`(多个 key) | Space 标记后,`s` 一起启动 |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单) |
 | — | `D`(工作项的改动;见[查看改动](#查看改动)) |
+| `item check` | —(自动审核会运行校验,按 `d` 接受时也会) |
 | `item rework` | 在 Review 卡片上按 `w`(表单预填审核意见或合并失败原因) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
 | `item prompt` | `p`(向已关联的 Agent 发送消息) |

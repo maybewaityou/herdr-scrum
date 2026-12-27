@@ -1,0 +1,426 @@
+//! Check rounds: runs of the Definition of Done checks of items in Review.
+//!
+//! Several processes work on a round: the one that moves the item, whichever
+//! sync gets to open its tab, and the one in that tab. Every step therefore
+//! only takes effect while the round is in the state it starts from, and says
+//! whether it did.
+
+use std::collections::HashMap;
+
+use rusqlite::{OptionalExtension, Row, params};
+
+use super::error::StoreError;
+use super::goals::insert_dod_check;
+use super::items::query_item;
+use super::{Store, now_rfc3339};
+use crate::domain::{CheckRound, CheckState, DodCheckResult, EventKind, Status};
+
+const CHECK_COLUMNS: &str = "c.id, c.item_id, c.state, c.requested_at, c.opened_at, \
+                             c.workspace_id, c.tab_id, c.head_commit, c.note, c.finished_at";
+
+fn map_check(row: &Row<'_>) -> rusqlite::Result<CheckRound> {
+    let state: String = row.get("state")?;
+    Ok(CheckRound {
+        id: row.get("id")?,
+        item_id: row.get("item_id")?,
+        state: CheckState::parse(&state).unwrap_or(CheckState::Cancelled),
+        requested_at: row.get("requested_at")?,
+        opened_at: row.get("opened_at")?,
+        workspace_id: row.get("workspace_id")?,
+        tab_id: row.get("tab_id")?,
+        commit: row.get("head_commit")?,
+        note: row.get("note")?,
+        finished_at: row.get("finished_at")?,
+    })
+}
+
+impl Store {
+    /// Ask for the checks of an item in Review, whose checkout is at `commit`.
+    ///
+    /// A round that is still open serves the request, unless it already runs on
+    /// something else. A new one takes the place of the earlier ones.
+    pub fn request_check(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        commit: Option<&str>,
+    ) -> Result<CheckRound, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.archived_at.is_some() {
+            return Err(StoreError::ItemArchived(item.key));
+        }
+        if item.status != Status::Review {
+            return Err(StoreError::ItemNotInReview(item.status));
+        }
+        let open = tx
+            .query_row(
+                &format!(
+                    "SELECT {CHECK_COLUMNS} FROM item_check c
+                     WHERE c.item_id = ?1 AND c.state IN ('pending', 'running')"
+                ),
+                [item.id],
+                map_check,
+            )
+            .optional()?;
+        if let Some(open) = open
+            && (open.state == CheckState::Pending
+                || (commit.is_some() && open.commit.as_deref() == commit))
+        {
+            return Ok(open);
+        }
+
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE item_check
+             SET state = 'cancelled', finished_at = ?1, note = 'replaced by a new request'
+             WHERE item_id = ?2 AND state = 'running'",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "UPDATE item_check SET superseded_at = ?1
+             WHERE item_id = ?2 AND superseded_at IS NULL",
+            params![now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_check (item_id, requested_at) VALUES (?1, ?2)",
+            params![item.id, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        let round = tx.query_row(
+            &format!("SELECT {CHECK_COLUMNS} FROM item_check c WHERE c.id = ?1"),
+            [id],
+            map_check,
+        )?;
+        tx.commit()?;
+        Ok(round)
+    }
+
+    /// Get to be the only process that opens a tab for a round.
+    pub fn claim_check(&self, id: i64) -> Result<bool, StoreError> {
+        let claimed = self.conn.execute(
+            "UPDATE item_check SET opened_at = ?1
+             WHERE id = ?2 AND state = 'pending' AND opened_at IS NULL",
+            params![now_rfc3339(), id],
+        )?;
+        Ok(claimed == 1)
+    }
+
+    /// Give a claimed round back, because no tab could be opened.
+    pub fn release_check(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_check SET opened_at = NULL, workspace_id = NULL, tab_id = NULL
+             WHERE id = ?1 AND state = 'pending'",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_check_tab(
+        &self,
+        id: i64,
+        workspace_id: &str,
+        tab_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_check SET workspace_id = ?1, tab_id = ?2 WHERE id = ?3",
+            params![workspace_id, tab_id, id],
+        )?;
+        Ok(())
+    }
+
+    /// Forget the tab of a round after it was closed (or was already gone).
+    pub fn clear_check_tab(&self, id: i64) -> Result<(), StoreError> {
+        self.conn
+            .execute("UPDATE item_check SET tab_id = NULL WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Get to be the only process that runs the checks of a round.
+    pub fn begin_check(&self, id: i64) -> Result<bool, StoreError> {
+        let begun = self.conn.execute(
+            "UPDATE item_check SET state = 'running' WHERE id = ?1 AND state = 'pending'",
+            [id],
+        )?;
+        Ok(begun == 1)
+    }
+
+    pub fn set_check_commit(&self, id: i64, commit: Option<&str>) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_check SET head_commit = ?1 WHERE id = ?2",
+            params![commit, id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether anyone still waits for the result of a running round.
+    pub fn check_is_running(&self, id: i64) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item_check WHERE id = ?1 AND state = 'running')",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// End a running round with its results.
+    pub fn finish_check(
+        &mut self,
+        round: &CheckRound,
+        results: &[DodCheckResult],
+    ) -> Result<bool, StoreError> {
+        let state = if results.iter().all(|result| result.passed) {
+            CheckState::Passed
+        } else {
+            CheckState::Failed
+        };
+        let tx = self.write_tx()?;
+        let finished = tx.execute(
+            "UPDATE item_check SET state = ?1, finished_at = ?2, head_commit = ?3
+             WHERE id = ?4 AND state = 'running'",
+            params![
+                state.as_str(),
+                now_rfc3339(),
+                results.iter().find_map(|result| result.commit.as_deref()),
+                round.id
+            ],
+        )?;
+        if finished == 1 {
+            insert_dod_check(&tx, round.item_id, results)?;
+        }
+        tx.commit()?;
+        Ok(finished == 1)
+    }
+
+    /// End an open round that will never have a result.
+    pub fn interrupt_check(&mut self, round: &CheckRound, note: &str) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        // The state it was seen in: a round that is running by now is fine.
+        let interrupted = tx.execute(
+            "UPDATE item_check SET state = 'cancelled', finished_at = ?1, note = ?2
+             WHERE id = ?3 AND state = ?4",
+            params![now, note, round.id, round.state.as_str()],
+        )?;
+        if interrupted == 1 {
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    round.item_id,
+                    now,
+                    EventKind::DodCheckInterrupted.as_str(),
+                    note
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(interrupted == 1)
+    }
+
+    /// The round that is about the item as it is now, open or finished. Leaving
+    /// Review ends that, like for a review round.
+    pub fn current_check(&self, item_id: i64) -> Result<Option<CheckRound>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {CHECK_COLUMNS} FROM item_check c
+                     WHERE c.item_id = ?1 AND c.superseded_at IS NULL
+                     ORDER BY c.id DESC LIMIT 1"
+                ),
+                [item_id],
+                map_check,
+            )
+            .optional()?)
+    }
+
+    /// [`Store::current_check`] of every item on a board, by item id.
+    pub fn current_checks(&self, board_id: i64) -> Result<HashMap<i64, CheckRound>, StoreError> {
+        let rounds = self.checks_where(board_id, "c.superseded_at IS NULL")?;
+        Ok(rounds
+            .into_iter()
+            .map(|(_, round)| (round.item_id, round))
+            .collect())
+    }
+
+    /// Rounds without a result, with the keys of their items.
+    pub fn open_checks(&self, board_id: i64) -> Result<Vec<(String, CheckRound)>, StoreError> {
+        self.checks_where(
+            board_id,
+            "c.state IN ('pending', 'running') AND i.archived_at IS NULL",
+        )
+    }
+
+    /// Rounds whose tab nobody needs any more. What a failed or interrupted one
+    /// shows is of use until the item leaves Review or the board, or is checked
+    /// again.
+    pub fn checks_with_unused_tabs(&self, board_id: i64) -> Result<Vec<CheckRound>, StoreError> {
+        let rounds = self.checks_where(
+            board_id,
+            "c.tab_id IS NOT NULL
+             AND (c.state = 'passed' OR c.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL)",
+        )?;
+        Ok(rounds.into_iter().map(|(_, round)| round).collect())
+    }
+
+    fn checks_where(
+        &self,
+        board_id: i64,
+        condition: &str,
+    ) -> Result<Vec<(String, CheckRound)>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.key, {CHECK_COLUMNS} FROM item_check c
+             JOIN item i ON i.id = c.item_id
+             WHERE i.board_id = ?1 AND ({condition})
+             ORDER BY c.id"
+        ))?;
+        let rows = stmt.query_map([board_id], |row| Ok((row.get("key")?, map_check(row)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Results of checks that have passed on `commit`, from any earlier run.
+    pub fn passed_checks(
+        &self,
+        item_id: i64,
+        commit: &str,
+    ) -> Result<Vec<DodCheckResult>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT payload_json FROM item_event
+             WHERE item_id = ?1 AND kind = 'dod_checked' AND payload_json IS NOT NULL",
+        )?;
+        let payloads = stmt.query_map([item_id], |row| row.get::<_, String>(0))?;
+        let mut passed = Vec::new();
+        for payload in payloads {
+            let results: Vec<DodCheckResult> = serde_json::from_str(&payload?).unwrap_or_default();
+            passed.extend(
+                results
+                    .into_iter()
+                    .filter(|result| result.passed && result.commit.as_deref() == Some(commit)),
+            );
+        }
+        Ok(passed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::{Board, Item};
+    use crate::store::sqlite::test_support::*;
+
+    fn in_review() -> (Store, Board, Item) {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        (store, board, item)
+    }
+
+    fn result(text: &str, passed: bool, commit: Option<&str>) -> DodCheckResult {
+        DodCheckResult {
+            text: text.to_string(),
+            command: "true".to_string(),
+            passed,
+            exit_code: Some(i32::from(!passed)),
+            output: String::new(),
+            commit: commit.map(str::to_string),
+        }
+    }
+
+    fn state(store: &Store, item: &Item) -> Option<CheckState> {
+        let round = store.current_check(item.id).expect("current round");
+        round.map(|round| round.state)
+    }
+
+    #[test]
+    fn one_process_opens_the_tab_and_one_runs_the_checks() {
+        let (mut store, board, item) = in_review();
+        let round = store.request_check(board.id, &item.key, None).unwrap();
+        let again = store.request_check(board.id, &item.key, None).unwrap();
+        assert_eq!(round, again, "still waiting, so nothing to add");
+
+        assert!(store.claim_check(round.id).unwrap());
+        assert!(!store.claim_check(round.id).unwrap(), "somebody has it");
+        store.release_check(round.id).unwrap();
+        assert!(store.claim_check(round.id).unwrap(), "the next one's turn");
+        store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
+
+        assert!(store.begin_check(round.id).unwrap());
+        assert!(!store.begin_check(round.id).unwrap());
+
+        let results = [result("a", true, Some("abc")), result("b", false, None)];
+        assert!(store.finish_check(&round, &results).unwrap());
+        assert!(!store.finish_check(&round, &results).unwrap());
+        assert_eq!(state(&store, &item), Some(CheckState::Failed));
+        let (_, recorded) = store.latest_dod_check(item.id).unwrap().expect("event");
+        assert_eq!(recorded, results);
+        let passed = store.passed_checks(item.id, "abc").unwrap();
+        assert_eq!(passed, results[..1]);
+        assert!(store.passed_checks(item.id, "def").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_new_report_replaces_a_run_on_an_older_commit() {
+        let (mut store, board, item) = in_review();
+        let old = store.request_check(board.id, &item.key, None).unwrap();
+        store.set_check_tab(old.id, "w9", Some("w9:t2")).unwrap();
+        store.begin_check(old.id).unwrap();
+        store.set_check_commit(old.id, Some("abc")).unwrap();
+
+        let mut request = |commit| store.request_check(board.id, &item.key, commit).unwrap().id;
+        assert_eq!(request(Some("abc")), old.id, "that is being checked");
+        let new = request(Some("def"));
+        assert_ne!(new, old.id);
+
+        assert!(!store.check_is_running(old.id).unwrap());
+        assert!(!store.finish_check(&old, &[]).unwrap(), "too late");
+        assert_eq!(state(&store, &item), Some(CheckState::Pending));
+        let unused = store.checks_with_unused_tabs(board.id).unwrap();
+        assert_eq!(unused.len(), 1);
+        assert_eq!(unused[0].id, old.id);
+    }
+
+    #[test]
+    fn leaving_review_ends_a_round_and_releases_its_tab() {
+        let (mut store, board, item) = in_review();
+        let round = store.request_check(board.id, &item.key, None).unwrap();
+        store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
+        store.begin_check(round.id).unwrap();
+        let failed = [result("a", false, None)];
+        store.finish_check(&round, &failed).unwrap();
+        assert!(store.checks_with_unused_tabs(board.id).unwrap().is_empty());
+
+        store
+            .move_item(board.id, &item.key, Status::InProgress)
+            .unwrap();
+        assert_eq!(state(&store, &item), None);
+        assert_eq!(store.checks_with_unused_tabs(board.id).unwrap().len(), 1);
+        store.clear_check_tab(round.id).unwrap();
+        assert!(store.checks_with_unused_tabs(board.id).unwrap().is_empty());
+        assert!(store.request_check(board.id, &item.key, None).is_err());
+
+        store
+            .move_item(board.id, &item.key, Status::Review)
+            .unwrap();
+        let round = store.request_check(board.id, &item.key, None).unwrap();
+        store.move_item(board.id, &item.key, Status::Done).unwrap();
+        assert!(!store.begin_check(round.id).unwrap(), "nobody waits for it");
+        assert!(store.open_checks(board.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_round_is_only_interrupted_in_the_state_it_was_seen_in() {
+        let (mut store, board, item) = in_review();
+        let round = store.request_check(board.id, &item.key, None).unwrap();
+        store.begin_check(round.id).unwrap();
+        assert!(!store.interrupt_check(&round, "never began").unwrap());
+
+        let (_, round) = store.open_checks(board.id).unwrap().remove(0);
+        assert!(store.interrupt_check(&round, "it was stopped").unwrap());
+        assert_eq!(state(&store, &item), Some(CheckState::Cancelled));
+        let events = store.events_for_item(item.id).unwrap();
+        let event = events.last().expect("event");
+        assert!(event.is(EventKind::DodCheckInterrupted));
+        assert_eq!(event.note.as_deref(), Some("it was stopped"));
+    }
+}

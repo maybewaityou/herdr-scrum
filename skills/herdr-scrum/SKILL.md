@@ -285,8 +285,12 @@ the same command adds the report.
 
 If your brief lists a **Definition of Done**, every entry must hold before you
 move to Review: run each listed check command and fix failures first. The
-board may run those checks again when the item is accepted and refuse Done
-while one fails.
+board runs those checks again, on some boards as soon as you report: the command
+then prints `running the DoD checks in tab ...` or `the next sync starts the DoD
+checks`. Either way your report is saved and you are done; do not wait for them.
+Commit before you report: a result only counts for a commit, so a clean checkout
+spares the human a second run. If you are asked to fix a failed check, read
+`item show S-12` (`check_failure` in `--json`), fix it, commit and report again.
 
 In `worktree` mode, commit the work on the item's branch before moving it to
 Review: the reviewer diff and the finalize merge only see commits, and
@@ -446,6 +450,7 @@ machine-readable view.
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --summary "..." --json` |
+| Run the DoD checks | `item check S-12 --json` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |

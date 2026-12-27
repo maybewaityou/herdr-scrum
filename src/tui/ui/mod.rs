@@ -8,7 +8,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 
-use crate::domain::ReviewState;
+use crate::domain::{CheckState, ReviewState};
 use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation};
 
@@ -199,7 +199,10 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal) {
                     .is_some_and(|review| review.state == ReviewState::Approved);
                 let completion = item.and_then(|item| view.completions.get(&item.id));
                 let dod = item.and_then(|item| view.dod.get(&item.id));
-                draw_done_modal(frame, key, approved, completion, dod, area);
+                let checks_running = item
+                    .and_then(|item| view.checks.get(&item.id))
+                    .is_some_and(|round| round.state == CheckState::Running);
+                draw_done_modal(frame, key, approved, completion, dod, checks_running, area);
             }
         }
         Modal::PendingArchive => {
