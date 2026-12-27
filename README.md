@@ -1182,7 +1182,8 @@ that have it on. It reads the configuration each time, so changes apply at once.
 - While Herdr is not running, it does nothing. A standup digest that became due in
   the meantime follows later the same day.
 - It asks one Herdr session, the one you install it from, or the default session if
-  you do so outside Herdr. The Facilitator looks at the items of all sessions.
+  you do so outside Herdr without `HERDR_SESSION`. The Facilitator looks at the items
+  of all sessions.
 - It finds `herdr`, `git` and your notifier with the `PATH` of the shell that you
   install it from. If one of them moves elsewhere, run `watch install` again.
 - On Linux, user timers only run while you are logged in, unless you enable
@@ -1492,7 +1493,12 @@ first.
 
 A sync only judges the agents of the Herdr session it runs in. Items whose agent
 was started in another session stay as they are until something syncs there, and so
-does their Automatic Review. The board shows the state of all of them.
+does their Automatic Review. The same goes for a Reviewer or Finalizer, which can run in
+another session than the item's agent: it belongs to the session that you started it
+from. The board shows the state of all of them.
+
+What you start or link outside Herdr belongs to the session that the `herdr` command
+uses there: the default one, or the one that `HERDR_SESSION` names.
 
 With `notifications.enabled = true` you get a desktop notification when an item needs
 you; see [Notifications](#notifications).

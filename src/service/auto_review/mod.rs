@@ -888,7 +888,9 @@ impl<'a> Conductor<'a> {
         let dir = checkout_dir(self.board, self.config, item)?;
         let label = format!("{} · {what}", item_label(item));
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
-        if let Some(old) = &review.tab_id {
+        if let Some(old) = &review.tab_id
+            && self.store.auto_review_tab_is_here(review.id)?
+        {
             // Its step is long done; only one tab is kept on record.
             let _ = super::board_pane::close_tab(herdr, old);
         }

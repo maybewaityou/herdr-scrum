@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 28;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -166,6 +166,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 27 {
         add_columns(conn, SCHEMA_V27_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 27)?;
+    }
+
+    if version < 28 {
+        add_columns(conn, SCHEMA_V28_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -732,4 +737,18 @@ const SCHEMA_V26_COLUMNS: &[(&str, &str, &str)] = &[
 const SCHEMA_V27_COLUMNS: &[(&str, &str, &str)] = &[
     ("item_finalize", "briefed_at", "TEXT"),
     ("item_finalize", "stopped_at", "TEXT"),
+];
+
+/// v28 (M14) records in which Herdr session a round has its agent or its tab, as
+/// the socket of that session. It need not be the one of the item: a human can
+/// start a Reviewer or a Finalizer from any session, and a Rework can take the item
+/// to another one while the tabs of its rounds are still open.
+///
+/// Rounds from before the upgrade do not have it, and are taken to be where the item
+/// is. Like the rest of these rounds, it is not backed up or restored.
+const SCHEMA_V28_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_review", "herdr_socket", "TEXT"),
+    ("item_finalize", "herdr_socket", "TEXT"),
+    ("item_check", "herdr_socket", "TEXT"),
+    ("auto_review", "herdr_socket", "TEXT"),
 ];

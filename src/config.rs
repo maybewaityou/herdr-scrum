@@ -1241,18 +1241,22 @@ thread_local! {
         std::cell::RefCell::new("no-herdr-in-unit-tests".to_string());
 }
 
-/// The socket of the Herdr server this process runs in, `None` outside Herdr.
+/// The socket of the Herdr server that the `herdr` command talks to from here.
+/// Outside Herdr that is the session `HERDR_SESSION`, or the default one.
 ///
 /// Every Herdr session is a server of its own and numbers its panes from
 /// `w1:p1`, while all of them share this plugin and its database.
-pub fn own_herdr_socket() -> Option<String> {
-    std::env::var("HERDR_SOCKET_PATH").ok()
-}
-
-/// The socket of the Herdr server that the `herdr` command talks to from here:
-/// outside Herdr that of the default session.
 pub fn socket_path() -> PathBuf {
-    env_path("HERDR_SOCKET_PATH").unwrap_or_else(|| xdg_config_home().join("herdr/herdr.sock"))
+    if let Some(socket) = env_path("HERDR_SOCKET_PATH") {
+        return socket;
+    }
+    let herdr = xdg_config_home().join("herdr");
+    match env_path("HERDR_SESSION") {
+        Some(session) if session.as_os_str() != "default" => {
+            herdr.join("sessions").join(session).join("herdr.sock")
+        }
+        _ => herdr.join("herdr.sock"),
+    }
 }
 
 pub fn xdg_config_home() -> PathBuf {

@@ -366,6 +366,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   knows its own agents, and such an agent looked as if it had exited. Automatic Review
   goes on in the session of the item's agent; the board shows its state, and that of the
   checks, in every session.
+- The same holds for items started or linked outside Herdr, and for Reviewers and
+  Finalizers that you start from another session than that of the item. Such an item
+  belonged to every session, and such a Reviewer or Finalizer to the session of the
+  item. Now each records the session that it was started in, and only a sync there says
+  that it has exited or closes its tab. The database moves to schema v28. What was
+  started before the upgrade is treated as before.
+- Outside Herdr, `HERDR_SESSION` selects the session for `watch install` and `doctor` as
+  it does for the `herdr` command. They always took the default session.
 - The TUI no longer misses what another process writes while it reloads. Such a
   change, for example a verdict or a move by an agent, only appeared with the next
   periodic reload, up to `[ui] refresh_secs` (default 10 seconds) later.

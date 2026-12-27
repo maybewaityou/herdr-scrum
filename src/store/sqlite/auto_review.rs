@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::agents::{on_this_server, this_server};
+use super::agents::{round_on_this_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
@@ -25,6 +25,14 @@ use crate::domain::{
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
                        a.reason, a.stop_cause, a.note, a.opened_at, a.workspace_id, a.tab_id";
+
+/// SQL: the Herdr server with the tab of the Automatic Review `a`.
+const TAB_SERVER: &str = "a.herdr_socket";
+
+/// SQL: the Herdr server with the Reviewer that the Automatic Review `a` waits for.
+/// Whatever else there is to do is up to the server of the item.
+const REVIEWER_SERVER: &str = "(SELECT r.herdr_socket FROM item_review r
+                                WHERE r.id = a.review_id AND r.state = 'pending')";
 
 fn map_auto_review(row: &Row<'_>) -> rusqlite::Result<AutoReview> {
     let step: String = row.get("step")?;
@@ -574,7 +582,8 @@ impl Store {
     /// Give a claimed step back, because no tab could be opened.
     pub fn release_auto_review(&self, review: &AutoReview) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE auto_review SET opened_at = NULL, workspace_id = NULL, tab_id = NULL
+            "UPDATE auto_review
+             SET opened_at = NULL, workspace_id = NULL, tab_id = NULL, herdr_socket = NULL
              WHERE id = ?1 AND step = ?2",
             params![review.id, review.step.as_str()],
         )?;
@@ -588,10 +597,24 @@ impl Store {
         tab_id: Option<&str>,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE auto_review SET workspace_id = ?1, tab_id = ?2 WHERE id = ?3",
-            params![workspace_id, tab_id, id],
+            "UPDATE auto_review SET workspace_id = ?1, tab_id = ?2, herdr_socket = ?3
+             WHERE id = ?4",
+            params![workspace_id, tab_id, this_server(), id],
         )?;
         Ok(())
+    }
+
+    /// Whether the tab of an Automatic Review is one of this Herdr session.
+    pub fn auto_review_tab_is_here(&self, id: i64) -> Result<bool, StoreError> {
+        let here = round_on_this_server(TAB_SERVER);
+        Ok(self.conn.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM auto_review a JOIN item i ON i.id = a.item_id
+                                WHERE a.id = ?1 AND {here})"
+            ),
+            params![id, this_server()],
+            |row| row.get(0),
+        )?)
     }
 
     /// Forget a tab after it was closed (or was already gone).
@@ -637,7 +660,7 @@ impl Store {
     ) -> Result<Vec<(String, AutoReview)>, StoreError> {
         self.auto_reviews_where(
             board_id,
-            Some(this_server()),
+            Some(REVIEWER_SERVER),
             "a.superseded_at IS NULL AND i.archived_at IS NULL AND i.status = 'review'
              AND a.step NOT IN ('approved', 'stopped')",
         )
@@ -652,7 +675,7 @@ impl Store {
     ) -> Result<Vec<AutoReview>, StoreError> {
         let reviews = self.auto_reviews_where(
             board_id,
-            Some(this_server()),
+            Some(TAB_SERVER),
             "a.tab_id IS NOT NULL
              AND (a.step IN ('reviewing', 'approved')
                   OR a.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL)",
@@ -660,20 +683,21 @@ impl Store {
         Ok(reviews.into_iter().map(|(_, review)| review).collect())
     }
 
-    /// With a `server`, only those of the items that it can know about.
+    /// With a `server`, which is SQL, only those for which it is this one.
     fn auto_reviews_where(
         &self,
         board_id: i64,
-        server: Option<String>,
+        server: Option<&str>,
         condition: &str,
     ) -> Result<Vec<(String, AutoReview)>, StoreError> {
-        let here = on_this_server();
+        let here = round_on_this_server(server.unwrap_or("NULL"));
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {COLUMNS} FROM auto_review a
              JOIN item i ON i.id = a.item_id
              WHERE i.board_id = ?1 AND ({condition}) AND (?2 IS NULL OR {here})
              ORDER BY a.id"
         ))?;
+        let server = server.map(|_| this_server());
         let rows = stmt.query_map(params![board_id, server], |row| {
             Ok((row.get("key")?, map_auto_review(row)?))
         })?;
@@ -830,6 +854,62 @@ mod tests {
         }
         let unused = store.auto_reviews_with_unused_tabs(board.id).unwrap();
         assert!(unused.is_empty(), "that tab is somebody else's");
+    }
+
+    #[test]
+    fn a_tab_is_only_closed_in_the_session_that_has_it() {
+        for (link, round, is_here) in whereabouts() {
+            let (mut store, board, item) = in_review();
+            let review = store.start_auto_review(item.id, None, CHECKING).unwrap();
+            store
+                .set_auto_review_tab(review.id, "w9", Some("w9:t2"))
+                .unwrap();
+            link_in_session(&store, item.id, link.as_deref());
+            rounds_in_session(&store, item.id, round.as_deref());
+            let known = store.auto_review_tab_is_here(review.id).unwrap();
+            assert_eq!(known, is_here, "{link:?} {round:?}");
+            store
+                .move_item(board.id, &item.key, Status::InProgress)
+                .unwrap();
+            let unused = store.auto_reviews_with_unused_tabs(board.id).unwrap();
+            assert_eq!(!unused.is_empty(), is_here, "{link:?} {round:?}");
+        }
+    }
+
+    /// Only the session of the Reviewer can tell whether it is still there. What
+    /// follows from its verdict is up to the session of the item.
+    #[test]
+    fn a_reviewer_is_waited_for_in_its_own_session() {
+        for (link, round, is_here) in whereabouts() {
+            let (mut store, board, item) = in_review();
+            let asking = store
+                .start_auto_review(item.id, None, FirstStep::Asking)
+                .unwrap();
+            start_test_review_for(&mut store, board.id, &item.key, Some(asking.id));
+            let next = NextStep::Reviewing { commit: None };
+            assert!(store.step_auto_review(&asking, next, true).unwrap());
+            link_in_session(&store, item.id, link.as_deref());
+            rounds_in_session(&store, item.id, round.as_deref());
+            let open = store.open_auto_reviews(board.id).unwrap();
+            assert_eq!(!open.is_empty(), is_here, "{link:?} {round:?}");
+
+            let rejected = ReviewVerdict::Rejected;
+            let (note, entries) = (Some("no tests"), EntryVerdicts::default());
+            store
+                .finish_review(
+                    board.id,
+                    &item.key,
+                    rejected,
+                    note,
+                    "secret-token",
+                    false,
+                    entries,
+                )
+                .unwrap();
+            let open = store.open_auto_reviews(board.id).unwrap();
+            let item_is_here = link.as_deref() != ELSEWHERE;
+            assert_eq!(!open.is_empty(), item_is_here, "{link:?} {round:?}");
+        }
     }
 
     /// Automatic Review stopped for `cause` while its Reviewer, whose round is

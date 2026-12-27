@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
-use super::agents::{AgentStateUpdate, clear_link, on_this_server, this_server};
+use super::agents::{AgentStateUpdate, clear_link, round_on_this_server, this_server};
 use super::auto_review::{Unmerged, accepted_by, end_for_human, return_next};
 use super::error::StoreError;
 use super::events::events_of;
@@ -209,8 +209,8 @@ impl Store {
             "INSERT INTO item_finalize
                (item_id, agent, pane_id, workspace_id, tab_id, token, base_ref,
                 head_ref, worktree_path, source_checkout, requested_at, state,
-                reviewed_commit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12)",
+                reviewed_commit, herdr_socket)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, ?13)",
             params![
                 item.id,
                 request.agent,
@@ -223,7 +223,8 @@ impl Store {
                 request.worktree_path,
                 request.source_checkout,
                 now,
-                reviewed_commit
+                reviewed_commit,
+                this_server()
             ],
         )?;
         let finalize_id = tx.last_insert_rowid();
@@ -472,7 +473,7 @@ impl Store {
     /// that left older tabs behind are cleaned up too. The cleanup pass nulls
     /// `tab_id` after closing so the row is not revisited.
     pub fn finalizes_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemFinalize>, StoreError> {
-        let here = on_this_server();
+        let here = round_on_this_server("f.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
@@ -505,7 +506,7 @@ impl Store {
         &self,
         board_id: i64,
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
-        let here = on_this_server();
+        let here = round_on_this_server("f.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
@@ -1002,14 +1003,28 @@ mod tests {
 
     #[test]
     fn what_a_finalizer_of_another_session_does_is_not_known() {
-        let mut store = store();
-        let board = board(&mut store);
-        let item = finalizing(&mut store, board.id);
-        run_in_another_session(&store, item.id);
-        // An agent there may have the same pane as one here.
-        let live = finalizer("idle");
-        let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
-        assert!(rounds.is_empty());
+        for (link, round, is_here) in whereabouts() {
+            let mut store = store();
+            let board = board(&mut store);
+            let item = finalizing(&mut store, board.id);
+            age(&store, "requested_at", 60);
+            link_in_session(&store, item.id, link.as_deref());
+            rounds_in_session(&store, item.id, round.as_deref());
+            // An agent there may have the same pane as one here.
+            let live = finalizer("idle");
+            let stopped = store.record_stopped_finalizers(board.id, &live).unwrap();
+            assert_eq!(!stopped.is_empty(), is_here, "{link:?} {round:?}");
+
+            let aborted = store.abort_stale_finalizes(board.id, &[]).expect("abort");
+            assert_eq!(!aborted.is_empty(), is_here, "{link:?} {round:?}");
+            if !is_here {
+                store
+                    .cancel_finalize(board.id, &item.key, None)
+                    .expect("cancel");
+            }
+            let open = store.finalizes_with_open_tabs(board.id).expect("open tabs");
+            assert_eq!(!open.is_empty(), is_here, "{link:?} {round:?}");
+        }
     }
 
     #[test]

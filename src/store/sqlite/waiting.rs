@@ -5,7 +5,7 @@
 
 use rusqlite::params;
 
-use super::agents::{AgentStateUpdate, on_this_server, this_server};
+use super::agents::{AgentStateUpdate, round_on_this_server, this_server};
 use super::error::StoreError;
 use super::{Store, now_rfc3339};
 use crate::domain::AgentStatus;
@@ -36,7 +36,7 @@ impl Store {
         board_id: i64,
         live: &[AgentStateUpdate],
     ) -> Result<(), StoreError> {
-        let here = on_this_server();
+        let here = round_on_this_server("r.herdr_socket");
         for (table, _, name, pane) in ROUNDS {
             let mut stmt = self.conn.prepare(&format!(
                 "SELECT r.id, r.{name}, r.{pane}, r.waiting_since IS NOT NULL
@@ -163,10 +163,8 @@ mod tests {
             store.waiting_agents(board.id).expect("waiting").len()
         };
         assert_eq!(record(&mut store), 0, "that pane is somebody else's");
-        store
-            .conn
-            .execute("UPDATE item_event SET payload_json = NULL", [])
-            .unwrap();
+        // It counts where the Reviewer is, not the item.
+        rounds_in_session(&store, item.id, Some(&this_server()));
         assert_eq!(record(&mut store), 1);
         store
             .cancel_review(board.id, &item.key, None, None)
