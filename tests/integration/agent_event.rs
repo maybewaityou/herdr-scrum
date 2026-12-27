@@ -10,11 +10,33 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, list_agent, make_executable, scrum_json, scrum_json_with_fake, write_config,
+    fake_herdr, list_agent, list_agents, make_executable, scrum_json, scrum_json_with_fake,
+    write_config,
 };
 
 const AGENT: &str = "dev";
 const PANE: &str = "w1:p1";
+
+/// The commands that hand S-1 back to its agent, each after the one that takes
+/// the item out of In Progress.
+const HAND_BACKS: [[&[&str]; 2]; 4] = [
+    [
+        &["item", "move", "S-1", "review", "--summary", "x"],
+        &["item", "move", "S-1", "in-progress"],
+    ],
+    [
+        &["item", "move", "S-1", "review", "--summary", "x"],
+        &["item", "move", "--to", "in-progress", "--key", "S-1"],
+    ],
+    [
+        &["item", "block", "S-1", "--reason", "which key?"],
+        &["item", "unblock", "S-1"],
+    ],
+    [
+        &["item", "move", "S-1", "review", "--summary", "x"],
+        &["item", "rework", "S-1", "no tests"],
+    ],
+];
 
 /// A board with S-1 in progress, whose agent `dev` works in pane `w1:p1`.
 struct Board {
@@ -100,9 +122,52 @@ impl Board {
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            // A human runs the commands, not the agent in its own pane.
+            .env_remove("HERDR_PANE_ID")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         command
+    }
+
+    /// Run a command as a human does, and return what it warns about.
+    fn run(&self, args: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        let output = self.command(&args).output().expect("run herdr-scrum");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stderr).expect("utf-8")
+    }
+
+    /// Start a command whose call of `herdr {call}` gets its answer only after
+    /// [`PausedCommand::finish`], although the answer is from before.
+    fn pause_at(&self, call: &str, args: &[&str]) -> PausedCommand {
+        let [script, answered, go] =
+            ["pausing-herdr", "answered", "go"].map(|name| self.temp.path().join(name));
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nreply=$('{}' \"$@\") || exit 1\n\
+                 if [ \"$1 $2\" = '{call}' ]; then\n\
+                 touch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nfi\n\
+                 printf '%s\\n' \"$reply\"\n",
+                self.herdr.display(),
+                answered.display(),
+                go.display()
+            ),
+        )
+        .expect("write pausing herdr");
+        make_executable(&script);
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        let child = self
+            .command(&args)
+            .env("HERDR_BIN_PATH", &script)
+            .spawn()
+            .expect("start herdr-scrum");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !answered.exists() {
+            assert!(Instant::now() < deadline, "no `herdr {call}`");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        PausedCommand { child, go }
     }
 
     /// The hook as Herdr starts it for an event from `pane`.
@@ -182,6 +247,19 @@ impl Board {
             ),
         );
         calls
+    }
+}
+
+/// A command that waits for the fake herdr, see [`Board::pause_at`].
+struct PausedCommand {
+    child: Child,
+    go: PathBuf,
+}
+
+impl PausedCommand {
+    fn finish(self) {
+        fs::write(&self.go, "").expect("let herdr answer");
+        stdout(self.child.wait_with_output().expect("wait for the command"));
     }
 }
 
@@ -493,4 +571,157 @@ fn the_hook_explains_that_only_herdr_runs_it() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("only Herdr runs this command"), "{stderr}");
+}
+
+/// Herdr reports a status only when it changes, so nothing says again that the
+/// agent is at work.
+#[test]
+fn an_item_handed_back_to_a_working_agent_reaches_review_when_it_stops() {
+    for [before, hand_back] in HAND_BACKS {
+        let board = Board::new();
+        board.agent_changes_to("working");
+        board.run(before);
+        assert_eq!(board.run(hand_back), "", "{hand_back:?}");
+        assert_eq!(board.status(), "in_progress", "{hand_back:?}");
+
+        board.agent_changes_to("done");
+        assert_eq!(board.status(), "review", "{hand_back:?}");
+        assert_eq!(board.item()["completion_report"]["state"], "missing");
+    }
+}
+
+#[test]
+fn an_item_handed_back_to_a_stopped_agent_waits_for_it_to_start() {
+    for [before, hand_back] in HAND_BACKS {
+        let board = Board::new();
+        board.run(before);
+        board.agent_changes_to("done");
+        assert_eq!(board.run(hand_back), "", "{hand_back:?}");
+        board.age_item(60);
+
+        // The human looks at the finished turn.
+        board.agent_changes_to("idle");
+        assert_eq!(board.status(), "in_progress", "{hand_back:?}");
+
+        board.agent_changes_to("working");
+        board.agent_changes_to("done");
+        assert_eq!(board.status(), "review", "{hand_back:?}");
+    }
+}
+
+/// A Rework is refused while its agent waits, see `rework.rs`.
+#[test]
+fn an_item_handed_back_to_an_agent_waiting_for_approval_is_blocked() {
+    for [before, hand_back] in &HAND_BACKS[..3] {
+        let board = Board::new();
+        board.run(before);
+        board.agent_changes_to("blocked");
+        assert_eq!(
+            board.run(hand_back),
+            "warning: S-1 is Blocked: its agent is Waiting for Approval\n",
+            "{hand_back:?}"
+        );
+        let shown = board.item();
+        assert_eq!(shown["item"]["status"], "blocked", "{hand_back:?}");
+        assert_eq!(shown["item"]["blocked_by"], "agent", "{hand_back:?}");
+
+        board.agent_changes_to("working");
+        assert_eq!(board.status(), "in_progress", "{hand_back:?}");
+        board.agent_changes_to("done");
+        assert_eq!(board.status(), "review", "{hand_back:?}");
+    }
+}
+
+/// `herdr agent prompt` returns when the agent has already started, and the hook
+/// for that found the item still in Review.
+#[test]
+fn a_rework_notices_an_agent_that_starts_before_the_prompt_returns() {
+    for (started_as, status) in [("working", "in_progress"), ("blocked", "blocked")] {
+        let board = Board::new();
+        board.agent_changes_to("done");
+        assert_eq!(board.status(), "review");
+
+        let rework = board.pause_at("agent prompt", &["item", "rework", "S-1", "no tests"]);
+        board.agent_changes_to(started_as);
+        assert_eq!(board.status(), "review");
+        rework.finish();
+        assert_eq!(board.status(), status);
+
+        board.agent_changes_to("done");
+        assert_eq!(board.status(), "review");
+    }
+}
+
+/// The agent is at work when the command looks, and has stopped before the item
+/// is back in progress. The hook for that must not come too early.
+#[test]
+fn an_agent_that_stops_while_its_item_is_handed_back_is_not_missed() {
+    let board = Board::new();
+    board.agent_changes_to("working");
+    board.run(&["item", "move", "S-1", "review", "--summary", "x"]);
+
+    let hand_back = board.pause_at("agent list", &["item", "move", "S-1", "in-progress"]);
+    list_agent(&board.log, AGENT, PANE, "done");
+    let hook = board.hook(PANE).spawn().expect("start the hook");
+    // Without the lock the hook would be over by then.
+    std::thread::sleep(Duration::from_millis(500));
+    hand_back.finish();
+    stdout(hook.wait_with_output().expect("wait for the hook"));
+
+    assert_eq!(board.status(), "review");
+}
+
+/// Only a sync announces what an agent did, so a command that hands back one
+/// item must not apply the states of other agents on the way.
+#[test]
+fn handing_back_an_item_leaves_the_news_about_others_to_their_hook() {
+    const OTHER_PANE: &str = "w1:p2";
+    let board = Board::new();
+    let notifications = board.log_notifications(true);
+    for args in [
+        &["item", "new", "resume uploads"][..],
+        &["item", "move", "S-2", "ready"],
+        &["item", "move", "S-2", "in-progress"],
+        &[
+            "item", "link", "S-2", "--pane", OTHER_PANE, "--agent", "ops",
+        ],
+        &["item", "move", "S-1", "review", "--summary", "x"],
+    ] {
+        board.run(args);
+    }
+    // S-2 stops, and its hook has yet to run.
+    list_agents(
+        &board.log,
+        &[(AGENT, PANE, "working"), ("ops", OTHER_PANE, "done")],
+    );
+    board.run(&["item", "move", "S-1", "in-progress"]);
+
+    let hook = board.hook(OTHER_PANE).output().expect("run the hook");
+    assert_eq!(
+        stdout(hook),
+        "[demo] S-2: In Progress -> Review (agent done) · no Completion Report\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&notifications).expect("notifications"),
+        "herdr-scrum · demo|S-2: In Progress -> Review · no Completion Report\n"
+    );
+}
+
+#[test]
+fn an_item_can_be_handed_back_without_herdr() {
+    let board = Board::new();
+    board.run(&["item", "move", "S-1", "review", "--summary", "x"]);
+    let hand_back = ["item", "move", "S-1", "in-progress"].map(String::from);
+    let output = board
+        .command(&hand_back)
+        .env("HERDR_BIN_PATH", board.temp.path().join("no-herdr"))
+        .output()
+        .expect("run herdr-scrum");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(stdout(output), "S-1 moved to In Progress\n");
+    assert!(
+        stderr.contains("cannot tell whether the agent of S-1 is working"),
+        "{stderr}"
+    );
+    assert_eq!(board.status(), "in_progress");
 }

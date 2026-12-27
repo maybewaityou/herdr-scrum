@@ -1189,8 +1189,22 @@ fn env_path(key: &str) -> Option<PathBuf> {
 }
 
 /// The Herdr binary used for all CLI calls. Herdr injects this for plugins.
+#[cfg(not(test))]
 pub fn herdr_bin_path() -> String {
     std::env::var("HERDR_BIN_PATH").unwrap_or_else(|_| "herdr".to_string())
+}
+
+/// Unit tests may run inside Herdr. They must not reach that session, only the
+/// stand-in that a test sets for its own thread.
+#[cfg(test)]
+pub fn herdr_bin_path() -> String {
+    TEST_HERDR_BIN.with_borrow(Clone::clone)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static TEST_HERDR_BIN: std::cell::RefCell<String> =
+        std::cell::RefCell::new("no-herdr-in-unit-tests".to_string());
 }
 
 /// The socket of the Herdr server this process runs in, `None` outside Herdr.

@@ -270,9 +270,20 @@ pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
 
 /// Make the fake herdr list exactly one live agent.
 pub fn list_agent(log: &Path, name: &str, pane: &str, status: &str) {
-    let list = serde_json::json!({ "result": { "agents": [{
-        "agent": "claude", "name": name, "pane_id": pane, "agent_status": status,
-    }]}});
+    list_agents(log, &[(name, pane, status)]);
+}
+
+/// Make the fake herdr list these live agents: name, pane and status.
+pub fn list_agents(log: &Path, agents: &[(&str, &str, &str)]) {
+    let agents: Vec<Value> = agents
+        .iter()
+        .map(|(name, pane, status)| {
+            serde_json::json!({
+                "agent": "claude", "name": name, "pane_id": pane, "agent_status": status,
+            })
+        })
+        .collect();
+    let list = serde_json::json!({ "result": { "agents": agents }});
     let state = PathBuf::from(format!("{}.state", log.display()));
     fs::create_dir_all(&state).expect("fake herdr state dir");
     fs::write(state.join("agents.json"), list.to_string()).expect("write agent list");
@@ -296,13 +307,19 @@ pub fn git_init(dir: &Path) {
     git_run(dir, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
 }
 
+/// Stands in for `herdr` in commands that should not need it. The tests may run
+/// inside Herdr, and must not depend on what the agents there are doing.
+const NO_HERDR: &str = "/nonexistent/herdr";
+
 pub fn scrum(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
         .args(args)
         .current_dir(cwd)
         .env("HERDR_PLUGIN_STATE_DIR", state)
         .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env("HERDR_BIN_PATH", NO_HERDR)
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("HERDR_PANE_ID")
         .output()
         .expect("run herdr-scrum")
 }
@@ -334,7 +351,8 @@ pub fn scrum_with_fake(
         .env("HERDR_PLUGIN_CONFIG_DIR", config)
         .env("HERDR_BIN_PATH", herdr)
         .env("FAKE_HERDR_LOG", log)
-        .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("HERDR_PANE_ID");
 
     if let Some(status) = agent_status {
         command.env("FAKE_AGENT_STATUS", status);
@@ -381,7 +399,9 @@ pub fn scrum_with_path(
         .env("HERDR_PLUGIN_STATE_DIR", state)
         .env("HERDR_PLUGIN_CONFIG_DIR", config)
         .env("PATH", path)
+        .env("HERDR_BIN_PATH", NO_HERDR)
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("HERDR_PANE_ID")
         .output()
         .expect("run herdr-scrum")
 }
@@ -398,7 +418,9 @@ pub fn scrum_with_stdin(
         .current_dir(cwd)
         .env("HERDR_PLUGIN_STATE_DIR", state)
         .env("HERDR_PLUGIN_CONFIG_DIR", config)
+        .env("HERDR_BIN_PATH", NO_HERDR)
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("HERDR_PANE_ID")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

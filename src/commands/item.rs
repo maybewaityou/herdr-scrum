@@ -19,7 +19,7 @@ use crate::service::{
     MoveOptions, StartOptions, StartOutcome, StartUpdate, clear_item_badges, edit_item_interactive,
     focus_item, move_many, move_one, notify_agent_move, prompt_item, refresh_item_badges,
     refresh_workspace_summary, release_managed_tab, report_completion, rework_item, start_items,
-    startable_items,
+    startable_items, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
 
@@ -1273,19 +1273,21 @@ fn depend(args: ItemDependArgs, ctx: Ctx<'_>, add: bool) -> anyhow::Result<()> {
 fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let item = store.unblock_item(
-        board.id,
+    let outcome = unblock_item(
+        &mut store,
+        &board,
+        ctx.config,
         &args.key,
         args.note.as_deref(),
         own_pane_id().as_deref(),
     )?;
-    let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_for(&board.slug);
-    refresh_item_badges(&herdr, &store, &item, mode);
-    refresh_workspace_summary(&herdr, &store, &board, mode);
+    for warning in &outcome.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let item = &outcome.items[0];
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(item)?);
     } else {
         match &args.note {
             Some(note) => println!("{} unblocked: {note}", item.key),

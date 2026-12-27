@@ -311,6 +311,11 @@ Illegal moves fail with exit code 1 and
 Always use `item block` / `item unblock` for the blocked state so the reason
 and note are recorded as events.
 
+`item move <key> in-progress` and `item unblock` hand the item back to its linked
+agent. If that agent is Waiting for Approval, the item ends up `blocked` with
+`blocked_by: "agent"`, and a warning on stderr says so. Check `status` in the
+`--json` output instead of assuming `in_progress`.
+
 ## Sprint commands
 
 | Command | Purpose |
