@@ -18,7 +18,7 @@ use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
     ItemFinalize, ItemReview, ReviewState, Status, automatic_acceptance,
 };
-use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
+use crate::tui::app::{BoardView, ItemDetailView, KeyAction, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
 
@@ -47,7 +47,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
         ]));
         lines.push(Line::from(item.title.clone()));
-        // The panel is short, and this can be why the human has to act.
+        // The panel is short, and these can be why the human has to act.
+        if let Some(text) = unsaved_text(view, item) {
+            let yellow = Style::default().fg(yellow());
+            lines.extend(panel_field("unsaved", &text, yellow, width));
+        }
         if let Some(review) = view.auto_review(item) {
             let yellow = Style::default().fg(yellow());
             let text = auto_review_text(review);
@@ -310,6 +314,11 @@ pub(super) fn draw_item_detail(
         Style::default().add_modifier(Modifier::BOLD),
     )));
 
+    if let Some(text) = unsaved_text(view, item) {
+        detail_section(&mut lines, "Unsaved Text");
+        let yellow = Style::default().fg(yellow());
+        lines.extend(section_text(&text, yellow, text_width));
+    }
     if let Some(review) = view.auto_review(item) {
         detail_section(&mut lines, "Automatic Review");
         let yellow = Style::default().fg(yellow());
@@ -472,6 +481,13 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
 
 fn check_text(round: &CheckRound) -> String {
     with_detail(round.state.label(), round.detail())
+}
+
+/// Where the text is that could not be saved. The status line has no room for that.
+fn unsaved_text(view: &BoardView, item: &Item) -> Option<String> {
+    let path = view.unsaved.get(&item.id)?;
+    let key = view.keymap.label(KeyAction::Edit);
+    Some(fill("{} goes on from your text in {}", &[&key, path]))
 }
 
 fn auto_review_text(review: &AutoReview) -> String {
@@ -765,6 +781,36 @@ mod tests {
 
         view.completions.insert(1, Completion::Missing);
         assert!(render(&view, 60).contains("the agent stopped without reporting completion"));
+    }
+
+    #[test]
+    fn an_unsaved_text_is_shown_with_its_whole_path() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let path = format!("~/{}/unsaved/demo-S-1/S-1.md", "state/".repeat(12));
+        let narrow = |view: &BoardView, details: bool| {
+            let cells = screen_cells(60, 60, |frame| match &view.item_detail {
+                Some(detail) if details => {
+                    draw_item_detail(frame, view, detail, frame.area());
+                }
+                _ => draw_details(frame, view, frame.area()),
+            });
+            let rows = cells.iter().map(|row| row.concat());
+            let rows = rows.map(|row| row.replace(['│', ' '], ""));
+            rows.collect::<String>()
+        };
+        assert!(!narrow(&view, false).contains("unsaved"));
+        view.unsaved.insert(1, path.clone());
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: 0,
+        });
+        for details in [false, true] {
+            let text = narrow(&view, details);
+            assert!(text.contains(&path), "{text}");
+            assert!(text.contains("egoesonfromyourtextin"), "{text}");
+        }
     }
 
     #[test]

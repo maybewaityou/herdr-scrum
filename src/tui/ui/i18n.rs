@@ -393,6 +393,7 @@ translations! {
             "请修改笔记。把行动项标记为 [x]，它就会进入 Product Backlog。"
         }
         "notes updated, not written yet" => "笔记已更新，还没有写入文档",
+        "your notes are here, e goes on from them: {}" => "你写的笔记在这里，按 e 从那里继续：{}",
         "draft added · edit it before you write the document" => {
             "已加入草稿 · 请先修改，再写入文档"
         }
@@ -579,6 +580,9 @@ translations! {
         "due {} · overdue" => "截止 {} · 已超期",
         // Details
         "No item selected. Use h/l and j/k to navigate." => "未选择工作项。用 h/l 和 j/k 移动。",
+        "unsaved" => "未保存",
+        "Unsaved Text" => "未保存的内容",
+        "{} goes on from your text in {}" => "按 {} 从你写的内容继续：{}",
         "auto review" => "自动审核",
         "finalize" => "收尾",
         "archived" => "归档",
@@ -944,7 +948,13 @@ translations! {
         "unblock: {}" => "解除阻塞：{}",
         "{} updated" => "已更新 {}",
         "edit: {}" => "编辑：{}",
+        "{} not saved ({} goes on from your text, Enter shows the file): {} · {}" => {
+            "未保存 {}（按 {} 从你写的内容继续，按 Enter 查看文件位置）：{} · {}"
+        }
         "long text updated" => "已更新长文本",
+        "your text is in the form, Enter goes on from it: {}" => {
+            "你写的内容在表单中，按 Enter 从那里继续：{}"
+        }
         "text edit: {}" => "编辑长文本：{}",
         "focus: {}" => "跳转：{}",
         "{}: diff opened in a pane" => "已在窗格中打开 {} 的改动",

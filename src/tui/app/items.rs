@@ -4,10 +4,12 @@ use super::forms::{
     LinkField, LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice,
     TextEditRequest, TextTarget,
 };
-use super::{App, SprintView, clean_option};
+use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
-use crate::service::{FocusError, focus_item, refresh_item_badges, show_diff, unblock_item};
+use crate::service::{
+    EditedText, FocusError, Unsaved, focus_item, refresh_item_badges, show_diff, unblock_item,
+};
 use crate::tui::ui::{self, StatusText, status_text};
 
 /// Moves with blocking semantics reuse the block/unblock note prompts, so a
@@ -30,7 +32,33 @@ impl App {
         self.long_text_request.take()
     }
 
-    pub fn apply_long_text(&mut self, target: TextTarget, text: String) {
+    /// Say why the item in the editor was not saved, and how to go on. The path is often
+    /// too long for the status line, but the full details have room for it.
+    pub fn edit_failed(&mut self, error: &anyhow::Error) {
+        self.view.error(match error.downcast_ref::<Unsaved>() {
+            Some(unsaved) => status_text!(
+                "{} not saved ({} goes on from your text, Enter shows the file): {} · {}",
+                unsaved.what,
+                self.view.keymap.label(KeyAction::Edit),
+                unsaved.problem,
+                unsaved.shown_path()
+            ),
+            None => status_text!("edit: {}", format_args!("{error:#}")),
+        });
+    }
+
+    /// Put an edited text where it came from. If the editor failed, it goes there too:
+    /// from there the next edit goes on.
+    pub fn apply_long_text(&mut self, target: TextTarget, edited: EditedText) {
+        let EditedText { text, failure } = edited;
+        match (&failure, target) {
+            (None, _) => self.view.info(status_text!("long text updated")),
+            (Some(why), TextTarget::NewItem(_) | TextTarget::Rework) => self.view.error(
+                status_text!("your text is in the form, Enter goes on from it: {}", why),
+            ),
+            // The Retrospective has a message of its own.
+            (Some(_), TextTarget::Retro) => {}
+        }
         match target {
             TextTarget::NewItem(field) => {
                 if let Some(form) = &mut self.view.new_item {
@@ -42,7 +70,7 @@ impl App {
                     form.text = text;
                 }
             }
-            TextTarget::Retro => self.apply_retro_text(&text),
+            TextTarget::Retro => self.apply_retro_text(&text, failure.as_deref()),
         }
     }
 

@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -731,7 +731,14 @@ pub fn open_terminal() -> (File, File) {
 /// Run `program` in a terminal and press `keys`, of which the last one quits.
 /// Returns what it wrote to the terminal. Ctrl-C (`\x03`) quits the board from
 /// anywhere; a `q` that ends up in an input would leave the test waiting forever.
-pub fn run_in_terminal(mut program: Command, keys: &str) -> String {
+pub fn run_in_terminal(program: Command, keys: &str) -> String {
+    let (status, output) = try_in_terminal(program, keys);
+    assert!(status.success(), "{status}: {output}");
+    output
+}
+
+/// Like [`run_in_terminal`], for a program that may fail.
+pub fn try_in_terminal(mut program: Command, keys: &str) -> (ExitStatus, String) {
     let (mut pty, terminal) = open_terminal();
     let mut running = program
         .stdin(terminal.try_clone().expect("clone the terminal"))
@@ -749,7 +756,5 @@ pub fn run_in_terminal(mut program: Command, keys: &str) -> String {
     pty.write_all(keys.as_bytes()).expect("press the keys");
     let _ = pty.read_to_end(&mut output);
     let status = running.wait().expect("wait for the program");
-    let output = String::from_utf8_lossy(&output).into_owned();
-    assert!(status.success(), "{status}: {output}");
-    output
+    (status, String::from_utf8_lossy(&output).into_owned())
 }

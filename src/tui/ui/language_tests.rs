@@ -394,6 +394,9 @@ fn items(screens: &mut Screens) {
             view.agent_status.insert("1:3".into(), status.to_string());
         });
     }
+    screens.item("unsaved", |view| {
+        view.unsaved.insert(1, "docs/S-1.md".to_string());
+    });
     screens.item("not ready", |view| {
         let problems = [
             "no acceptance criteria",
