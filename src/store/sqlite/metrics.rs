@@ -78,8 +78,8 @@ impl Store {
             done_points: done_points.max(0) as u32,
         };
 
-        // Avoid touching the database (and the WAL mtime watched by the TUI)
-        // when today's snapshot already matches.
+        // Write nothing when today's snapshot already matches: every write makes
+        // the TUIs of other processes reload, and each reload ends up here.
         let existing: Option<(i64, i64)> = self
             .conn
             .query_row(
