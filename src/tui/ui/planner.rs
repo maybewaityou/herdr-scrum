@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
 use super::centered_rect;
 use super::i18n::tr;
-use super::theme::accent;
+use super::theme::{accent, hint_text, muted_text};
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
@@ -50,8 +50,8 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
             ChatRole::Info => (
                 "· ",
-                Style::default().fg(Color::DarkGray),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(muted_text()),
+                Style::default().fg(muted_text()),
             ),
             ChatRole::Error => (
                 "! ",
@@ -101,7 +101,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, area: Rect) {
         Paragraph::new(
             "Enter send · Ctrl+G generate sprint · Ctrl+L clear · Esc close · ↑/↓ scroll",
         )
-        .style(Style::default().fg(Color::DarkGray)),
+        .style(Style::default().fg(hint_text())),
         chunks[2],
     );
 }
@@ -132,7 +132,7 @@ pub(super) fn draw_planner_preview(
     let mut lines = Vec::new();
     if let Some(goal) = &preview.plan.goal {
         lines.push(Line::from(vec![
-            Span::styled("Goal  ", Style::default().fg(Color::DarkGray)),
+            Span::styled("Goal  ", Style::default().fg(muted_text())),
             Span::raw(goal.as_str()),
         ]));
     }
@@ -165,7 +165,7 @@ pub(super) fn draw_planner_preview(
         lines.push(Line::from(vec![
             Span::styled(
                 format!("{:>2}. ", index + 1),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(muted_text()),
             ),
             Span::styled(
                 format!("[{}] ", item.kind.as_str()),
@@ -173,7 +173,7 @@ pub(super) fn draw_planner_preview(
             ),
             Span::styled(
                 format!("P{} {points}  ", item.priority),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(muted_text()),
             ),
             Span::styled(reuse, Style::default().fg(Color::Yellow)),
             Span::styled(
@@ -192,10 +192,7 @@ pub(super) fn draw_planner_preview(
     frame.render_widget(
         Paragraph::new(vec![
             Line::from("[y/Enter] create sprint & items    [n/Esc] back to conversation"),
-            Line::from(Span::styled(
-                "↑/↓ scroll",
-                Style::default().fg(Color::DarkGray),
-            )),
+            Line::from(Span::styled("↑/↓ scroll", Style::default().fg(hint_text()))),
         ])
         .alignment(Alignment::Center),
         chunks[1],

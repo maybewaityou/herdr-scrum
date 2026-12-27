@@ -12,7 +12,7 @@ use ratatui::widgets::{
 
 use super::centered_rect;
 use super::i18n::tr;
-use super::theme::{accent, status_color};
+use super::theme::{accent, muted_text, status_color};
 use crate::domain::{Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
@@ -149,7 +149,7 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
                 .name(tr("ideal"))
                 .marker(Marker::Braille)
                 .graph_type(GraphType::Line)
-                .style(Style::default().fg(Color::DarkGray))
+                .style(Style::default().fg(muted_text()))
                 .data(&ideal),
         );
     }
