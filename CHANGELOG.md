@@ -64,6 +64,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
   the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
   gives `D` to another action, that entry is ignored now; choose another character.
+  For a Done item that the finalizer merged, it shows what the merge brought in.
 - `item focus KEY` jumps in Herdr to whoever is working on the item, as `f` does
   in the TUI.
 
@@ -131,6 +132,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   only change when it is on the Base Branch, by a fast-forward. If that would
   overwrite uncommitted or ignored files, nothing moves and the item stays in
   Review with the reason.
+- Accepting an item deletes its local branch once the branch is merged and the
+  worktree removed, whatever the main checkout is on. Branches used to pile up, and
+  an item that was reopened went on from its old one, behind the Base Branch. A
+  branch that got another commit since its tests, or that is checked out in another
+  worktree, stays and causes only a warning. An item that gets to Done without a
+  merge keeps its branch. Branches of items accepted earlier stay as well;
+  `git branch --merged main --list 'scrum/*'` lists them.
+- An item whose branch is also checked out in another worktree can be accepted. The
+  finalize failed after the merge had been prepared.
 - Accepting an item no longer merges commits that are not its own. Worktrees were
   cut from whatever the main checkout was on, but merged into `base_branch`. Now
   a start settles the Base Branch (the board's `base_branch`, the global one, then

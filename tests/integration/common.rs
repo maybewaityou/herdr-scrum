@@ -167,7 +167,7 @@ case "$1" in
           ws=$(cat "$state/worktree_workspace" 2>/dev/null || echo "")
           if [ -n "$ws" ]; then open="\"$ws\""; else open="null"; fi
           if [ -d "$path" ]; then prunable=false; else prunable=true; fi
-          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":%s}]}}\n' "$path" "$branch" "$label" "$open" "$prunable"
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[%s{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":%s}]}}\n' "$(cat "$state/earlier_worktrees" 2>/dev/null)" "$path" "$branch" "$label" "$open" "$prunable"
         else
           echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo"},"worktrees":[]}}'
         fi

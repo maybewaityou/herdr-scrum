@@ -672,15 +672,18 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
    on other branches are not touched. `--squash` and `--no-commit` fail too;
 4. removes the worktree with `git worktree remove <path>`;
 5. clears the item link and moves Review -> Done;
-6. closes the implementation workspace/tab. A removed worktree's workspace is
+6. deletes the item's local branch, whatever the main checkout is on. If the branch
+   has commits newer than the merged one or is checked out in another worktree, it
+   stays and `finish` only warns (`--json`: `.warnings`);
+7. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
-and its workspace open. `item move <key> done --force` skips the gate; bulk Done
-is rejected while it is enabled. `review.auto_done` also routes through the
-finalizer instead of moving Done directly. `sync` / TUI reload cancels a pending
-finalize whose agent exited.
+and its workspace open. `item move <key> done --force` skips the gate and keeps the
+item's worktree and branch; bulk Done is rejected while it is enabled.
+`review.auto_done` also routes through the finalizer instead of moving Done
+directly. `sync` / TUI reload cancels a pending finalize whose agent exited.
 
 ### `sync`
 
