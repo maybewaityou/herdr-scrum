@@ -230,81 +230,133 @@ fn many_processes_accept_an_item_once() {
     }
 }
 
-#[test]
-fn only_what_was_reviewed_is_accepted() {
-    changed_after_the_review(BOTH);
+/// When something happens to an item that is accepted automatically: before the verdict,
+/// before the next sync, or before its tab accepts it.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    Verdict,
+    Sync,
+    Tab,
 }
 
-#[test]
-fn only_what_a_reviewer_of_the_human_saw_is_accepted() {
-    changed_after_the_review(ACCEPT);
-}
+/// A module with a test for each [`Before`]. Unlike the rounds of a loop, tests run at the
+/// same time.
+macro_rules! at_every_moment {
+    ($($name:ident: $scenario:ident($($arg:expr),+);)+) => {$(
+        mod $name {
+            use super::*;
 
-fn changed_after_the_review(review: &str) {
-    let commit: fn(&Board) = |board| {
-        board.commit("more");
-    };
-    let change: fn(&Board) = |board| {
-        fs::write(board.project.join("work"), "changed").expect("write");
-    };
-    let add: fn(&Board) = |board| {
-        fs::write(board.project.join("left behind"), "").expect("write");
-    };
-    let add_unseen: fn(&Board) = |board| {
-        let hide = ["config", "status.showUntrackedFiles", "no"];
-        git(&board.project, &hide);
-        fs::write(board.project.join("left behind"), "").expect("write");
-    };
-    let changed = "its checkout is not at the reviewed commit ";
-    let uncommitted = "its checkout has uncommitted changes";
-    for (act, why) in [
-        (commit, changed),
-        (change, uncommitted),
-        (add, uncommitted),
-        (add_unseen, uncommitted),
-    ] {
-        // Before the verdict, before the next sync, or before its tab does it.
-        for moment in 0..3 {
-            let config = format!("{review}{FINALIZE}");
-            let board = under_review(&config);
-            if moment == 0 {
-                act(&board);
+            #[test]
+            fn before_the_verdict() {
+                $scenario($($arg,)+ Before::Verdict);
             }
-            approve(&board, &config, true);
-            if moment == 1 {
-                act(&board);
-            }
-            if moment == 2 {
-                board.ok(&["sync"]);
-                act(&board);
-                let transcript = succeeded(board.run_tab());
-                assert!(transcript.contains(why), "{transcript}");
-            }
-            everybody_syncs(&board);
-            board.ok(&["sync"]);
-            assert_eq!(
-                (status(&board), board.step()),
-                ("review".into(), "stopped".into())
-            );
-            assert_eq!(count(&board, FINALIZER), 0);
-            let sent = sent(&board);
-            assert_eq!(sent.len(), 1, "{sent:?}");
-            let why = format!("{NOT_ACCEPTED}{why}");
-            assert!(sent[0].starts_with(&why), "{sent:?}");
-            let text = board.ok(&["item", "show", "S-1"]);
-            assert!(
-                text.contains("auto review: needs you (approved, but it could not be accepted: "),
-                "{text}"
-            );
 
-            // The human looks at it and accepts it all the same.
-            if board.run(&["item", "move", "S-1", "done"]).status.success() {
-                succeeded(finalize(&board, "finish", "merged"));
+            #[test]
+            fn before_the_next_sync() {
+                $scenario($($arg,)+ Before::Sync);
             }
-            assert_eq!(status(&board), "done");
-            assert!(board.show()["automatic_acceptance"].is_null());
+
+            #[test]
+            fn before_its_tab_accepts_it() {
+                $scenario($($arg,)+ Before::Tab);
+            }
         }
+    )+};
+}
+
+mod only_what_was_reviewed_is_accepted {
+    use super::*;
+
+    at_every_moment! {
+        not_a_new_commit: changed_after_the_review(BOTH, commit, CHANGED);
+        not_a_change: changed_after_the_review(BOTH, change, UNCOMMITTED);
+        not_a_new_file: changed_after_the_review(BOTH, add, UNCOMMITTED);
+        not_a_hidden_file: changed_after_the_review(BOTH, add_unseen, UNCOMMITTED);
     }
+}
+
+mod only_what_a_reviewer_of_the_human_saw_is_accepted {
+    use super::*;
+
+    at_every_moment! {
+        not_a_new_commit: changed_after_the_review(ACCEPT, commit, CHANGED);
+        not_a_change: changed_after_the_review(ACCEPT, change, UNCOMMITTED);
+        not_a_new_file: changed_after_the_review(ACCEPT, add, UNCOMMITTED);
+        not_a_hidden_file: changed_after_the_review(ACCEPT, add_unseen, UNCOMMITTED);
+    }
+}
+
+const CHANGED: &str = "its checkout is not at the reviewed commit ";
+const UNCOMMITTED: &str = "its checkout has uncommitted changes";
+
+fn commit(board: &Board) {
+    board.commit("more");
+}
+
+fn change(board: &Board) {
+    fs::write(board.project.join("work"), "changed").expect("write");
+}
+
+fn add(board: &Board) {
+    fs::write(board.project.join("left behind"), "").expect("write");
+}
+
+fn add_unseen(board: &Board) {
+    let hide = ["config", "status.showUntrackedFiles", "no"];
+    git(&board.project, &hide);
+    add(board);
+}
+
+fn changed_after_the_review(review: &str, act: fn(&Board), why: &str, moment: Before) {
+    let config = format!("{review}{FINALIZE}");
+    let board = under_review(&config);
+    not_accepted_after(&board, &config, act, why, moment);
+    let sent = sent(&board);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let why = format!("{NOT_ACCEPTED}{why}");
+    assert!(sent[0].starts_with(&why), "{sent:?}");
+    let text = board.ok(&["item", "show", "S-1"]);
+    assert!(
+        text.contains("auto review: needs you (approved, but it could not be accepted: "),
+        "{text}"
+    );
+
+    // The human looks at it and accepts it all the same.
+    if board.run(&["item", "move", "S-1", "done"]).status.success() {
+        succeeded(finalize(&board, "finish", "merged"));
+    }
+    assert_eq!(status(&board), "done");
+    assert!(board.show()["automatic_acceptance"].is_null());
+}
+
+/// S-1 is approved, but because of what `act` does at that `moment` it stays in Review.
+fn not_accepted_after(
+    board: &Board,
+    config: &str,
+    act: impl Fn(&Board),
+    why: &str,
+    moment: Before,
+) {
+    if moment == Before::Verdict {
+        act(board);
+    }
+    approve(board, config, true);
+    if moment == Before::Sync {
+        act(board);
+    }
+    if moment == Before::Tab {
+        board.ok(&["sync"]);
+        act(board);
+        let transcript = succeeded(board.run_tab());
+        assert!(transcript.contains(why), "{transcript}");
+    }
+    everybody_syncs(board);
+    board.ok(&["sync"]);
+    assert_eq!(
+        (status(board), board.step()),
+        ("review".into(), "stopped".into())
+    );
+    assert_eq!(count(board, FINALIZER), 0);
 }
 
 #[test]
@@ -358,63 +410,51 @@ fn a_repository_without_a_commit_is_not_taken_for_none() {
 }
 
 /// The guard of the start does not see a dependency that is added after it.
-#[test]
-fn an_item_with_open_dependencies_is_left_to_the_human() {
-    let depend = |board: &Board| {
-        for blocker in ["S-2", "S-3", "S-4"] {
-            board.ok(&["item", "new", "needed first"]);
-            board.ok(&["item", "depend", "S-1", "--on", blocker]);
+mod an_item_with_open_dependencies_is_left_to_the_human {
+    use super::*;
+
+    at_every_moment! {
+        without_a_finalizer: depends_on_unfinished_items("");
+        with_a_finalizer: depends_on_unfinished_items(FINALIZE);
+    }
+
+    #[test]
+    fn but_finished_ones_do_not_count() {
+        let board = under_review(BOTH);
+        depend(&board);
+        for blocker in ["S-2", "S-3"] {
+            board.ok(&["item", "move", blocker, "cancelled"]);
         }
-        board.ok(&["item", "move", "S-4", "cancelled"]);
-    };
+        approve(&board, BOTH, false);
+        succeeded(board.run_tab());
+        assert_eq!(status(&board), "done");
+    }
+}
+
+/// S-4 is finished, S-2 and S-3 are not.
+fn depend(board: &Board) {
+    for blocker in ["S-2", "S-3", "S-4"] {
+        board.ok(&["item", "new", "needed first"]);
+        board.ok(&["item", "depend", "S-1", "--on", blocker]);
+    }
+    board.ok(&["item", "move", "S-4", "cancelled"]);
+}
+
+fn depends_on_unfinished_items(finalizer: &str, moment: Before) {
     let why = "it depends on unfinished items: S-2, S-3";
-    for finalizer in ["", FINALIZE] {
-        // Before the verdict, before the next sync, or before its tab does it.
-        for moment in 0..3 {
-            let config = format!("{BOTH}{finalizer}");
-            let board = under_review(&config);
-            if moment == 0 {
-                depend(&board);
-            }
-            approve(&board, &config, true);
-            if moment == 1 {
-                depend(&board);
-            }
-            if moment == 2 {
-                board.ok(&["sync"]);
-                depend(&board);
-                let transcript = succeeded(board.run_tab());
-                assert!(transcript.contains(why), "{transcript}");
-            }
-            everybody_syncs(&board);
-            board.ok(&["sync"]);
-            assert_eq!(
-                (status(&board), board.step()),
-                ("review".into(), "stopped".into())
-            );
-            assert_eq!(count(&board, FINALIZER), 0);
-            assert_eq!(board.events("auto_accepted"), 0);
-            assert_eq!(sent(&board), [format!("{NOT_ACCEPTED}{why}")]);
+    let config = format!("{BOTH}{finalizer}");
+    let board = under_review(&config);
+    not_accepted_after(&board, &config, depend, why, moment);
+    assert_eq!(board.events("auto_accepted"), 0);
+    assert_eq!(sent(&board), [format!("{NOT_ACCEPTED}{why}")]);
 
-            // The human knows whether it matters.
-            board.ok(&["item", "move", "S-1", "done"]);
-            if !finalizer.is_empty() {
-                succeeded(finalize(&board, "finish", "merged"));
-            }
-            assert_eq!(status(&board), "done");
-            assert!(board.show()["automatic_acceptance"].is_null());
-        }
+    // The human knows whether it matters.
+    board.ok(&["item", "move", "S-1", "done"]);
+    if !finalizer.is_empty() {
+        succeeded(finalize(&board, "finish", "merged"));
     }
-
-    // Those that are finished do not count.
-    let board = under_review(BOTH);
-    depend(&board);
-    for blocker in ["S-2", "S-3"] {
-        board.ok(&["item", "move", blocker, "cancelled"]);
-    }
-    approve(&board, BOTH, false);
-    succeeded(board.run_tab());
     assert_eq!(status(&board), "done");
+    assert!(board.show()["automatic_acceptance"].is_null());
 }
 
 #[test]

@@ -1535,11 +1535,11 @@ this setting. Unknown names mean `default`.
 `[ui] locale = "zh"` localizes the TUI: the header, the cards, the details with the
 notes that the board itself writes into the history, the footer, the help, the forms,
 every overlay (the standup, Sprint Review and Retrospective as well), the hints of the
-planner, and all status messages of the board. What you and the agents write stays as
-it is. The detailed errors and warnings that the messages quote from the store, the
-services and Git remain English, as in the CLI, whose output stays English so agents
-can parse it, like the documents that are written to `docs/`. Unknown locales fall back
-to English.
+planner, and all status messages of the board, also why it does not start, review, return
+or accept an item. What you and the agents write stays as it is. The other detailed
+errors and warnings that the messages quote from the store, the services, Git and Herdr
+remain English, as in the CLI, whose output stays English so agents can parse it, like
+the documents that are written to `docs/`. Unknown locales fall back to English.
 
 Mouse capture is enabled by default: the wheel moves the selection (or scrolls
 a modal), and a left click selects the card under the cursor. Set

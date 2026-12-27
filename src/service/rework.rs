@@ -15,7 +15,7 @@ use crate::domain::{
     ReviewState, Rework, ReworkBy, Status, hanging,
 };
 use crate::herdr::Herdr;
-use crate::store::{NewRework, Store};
+use crate::store::{NewRework, Store, StoreError};
 
 use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
@@ -23,6 +23,7 @@ use super::dod::{check_dir, head};
 use super::finalize::own_command;
 use super::moves::{MoveOptions, MoveOutcome, guard_blockers, push_flow_warnings, settle_move};
 use super::prepare::PreparationStep;
+use super::refusal::Refusal;
 use super::start::{StartOptions, StartOutcome, start_rework, worktree_commit_instruction};
 use super::sync::HandBack;
 use super::worktree::item_worktree_path;
@@ -77,12 +78,11 @@ pub fn rework_recipient(
         return Ok(Recipient::New);
     }
 
-    let running = Herdr::new().agents().with_context(|| {
-        format!(
-            "{} stays in Review: cannot tell whether its agent is still running",
-            item.key
-        )
-    })?;
+    let running = Herdr::new()
+        .agents()
+        .with_context(|| Refusal::AgentUnknown {
+            key: item.key.clone(),
+        })?;
     // The pane is the better match: an agent can be renamed.
     let in_pane =
         |agent: &&crate::herdr::Agent| item.pane_id.is_some() && agent.pane_id == item.pane_id;
@@ -96,17 +96,16 @@ pub fn rework_recipient(
         return Ok(Recipient::New);
     };
     if agent.status() == AgentStatus::Blocked {
-        return Err(waiting_for_approval(item, &target));
+        return Err(waiting_for_approval(item, target).into());
     }
     Ok(Recipient::Linked(target))
 }
 
-fn waiting_for_approval(item: &Item, agent: &str) -> anyhow::Error {
-    anyhow!(
-        "{} stays in Review: {agent} is Waiting for Approval; \
-         answer it first (`herdr agent focus {agent}`), then return the item again",
-        item.key
-    )
+fn waiting_for_approval(item: &Item, agent: String) -> Refusal {
+    Refusal::AgentWaiting {
+        key: item.key.clone(),
+        agent,
+    }
 }
 
 /// Return an item from Review to In Progress and tell the Developer Agent why.
@@ -130,7 +129,7 @@ pub fn rework_item(
     }
     let before = store
         .get_item(board.id, key)?
-        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     let here = check_dir(board, &before, options.workspace_mode).and_then(|dir| head(&dir));
     let rework = NewRework {
         reason,
@@ -166,7 +165,7 @@ pub fn rework_item(
             );
             let item = store
                 .get_item(board.id, key)?
-                .ok_or_else(|| anyhow!("item not found: {key}"))?;
+                .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
             Ok(ReworkOutcome {
                 item,
                 agent: started.agent_name.clone(),
@@ -195,7 +194,7 @@ fn tell_linked_agent(
     if let Err(error) = herdr.agent_prompt(&agent, &message) {
         // It may have asked something since the check.
         if error.is_agent_blocked() {
-            return Err(waiting_for_approval(&before, &agent));
+            return Err(waiting_for_approval(&before, agent).into());
         }
         return Err(anyhow!(
             "{key} stays in Review: cannot send the reason to {agent}: {}",

@@ -1229,6 +1229,81 @@ translations! {
         "{} is being merged by {}; wait for the result, or press {} to cancel the merge" => {
             "{} 正由收尾 Agent {} 合并；请等待结果，或按 {} 取消合并"
         }
+        "{} is being reviewed already; wait for the verdict, \
+         or press {} to cancel the review" => {
+            "{} 已经在审核；请等待结论，或按 {} 取消审核"
+        }
+        "{} is being merged already; wait for the result, \
+         or press {} to cancel the merge" => {
+            "{} 已经在合并；请等待结果，或按 {} 取消合并"
+        }
+        "{} cannot be reviewed by the agent that implements it" => "{} 不能由实现它的 Agent 审核",
+        "{} cannot be reviewed by its own implementing agent {}" => {
+            "{} 不能由实现它的 Agent {} 审核"
+        }
+        "{} is {}; only an item in Review can be returned for Rework" => {
+            "{} 处于“{}”状态；只有“评审”状态的工作项可以退回返工"
+        }
+        "{} is {}; move it to Ready before starting" => {
+            "{} 处于“{}”状态；请先把它移到“就绪”，再启动"
+        }
+        "the item is {} now; only Ready items can be started" => {
+            "工作项现在处于“{}”状态；只有“就绪”状态的工作项可以启动"
+        }
+        "the item is {} now; only Review items can be reviewed or accepted" => {
+            "工作项现在处于“{}”状态；只有“评审”状态的工作项可以审核或接受"
+        }
+        "the item is {} now and cannot go to {}" => "工作项现在处于“{}”状态，不能移到“{}”",
+        "item not found: {}" => "找不到工作项 {}",
+        "{} is already linked to agent {} (pane {}); unlink it first ({})" => {
+            "{} 已关联 Agent {}（窗格 {}），它还在运行；请先解除关联（按 {}）"
+        }
+        "{} stays in Review: {} is Waiting for Approval; \
+         answer it first ({}), then return the item again" => {
+            "{} 留在“评审”：{} 正在等待你确认；请先回答它（按 {}），再重新退回工作项"
+        }
+        "{} stays in Review: cannot tell whether its agent is still running: {}" => {
+            "{} 留在“评审”：无法判断它的 Agent 是否还在运行：{}"
+        }
+        "cannot find a free agent name (tried {}, {}-2..{}-20)" => {
+            "找不到可用的 Agent 名称（已试过 {}、{}-2 到 {}-20）"
+        }
+        "the review of {} was cancelled while its reviewer started" => {
+            "{} 的审核在审核者启动期间被取消"
+        }
+        "the merge of {} was cancelled while its finalizer started" => {
+            "{} 的合并在收尾 Agent 启动期间被取消"
+        }
+        "another start is preparing the worktree now: {}" => {
+            "另一次启动正在准备这个 worktree：{}"
+        }
+        "board {} has no repo_root; open it from a repository" => {
+            "看板 {} 没有仓库根目录（repo_root）；请在仓库里打开它"
+        }
+        "repository path does not exist: {}" => "仓库路径不存在：{}",
+        "worktree mode needs a Git repository; use a Git-backed board, \
+         or set workspace_mode = \"shared\" or \"per-item\"; this is not one: {}" => {
+            "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，\
+             或设置 workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：{}"
+        }
+        "no base branch: the main checkout is not on a branch; \
+         set [worktree] base_branch: {}" => {
+            "没有基础分支：主检出不在任何分支上；请设置 [worktree] base_branch：{}"
+        }
+        "base branch {} does not exist or has no commit yet; create it, \
+         or set [worktree] base_branch to another local branch: {}" => {
+            "基础分支 {} 不存在或还没有提交；请创建它，\
+             或把 [worktree] base_branch 设为另一个本地分支：{}"
+        }
+        "{} was started from {}, which no longer exists; restore that branch, \
+         or remove the item's worktree and its branch {} to start over" => {
+            "{} 启动时的基础分支 {} 已不存在；请恢复该分支，\
+             或删除工作项的 worktree 和分支 {} 后重新开始"
+        }
+        "branch {} is checked out in the main checkout; \
+         switch it away before starting {}: {}" => {
+            "分支 {} 正在主检出里使用；请先把主检出切到别的分支，再启动 {}：{}"
+        }
         "bulk Done is disabled while [finalize] is enabled; \
          accept the items one at a time ({})" => {
             "启用 [finalize] 时不能批量移到完成；请逐个接受（按 {}）"

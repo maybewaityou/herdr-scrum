@@ -3,9 +3,11 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::fd::BorrowedFd;
+use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{self, Command, ExitStatus, Output, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rustix::process::{ioctl_tiocsctty, setsid};
@@ -411,8 +413,28 @@ pub fn fixture(name: &str) -> PathBuf {
 pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     let script = dir.join("herdr");
     let log = dir.join("herdr.log");
-    write_script(&script, FAKE_HERDR);
+    link_script(&script, FAKE_HERDR);
     (script, log)
+}
+
+/// Like [`write_script`], for a script that is the same in many tests: `path` becomes a
+/// link to the only copy. macOS examines every file before it runs it for the first time,
+/// and a copy for each test would have each of them wait for that.
+pub fn link_script(path: &Path, body: &str) {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let name = path.file_name().expect("a name").to_str().expect("UTF-8");
+    let shared = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    {
+        // A test that failed here has left nothing half done.
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+        if fs::read_to_string(&shared).ok().as_deref() != Some(body) {
+            // Another run of the tests may be using the old one.
+            let new = shared.with_extension(process::id().to_string());
+            write_script(&new, body);
+            fs::rename(&new, &shared).expect("replace the script");
+        }
+    }
+    symlink(&shared, path).expect("link the script");
 }
 
 /// Make the fake herdr list exactly one live agent.

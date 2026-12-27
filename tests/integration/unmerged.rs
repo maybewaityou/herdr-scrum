@@ -331,30 +331,53 @@ fn a_rejection_after_a_merge_that_failed_shares_its_limit() {
     assert!(sent[0].contains("no automatic Rework left"), "{sent:?}");
 }
 
-#[test]
-fn whoever_deals_with_an_unmerged_item_comes_before_its_return() {
-    the_human_comes_first(false);
+/// Whoever deals with an unmerged item comes before its return, and before the tab that
+/// returns it.
+mod whoever_deals_with_an_unmerged_item_comes_first {
+    use super::*;
+
+    #[test]
+    fn by_accepting_it() {
+        let done = ["item", "move", "S-1", "done"];
+        the_human_comes_first(&[&done], "review", |board| {
+            assert_eq!(count(board, FINALIZER), 2, "the human's own");
+            let brief = board.prompts(FINALIZER).pop().expect("a brief");
+            assert!(!brief.contains("--needs-rework"), "{brief}");
+            finalize(board, "finish", "merged");
+            assert_eq!(status(board), "done");
+            assert!(board.show()["automatic_acceptance"].is_null());
+        });
+    }
+
+    #[test]
+    fn by_returning_it() {
+        let rework = ["item", "rework", "S-1", "do it differently"];
+        the_human_comes_first(&[&rework], "in_progress", |_| {});
+    }
+
+    #[test]
+    fn by_having_it_reviewed() {
+        let review = ["item", "review", "start", "S-1"];
+        the_human_comes_first(&[&review], "review", |_| {});
+    }
+
+    #[test]
+    fn by_keeping_it_in_review() {
+        let keep = ["item", "review", "cancel", "S-1"];
+        the_human_comes_first(&[&keep], "review", |_| {});
+    }
+
+    #[test]
+    fn by_cancelling_it() {
+        let resume = ["item", "move", "S-1", "in-progress"];
+        let cancel = ["item", "move", "S-1", "cancelled"];
+        the_human_comes_first(&[&resume, &cancel], "cancelled", |_| {});
+    }
 }
 
-#[test]
-fn whoever_deals_with_an_unmerged_item_comes_before_the_tab_that_returns_it() {
-    the_human_comes_first(true);
-}
-
-fn the_human_comes_first(opened: bool) {
-    let done = ["item", "move", "S-1", "done"];
-    let rework = ["item", "rework", "S-1", "do it differently"];
-    let review = ["item", "review", "start", "S-1"];
-    let keep = ["item", "review", "cancel", "S-1"];
-    let resume = ["item", "move", "S-1", "in-progress"];
-    let cancel = ["item", "move", "S-1", "cancelled"];
-    for (acts, now) in [
-        (&[&done[..]][..], "review"),
-        (&[&rework], "in_progress"),
-        (&[&review], "review"),
-        (&[&keep], "review"),
-        (&[&resume, &cancel], "cancelled"),
-    ] {
+fn the_human_comes_first(acts: &[&[&str]], now: &str, and_then: fn(&Board)) {
+    // Before a tab was opened that returns it, and after that.
+    for opened in [false, true] {
         let item = InWorktree::merging(BOTH);
         let board = &item.board;
         unmerged(board);
@@ -369,20 +392,12 @@ fn the_human_comes_first(opened: bool) {
             board.run_tab();
         }
         everybody_syncs(board);
-        assert_eq!(status(board), now, "{acts:?}");
-        assert_ne!(board.step(), "returning", "{acts:?}");
-        assert_eq!(board.events("auto_rework_requested"), 0, "{acts:?}");
-        assert_eq!(board.prompts(&item.agent).len(), told, "{acts:?}");
-        assert_eq!(sent(board), [""; 0], "{acts:?}");
-
-        if acts == [&done[..]] {
-            assert_eq!(count(board, FINALIZER), 2, "the human's own");
-            let brief = board.prompts(FINALIZER).pop().expect("a brief");
-            assert!(!brief.contains("--needs-rework"), "{brief}");
-            finalize(board, "finish", "merged");
-            assert_eq!(status(board), "done");
-            assert!(board.show()["automatic_acceptance"].is_null());
-        }
+        assert_eq!(status(board), now, "opened: {opened}");
+        assert_ne!(board.step(), "returning", "opened: {opened}");
+        assert_eq!(board.events("auto_rework_requested"), 0, "opened: {opened}");
+        assert_eq!(board.prompts(&item.agent).len(), told, "opened: {opened}");
+        assert_eq!(sent(board), [""; 0], "opened: {opened}");
+        and_then(board);
     }
 }
 

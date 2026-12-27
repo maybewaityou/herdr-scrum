@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{PATIENCE, fake_herdr, git, git_init, list_agent, write_config, write_script};
+use crate::common::{PATIENCE, fake_herdr, git, git_init, link_script, list_agent, write_config};
 
 pub const AUTO: &str = "[review]\nauto = true\n";
 pub const PANE: &str = "w1:p1";
@@ -23,6 +23,11 @@ items = [
   { text = "tests pass", check = "echo test >> ../ran; echo 'the cause' >&2; test -f ok" },
   { text = "docs updated" },
 ]
+"#;
+
+/// Writes a line next to the path that it is called by.
+const NOTIFY: &str = r#"#!/bin/sh
+printf '%s|%s\n' "$1" "$2" >> "${0%/*}/notifications"
 "#;
 
 /// A Git repository whose board has S-1 in progress, done by the agent `dev`.
@@ -71,13 +76,9 @@ impl Board {
     /// Notifications are appended to a file; see [`Board::notifications`].
     pub fn configure(&self, config: &str) {
         let script = self.temp.path().join("notify.sh");
-        write_script(
-            &script,
-            format!(
-                "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
-                self.temp.path().join("notifications").display()
-            ),
-        );
+        if !script.exists() {
+            link_script(&script, NOTIFY);
+        }
         let notifications = format!(
             "[notifications]\nenabled = true\ncommand = \"{}\"\n",
             script.display()

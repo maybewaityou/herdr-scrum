@@ -2,11 +2,14 @@
 //!
 //! The CLI and the TUI share the guards, but not the way out: `--force` only exists
 //! in the CLI, and only the TUI has keys. A refusal therefore says no more than the
-//! reason, and each front end adds what can be done about it there
-//! (`commands::refusal` and `tui::ui::explain`).
+//! reason and what holds in both, and each front end adds what can be done about it
+//! there (`commands::refusal` and `tui::ui::explain`).
+//!
+//! What was tried and failed is not a refusal: Git, Herdr and the setup command have
+//! their own words for that, which nobody translates.
 
 use crate::config::session_name;
-use crate::domain::{Item, Message};
+use crate::domain::{Item, Message, Status};
 use crate::store::Store;
 
 /// What a guard refused. [`force`](super::MoveOptions::force) would have skipped it,
@@ -34,6 +37,100 @@ pub enum Refusal {
     /// It cannot be reached from here, where its name and pane are somebody else's.
     #[error("the agent of {key} is in the Herdr session {session}")]
     InAnotherSession { key: String, session: String },
+
+    #[error("{key} is archived; restore it first")]
+    StartArchived { key: String },
+
+    #[error("{key} is archived; unarchive it before requesting a review")]
+    ReviewArchived { key: String },
+
+    #[error("{key} is {}; move it to Ready before starting", .status.label())]
+    StartOutsideReady { key: String, status: Status },
+
+    #[error("{key} is {}; move it to Review before requesting a review", .status.label())]
+    ReviewOutsideReview { key: String, status: Status },
+
+    #[error("{key} is {}; only Review items can be finalized", .status.label())]
+    FinalizeOutsideReview { key: String, status: Status },
+
+    /// Its agent is alive, and a second one would work on the same files.
+    #[error("{key} is already linked to agent {agent} / pane {pane}")]
+    AlreadyLinked {
+        key: String,
+        agent: String,
+        pane: String,
+    },
+
+    /// It cannot take a message, and only a human can answer it.
+    #[error(
+        "{key} stays in Review: {agent} is Waiting for Approval; \
+         answer it first (`herdr agent focus {agent}`), then return the item again"
+    )]
+    AgentWaiting { key: String, agent: String },
+
+    /// The context of what Herdr said when it was asked.
+    #[error("{key} stays in Review: cannot tell whether its agent is still running")]
+    AgentUnknown { key: String },
+
+    #[error("{key} cannot be reviewed by its own implementing agent {agent}")]
+    OwnReviewer { key: String, agent: String },
+
+    #[error("cannot find a free agent name (tried {base}, {base}-2..{base}-20)")]
+    NoFreeAgentName { base: String },
+
+    #[error("the review of {key} was cancelled while its reviewer started")]
+    ReviewCancelled { key: String },
+
+    #[error("the merge of {key} was cancelled while its finalizer started")]
+    MergeCancelled { key: String },
+
+    #[error("another start is preparing {worktree} at the moment")]
+    BeingPrepared { worktree: String },
+
+    #[error("board {board} has no repo_root; open it from a repository")]
+    NoRepository { board: String },
+
+    #[error("repository path does not exist: {repo}")]
+    RepositoryGone { repo: String },
+
+    #[error(
+        "worktree mode needs a Git repository, but {repo} is not a Git working tree; \
+         use a Git-backed board, or set workspace_mode = \"shared\" or \"per-item\""
+    )]
+    NotGit { repo: String },
+
+    #[error(
+        "no base branch: the main checkout of {repo} is not on a branch; \
+         set [worktree] base_branch"
+    )]
+    NoBaseBranch { repo: String },
+
+    #[error(
+        "base branch {base} does not exist in {repo} or has no commit yet; \
+         create it, or set [worktree] base_branch to another local branch"
+    )]
+    BaseBranchMissing { base: String, repo: String },
+
+    /// The Base Branch that was recorded when the item was started.
+    #[error(
+        "{key} was started from {base}, which no longer exists; restore that branch, \
+         or remove the item's worktree and its branch {branch} to start over"
+    )]
+    BaseBranchGone {
+        key: String,
+        base: String,
+        branch: String,
+    },
+
+    #[error(
+        "branch {branch} is checked out in the main checkout {checkout}; \
+         switch it away before starting {key}"
+    )]
+    InMainCheckout {
+        key: String,
+        branch: String,
+        checkout: String,
+    },
 }
 
 /// Refuse what has to reach the agent of `item` if that is in another Herdr session.

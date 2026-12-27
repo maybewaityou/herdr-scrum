@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::anyhow;
-
 use super::dod::is_clean;
+use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
 
@@ -67,21 +66,19 @@ pub(super) fn base_branch_for_start(
         && local_branch_exists(repo, branch)
     {
         if !local_branch_exists(repo, recorded) {
-            return Err(anyhow!(
-                "{} was started from {recorded}, which no longer exists; restore that branch, \
-                 or remove the item's worktree and its branch {branch} to start over",
-                item.key
-            ));
+            return Err(Refusal::BaseBranchGone {
+                key: item.key.clone(),
+                base: recorded.clone(),
+                branch: branch.to_string(),
+            }
+            .into());
         }
         return Ok(recorded.clone());
     }
     let base = configured_or_current_branch(repo, configured)?;
     if !local_branch_exists(repo, &base) {
-        return Err(anyhow!(
-            "base branch {base} does not exist in {} or has no commit yet; \
-             create it, or set [worktree] base_branch to another local branch",
-            repo.display()
-        ));
+        let repo = repo.display().to_string();
+        return Err(Refusal::BaseBranchMissing { base, repo }.into());
     }
     Ok(base)
 }
@@ -105,15 +102,11 @@ fn configured_or_current_branch(repo: &Path, configured: Option<&str>) -> anyhow
     if let Some(configured) = configured {
         return Ok(configured.to_string());
     }
-    worktree_listing(repo)
-        .and_then(|listing| main_checkout_branch(&listing))
-        .ok_or_else(|| {
-            anyhow!(
-                "no base branch: the main checkout of {} is not on a branch; \
-                 set [worktree] base_branch",
-                repo.display()
-            )
-        })
+    let current = worktree_listing(repo).and_then(|listing| main_checkout_branch(&listing));
+    let no_branch = || Refusal::NoBaseBranch {
+        repo: repo.display().to_string(),
+    };
+    Ok(current.ok_or_else(no_branch)?)
 }
 
 pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {

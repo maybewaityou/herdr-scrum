@@ -18,6 +18,7 @@ use anyhow::{Context, anyhow};
 
 use super::file_lock::FileLock;
 use super::finalize::git;
+use super::refusal::Refusal;
 use super::shell;
 use crate::config::SetupSettings;
 
@@ -98,10 +99,10 @@ fn claim(worktree: &Path) -> anyhow::Result<FileLock> {
         .and_then(FileLock::try_exclusive);
     match locked {
         Ok(lock) => Ok(lock),
-        Err(TryLockError::WouldBlock) => Err(anyhow!(
-            "another start is preparing {} at the moment",
-            worktree.display()
-        )),
+        Err(TryLockError::WouldBlock) => Err(Refusal::BeingPrepared {
+            worktree: worktree.display().to_string(),
+        }
+        .into()),
         Err(TryLockError::Error(error)) => {
             Err(error).with_context(|| format!("lock {}", directory.display()))
         }
