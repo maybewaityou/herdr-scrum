@@ -1,12 +1,11 @@
 //! `sync`: applying agent status, notifications and automatic backups.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::common::{fake_herdr, list_agent, scrum_json, scrum_json_with_fake};
+use crate::common::{fake_herdr, list_agent, scrum_json, scrum_json_with_fake, write_script};
 
 #[test]
 fn m2_sync_applies_agent_status() {
@@ -276,17 +275,13 @@ fn m7_sync_runs_the_configured_notification_command() {
 
     let notification_log = temp.path().join("notifications");
     let notifier = temp.path().join("notify.sh");
-    fs::write(
+    write_script(
         &notifier,
         format!(
             "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
             notification_log.display()
         ),
-    )
-    .expect("write notifier");
-    let mut permissions = fs::metadata(&notifier).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&notifier, permissions).expect("chmod");
+    );
     fs::write(
         config.join("config.toml"),
         format!(

@@ -940,6 +940,7 @@ mod tests {
             (AutoReviewStep::Asking, Some("  starting a Reviewer")),
             (AutoReviewStep::Reviewing, None),
             (AutoReviewStep::Returning, Some("  returning for Rework")),
+            (AutoReviewStep::Accepting, Some("  accepting")),
             (AutoReviewStep::Approved, None),
             (AutoReviewStep::Stopped, Some("  ⚠ needs you")),
         ] {

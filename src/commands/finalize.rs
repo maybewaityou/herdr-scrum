@@ -58,6 +58,7 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             agent_args,
             dry_run: args.dry_run,
             language: config.agent_language(),
+            auto_review: None,
         },
     )?
     .ok_or_else(|| {

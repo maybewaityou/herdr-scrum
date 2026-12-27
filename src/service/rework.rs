@@ -509,6 +509,7 @@ mod tests {
                     token: "t",
                     base_ref: None,
                     head_ref: None,
+                    commit: None,
                 })
                 .expect("start review");
             self.store
@@ -531,6 +532,7 @@ mod tests {
                     head_ref: None,
                     worktree_path: None,
                     source_checkout: None,
+                    auto_review: None,
                 })
                 .expect("start finalize");
             self.store

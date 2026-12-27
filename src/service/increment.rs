@@ -507,6 +507,7 @@ mod tests {
         let offline = MoveOptions {
             force: false,
             skip_herdr: true,
+            accepting: None,
         };
         let mut keys = Vec::new();
         for (title, points) in [("good", 3), ("bad", 2), ("forced", 1), ("open", 5)] {
@@ -533,6 +534,7 @@ mod tests {
             MoveOptions {
                 force: true,
                 skip_herdr: true,
+                accepting: None,
             },
         )
         .expect("forced");

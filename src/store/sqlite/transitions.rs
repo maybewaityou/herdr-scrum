@@ -38,6 +38,20 @@ pub(super) fn move_in_tx(
     Ok(())
 }
 
+/// Accept an item without a human, on the grounds that `note` tells.
+pub(super) fn move_reviewed(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    note: &str,
+) -> Result<(), StoreError> {
+    if item.status != Status::Review {
+        return Err(StoreError::ItemNotInReview(item.status));
+    }
+    let kind = EventKind::AutoAccepted;
+    apply_transition(tx, item, Status::Done, None, kind, Some(note))?;
+    clear_link(tx, item.id)
+}
+
 /// Wait for the agent linked to `item`, which has just gone back to In Progress.
 ///
 /// The agent has not picked the item up yet, so until it does, its stale

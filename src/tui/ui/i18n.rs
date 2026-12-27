@@ -242,6 +242,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Automatic Review" => "自动审核",
         "starting a Reviewer" => "正在启动审核者",
         "returning for Rework" => "正在退回返工",
+        "accepting" => "正在接受",
         "needs you" => "需要你处理",
         "the next sync does it" => "由下一次同步完成",
         "reported without a new commit since the Rework" => "返工后没有新提交就报告了完工",
@@ -254,6 +255,15 @@ pub fn tr(text: &'static str) -> &'static str {
         "cannot start a Reviewer: {}" => "无法启动审核者：{}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
+        "approved, but it could not be accepted: {}" => "已通过，但无法接受：{}",
+        "accepting it was interrupted" => "接受时被中断",
+        "its checkout is not at the reviewed commit {} any more" => {
+            "检出目录已不在审核过的提交 {} 上"
+        }
+        "its checkout has uncommitted changes" => "检出目录里有未提交的改动",
+        "it is not known which commit was reviewed" => "不知道审核的是哪个提交",
+        "it was reported again after its review" => "审核之后又报告了完工",
+        "it does not meet the Definition of Done: {}" => "不满足完成定义：{}",
         "tab {}" => "标签页 {}",
         "commit {}" => "提交 {}",
         "they were stopped before the end" => "结束前被停止",
@@ -350,6 +360,8 @@ pub fn tr(text: &'static str) -> &'static str {
         "external_ref" => "外部引用",
         "link" => "关联",
         "base branch" => "基础分支",
+        "accepted" => "接受",
+        "automatically" => "自动",
         "created" => "创建",
         "updated" => "更新",
         "completed" => "完成时间",

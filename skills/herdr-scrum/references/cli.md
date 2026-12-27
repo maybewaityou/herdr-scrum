@@ -631,14 +631,14 @@ With `[review] auto = true` (or `[boards.<slug>.review] auto = true`), an explic
 move to Review runs the Definition of Done checks in a Herdr tab and then starts a
 Reviewer. A rejected item goes back for Rework, up to `max_rework` times in a row; so
 does one with a failed check under `enforce = "block"`. An approved one stays in Review
-for the human.
+for the human, unless `[review] auto_done = true` [accepts it](#automatic-acceptance).
 
 - `item move <key> review` and `item review finish` print what happens next, such as
-  `running the DoD checks in tab ID`, `starting a Reviewer from tab ID` or `returning it
-  for Rework from tab ID`. `the next sync ... (REASON)` means that Herdr cannot be
-  reached, for example from a sandbox, or that the item's agent runs in another Herdr
-  session, whose sync does it. `<key> needs you: ...` means that it is the human's
-  turn. With `--json` that goes to stderr.
+  `running the DoD checks in tab ID`, `starting a Reviewer from tab ID`, `returning it
+  for Rework from tab ID` or `accepting it from tab ID`. `the next sync ... (REASON)`
+  means that Herdr cannot be reached, for example from a sandbox, or that the item's
+  agent runs in another Herdr session, whose sync does it. `<key> needs you: ...` means
+  that it is the human's turn. With `--json` that goes to stderr.
 - A move that `sync` makes because the agent stopped does not start it. Nothing follows
   from a review that a human starts, nor from `item check`, unless Automatic Review is
   waiting for those checks.
@@ -646,9 +646,9 @@ for the human.
   Review and the human is notified. Reporting once more without a new commit does
   nothing. Outside of `worktree` mode, uncommitted changes count as new work.
 - `item show --json` → `auto_review` is `null` or an object with `step` (`checking`,
-  `asking` for a Reviewer, `reviewing`, `returning`, `approved` or `stopped`), and when
-  it stopped `stop_cause` (`no_new_commit`, `rework_limit`, `no_verdict`,
-  `no_check_result` or `failed`) and `note`.
+  `asking` for a Reviewer, `reviewing`, `returning`, `accepting`, `approved` or
+  `stopped`), and when it stopped `stop_cause` (`no_new_commit`, `rework_limit`,
+  `no_verdict`, `no_check_result`, `not_accepted` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
   `commit`, `tab_id` and `note`. It belongs to one Review visit.
@@ -658,11 +658,31 @@ for the human.
 - A check that has passed on a commit is not run on it again, neither here nor by the
   Done gate, unless its command has changed.
 - While the checks run, `item move <key> done` fails without `--force`.
-- `auto` has no effect while `auto_done` is on; `doctor` reports that.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off.
 `--json` prints `{"key", "passed", "commit", "results": [...]}` and sends the output
 of the checks to stderr.
+
+### Automatic Acceptance
+
+With `[review] auto_done = true` (or `[boards.<slug>.review] auto_done = true`), an item
+that a Reviewer approves is accepted without the human, as `item move <key> done` would:
+dependencies, the Definition of Done and the finalizer. This also applies to reviews that
+a human starts, with `auto` on or off. `doctor` lists the boards.
+
+- It is a step of its own (`auto_review.step` is `accepting`), taken from a Herdr tab
+  by whichever process reaches Herdr first, normally the next sync.
+- Only the reviewed commit is accepted. A new commit, uncommitted changes in the
+  checkout, an open dependency, a failed DoD check with `enforce = "block"` or a
+  finalizer that cannot start leave the item in Review: `auto_review.stop_cause` is
+  `not_accepted`, `note` says why, and the human is notified once. A failed merge is
+  reported as after any acceptance. Nothing is tried again.
+- The human comes first: `item move`, `item rework`, `item review start` and `item review
+  cancel` end it. With `auto` on, a new report starts another review.
+- What was approved before `auto_done` was turned on stays with the human.
+- `item show` prints `accepted: automatically (...)`; with `--json`,
+  `automatic_acceptance` is that event or `null`. The history has it as `auto_accepted`,
+  and what went wrong as `auto_done_failed`.
 
 ### Agent review
 
@@ -685,8 +705,9 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
   `null` until a reviewer has judged that text. `item review show --json` has the
   verdicts of every round in `criteria`.
-- `approved` leaves the item in `Review` and marks it `agent approved` unless
-  `[review] auto_done = true`, in which case it moves to `Done`.
+- `approved` leaves the item in `Review` and marks it `agent approved`. With
+  `[review] auto_done = true` the board [accepts it](#automatic-acceptance) next. The
+  command does not do that itself, so what it prints still shows the item in `Review`.
 - `rejected` leaves the item in `Review` with the reviewer's note; a human
   decides whether to return it with `item rework`. If Automatic Review started the
   reviewer, it returns the item itself.
@@ -694,7 +715,8 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   show`; only the reviewer's prompt carries it.
 - A pending review whose reviewer exits without a verdict is cancelled by
   `sync` / TUI reload after a short grace period. `item review cancel` clears
-  it explicitly.
+  it explicitly. After an approval that is about to be accepted automatically, it leaves
+  the item to the human.
 - While a review is pending, `item rework`, `item review start` and, with a finalizer,
   `item move <key> done` fail. The exception is one that Automatic Review has given up
   on (`auto_review.stop_cause` is `no_verdict`): these commands cancel it and go on.
@@ -758,8 +780,9 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
 A failure leaves the item in Review with a `finalize failed` event that says why,
 and its workspace open. `item move <key> done --force` skips the gate and keeps the
 item's worktree and branch; bulk Done is rejected while it is enabled.
-`review.auto_done` also routes through the finalizer instead of moving Done
-directly. `sync` / TUI reload cancels a pending finalize whose agent exited.
+[Automatic Acceptance](#automatic-acceptance) also goes through the finalizer, which may
+then only add merges with the Base Branch to the reviewed commit. `sync` / TUI reload
+cancels a pending finalize whose agent exited.
 
 ### `sync`
 
@@ -841,7 +864,7 @@ command = "my-notifier"   # optional; defaults to osascript/notify-send
 [review]
 auto = false              # true: check, review and return reported items (Automatic Review)
 max_rework = 2            # how often in a row it may return an item
-auto_done = false         # true: an approved review moves the item to Done
+auto_done = false         # true: accept approved items without the human (Automatic Acceptance)
 
 [boards.demo]                 # overrides for one board, by slug
 workspace_mode = "worktree"

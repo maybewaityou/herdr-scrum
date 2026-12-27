@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::common::{
     add_pane, close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
-    item_in_review_with_fake, make_executable, review_token_from_log, scrum_json,
-    scrum_json_with_fake, scrum_with_fake, write_config,
+    item_in_review_with_fake, scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
+    write_script,
 };
 
 #[test]
@@ -102,75 +102,6 @@ fn force_bypasses_the_finalize_gate() {
             .contains("agent start finalize-demo-project-s-1"),
         "force must not start a finalizer"
     );
-}
-
-#[test]
-fn auto_done_review_starts_finalize_before_done() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let state = temp.path().join("state");
-    let config = temp.path().join("config");
-    let project = temp.path().join("demo-project");
-    fs::create_dir_all(&project).expect("project dir");
-    fs::create_dir_all(&config).expect("config dir");
-    fs::write(
-        config.join("config.toml"),
-        "workspace_mode = \"per-item\"\n[review]\nauto_done = true\n[finalize]\nagent = \"claude\"\n",
-    )
-    .expect("write config");
-    let (herdr, log) = fake_herdr(temp.path());
-    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
-
-    scrum_json_with_fake(
-        &state,
-        &config,
-        &project,
-        &herdr,
-        &log,
-        None,
-        &["item", "review", "start", &key, "--json"],
-    );
-    let review_token = review_token_from_log(&log);
-    let approved = scrum_json_with_fake(
-        &state,
-        &config,
-        &project,
-        &herdr,
-        &log,
-        None,
-        &[
-            "item",
-            "review",
-            "finish",
-            &key,
-            "--verdict",
-            "approved",
-            "--token",
-            &review_token,
-            "--json",
-        ],
-    );
-    assert_eq!(approved["item"]["status"], "review");
-    assert_eq!(approved["finalize_started"], true);
-
-    let finalize_token = finalize_token_from_log(&log);
-    let finished = scrum_json_with_fake(
-        &state,
-        &config,
-        &project,
-        &herdr,
-        &log,
-        None,
-        &[
-            "item",
-            "finalize",
-            "finish",
-            &key,
-            "--token",
-            &finalize_token,
-            "--json",
-        ],
-    );
-    assert_eq!(finished["item"]["status"], "done");
 }
 
 /// S-1 in Review in `worktree` mode, with one commit to merge in a real checkout.
@@ -417,8 +348,7 @@ fn a_branch_that_cannot_be_deleted_is_only_a_warning() {
             branch = WorktreeItem::BRANCH
         );
         fs::create_dir_all(hook.parent().unwrap()).expect("hooks");
-        fs::write(&hook, script).expect("hook");
-        make_executable(&hook);
+        write_script(&hook, script);
     };
     let second_checkout = |item: &WorktreeItem| {
         let path = item.project.with_file_name("second");
@@ -874,8 +804,7 @@ fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     let item = WorktreeItem::in_review();
     let [notifier, sent] = ["notify.sh", "sent"].map(|name| item.temp.path().join(name));
     let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
-    fs::write(&notifier, script).expect("write notifier");
-    make_executable(&notifier);
+    write_script(&notifier, script);
     let notifications = format!(
         "[notifications]\nenabled = true\ncommand = \"{}\"\n",
         notifier.display()

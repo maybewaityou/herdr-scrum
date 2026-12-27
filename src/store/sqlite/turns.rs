@@ -44,7 +44,10 @@ impl Store {
                     EXISTS (SELECT 1 FROM auto_review a
                             WHERE a.item_id = i.id AND a.superseded_at IS NULL
                               AND a.review_id = (SELECT MAX(r.id) FROM item_review r
-                                                 WHERE r.item_id = i.id))
+                                                 WHERE r.item_id = i.id)),
+                    EXISTS (SELECT 1 FROM auto_review a
+                            WHERE a.item_id = i.id AND a.superseded_at IS NULL
+                              AND a.step = 'accepting')
              FROM item i
              JOIN item_event e ON e.id = (
                SELECT MAX(last.id) FROM item_event last
@@ -72,6 +75,7 @@ impl Store {
                     to: to.and_then(|to| to.parse::<Status>().ok()),
                     note: row.get(4)?,
                     automatic: row.get(5)?,
+                    accepting: row.get(6)?,
                 })
             },
         )?;
@@ -108,7 +112,6 @@ mod tests {
     const PANE: Option<&str> = Some("w9:p1");
     const REVIEW: Automation = Automation {
         review: true,
-        auto_done: false,
         facilitator: false,
     };
 

@@ -681,15 +681,12 @@ impl HerdrError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::test_script::write_script;
     use std::path::Path;
 
     fn script(dir: &Path, body: &str) -> String {
         let path = dir.join("herdr");
-        std::fs::write(&path, body).expect("write script");
-        let mut permissions = std::fs::metadata(&path).expect("stat").permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&path, permissions).expect("chmod");
+        write_script(&path, body);
         path.to_string_lossy().into_owned()
     }
 
@@ -788,10 +785,11 @@ echo '{{"result":{{"agent":{{"agent":"claude","name":"a","pane_id":"w1:p1","agen
         let temp = tempfile::tempdir().expect("tempdir");
         let herdr = herdr_failing_first(temp.path(), 1, "timeout");
 
-        herdr
+        let error = herdr
             .agent_start("a", "claude", "w1:p1", &[])
             .expect_err("fails at once");
 
+        assert!(error.to_string().contains("timeout"), "{error}");
         assert_eq!(calls(temp.path()), 1);
     }
 

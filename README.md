@@ -25,11 +25,12 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 - Agent status flows back to the board as soon as it changes, even while the
   board is closed, but **Done requires human confirmation** by default. Optionally request an independent agent review at Review; an
   approved verdict can still require the human, or `review.auto_done` can
-  accept it directly.
+  accept it without one.
 - Optional Automatic Review (`[review] auto`): as soon as an agent reports, the
   Definition of Done checks run and an independent agent reviews the item. What is
   not accepted goes back to its agent, up to `max_rework` times; you start items and
-  accept them
+  accept them. With `auto_done` as well, an approved item is accepted and merged
+  without you
 - See what an item changed, with the diff tool of your choice, before you accept it
 - Optional finalize gate on Review → Done: a configured agent tests the
   worktree branch together with its Base Branch, then the CLI merges it, removes
@@ -692,7 +693,7 @@ verdict to move the item to Done:
 agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
 auto = false        # true: check, review and return reported items without you (Automatic Review)
 max_rework = 2      # how often in a row Automatic Review may return an item
-auto_done = false   # true: Review -> Done on an approved agent verdict
+auto_done = false   # true: accept what a Reviewer approves without you (Automatic Acceptance)
 
 [worktree]
 # base_branch = "main"  # new worktrees start here and merge back; default: the main checkout's current branch
@@ -705,8 +706,8 @@ auto_done = false   # true: Review -> Done on an approved agent verdict
 ```
 
 When `[finalize] agent` is set, the Done gate runs after the human accepts the
-item (or after an `auto_done` approval). The finalizer never bypasses the human
-decision; it only performs the tests, merge and cleanup required by that decision.
+item, or after an approval that `auto_done` accepts. The finalizer never decides
+that itself; it only performs the tests, merge and cleanup that follow.
 
 ### Board overrides
 
@@ -935,12 +936,54 @@ Good to know:
 - An item whose checks are running cannot be accepted without `--force`. If their tab
   is closed before the end, the card says `checks interrupted`.
 - After an `item review start` of your own, a rejection waits for you.
-- Automatic Review does not run together with `auto_done`, because an item could then
-  reach Done without you; `doctor` reports that.
+- With `auto_done` on as well, an approved item does not wait for you either, see
+  [Automatic Acceptance](#automatic-acceptance).
 
 `item check S-1` runs the checks in your own terminal, also with `auto` off, and
 exits with an error if one fails. Nothing follows from the result, unless Automatic
 Review was still waiting for the checks: then it goes on with yours.
+
+#### Automatic Acceptance
+
+With `auto_done = true` under `[review]`, an item that a Reviewer approves is accepted
+as if you had pressed `d`: its dependencies and the Definition of Done are checked, and
+with `[finalize] agent` the finalizer tests and merges it. Together with `auto = true`,
+nobody has to do anything between an agent's report and Done:
+
+```toml
+[review]
+auto = true
+auto_done = true
+
+[finalize]
+agent = "claude"
+
+[boards.my-repo.review]     # this board keeps the acceptance to you
+auto_done = false
+```
+
+This means that work gets into the Base Branch before you have looked at it; [ADR
+0003](docs/adr/0003-an-approval-can-accept-and-merge.md) has the reasons and the price.
+Pushing is still up to you, and so is starting the next item. `doctor` shows for which
+boards it is on.
+
+- Only what was reviewed is accepted. With a new commit since the review, or uncommitted
+  changes in the checkout, the item waits for you, and the finalizer may add nothing but
+  merges with the Base Branch. In `shared` and `per-item` mode items share a checkout,
+  so changes that belong to another item count too; `worktree` mode avoids that.
+- If the item cannot be accepted or its merge fails, it stays in Review and you are
+  [told once](#notifications) why. Nothing is tried again; go on with `d`, `w` or
+  another review.
+- You come first. Until it is accepted you can accept or return the item yourself, or
+  keep it in Review with `item review cancel`. With `auto` on, a new report starts
+  another review.
+- What was approved before you turned `auto_done` on still waits for you.
+- With `auto` off it applies to the reviews that you start with `v` or `item review
+  start`.
+- It runs in a Herdr tab, as the other steps do. If the Reviewer's sandbox cannot reach
+  Herdr, the next sync opens the tab.
+- The history (`auto_accepted`), `item show` and the details say that an item was
+  accepted automatically, and which commit had been approved.
 
 ### Sprint timebox, scope and flow
 
@@ -1045,12 +1088,12 @@ and neither is what you do yourself. Two settings decide what you are told:
 
 | You are told that | by |
 |---|---|
-| An item was approved and waits for you to accept it | `[notifications] enabled` |
+| An item was approved and waits for you to accept it, unless `auto_done` accepts it | `[notifications] enabled` |
 | An agent reported completion, unless Automatic Review takes it from there | `[notifications] enabled` |
 | An agent stopped without a report, or ran `item block` | `[notifications] enabled` |
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
-| The merge of an accepted item failed, or `auto_done` could not accept an approved one | `[notifications] enabled` |
+| The merge of an accepted item failed, or [Automatic Acceptance](#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 
@@ -1271,8 +1314,9 @@ not fit.
 its own pane (never the implementing agent), receives a read-only brief with
 the acceptance criteria and a one-time token, and ends by calling `item review
 finish` with `approved` or `rejected`. An approval marks the card `agent
-approved` but leaves it in Review for the human unless `[review] auto_done` is
-enabled. A rejection leaves the note on the item and also keeps it in Review;
+approved` but leaves it in Review for the human, unless [`[review]
+auto_done`](#automatic-acceptance) accepts it. A rejection leaves the note on the item
+and also keeps it in Review;
 return it with [`item rework`](#rework). [Automatic Review](#automatic-review) starts
 Reviewers by itself and returns what they reject.
 
@@ -1640,7 +1684,7 @@ coding agent how to work the board through the CLI: read the active sprint,
 file and claim items, report blockers, move finished work to Review, and build
 a standup. It follows the same rules as the board — above all, **Done is a
 human decision** unless the board opts into `review.auto_done`; an independent
-reviewer records a verdict instead of moving the item to Done.
+reviewer records a verdict and never moves the item to Done itself.
 
 Install it with the [`skills` CLI][skills-cli], which indexes public
 repositories containing `skills/<name>/SKILL.md`, detects installed agents, and

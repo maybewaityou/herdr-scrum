@@ -179,13 +179,14 @@ fn run_check(
 /// The commit that the checkout in `dir` holds, if it holds nothing else: with
 /// uncommitted changes, a result would not be about that commit.
 pub fn clean_commit(dir: &Path) -> Option<String> {
+    if is_clean(dir).ok()? { head(dir) } else { None }
+}
+
+/// Whether the checkout in `dir` holds nothing but a commit.
+pub(super) fn is_clean(dir: &Path) -> anyhow::Result<bool> {
     // The user may run Git there at the same moment, so do not take a lock.
     let status = ["--no-optional-locks", "status", "--porcelain"];
-    if git(dir, &status).ok()?.is_empty() {
-        head(dir)
-    } else {
-        None
-    }
+    Ok(git(dir, &status)?.is_empty())
 }
 
 /// The commit the checkout in `dir` is on.

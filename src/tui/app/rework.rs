@@ -227,6 +227,7 @@ mod tests {
                 token: "t",
                 base_ref: None,
                 head_ref: None,
+                commit: None,
             })
             .expect("start review");
         let verdict = ReviewVerdict::Rejected;
@@ -300,6 +301,7 @@ mod tests {
                 token: "t",
                 base_ref: None,
                 head_ref: None,
+                commit: None,
             })
             .expect("start review");
         for key in ['w', 'v'] {

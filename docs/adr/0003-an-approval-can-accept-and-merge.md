@@ -1,0 +1,30 @@
+# A Reviewer's approval can accept and merge an item
+
+On 2026-12-27 the human decided that an item approved by a **Reviewer** may go to Done, and into its **Base Branch**, with nobody in between. A **Board** with both `review.auto` and `review.auto_done` runs **Automatic Review** and then **Automatic Acceptance**: the step a human takes with `d`, with the same dependency check, Definition of Done checks and **Finalizer**. This supersedes the part of [ADR 0002](0002-automation-between-start-and-acceptance.md) that rejected accepting whatever the Reviewer approves. The rest of it stands, and starting the next Ready item is still up to the human.
+
+When an item is approved, its checks have run, an independent agent has judged every **Acceptance Criterion**, and the Finalizer still tests the work together with its Base Branch. A human who only confirms that adds a wait and no judgement, and every item that depends on this one waits as well.
+
+The price is that work enters the Base Branch before anyone has looked at it. A criterion that is wrong or missing, and a Reviewer that errs, are only noticed afterwards. So is a bad resolution of a merge conflict: the Finalizer makes it after the review. These rules limit the damage:
+
+- **Only reviewed work is accepted.** The checkout has to be at the commit that the Reviewer was given, without uncommitted changes, and the Finalizer may only add merges with the Base Branch.
+- **The human comes first.** Whoever accepts, returns or cancels the item, asks for another review or reports it again before the acceptance decides what happens to it.
+- **It is not retroactive.** What was approved while `auto_done` was off waits for the human, also after it is turned on.
+- **A failure ends it.** The item stays in Review, and the human is told once and why. Nothing is tried again.
+- **It leaves a trace.** The history, `item show` and the TUI say that the item was accepted automatically, on which commit and by which Reviewer's approval.
+- **Pushing stays with the human.** The merge is local and can be undone until then.
+
+Both settings are off by default, and a board can turn either off for itself.
+
+## Considered Options
+
+- **Keep the human's acceptance** (ADR 0002): rejected as the only way to work. It remains the default, and each board can keep it.
+- **Accept in the process that records the verdict**, as `auto_done` used to: rejected. That process belongs to the Reviewer, whose sandbox may keep it from reaching Herdr, and then no Finalizer starts. The acceptance is a recorded step of the Automatic Review instead. Any process that reaches Herdr can take it, normally the next sync, and only one of them does.
+- **Merge without the Finalizer**, as a Reviewer has already judged the item: rejected. The Reviewer sees the item's branch, not what it becomes together with the Base Branch.
+- **Start the next Ready item as well**: still rejected. What to work on next is the Product Owner's decision.
+
+## Consequences
+
+- The Reviewer is the last one to look, so its brief says that an approval merges the item.
+- `auto_done` without `auto`, for reviews that a human starts, follows the same rules: it no longer accepts work that changed after the review.
+- Outside of `worktree` mode items share a checkout, and uncommitted changes of another item stop the acceptance. Boards that want to run unattended should use `worktree` mode.
+- The Sprint Review and `D` on a Done item are where a human sees the work for the first time.

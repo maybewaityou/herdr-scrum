@@ -317,7 +317,9 @@ fn check_in_turn(
     run(store, round, checks, out)
 }
 
-fn take_turn(dir: &Path, out: &mut dyn Write) -> io::Result<File> {
+/// Wait until no other checks run in `dir`, and keep others waiting while the
+/// returned file is open.
+pub(super) fn take_turn(dir: &Path, out: &mut dyn Write) -> io::Result<File> {
     let file = File::open(dir)?;
     match file.try_lock() {
         Ok(()) => return Ok(file),

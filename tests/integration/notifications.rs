@@ -27,7 +27,7 @@ fn report(board: &Board) -> String {
 
 /// What the notifications about S-1 say so far. Those of the Facilitator about
 /// the Sprint are left out.
-fn sent(board: &Board) -> Vec<String> {
+pub fn sent(board: &Board) -> Vec<String> {
     let title = "herdr-scrum · demo|";
     let all = board.notifications();
     all.lines()
@@ -37,7 +37,7 @@ fn sent(board: &Board) -> Vec<String> {
 }
 
 /// Every process that may find out about something does so at the same time.
-fn everybody_syncs(board: &Board) {
+pub fn everybody_syncs(board: &Board) {
     let sync = |args: &[&str]| {
         let mut command = board.command(args);
         command.stdout(Stdio::null()).spawn().expect("start a sync")
@@ -60,14 +60,14 @@ fn everybody_syncs(board: &Board) {
 }
 
 /// The Finalizer of S-1, which was just accepted.
-fn finalizer(board: &Board) -> Value {
+pub fn finalizer(board: &Board) -> Value {
     let shown = board.ok(&["item", "finalize", "show", "S-1", "--json"]);
     let shown: Value = serde_json::from_str(&shown).expect("valid json");
     shown["current"].clone()
 }
 
 /// The report command that the Finalizer was told to use, with a `note`.
-fn finalize(board: &Board, outcome: &str, note: &str) -> Output {
+pub fn finalize(board: &Board, outcome: &str, note: &str) -> Output {
     let brief = board.prompts("finalize-demo-s-1").pop().expect("a brief");
     let (_, token) = brief.rsplit_once(" --token ").expect("token");
     let token = token.split_whitespace().next().expect("token");
@@ -201,6 +201,9 @@ fn an_approval_that_accepts_the_item_is_only_announced_if_that_fails() {
         let mut verdict = board.verdict("approved", "fine");
         verdict.args(["--dod-json", r#"[{"text": "tests pass", "met": true}]"#]);
         succeeded(verdict.output().unwrap());
+        everybody_syncs(&board);
+        assert_eq!(sent(&board), [""; 0], "it is not up to the human");
+        succeeded(board.run_tab());
         assert_eq!(board.show()["item"]["status"], status);
         everybody_syncs(&board);
         let sent = sent(&board);

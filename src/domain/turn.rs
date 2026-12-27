@@ -11,8 +11,6 @@ use super::{EventKind, Status};
 pub struct Automation {
     /// Automatic Review judges what is reported.
     pub review: bool,
-    /// An approval accepts the item, `review.auto_done`.
-    pub auto_done: bool,
     /// The Facilitator escalates a Waiting for Approval once it lasts too long.
     pub facilitator: bool,
 }
@@ -56,6 +54,8 @@ pub struct TurnEvent {
     /// Whether the latest review round is that of the current Automatic Review,
     /// which does what follows from it.
     pub automatic: bool,
+    /// Whether the item is about to be accepted without the human.
+    pub accepting: bool,
 }
 
 impl TurnEvent {
@@ -84,8 +84,9 @@ impl TurnEvent {
                 _ => None,
             },
             EventKind::Blocked => Some(with_note("blocked")),
-            // With `auto_done` it is accepted next, or an event says why not.
-            EventKind::ReviewApproved if !by.auto_done => {
+            // It is accepted next, or an event says why not. The settings do not
+            // tell: they may have changed since the approval.
+            EventKind::ReviewApproved if !self.accepting => {
                 Some(with_note("approved and waiting to be accepted"))
             }
             EventKind::ReviewRejected if !judged => Some(with_note("rejected")),
@@ -114,7 +115,6 @@ mod tests {
 
     const ALONE: Automation = Automation {
         review: false,
-        auto_done: false,
         facilitator: false,
     };
     const REVIEW: Automation = Automation {
@@ -130,6 +130,7 @@ mod tests {
             to: None,
             note: note.map(str::to_string),
             automatic: false,
+            accepting: false,
         }
     }
 
@@ -169,10 +170,6 @@ mod tests {
 
     #[test]
     fn a_verdict_needs_the_human_unless_something_follows_from_it() {
-        let auto_done = Automation {
-            auto_done: true,
-            ..ALONE
-        };
         let approved = event(EventKind::ReviewApproved, Some("reviewer r: fine"));
         for by in [ALONE, REVIEW] {
             assert_eq!(
@@ -180,7 +177,13 @@ mod tests {
                 Some("approved and waiting to be accepted · reviewer r: fine")
             );
         }
-        assert_eq!(approved.reason(auto_done), None);
+        let accepting = TurnEvent {
+            accepting: true,
+            ..approved
+        };
+        for by in [ALONE, REVIEW] {
+            assert_eq!(accepting.reason(by), None);
+        }
 
         for kind in [
             EventKind::ReviewRejected,

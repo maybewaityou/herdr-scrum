@@ -2,25 +2,20 @@
 //! and the Sprint Review / Retro held times it reads.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use crate::common::{fake_herdr, scrum, scrum_json, scrum_with_fake, write_config};
+use crate::common::{fake_herdr, scrum, scrum_json, scrum_with_fake, write_config, write_script};
 
 /// A notifier that appends `title|body` lines to `log`.
 fn notifier(dir: &Path, log: &Path) -> String {
     let script = dir.join("notify.sh");
-    fs::write(
+    write_script(
         &script,
         format!(
             "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
             log.display()
         ),
-    )
-    .expect("write notifier");
-    let mut permissions = fs::metadata(&script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&script, permissions).expect("chmod");
+    );
     script.display().to_string()
 }
 

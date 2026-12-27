@@ -12,9 +12,9 @@ use std::slice;
 use anyhow::anyhow;
 
 use crate::config::{Config, WorkspaceMode};
-use crate::domain::{Board, DodCheckResult, Enforce, EventKind, Item, Status};
+use crate::domain::{AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, Status};
 use crate::herdr::Herdr;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
@@ -31,6 +31,9 @@ pub struct MoveOptions {
     pub force: bool,
     /// Leave Herdr alone (badges, tabs). Used by tests and dry contexts.
     pub skip_herdr: bool,
+    /// For a move to Done: the Automatic Review that accepts the item. Without
+    /// one, a human does.
+    pub accepting: Option<i64>,
 }
 
 /// What a move did, for a front end to render.
@@ -69,9 +72,14 @@ pub fn move_one(
         dor_gate(store, board, config, &before, options.force, &mut outcome)?;
     }
     if accepts_done(&before, target) {
-        // The checks may take minutes, in which a verdict must not return it.
-        store.take_over_review(before.id)?;
-        dod_gate(store, board, config, &before, options.force, &mut outcome)?;
+        if options.accepting.is_none() {
+            // The checks may take minutes, in which a verdict must not return it.
+            store.take_over_review(before.id)?;
+        }
+        dod_gate(store, board, config, &before, options, &mut outcome)?;
+        if let Some(id) = options.accepting {
+            auto_review::confirm(store, board, config, &before, id)?;
+        }
 
         let finalize = config.finalize_for(&board.slug);
         if !options.force
@@ -87,6 +95,7 @@ pub fn move_one(
                     agent_kind,
                     dry_run: false,
                     language: config.agent_language(),
+                    auto_review: options.accepting,
                 },
             )?;
             if let Some(mut started) = started {
@@ -99,7 +108,10 @@ pub fn move_one(
     }
 
     let hand_back = begin_hand_back(store, slice::from_ref(&before), target, options);
-    let mut after = store.move_item(board.id, key, target)?;
+    let mut after = match options.accepting {
+        Some(id) => store.accept_reviewed(board.id, key, id)?,
+        None => store.move_item(board.id, key, target)?,
+    };
     if let Some(hand_back) = hand_back {
         let warnings = hand_back.finish(store, slice::from_mut(&mut after));
         outcome.warnings.extend(warnings);
@@ -294,7 +306,7 @@ pub fn move_many(
         }
         if accepts_done(item, target) {
             store.take_over_review(item.id)?;
-            dod_gate(store, board, config, item, options.force, &mut outcome)?;
+            dod_gate(store, board, config, item, options, &mut outcome)?;
         }
     }
 
@@ -437,14 +449,14 @@ fn dod_gate(
     board: &Board,
     config: &Config,
     item: &Item,
-    force: bool,
+    options: MoveOptions,
     outcome: &mut MoveOutcome,
 ) -> anyhow::Result<()> {
     let dod = config.dod_for(&board.slug);
     if dod.enforce == Enforce::Off || dod.is_empty() {
         return Ok(());
     }
-    if force {
+    if options.force {
         store.record_item_event(
             board.id,
             &item.key,
@@ -482,9 +494,14 @@ fn dod_gate(
         match super::dod::check_dir(board, item, config.workspace_mode_for(&board.slug)) {
             Some(dir) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
+                // A human may take over while the checks of Automatic Review run.
+                let mut wanted = || match options.accepting {
+                    Some(id) => store.is_accepting(id).unwrap_or(true),
+                    None => true,
+                };
                 let results = checks
-                    .run(&mut std::io::sink(), &mut || true)
-                    .unwrap_or_default();
+                    .run(&mut std::io::sink(), &mut wanted)
+                    .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
                 store.record_dod_check(board.id, &item.key, &results)?;
                 for result in results.iter().filter(|result| !result.passed) {
                     failures.push(describe_failure(result));
@@ -500,6 +517,11 @@ fn dod_gate(
 
     if failures.is_empty() {
         return Ok(());
+    }
+    if options.accepting.is_some() && dod.enforce == Enforce::Block {
+        // It becomes a notification, which has room for one line.
+        let failures = failures.join("; ");
+        return Err(anyhow!(AutoReview::DOD_UNMET.replace("{}", &failures)));
     }
     let summary = format!(
         "{} does not meet the Definition of Done:\n  - {}",
@@ -646,6 +668,7 @@ pub(super) mod tests {
     const OFFLINE: MoveOptions = MoveOptions {
         force: false,
         skip_herdr: true,
+        accepting: None,
     };
 
     #[test]
@@ -686,6 +709,7 @@ pub(super) mod tests {
             MoveOptions {
                 force: true,
                 skip_herdr: true,
+                accepting: None,
             },
         )
         .expect("forced");
@@ -815,6 +839,7 @@ pub(super) mod tests {
             MoveOptions {
                 force: true,
                 skip_herdr: true,
+                accepting: None,
             },
         )
         .expect("forced");

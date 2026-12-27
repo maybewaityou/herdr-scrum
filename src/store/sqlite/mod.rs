@@ -448,6 +448,64 @@ mod tests {
     }
 
     #[test]
+    fn migration_v26_keeps_the_automatic_reviews_there_are() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        store
+            .start_auto_review(item.id, Some("abc"), FirstStep::Asking)
+            .expect("start");
+        // What v25 had. SQLite cannot change a CHECK, so the table is made anew.
+        let table: String = store
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE name = 'auto_review'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("table");
+        let old = table
+            .replacen("auto_review", "auto_review_old", 1)
+            .replace("'accepting',", "");
+        assert_ne!(old, table.replacen("auto_review", "auto_review_old", 1));
+        store
+            .conn
+            .execute_batch(&format!(
+                "{old};
+                 INSERT INTO auto_review_old SELECT * FROM auto_review;
+                 DROP TABLE auto_review;
+                 ALTER TABLE auto_review_old RENAME TO auto_review;
+                 CREATE UNIQUE INDEX one_current_auto_review
+                   ON auto_review(item_id) WHERE superseded_at IS NULL;
+                 ALTER TABLE item_review DROP COLUMN head_commit;
+                 ALTER TABLE item_finalize DROP COLUMN reviewed_commit;
+                 PRAGMA user_version = 25;"
+            ))
+            .expect("downgrade");
+        let accept = "UPDATE auto_review SET step = 'accepting'";
+        store.conn.execute(accept, []).expect_err("not in v25");
+
+        migrations::migrate(&store.conn).expect("migrate");
+
+        let review = store.current_auto_review(item.id).unwrap().expect("kept");
+        assert_eq!(review.commit.as_deref(), Some("abc"));
+        assert!(review.is_waiting());
+        store.conn.execute(accept, []).expect("a step of v26");
+        let round = start_test_review(&mut store, board.id, &item.key);
+        assert_eq!(round.commit, None);
+        let second = store.conn.execute(
+            "INSERT INTO auto_review (item_id, requested_at) VALUES (?1, '')",
+            [item.id],
+        );
+        second.expect("the review of a human ended the first one");
+        let third = store.conn.execute(
+            "INSERT INTO auto_review (item_id, requested_at) VALUES (?1, '')",
+            [item.id],
+        );
+        third.expect_err("only one is current");
+    }
+
+    #[test]
     fn a_new_database_can_be_opened_by_several_at_once() {
         for _ in 0..5 {
             let temp = tempfile::tempdir().expect("tempdir");

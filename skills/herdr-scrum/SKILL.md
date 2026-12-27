@@ -68,8 +68,8 @@ to see each board's `slug` and `repo_root`.
    accepted the item. The state machine rejects `in-progress → done`.
    The one exception is the **reviewer role**: if your brief says you are the
    independent reviewer, record a verdict with `item review finish` using the
-   token from that brief. Do not move the item to `done` yourself; an approval
-   stays in Review unless the board enables `review.auto_done`.
+   token from that brief. Do not move the item to `done` yourself, even if the
+   board enables `review.auto_done`: the board then accepts what you approve.
    The **finalizer role** is similar: merge and test only as instructed by its
    brief, then call `item finalize finish` (or `item finalize fail`). Never move
    the item to `done` directly.
@@ -355,14 +355,18 @@ Rules for the reviewer role:
   Then run the relevant tests or build commands.
 - Check every acceptance criterion. If evidence is missing, reject and say
   what is missing.
-- Record exactly one verdict. An approval keeps the item in Review for a human
-  unless the board sets `review.auto_done = true`. A rejection also keeps it in
+- Record exactly one verdict. An approval keeps the item in Review for a human,
+  unless your brief says that it is accepted without one: then nobody looks at the work
+  after you, and it goes into the Base Branch. Approve only what you would merge
+  yourself, and leave the checkout as you found it, because uncommitted changes stop the
+  acceptance. A rejection also keeps it in
   Review for a human to act on, unless your brief says that Automatic Review returns
   the item: then the implementing agent gets your `--note` and everything you marked
   as unmet word for word, so name every problem, where it is, and what would resolve
   it.
-- Do not return the item yourself, whatever the command prints. `the next sync
-  returns it for Rework` means that nothing is left for you to do.
+- Do not return or accept the item yourself, whatever the command prints. `the next
+  sync returns it for Rework` and `the next sync accepts it` mean that nothing is left
+  for you to do.
 - If you cannot complete the review, run the `item review cancel` command from your
   brief. Never just stop: the board waits for your verdict.
 - If `item review finish` fails because the item has no pending review, or your token

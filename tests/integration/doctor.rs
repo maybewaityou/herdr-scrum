@@ -1,10 +1,9 @@
 //! `doctor`: herdr detection and config validation.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-use crate::common::{fake_herdr, fixture, scrum_json, scrum_with_fake, write_config};
+use crate::common::{fake_herdr, fixture, scrum_json, scrum_with_fake, write_config, write_script};
 
 #[test]
 fn doctor_reads_herdr_state_through_a_fake_binary() {
@@ -25,10 +24,7 @@ fn doctor_reads_herdr_state_through_a_fake_binary() {
         agent_fixture.display()
     );
 
-    fs::write(&script, script_body).expect("write fake herdr");
-    let mut permissions = fs::metadata(&script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&script, permissions).expect("chmod");
+    write_script(&script, script_body);
 
     let config_dir = temp.path().join("config");
     let state_dir = temp.path().join("state");
@@ -56,10 +52,7 @@ fn doctor_reads_herdr_state_through_a_fake_binary() {
 fn doctor_reports_a_broken_config_and_an_old_herdr() {
     let temp = tempfile::tempdir().expect("tempdir");
     let script = temp.path().join("herdr");
-    fs::write(&script, "#!/bin/sh\necho 'herdr 0.8.0'\n").expect("write");
-    let mut permissions = fs::metadata(&script).expect("stat").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&script, permissions).expect("chmod");
+    write_script(&script, "#!/bin/sh\necho 'herdr 0.8.0'\n");
 
     let config_dir = temp.path().join("config");
     let state_dir = temp.path().join("state");
