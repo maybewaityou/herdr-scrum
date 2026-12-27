@@ -558,7 +558,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 审核者逐条判断验收标准。其中每个 Markdown 列表项(`- ...`、`1. ...`,嵌套的也算)是一条;没有列表时整段算一条。审核简报给它们编号,`--criteria-json` 按编号(`index`)或原文(`text`)给出每一条的结论。只要有一条不满足或没有结论,就不能给出 `approved`,命令会报错且什么都不记录;这与 `[dod] enforce` 无关。`item show`(`--json` 中的 `criteria`)、TUI 详情与 Done 确认框以 `[x]` 满足、`[!]` 不满足、`[ ]` 未判断显示每一条,并附上审核者的备注。[返工](#返工rework)的原因里会预先列出不满足的条目。审核之后改过的条目算作未判断。无论结论如何,是否接受仍由你决定。Done 确认框放不下时用 `j` / `k` 滚动。
 
-配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。如果没有合入新提交,而且工作项的提交[已经通过](#passed-checks)完成定义的全部校验,就不再测试,因为要合并的正是这个提交。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
 
 基础分支只在这个命令里推进,而且是在测试之后:
 
@@ -710,10 +710,11 @@ enforce = "block"
 ```
 
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
-- 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。
+- 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](#path-of-setup-and-checks)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
+- <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
 - `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
 - `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。
 
@@ -919,6 +920,8 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。
 
+每个会话都从 1 开始给工作区、标签页和窗格编号,所以工作项在另一个会话里的东西不会被碰:在这里完成、取消、归档、转移工作项,取消它的关联,或关闭它所在的冲刺时,它的标签页保持打开,也不写徽章,并有一行提示(例如 `the tab of S-1 stays open in the Herdr session work`)说明要到哪个会话里关闭。自动审核接受或退回这样的工作项时,这行提示写在它的标签页里,也作为 `tab_left_open` 事件留在工作项的历史和详情里。`item prompt` 和 `item focus` 只说明在哪个会话。`item start` 和 `item rework` 会在当前会话里启动新的 Agent,工作项从此属于当前会话;原来的 Agent 会继续运行,直到你停止它。`shared` 模式下,看板在每个会话里各有一个工作区。
+
 在 Herdr 之外启动或关联的工作项,属于 `herdr` 命令在那里使用的会话:默认会话,或 `HERDR_SESSION` 指定的会话。
 
 设置 `notifications.enabled = true` 后,工作项轮到你处理时会发送桌面通知,见[通知](#通知)。
@@ -976,15 +979,23 @@ auto_done = false   # true:审核通过后自动接受,不需要你操作(自动
 # merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
 ```
 
-`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent 时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在另一个 Herdr 会话里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,或 worktree 已在合并后删除。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在另一个 Herdr 会话里。
 
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
-`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。在 TUI 中,`B` 会在看板上打开同一份燃尽图;Esc 或 `q` 关闭。它读取由 `sync`、TUI 刷新和 `sprint close` 写入的快照。
+`report snapshot` 记录活跃冲刺今天的剩余点数与已完成点数。`sync`、TUI 刷新和 `sprint close` 也会尽力自动写入快照;同一天重复写入会更新当天的行。
 
-`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。快照按冲刺的真实日期绘图,缺天会留下可见的间隔。TUI 中的 `B` 打开同一份燃尽图,同时画出实际线与理想线。
+`report burndown` 默认使用活跃冲刺(没有则用最近关闭的冲刺),支持 `--sprint NAME`,输出 Markdown 表格 + ASCII 条形图(其中 `|` 标记理想燃尽位置),或 `--format json` 输出 JSON。`--out` 写入文件。
+
+TUI 中按 `B` 打开同一份燃尽图,Esc 或 `q` 关闭。图中有三条线,图例在图的右侧,窗口较窄时在图的上方,并写明最近一次快照当天的数值:
+
+- `●` 和实线:剩余点数。
+- `◇` 和虚线:范围,即剩余点数加已完成点数。
+- 点线:理想线,从第一天的容量降到冲刺最后一天的 0。
+
+每个 `●` 和 `◇` 是一次快照,画在它的真实日期上,所以没有标记的那天就没有快照。图下方的第一个和最后一个日期是冲刺的开始和结束,竖线标出今天。逾期的冲刺会继续画到结束日期的右边。
 
 `report cfd` 从工作项的事件历史重建冲刺内每天各状态的数量,输出 Markdown 表格 + 堆叠条形图(`B` 待办、`R` 就绪、`I` 进行中、`X` 阻塞、`V` 评审、`D` 完成),或用 `--format json` 输出 JSON。它统计当前仍属于该冲刺、未归档的工作项。历史冲刺若其工作项已移出,重建结果会偏少。
 

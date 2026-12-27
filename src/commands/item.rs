@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::slice;
 
 use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
@@ -22,10 +23,10 @@ use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
-    MoveOptions, StartOptions, StartOutcome, StartUpdate, Undelivered, announce, clear_item_badges,
+    LeftOpen, MoveOptions, StartOptions, StartOutcome, StartUpdate, Undelivered, announce,
     edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
-    refresh_item_badges, refresh_workspace_summary, release_managed_tab, report_completion,
-    rework_item, start_items, startable_items, unblock_item,
+    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
+    start_items, startable_items, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewRework, ReorderTarget, Store};
 
@@ -700,6 +701,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
+    warn_left_open(&outcome.left_open);
     if let Some(started) = &outcome.finalize_started {
         let key = &started.key;
         if args.json {
@@ -742,6 +744,12 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     print_notices(&outcome.review_notices, None, args.json);
     Ok(())
+}
+
+pub(super) fn warn_left_open(left_open: &LeftOpen) {
+    for message in left_open.messages() {
+        eprintln!("warning: {message}");
+    }
 }
 
 fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -844,6 +852,10 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             Some(Err(error)) => failed.push((&item.key, with_advice(error))),
             None => {}
         }
+    }
+
+    for outcome in &started {
+        warn_left_open(&outcome.left_open);
     }
 
     // One key keeps the error and the JSON of a single start.
@@ -979,6 +991,9 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
     }
+    if let Some(started) = &outcome.started {
+        warn_left_open(&started.left_open);
+    }
     Ok(())
 }
 
@@ -1104,10 +1119,9 @@ fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
-    clear_item_badges(&herdr, &store, &existing, mode);
 
     let item = store.unlink_item(board.id, &args.key)?;
-    release_managed_tab(&herdr, &store, &existing, mode);
+    warn_left_open(&release_items(&herdr, &store, &[existing], mode));
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
@@ -1290,8 +1304,7 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if !args.copy {
         let herdr = Herdr::new();
         let mode = ctx.config.workspace_mode_for(&source_board.slug);
-        clear_item_badges(&herdr, &store, &source_item, mode);
-        release_managed_tab(&herdr, &store, &source_item, mode);
+        warn_left_open(&release_items(&herdr, &store, &[source_item], mode));
         refresh_workspace_summary(&herdr, &store, &source_board, mode);
     }
 
@@ -1364,8 +1377,8 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         // managed tab/badges so an agent does not keep running unnoticed.
         let herdr = Herdr::new();
         let mode = ctx.config.workspace_mode_for(&board.slug);
-        clear_item_badges(&herdr, &store, &item, mode);
-        release_managed_tab(&herdr, &store, &item, mode);
+        let left_open = release_items(&herdr, &store, slice::from_ref(&item), mode);
+        warn_left_open(&left_open);
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()

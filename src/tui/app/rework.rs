@@ -178,6 +178,9 @@ impl App {
                 for warning in &outcome.warnings {
                     status.push(StatusText::verbatim(shortened(warning)));
                 }
+                if let Some(started) = &outcome.started {
+                    status.push_left_open(&started.left_open);
+                }
                 self.report(status, false);
                 self.pending_select = Some(key);
             }
@@ -229,6 +232,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         let verdict = ReviewVerdict::Rejected;
@@ -303,6 +307,7 @@ mod tests {
                 base_ref: None,
                 head_ref: None,
                 commit: None,
+                settled: &[],
             })
             .expect("start review");
         for key in ['w', 'v'] {

@@ -212,6 +212,7 @@ fn review(state: ReviewState) -> ItemReview {
         text: text.to_string(),
         met,
         note: note.map(str::to_string),
+        checked_commit: None,
     };
     ItemReview {
         reviewer_agent: "乙".to_string(),
@@ -257,6 +258,7 @@ fn dod() -> DodStatus {
         text: text.to_string(),
         met,
         note: None,
+        checked_commit: None,
     };
     let result = |text: &str, passed: bool, exit_code: Option<i32>| DodCheckResult {
         text: text.to_string(),
@@ -774,6 +776,7 @@ fn charts(screens: &mut Screens) {
         screens.overlay(Modal::Burndown, &format!("{state}"), |view| {
             let burndown = view.burndown.as_mut().unwrap();
             burndown.sprint = sprint(1, state);
+            burndown.today = ZonedDateTime::now().date();
             burndown.snapshots = (0..3)
                 .map(|offset| SprintSnapshot {
                     sprint_id: 1,
@@ -1037,6 +1040,7 @@ const KEPT: &[&str] = &[
     "End",
     "Enter",
     "Esc",
+    "Herdr",
     "Home",
     "Markdown",
     "PgDn",

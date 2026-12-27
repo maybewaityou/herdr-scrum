@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use jiff::civil::Date;
 use ratatui::layout::Size;
 
 use super::PendingOperation;
@@ -211,6 +212,8 @@ pub struct StandupView {
 pub struct BurndownView {
     pub sprint: Sprint,
     pub snapshots: Vec<SprintSnapshot>,
+    /// The day on which it was opened.
+    pub today: Date,
 }
 
 /// Cumulative flow overlay for the active (or last closed) sprint.
@@ -1021,6 +1024,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "dod_checked"
             | "dod_check_interrupted"
             | "auto_review_stopped"
+            | "tab_left_open"
     ) {
         return None;
     }

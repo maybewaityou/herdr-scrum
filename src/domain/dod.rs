@@ -115,7 +115,8 @@ pub struct DodEntryStatus {
     pub review: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_note: Option<String>,
-    /// Result of the last check run in this Review visit, if any.
+    /// Result of the last check run in this Review visit, or else the one that the
+    /// Reviewer went by, if any.
     pub check_passed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_failure: Option<CheckFailure>,
@@ -172,12 +173,17 @@ impl DodStatus {
                         .iter()
                         .find(|result| same_text(&result.text, &item.text))
                 });
+                // One that the program filled in is the result of a check.
+                let (settled, verdict) = match verdict {
+                    Some(verdict) if verdict.checked_commit.is_some() => (Some(verdict.met), None),
+                    verdict => (None, verdict),
+                };
                 DodEntryStatus {
                     text: item.text.clone(),
                     check: item.check().map(str::to_string),
                     review: verdict.map(|verdict| verdict.met),
                     review_note: verdict.and_then(|verdict| verdict.note.clone()),
-                    check_passed: check.map(|result| result.passed),
+                    check_passed: check.map(|result| result.passed).or(settled),
                     check_failure: check.and_then(CheckFailure::of),
                 }
             })
@@ -283,6 +289,7 @@ mod tests {
             text: "CHANGELOG updated".to_string(),
             met: true,
             note: None,
+            checked_commit: None,
         }];
         let checks = vec![DodCheckResult {
             text: "Tests pass".to_string(),
@@ -307,6 +314,20 @@ mod tests {
         assert_eq!(failure.last_lines(1), ["1 failed"]);
         assert_eq!(failure.last_lines(9), ["test a", "1 failed"]);
         assert!(status.entries[1].check_failure.is_none());
+    }
+
+    #[test]
+    fn what_the_program_filled_in_is_not_shown_as_the_reviewers() {
+        let filled_in = EntryVerdict {
+            text: "Tests pass".to_string(),
+            met: true,
+            note: None,
+            checked_commit: Some("abc".to_string()),
+        };
+        let status = DodStatus::build(&items(), Enforce::Warn, &[filled_in], None);
+        assert_eq!(status.entries[0].review, None);
+        assert_eq!(status.entries[0].check_passed, Some(true));
+        assert_eq!(status.entries[1].met(), None);
     }
 
     #[test]

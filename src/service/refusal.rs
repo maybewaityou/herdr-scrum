@@ -5,9 +5,12 @@
 //! reason, and each front end adds what can be done about it there
 //! (`commands::refusal` and `tui::ui::explain`).
 
-use crate::domain::Message;
+use crate::config::session_name;
+use crate::domain::{Item, Message};
+use crate::store::Store;
 
-/// What [`force`](super::MoveOptions::force) would have skipped.
+/// What a guard refused. [`force`](super::MoveOptions::force) would have skipped it,
+/// except where nobody could do it anyway.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error("{key} is blocked by {}", .blockers.join(", "))]
@@ -27,6 +30,22 @@ pub enum Refusal {
     /// Each merge needs a Finalizer of its own.
     #[error("bulk Done is disabled while [finalize] is enabled")]
     BulkDone,
+
+    /// It cannot be reached from here, where its name and pane are somebody else's.
+    #[error("the agent of {key} is in the Herdr session {session}")]
+    InAnotherSession { key: String, session: String },
+}
+
+/// Refuse what has to reach the agent of `item` if that is in another Herdr session.
+pub(super) fn guard_this_session(store: &Store, item: &Item) -> anyhow::Result<()> {
+    match store.other_session_of_item(item.id)? {
+        Some(socket) => Err(Refusal::InAnotherSession {
+            key: item.key.clone(),
+            session: session_name(&socket),
+        }
+        .into()),
+        None => Ok(()),
+    }
 }
 
 fn in_tab(tab: Option<&str>) -> String {

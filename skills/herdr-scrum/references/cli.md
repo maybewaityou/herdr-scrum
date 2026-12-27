@@ -171,6 +171,7 @@ reads stdin; passing both a message and `--from-file` is an error.
 
 - The item must have an `agent_name`; otherwise the command fails and writes
   nothing. Run `item start` or `item link --agent` first.
+- It also fails if the agent is in another Herdr session, and names that session.
 - `agent_blocked` and `agent_prompt_stalled` are returned as errors and are
   **not** retried. Inspect the pane before sending again.
 - `--capture` (optional line count, default 40) also records the agent's
@@ -192,7 +193,8 @@ if needed.
 - `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
   and `target` (the agent name, the Herdr id or the worktree path).
 - With nowhere to go it exits with status 1 and says why: the item has not been
-  started, its worktree is gone after the merge, or everything is closed.
+  started, its worktree is gone after the merge, everything is closed, or it is worked on
+  in another Herdr session.
 - It changes nothing on the board.
 
 ### Cross-board transfer
@@ -674,7 +676,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.
 - A check that has passed on a commit is not run on it again, neither here nor by the
-  Done gate, unless its command has changed.
+  Done gate, unless its command has changed. In `worktree` mode, once every check has
+  passed on the item's commit, the briefs tell the Reviewer and, if the Base Branch has
+  no new commits, the finalizer not to run them again either.
 - While the checks run, `item move <key> done` fails without `--force`.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off.
@@ -733,6 +737,12 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   `text` instead of `index`. `note` is optional.
 - `approved` fails, and records nothing, while a criterion is unmet or missing from
   `--criteria-json`. `rejected` may leave criteria out.
+- `--dod-json` has the same kind of object per Definition of Done entry. If the brief says
+  that the checks have passed on the commit under review, their entries may be left out,
+  and the verdict is completed from the results: `item review show --json` has them in
+  `dod` with `checked_commit` instead of a `note`, also while the review is pending. What
+  the reviewer reports about such an entry replaces that. In `item show` they count as
+  `check_passed`, not as `review`.
 - `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
   `null` until a reviewer has judged that text. `item review show --json` has the
   verdicts of every round in `criteria`.
@@ -790,7 +800,8 @@ not affect it, and a restart keeps it while the item's branch exists. The start
 fails if that branch does not exist locally.
 
 In the item's worktree, the agent merges the recorded Base Branch into the item's
-branch, runs the tests and then calls one of these:
+branch, runs the tests and then calls one of these. It skips the tests if its brief names
+a commit that has passed every Definition of Done check and the merge leaves `HEAD` there:
 
 ```bash
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>
@@ -862,6 +873,16 @@ A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are. A Reviewer or Finalizer belongs to the
 session it was started from, which can be another one than that of the item. Outside
 Herdr that is the default session, or the one that `HERDR_SESSION` names.
+
+The same goes for everything else that acts on Herdr: ids of another session are those of
+somebody else here. Moves, `item finalize finish`, `item unlink`, `item archive`,
+`item transfer`, `sprint close` and `sprint cancel` succeed, but leave the tab of such an
+item open and write no badges. A warning on stderr says where it is, also with `--json`:
+`the tab of S-1 stays open in the Herdr session work`. With a Finalizer, the move to Done
+gives it right away and `item finalize finish --json` has it in `warnings`. `item start`
+and `item rework` begin with a new agent in this session and give the same warning. When
+Automatic Review accepts or returns such an item, nobody may see what it prints, so the
+history has the warning too, as a `tab_left_open` event (`item show --json` → `.events`).
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per

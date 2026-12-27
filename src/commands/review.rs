@@ -8,8 +8,8 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewState, ReviewVerdict, hanging,
-    parse_dod_verdicts,
+    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewState, ReviewVerdict, complete_verdicts,
+    hanging, parse_dod_verdicts, short_commit,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::service::auto_review;
@@ -141,6 +141,12 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         Some(raw) => parse_dod_verdicts(raw, &dod.items).map_err(|error| anyhow!(error))?,
         None => Vec::new(),
     };
+    // The brief says that the Reviewer may leave these out.
+    let pending = store
+        .current_review(before.id)?
+        .filter(ItemReview::is_pending);
+    let settled = pending.map(|review| review.dod).unwrap_or_default();
+    let dod_verdicts = complete_verdicts(dod_verdicts, settled);
     if let Some(problem) = dod_coverage_problem(dod, verdict, &dod_verdicts) {
         if dod.enforce == Enforce::Block {
             return Err(anyhow!("{problem}; the verdict was not recorded"));
@@ -211,12 +217,18 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("note: {note}");
     }
     for entry in outcome.review.criteria.iter().chain(&outcome.review.dod) {
-        let note = entry.note.as_deref();
+        let note = match (&entry.checked_commit, &entry.note) {
+            (Some(commit), _) => format!(
+                " — filled in: its check passed on commit {}",
+                short_commit(commit)
+            ),
+            (None, Some(note)) => format!(" — {note}"),
+            (None, None) => String::new(),
+        };
         println!(
-            "  {} {}{}",
+            "  {} {}{note}",
             if entry.met { "[x]" } else { "[!]" },
             hanging(&entry.text, 6),
-            note.map(|note| format!(" — {note}")).unwrap_or_default()
         );
     }
     print_notices(&progress.notices, None, false);
