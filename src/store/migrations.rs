@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 pub const SCHEMA_VERSION: i64 = 21;
 
-fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
+pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 

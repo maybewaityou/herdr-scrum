@@ -47,6 +47,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Automatic Review (`auto_rework_requested`), which will follow.
 - Custom briefs can place the earlier reasons with `{rework_reasons}`; they are
   appended to a brief that omits it.
+- The database is backed up before its schema is upgraded, because an upgrade
+  cannot be undone. The backup is a complete SQLite file in the state directory,
+  such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
+  be made, the database is not upgraded and the error says why. The README
+  explains how to go back to an older version with it.
 
 ### Changed
 

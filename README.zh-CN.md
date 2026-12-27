@@ -49,6 +49,31 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 
 每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。
 
+### 退回旧版本
+
+新版本可能会修改数据库的 schema,而旧版本未必能使用改过的数据库。因此新版本的第一条命令会先备份数据库,再升级它。如果备份失败(例如磁盘已满),数据库保持原样,命令会说明原因。
+
+备份是完整的 SQLite 文件,和 `scrum.db` 一起放在状态目录里(`herdr-scrum doctor` 会打印路径)。`scrum-v20-20261226-153000.db` 的 schema 是 v20,备份于 UTC 时间 2026-12-26 15:30:00。只保留最近 3 份;想长期保留某一份,把它改名即可。哪个版本引入了哪个 schema,见 [CHANGELOG](CHANGELOG.md)。
+
+以退回 0.3.0(schema v20)为例:
+
+1. 关闭看板,停掉所有 `herdr-scrum sync --watch`。完成之前不要让 Agent 使用看板。
+2. 先安装旧版本,否则新版本会把备份再升级一次:
+
+   ```bash
+   herdr plugin install maybewaityou/herdr-scrum --ref v0.3.0 --yes
+   ```
+
+3. 用备份替换数据库。`scrum.db-wal` 和 `scrum.db-shm` 属于升级后的数据库,必须一起移走:
+
+   ```bash
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum
+   mkdir upgraded && mv scrum.db* upgraded/
+   cp scrum-v20-20261226-153000.db scrum.db
+   ```
+
+升级之后的改动只保存在 `upgraded/` 里,不再需要时删除它。
+
 ## 本地开发
 
 ```bash
@@ -443,7 +468,7 @@ TUI 默认启用鼠标:滚轮移动选择(或滚动弹窗),左键点选光标下
 
 `item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事。`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
-配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。
+配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。升级 schema 之前的备份是另一种,见[退回旧版本](#退回旧版本)。
 
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](#完工报告completion-report)。人工设置的阻塞不会被自动清除。**Done 默认必须从 Review 确认**;TUI 的 `d` 键会打开确认对话框。
 
