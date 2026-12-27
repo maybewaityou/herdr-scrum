@@ -1,13 +1,13 @@
 use anyhow::Context;
 
 use crate::cli::BackupArgs;
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board};
 use crate::service::build_backup;
 use crate::store::Store;
 
 pub fn run(args: BackupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let text = build_backup(&store, &board)?;
 
     println!("{text}");

@@ -1,19 +1,14 @@
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
 use anyhow::anyhow;
 
 use crate::config::Config;
 use crate::domain::Board;
 use crate::herdr::PluginContext;
-use crate::service::worktree::main_checkout;
+use crate::service::{
+    RepoBoard, create_repo_board, find_repo_board, follow_repo, repo_root, unsaved_repo_board,
+};
 use crate::store::Store;
-
-pub struct ResolvedBoard {
-    pub board: Board,
-    #[allow(dead_code)] // M2 uses this to create workspaces.
-    pub cwd: PathBuf,
-}
 
 /// What every command gets from `main`: the `--board` flag and the plugin
 /// config, loaded once for the whole operation.
@@ -23,61 +18,101 @@ pub struct Ctx<'a> {
     pub config: &'a Config,
 }
 
-pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<ResolvedBoard> {
-    if let Some(value) = ctx.board {
-        let board = store
-            .board_by_slug_or_id(value)?
-            .ok_or_else(|| anyhow!("board not found: {value}"))?;
-        return Ok(ResolvedBoard {
-            cwd: board_cwd(&board),
-            board,
-        });
-    }
+/// What to do in a repository, or another directory, that has no board.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfNone {
+    Create,
+    /// Go on with an empty board that is not in the database.
+    Pretend,
+}
 
+/// The board to work on. A repository gets one the first time.
+pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoard> {
+    resolve(store, ctx, IfNone::Create).inspect(print_move)
+}
+
+/// The board for a command that only reads. It looks the same where there is none
+/// yet, and leaves no board behind there.
+pub fn look_up_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoard> {
+    resolve(store, ctx, IfNone::Pretend).inspect(print_move)
+}
+
+/// Like [`resolve_board`], but leaves it to the caller to tell the user of a move.
+pub fn resolve_board_silently(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoard> {
+    resolve(store, ctx, IfNone::Create)
+}
+
+/// For a command that can be a dry run, which leaves no board behind either.
+pub fn resolve_board_or_dry_run(
+    store: &mut Store,
+    ctx: Ctx<'_>,
+    dry_run: bool,
+) -> anyhow::Result<RepoBoard> {
+    if dry_run {
+        look_up_board(store, ctx)
+    } else {
+        resolve_board(store, ctx)
+    }
+}
+
+/// Like [`resolve_board`], but if the repository has moved, it is left to the next
+/// command to record that and to tell the user, who does not see what this one prints.
+pub fn resolve_board_unseen(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<Board> {
+    Ok(find_board(store, ctx, IfNone::Create)?.board)
+}
+
+fn resolve(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Result<RepoBoard> {
+    loop {
+        let found = find_board(store, ctx, if_none)?;
+        // Another command may have recorded the move first. Then look again: that
+        // could have been in another repository.
+        if follow_repo(store, &found)? {
+            return Ok(found);
+        }
+    }
+}
+
+fn print_move(found: &RepoBoard) {
+    let board = &found.board;
+    if let (Some(from), Some(to)) = (&found.moved_from, &board.repo_root) {
+        eprintln!(
+            "note: board {} follows its repository, which moved from {from} to {to}",
+            board.slug
+        );
+    }
+}
+
+fn find_board(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Result<RepoBoard> {
+    let chosen = |board| RepoBoard {
+        board,
+        moved_from: None,
+    };
+    if let Some(value) = ctx.board {
+        return store
+            .board_by_slug_or_id(value)?
+            .map(chosen)
+            .ok_or_else(|| anyhow!("board not found: {value}"));
+    }
     if let Some(value) = ctx.config.default_board.as_deref()
         && let Some(board) = store.board_by_slug_or_id(value)?
     {
-        return Ok(ResolvedBoard {
-            cwd: board_cwd(&board),
-            board,
-        });
+        return Ok(chosen(board));
     }
 
-    let cwd = current_cwd();
-    let mut root = git_root(&cwd).unwrap_or(cwd);
-    // A repository has one board, also in the worktrees of its items. One that
-    // was made for a worktree earlier stays in use there until it is archived.
-    if store
-        .board_by_slug(&slugify(&folder_name(&root)))?
-        .is_none_or(|board| board.archived_at.is_some())
-        && let Some(main) = main_checkout(&root)
-        && store
-            .board_by_slug(&slugify(&folder_name(&main)))?
-            .is_some()
-    {
-        root = main;
-    }
-    let name = folder_name(&root);
-    let slug = slugify(&name);
-    let board = store.get_or_create_board(&slug, &name, Some(&root))?;
-    if board.archived_at.is_some() {
+    let root = repo_root(&current_cwd());
+    let found = match find_repo_board(store, &root)? {
+        Some(found) => found,
+        None if if_none == IfNone::Pretend => chosen(unsaved_repo_board(store, &root)?),
+        None => chosen(create_repo_board(store, &root)?),
+    };
+    let slug = &found.board.slug;
+    if found.board.archived_at.is_some() {
         return Err(anyhow!(
-            "board {} is archived; run `herdr-scrum boards unarchive {}` or pass --board {}",
-            board.slug,
-            board.slug,
-            board.slug
+            "board {slug} is archived; run `herdr-scrum boards unarchive {slug}` \
+             or pass --board {slug}"
         ));
     }
-
-    Ok(ResolvedBoard { board, cwd: root })
-}
-
-fn board_cwd(board: &Board) -> PathBuf {
-    board
-        .repo_root
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(current_cwd)
+    Ok(found)
 }
 
 /// Where the user is: the focused pane's directory in a plugin action, else
@@ -87,61 +122,4 @@ pub fn current_cwd() -> PathBuf {
         .and_then(|context| context.focused_pane_cwd.or(context.workspace_cwd))
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
-}
-
-fn git_root(cwd: &Path) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!value.is_empty()).then(|| PathBuf::from(value))
-}
-
-fn folder_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("scrum")
-        .to_string()
-}
-
-fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    let mut last_dash = false;
-
-    for character in name.chars() {
-        if character.is_ascii_alphanumeric() {
-            slug.push(character.to_ascii_lowercase());
-            last_dash = false;
-        } else if !last_dash && !slug.is_empty() {
-            slug.push('-');
-            last_dash = true;
-        }
-    }
-
-    let slug = slug.trim_matches('-').to_string();
-    if slug.is_empty() {
-        "default".to_string()
-    } else {
-        slug
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::slugify;
-
-    #[test]
-    fn slugifies_repo_names() {
-        assert_eq!(slugify("herdr-scrum"), "herdr-scrum");
-        assert_eq!(slugify("MeePwn's Wiki"), "meepwn-s-wiki");
-        assert_eq!(slugify("  "), "default");
-    }
 }

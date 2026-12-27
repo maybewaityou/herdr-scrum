@@ -176,11 +176,22 @@ fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
     None
 }
 
-/// The main checkout of the repository that `checkout` belongs to.
-pub fn main_checkout(checkout: &Path) -> Option<PathBuf> {
+/// The main checkout of the repository that `checkout`, a top directory, belongs to.
+///
+/// `None` in a submodule: there Git lists the directory with its history instead of
+/// a checkout.
+pub(super) fn main_checkout(checkout: &Path) -> Option<PathBuf> {
     let listing = worktree_listing(checkout)?;
-    let path = listing.lines().next()?.strip_prefix("worktree ")?;
-    Some(PathBuf::from(path))
+    let listed: Vec<&Path> = listing
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(Path::new)
+        .collect();
+    let checkout = std::fs::canonicalize(checkout).ok()?;
+    listed
+        .iter()
+        .any(|path| std::fs::canonicalize(path).is_ok_and(|path| path == checkout))
+        .then(|| listed[0].to_path_buf())
 }
 
 /// The branch of the main checkout, which `git worktree list` puts first.
@@ -271,6 +282,29 @@ detached
         std::fs::write(worktree.join("untracked.txt"), "two\n").expect("write");
         let (_, dirty) = worktree_state(&repo, "scrum/demo/s-12").expect("worktree state");
         assert!(dirty);
+    }
+
+    #[test]
+    fn a_submodule_has_no_main_checkout_elsewhere() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = std::fs::canonicalize(dir.path()).expect("canonical");
+        let [library, app] = ["library", "app"].map(|name| dir.join(name));
+        for repo in [&library, &app] {
+            std::fs::create_dir(repo).expect("mkdir");
+            git(repo, &["init", "-q"]);
+            git(repo, &["config", "user.email", "test@example.com"]);
+            git(repo, &["config", "user.name", "Test"]);
+            git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let url = library.to_str().expect("utf8");
+        let add = ["submodule", "--quiet", "add", url, "library"];
+        git(
+            &app,
+            &[&["-c", "protocol.file.allow=always"], &add[..]].concat(),
+        );
+
+        assert_eq!(main_checkout(&app.join("library")), None);
+        assert_eq!(main_checkout(&app), Some(app));
     }
 
     #[test]

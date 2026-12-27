@@ -133,7 +133,11 @@ herdr plugin action invoke maybewaityou.scrum.board
 
 ## 命令
 
-全局参数 `--board <slug|id>` 用于选择看板;省略时,看板由当前工作区所属仓库解析,并在首次使用时自动创建。
+全局参数 `--board <slug|id>` 用于选择看板;省略时使用当前仓库的看板,首次使用时自动创建。`item list` 这类只读命令和 dry run 不会创建看板。
+
+- 仓库按路径区分。两个文件夹都叫 `api` 时,先建的看板 slug 是 `api`,后一个是 `api-2`。名字里没有 ASCII 字母和数字(例如全是中文)时,slug 依次是 `default`、`default-2`……,看板名称仍显示文件夹名。`herdr-scrum boards` 会列出所有看板。
+- 仓库移动后,看板会跟过去,在新位置运行的第一个命令用一行提示说明。它按文件夹名辨认,所以改了名的文件夹会得到新看板。已归档的看板不会跟随。
+- `boards` 和 `doctor` 会标出目录已不存在的看板。
 
 ```bash
 # 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·

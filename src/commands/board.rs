@@ -14,10 +14,11 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::cli::BoardArgs;
-use crate::commands::context::{Ctx, current_cwd, resolve_board};
+use crate::commands::context::{Ctx, current_cwd, resolve_board_silently, resolve_board_unseen};
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::service::{
-    BoardPane, edit_item_interactive, edit_text_interactive, leave_board_pane, show_board_pane,
+    BoardPane, RepoBoard, edit_item_interactive, edit_text_interactive, leave_board_pane,
+    show_board_pane,
 };
 use crate::store::Store;
 use crate::tui::app::App;
@@ -33,7 +34,7 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let RepoBoard { board, moved_from } = resolve_board_silently(&mut store, ctx)?;
     // It may have been opened in an item's worktree. The board outlives that, and
     // programs do not run well in a directory that is gone.
     if let Some(repo) = &board.repo_root {
@@ -50,6 +51,12 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut app = App::new(store, board, config.clone());
     app.view.columns = ui.columns();
     app.view.show_details = ui.details;
+    if let Some(from) = moved_from {
+        app.view.info(status_text!(
+            "this board has followed its repository here from {}",
+            from
+        ));
+    }
 
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = std::io::stdout();
@@ -102,7 +109,7 @@ fn restore_terminal_on_panic() {
 
 fn show_overlay(ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = resolve_board_unseen(&mut store, ctx)?;
     let pressed_in = PluginContext::from_env()
         .and_then(|context| context.focused_pane_id)
         .or_else(own_pane_id);

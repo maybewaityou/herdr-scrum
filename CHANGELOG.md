@@ -190,6 +190,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   shorter text. Builds that Herdr did not install do not show it, and installing the same
   commit again does not count as an update.
 
+- `boards` marks a board whose directory no longer exists with `(missing)`
+  (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
+
 ### Changed
 
 - Starting an agent takes five seconds longer: the board makes sure that it has no
@@ -343,6 +346,23 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Repositories with the same folder name no longer share a board. Boards were only told
+  apart by that name, so the items of `client-a/api` and `client-b/api` were mixed, and
+  agents started in the repository that had come first. Now the path counts: the second
+  repository gets the board `api-2`. Existing boards keep their slugs, so `--board`,
+  `default_board` and `[boards.<slug>]` work as before. If two of your repositories
+  shared a board, it stays with the one whose path it has (`herdr-scrum boards`); in the
+  other, create an item to get its new board and move its items there with
+  `herdr-scrum --board api item transfer S-1 --to-board api-2`.
+- Folders whose names are all Chinese no longer share the board `default`. Each has its
+  own, `default-2` and so on, and the board shows the name of the folder.
+- The board of a repository that you moved follows it even if its slug is not the folder
+  name, and its agents start in the new place. Before, the old path stayed on the board,
+  so no item could be started. One line says that the board has followed.
+- `item list`, `sprint current`, `standup` and all other commands that only read no longer
+  create a board in a directory without one. Neither do dry runs.
+- Automatic backups of a board no longer delete those of another one whose slug starts
+  the same, such as `api` and `api-client`, or take them for its own and skip a backup.
 - Text pasted into the TUI no longer acts as key presses. The first line break used to
   submit the form, for example sending half a message to the agent, and the rest ran as
   shortcuts. Now the whole text goes into the current input, and without one nothing

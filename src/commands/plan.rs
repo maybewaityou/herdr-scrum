@@ -5,7 +5,7 @@ use anyhow::{Context, bail};
 use jiff::ZonedDateTime;
 
 use crate::cli::{PlanArgs, PlanMode};
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, resolve_board_or_dry_run};
 use crate::domain::{Board, NewItem};
 use crate::service::{
     SprintPlan, parse_plan, requirements_doc_path, save_requirements_doc,
@@ -15,7 +15,7 @@ use crate::store::Store;
 
 pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = resolve_board_or_dry_run(&mut store, ctx, args.dry_run)?.board;
     let config = ctx.config;
 
     let text = read_plan(&args.from)?;

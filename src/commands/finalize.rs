@@ -6,7 +6,7 @@ use crate::cli::{
     FinalizeCancelArgs, FinalizeCommand, FinalizeFailArgs, FinalizeFinishArgs, FinalizeShowArgs,
     FinalizeStartArgs,
 };
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, resolve_board, resolve_board_or_dry_run};
 use crate::commands::sync::print_notices;
 use crate::config::Config;
 use crate::domain::{AutoReviewStep, Board, ItemFinalize};
@@ -30,7 +30,7 @@ pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<(
 
 fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = resolve_board_or_dry_run(&mut store, ctx, args.dry_run)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
@@ -229,7 +229,7 @@ fn cancel(args: FinalizeCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;

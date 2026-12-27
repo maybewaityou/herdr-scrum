@@ -925,6 +925,8 @@ translations! {
         "rename board: type a name" => "重命名看板：请输入名称",
         "rename: name is required" => "重命名：必须填写名称",
         "board renamed to {}" => "看板已重命名为 {}",
+        "this board has followed its repository here from {}"
+            => "看板已随仓库移到这里，原位置：{}",
         "rename: {}" => "重命名：{}",
         "{} has no link to clear" => "{} 没有可解除的关联",
         "link: provide at least one field" => "关联：请至少填写一个字段",

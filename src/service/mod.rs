@@ -22,6 +22,7 @@ mod prepare;
 pub mod prompt;
 pub mod refine;
 mod refusal;
+mod repo_board;
 pub mod retro;
 pub mod rework;
 mod running_build;
@@ -54,6 +55,10 @@ pub use planner::{
 pub use prepare::PreparationStep;
 pub use prompt::{prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal};
+pub use repo_board::{
+    RepoBoard, create_repo_board, find_repo_board, follow_repo, missing_repo, repo_root,
+    unsaved_repo_board,
+};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow};
 
 use crate::cli::{RequirementsArgs, RequirementsCommand};
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board};
 use crate::domain::Board;
 use crate::service::requirements_dir;
 use crate::store::Store;
@@ -27,7 +27,7 @@ pub fn run(args: RequirementsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn open_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board, PathBuf)> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let root = board
         .repo_root
         .as_deref()

@@ -2,6 +2,7 @@ use super::watch;
 use crate::config;
 use crate::domain::Board;
 use crate::herdr::{Herdr, PluginContext};
+use crate::service::missing_repo;
 use crate::service::watch::{BackgroundTimer, has_watcher};
 use crate::store::Store;
 
@@ -73,7 +74,10 @@ pub fn run() -> anyhow::Result<()> {
 
     match Store::open_default() {
         Ok(store) => match store.list_boards() {
-            Ok(boards) => println!("boards: {}", boards.len()),
+            Ok(boards) => {
+                println!("boards: {}", boards.len());
+                report_missing_repos(&boards);
+            }
             Err(error) => println!("boards: ERROR {error}"),
         },
         Err(error) => println!("database: ERROR {error}"),
@@ -197,6 +201,21 @@ fn report_unknown_boards(config: &config::Config) {
     unknown.sort();
     for slug in unknown {
         println!("[boards.{slug}]: WARNING no board with this slug exists");
+    }
+}
+
+/// Point out boards whose repository is not where it was. An archived one is done
+/// with, so there the missing directory is no problem.
+fn report_missing_repos(boards: &[Board]) {
+    for board in boards.iter().filter(|board| board.archived_at.is_none()) {
+        if let Some(path) = missing_repo(board) {
+            let (slug, path) = (&board.slug, path.display());
+            println!(
+                "board {slug}: WARNING {path} no longer exists; if the repository has moved, \
+                 run `herdr-scrum item list` where it is now, \
+                 otherwise `herdr-scrum boards archive {slug}`"
+            );
+        }
     }
 }
 

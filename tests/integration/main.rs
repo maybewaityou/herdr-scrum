@@ -27,6 +27,7 @@ mod planning;
 mod product_goal;
 mod prompt;
 mod refusals;
+mod repo_boards;
 mod reports;
 mod review;
 mod rework;

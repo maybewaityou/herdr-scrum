@@ -3,13 +3,13 @@ use std::collections::BTreeMap;
 use anyhow::Context;
 
 use crate::cli::{ExportArgs, ExportFormat};
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board};
 use crate::domain::{Board, Item, Sprint, Status};
 use crate::store::{ItemFilter, SprintFilter, Store};
 
 pub fn run(args: ExportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let sprint = store.current_sprint(board.id)?;
     let sprints = store.list_sprints(board.id)?;
     let items = store.list_items(

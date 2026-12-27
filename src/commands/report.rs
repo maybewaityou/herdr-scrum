@@ -5,7 +5,7 @@ use crate::cli::{
     ReportAgingArgs, ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs, ReportFormat,
     ReportImpedimentsArgs, ReportSnapshotArgs, ReportVelocityArgs,
 };
-use crate::commands::context::{Ctx, resolve_board};
+use crate::commands::context::{Ctx, look_up_board};
 use crate::domain::{CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status};
 use crate::service::flow;
 use crate::store::{ItemFilter, ItemTiming, SprintFilter, Store};
@@ -24,7 +24,7 @@ pub fn run(args: ReportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn snapshot(args: ReportSnapshotArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
 
     match store.snapshot_sprint(board.id)? {
         Some(snapshot) if args.json => {
@@ -44,7 +44,7 @@ fn snapshot(args: ReportSnapshotArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn burndown(args: ReportBurndownArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
     let snapshots = store.list_snapshots(sprint.id)?;
 
@@ -61,7 +61,7 @@ fn burndown(args: ReportBurndownArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn cfd(args: ReportBurndownArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
     let points = store.cfd_points(&sprint, ZonedDateTime::now().date())?;
 
@@ -133,7 +133,7 @@ fn status_glyph(status: Status) -> char {
 
 fn velocity(args: ReportVelocityArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let mut sprints: Vec<Sprint> = store
         .list_sprints(board.id)?
         .into_iter()
@@ -152,7 +152,7 @@ fn velocity(args: ReportVelocityArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn cycle(args: ReportCycleArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let timings = store.item_timings(board.id)?;
 
     let output = match args.format {
@@ -194,7 +194,7 @@ fn board_items(store: &Store, board_id: i64, include_archived: bool) -> anyhow::
 
 fn aging(args: ReportAgingArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let items = board_items(&store, board.id, false)?;
     let events = store.events_for_board(board.id)?;
     let mut aging = flow::wip_aging(&items, &events, Timestamp::now(), args.hours.max(1));
@@ -241,7 +241,7 @@ fn render_aging(aging: &[flow::AgingItem], threshold: i64) -> String {
 
 fn impediments(args: ReportImpedimentsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let board = look_up_board(&mut store, ctx)?.board;
     let sprint = match args.sprint.as_deref() {
         Some(name) => Some(
             store

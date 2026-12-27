@@ -115,6 +115,15 @@ pub fn auto_backup(
     Ok(Some(path))
 }
 
+/// Whether `name` is `prefix` and a time, as [`auto_backup`] writes it. More than that
+/// belongs to a board whose slug starts the same, such as `api-2` next to `api`.
+fn is_backup(name: &str, prefix: &str) -> bool {
+    let stamp = name
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(".json"));
+    stamp.is_some_and(|stamp| jiff::civil::DateTime::strptime("%Y%m%d-%H%M%S", stamp).is_ok())
+}
+
 fn matching_backups(dir: &Path, prefix: &str) -> std::io::Result<Vec<(PathBuf, SystemTime)>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir)? {
@@ -123,7 +132,7 @@ fn matching_backups(dir: &Path, prefix: &str) -> std::io::Result<Vec<(PathBuf, S
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !path.is_file() || !name.starts_with(prefix) || !name.ends_with(".json") {
+        if !path.is_file() || !is_backup(name, prefix) {
             continue;
         }
         let modified = entry
@@ -230,5 +239,28 @@ mod tests {
         prune_backups(dir.path(), "board-demo-", 2).expect("prune");
         let remaining = matching_backups(dir.path(), "board-demo-").expect("list");
         assert_eq!(remaining.len(), 2);
+    }
+
+    #[test]
+    fn a_board_leaves_the_backups_of_similar_slugs_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let others = [
+            "board-demo-2-20260101-000000.json",
+            "board-demo-20260101-20260101-000000.json",
+            "board-demo-notes.json",
+        ];
+        for name in others.iter().chain(&["board-demo-20260102-000000.json"]) {
+            std::fs::write(dir.path().join(name), "{}").expect("file");
+        }
+        assert_eq!(
+            matching_backups(dir.path(), "board-demo-")
+                .expect("list")
+                .len(),
+            1
+        );
+        prune_backups(dir.path(), "board-demo-", 0).expect("prune");
+        for name in others {
+            assert!(dir.path().join(name).exists(), "{name}");
+        }
     }
 }

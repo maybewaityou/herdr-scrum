@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
 use super::{Store, now_rfc3339};
@@ -20,27 +20,91 @@ pub(super) fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
     })
 }
 
+/// `slug`, or with the lowest number that no board has yet.
+fn free_slug(conn: &Connection, slug: &str) -> rusqlite::Result<String> {
+    let mut taken = conn.prepare("SELECT 1 FROM board WHERE slug = ?1")?;
+    let mut free = slug.to_string();
+    let mut number = 2;
+    while taken.exists([&free])? {
+        free = format!("{slug}-{number}");
+        number += 1;
+    }
+    Ok(free)
+}
+
 impl Store {
+    /// The board recorded for `repo_root`, or a new one. That gets `slug`, or if
+    /// another board has it, the first free one of `<slug>-2`, `<slug>-3` and so on.
+    ///
+    /// Without a `repo_root`, the slug alone says which board is meant.
     pub fn get_or_create_board(
         &mut self,
         slug: &str,
         name: &str,
         repo_root: Option<&Path>,
     ) -> Result<Board, StoreError> {
-        if let Some(board) = self.board_by_slug(slug)? {
+        let now = now_rfc3339();
+        let repo_root = repo_root.map(|path| path.to_string_lossy().to_string());
+        // In one transaction: two commands may do this at the same time, for one
+        // repository or for two with the same name.
+        let tx = self.write_tx()?;
+        let existing = tx
+            .query_row(
+                "SELECT id, slug, name, repo_root, workspace_id, created_at, archived_at
+                 FROM board WHERE repo_root = ?1 OR (?1 IS NULL AND slug = ?2)
+                 ORDER BY id LIMIT 1",
+                params![repo_root, slug],
+                map_board,
+            )
+            .optional()?;
+        if let Some(board) = existing {
             return Ok(board);
         }
 
-        let now = now_rfc3339();
-        let repo_root = repo_root.map(|path| path.to_string_lossy().to_string());
-        self.conn.execute(
-            "INSERT OR IGNORE INTO board (slug, name, repo_root, created_at)
+        let slug = free_slug(&tx, slug)?;
+        tx.execute(
+            "INSERT INTO board (slug, name, repo_root, created_at)
              VALUES (?1, ?2, ?3, ?4)",
             params![slug, name, repo_root, now],
         )?;
+        tx.commit()?;
 
-        self.board_by_slug(slug)?
-            .ok_or_else(|| StoreError::BoardNotFound(slug.to_string()))
+        self.board_by_slug(&slug)?
+            .ok_or(StoreError::BoardNotFound(slug))
+    }
+
+    /// The board that [`Self::get_or_create_board`] would make, without making it.
+    /// No board has its id, so whatever is looked up for it is empty.
+    pub fn unsaved_board(
+        &self,
+        slug: &str,
+        name: &str,
+        repo_root: &Path,
+    ) -> Result<Board, StoreError> {
+        Ok(Board {
+            id: 0,
+            slug: free_slug(&self.conn, slug)?,
+            name: name.to_string(),
+            repo_root: Some(repo_root.to_string_lossy().to_string()),
+            workspace_id: None,
+            created_at: now_rfc3339(),
+            archived_at: None,
+        })
+    }
+
+    /// Record that the board's repository is no longer at `from` but at `to`. `false`
+    /// if `from` is not what is recorded.
+    pub fn move_board_repo(
+        &mut self,
+        board_id: i64,
+        from: &str,
+        to: &str,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE board SET repo_root = ?1 WHERE id = ?2 AND repo_root = ?3",
+            params![to, board_id, from],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn board_by_slug(&self, slug: &str) -> Result<Option<Board>, StoreError> {
