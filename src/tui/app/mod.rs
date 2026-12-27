@@ -28,6 +28,7 @@ use crate::tui::ui;
 mod agents;
 mod form_keys;
 mod forms;
+mod input;
 mod item_moves;
 mod items;
 mod keymap;
