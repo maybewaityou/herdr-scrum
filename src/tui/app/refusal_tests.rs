@@ -1,6 +1,8 @@
 //! What the board says when a guard that it shares with the CLI refuses something.
 //! `tests/integration/refusals.rs` has the same cases for the CLI.
 
+use std::process::Command;
+
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::agents::accepted;
@@ -308,4 +310,170 @@ fn a_batch_to_done_with_a_finalizer_or_with_checks() {
     mark(&mut app, &["S-1", "S-2"]);
     let [_, zh] = refused(&mut app, move_to(Status::Done));
     assert!(zh.contains("请逐个接受"), "{zh}");
+}
+
+/// Every key that starts, reviews, returns or accepts an item in the wrong status.
+#[test]
+fn a_status_that_does_not_allow_it() {
+    let mut app = board("", &[Status::Backlog]);
+    app.select_item("S-1");
+    for (key, en, zh) in [
+        (
+            's',
+            "S-1 is Backlog; move it to Ready before starting",
+            "S-1 处于“待办”状态；请先把它移到“就绪”，再启动",
+        ),
+        (
+            'v',
+            "S-1 is Backlog; only Review items can be reviewed",
+            "S-1 处于“待办”状态；只有“评审”状态的工作项可以审核",
+        ),
+        (
+            'w',
+            "S-1 is Backlog; only an item in Review can be returned for Rework",
+            "S-1 处于“待办”状态；只有“评审”状态的工作项可以退回返工",
+        ),
+        (
+            'd',
+            "S-1 is Backlog; Done can only be accepted from Review",
+            "S-1 处于“待办”状态；只有“评审”状态的工作项可以接受为“完成”",
+        ),
+    ] {
+        let said = refused(&mut app, |app| press(app, KeyCode::Char(key)));
+        assert_eq!(said, [en, zh]);
+    }
+}
+
+#[test]
+fn a_batch_to_start_names_every_item_that_may_not() {
+    let mut app = board("", &[Status::Ready, Status::Backlog, Status::Ready]);
+    app.store
+        .archive_item(app.board.id, "S-1")
+        .expect("archive");
+    mark(&mut app, &["S-1", "S-2", "S-3"]);
+
+    assert_eq!(
+        refused(&mut app, |app| press(app, KeyCode::Char('s'))),
+        [
+            "S-1 is archived; restore it first (Space · A) · \
+             S-2 is Backlog; move it to Ready before starting",
+            "S-1 已归档；请先恢复它（Space · A） · \
+             S-2 处于“待办”状态；请先把它移到“就绪”，再启动",
+        ]
+    );
+}
+
+/// Somebody else has moved the item in the meantime.
+#[test]
+fn an_item_that_changed_while_the_form_was_open() {
+    let mut app = board("", &[Status::Ready]);
+    app.select_item("S-1");
+    press(&mut app, KeyCode::Char('s'));
+    let form = app.view.start_form.clone().expect("form");
+    app.store
+        .move_item(app.board.id, "S-1", Status::Backlog)
+        .expect("move");
+    assert_eq!(
+        refused(&mut app, |app| {
+            app.view.start_form = Some(form.clone());
+            app.run_start();
+        }),
+        [
+            "start: S-1 is Backlog; move it to Ready before starting",
+            "启动：S-1 处于“待办”状态；请先把它移到“就绪”，再启动",
+        ]
+    );
+
+    // What a worker reports waits for the form to close.
+    app.view.start_form = None;
+    assert_eq!(
+        refused(&mut app, accept),
+        [
+            "finalize: the item is Backlog now and cannot go to Done",
+            "收尾：工作项现在处于“待办”状态，不能移到“完成”",
+        ]
+    );
+}
+
+#[test]
+fn a_rework_whose_agent_cannot_take_the_reason() {
+    let mut app = board("", &[Status::Review]);
+    app.store
+        .link_item(app.board.id, "S-1", None, Some("w1:p1"), None, Some("dev"))
+        .expect("link");
+    load_all_items(&mut app);
+    app.select_item("S-1");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let rework = |app: &mut App| press(app, KeyCode::Char('w'));
+
+    herdr_listing(dir.path(), "w1:p1", "blocked");
+    assert_eq!(
+        refused(&mut app, rework),
+        [
+            "S-1 stays in Review: dev is Waiting for Approval; \
+             answer it first (f), then return the item again",
+            "S-1 留在“评审”：dev 正在等待你确认；请先回答它（按 f），再重新退回工作项",
+        ]
+    );
+
+    herdr_running(dir.path(), "echo '{}'");
+    assert_eq!(
+        refused(&mut app, rework),
+        [
+            "S-1 stays in Review: cannot tell whether its agent is still running: \
+             herdr response is missing `result`",
+            "S-1 留在“评审”：无法判断它的 Agent 是否还在运行：\
+             herdr response is missing `result`",
+        ]
+    );
+}
+
+/// The dry run finds out what a real start or review would, without a worker.
+#[test]
+fn a_repository_that_nothing_can_start_from() {
+    let dry_run = |key: char| {
+        move |app: &mut App| {
+            app.select_item("S-1");
+            press(app, KeyCode::Char(key));
+            app.view.start_form.as_mut().expect("form").dry_run = true;
+            app.run_start();
+        }
+    };
+    let no_repository = [
+        "board demo has no repo_root; open it from a repository",
+        "看板 demo 没有仓库根目录（repo_root）；请在仓库里打开它",
+    ];
+    for (status, key, en, zh) in [
+        (Status::Ready, 's', "start", "启动"),
+        (Status::Review, 'v', "review", "审核"),
+    ] {
+        let mut app = board("", &[status]);
+        let [said_en, said_zh] = no_repository;
+        let said = [format!("{en}: {said_en}"), format!("{zh}：{said_zh}")];
+        assert_eq!(refused(&mut app, dry_run(key)), said);
+    }
+
+    let worktrees = "workspace_mode = \"worktree\"\n[worktree]\nbase_branch = \"develop\"\n";
+    let mut app = board(worktrees, &[Status::Ready]);
+    let repo = tempfile::tempdir().expect("tempdir");
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .arg(repo.path())
+        .status();
+    assert!(init.expect("git").success());
+    app.board.repo_root = Some(repo.path().display().to_string());
+    let path = repo.path().display();
+    assert_eq!(
+        refused(&mut app, dry_run('s')),
+        [
+            format!(
+                "start: base branch develop does not exist or has no commit yet; create it, \
+                 or set [worktree] base_branch to another local branch: {path}"
+            ),
+            format!(
+                "启动：基础分支 develop 不存在或还没有提交；请创建它，\
+                 或把 [worktree] base_branch 设为另一个本地分支：{path}"
+            ),
+        ]
+    );
 }

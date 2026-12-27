@@ -8,7 +8,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::auto_review::{Board, PANE, succeeded};
-use crate::common::PATIENCE;
+use crate::common::{PATIENCE, git_run, list_agent};
+
+const WORKTREES: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
 
 /// A board with S-1 in Ready and S-2 in the backlog.
 fn board(config: &str) -> Board {
@@ -166,5 +168,139 @@ fn a_batch_to_done_with_a_finalizer() {
         refused(&board, &["item", "move", "--to", "done", "--key", "S-1"]),
         "bulk Done is disabled while [finalize] is enabled; move Review items one at a time, \
          or pass --force to skip the merge/cleanup gate"
+    );
+}
+
+#[test]
+fn a_status_that_does_not_allow_it() {
+    let board = board("[finalize]\nagent = \"claude\"\n");
+    let refusals: [(&[&str], &str); 4] = [
+        (
+            &["item", "start", "S-2"],
+            "S-2 is Backlog; move it to Ready before starting",
+        ),
+        (
+            &["item", "review", "start", "S-1"],
+            "S-1 is Ready; move it to Review before requesting a review",
+        ),
+        (
+            &["item", "rework", "S-1", "once more"],
+            "S-1 is Ready; only an item in Review can be returned for Rework",
+        ),
+        (
+            &["item", "finalize", "start", "S-1"],
+            "S-1 is Ready; only Review items can be finalized",
+        ),
+    ];
+    for (args, error) in refusals {
+        assert_eq!(refused(&board, args), error);
+    }
+    assert_eq!(
+        refused(&board, &["item", "start", "S-9"]),
+        "item not found: S-9"
+    );
+}
+
+#[test]
+fn an_archived_item() {
+    let board = board("");
+    board.ok(&["item", "archive", "S-1"]);
+    assert_eq!(
+        refused(&board, &["item", "start", "S-1"]),
+        "S-1 is archived; restore it first"
+    );
+
+    board.ok(&["item", "unarchive", "S-1"]);
+    to_review(&board);
+    board.ok(&["item", "archive", "S-1"]);
+    assert_eq!(
+        refused(&board, &["item", "review", "start", "S-1"]),
+        "S-1 is archived; unarchive it before requesting a review"
+    );
+    assert_eq!(
+        refused(&board, &["item", "rework", "S-1", "once more"]),
+        "item S-1 is archived; unarchive it first"
+    );
+}
+
+#[test]
+fn an_agent_that_is_still_there() {
+    let board = board("");
+    board.ok(&["item", "link", "S-1", "--pane", PANE, "--agent", "dev"]);
+    list_agent(&board.log, "dev", PANE, "idle");
+    assert_eq!(
+        refused(&board, &["item", "start", "S-1"]),
+        "S-1 is already linked to agent dev / pane w1:p1; unlink it first (`item unlink S-1`)"
+    );
+
+    to_review(&board);
+    list_agent(&board.log, "dev", PANE, "blocked");
+    let rework = ["item", "rework", "S-1", "once more"];
+    assert_eq!(
+        refused(&board, &rework),
+        "S-1 stays in Review: dev is Waiting for Approval; answer it first \
+         (`herdr agent focus dev`), then return the item again"
+    );
+
+    let agents = format!("{}.state/agents.json", board.log.display());
+    fs::write(agents, "no list").expect("break the list");
+    let unknown = refused(&board, &rework);
+    let known =
+        "S-1 stays in Review: cannot tell whether its agent is still running\n\nCaused by:\n";
+    assert!(unknown.starts_with(known), "{unknown}");
+}
+
+#[test]
+fn a_repository_that_no_worktree_can_start_from() {
+    let board = board(WORKTREES);
+    let start = ["item", "start", "S-1"];
+    let repo = board.project.canonicalize().expect("path");
+    let repo = repo.display();
+
+    git_run(&board.project, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(
+        refused(&board, &start),
+        format!(
+            "no base branch: the main checkout of {repo} is not on a branch; \
+             set [worktree] base_branch"
+        )
+    );
+
+    board.configure(&format!(
+        "{WORKTREES}[worktree]\nbase_branch = \"develop\"\n"
+    ));
+    assert_eq!(
+        refused(&board, &start),
+        format!(
+            "base branch develop does not exist in {repo} or has no commit yet; \
+             create it, or set [worktree] base_branch to another local branch"
+        )
+    );
+
+    git_run(&board.project, &["branch", "develop"]);
+    board.ok(&start);
+    board.ok(&["item", "move", "S-1", "ready"]);
+    git_run(&board.project, &["branch", "--quiet", "-D", "develop"]);
+    assert_eq!(
+        refused(&board, &start),
+        "S-1 was started from develop, which no longer exists; restore that branch, \
+         or remove the item's worktree and its branch scrum/demo/s-1 to start over"
+    );
+}
+
+#[test]
+fn a_branch_that_is_checked_out_in_the_main_checkout() {
+    let board = board(WORKTREES);
+    // The fake Herdr only has a list of worktrees once there is one.
+    board.ok(&["item", "move", "S-2", "ready"]);
+    board.ok(&["item", "start", "S-2"]);
+    let main = r#"{"path":"/repo","branch":"scrum/demo/s-1","is_linked_worktree":false},"#;
+    let listed = format!("{}.state/earlier_worktrees", board.log.display());
+    fs::write(listed, main).expect("list the main checkout");
+
+    assert_eq!(
+        refused(&board, &["item", "start", "S-1"]),
+        "branch scrum/demo/s-1 is checked out in the main checkout /repo; \
+         switch it away before starting S-1"
     );
 }
