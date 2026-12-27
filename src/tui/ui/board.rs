@@ -10,10 +10,11 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use super::help::key_label;
 use super::i18n::{fill, tr};
 use super::theme::{accent, muted_border, muted_text, on_accent, selection_bg};
+use super::wrap::{clamped, hanging};
 use super::{fit_line, pending_label, step_label};
 use crate::domain::{
-    AutoReview, CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState,
-    Sprint, SprintState, Status,
+    AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, Sprint, SprintState,
+    Status,
 };
 use crate::tui::app::{BoardView, KeyAction, PendingOperation, SpawnKind, SprintView};
 
@@ -21,6 +22,16 @@ use crate::tui::app::{BoardView, KeyAction, PendingOperation, SpawnKind, SprintV
 /// gap after it. Both selected and unselected rows reserve it, so changing
 /// the selection never shifts the card text sideways.
 const CARD_GUTTER: &str = "  ";
+
+/// Before the title and the states of a card: two cells more than before its key.
+const CARD_INDENT: &str = "    ";
+
+/// A longer title is cut; the details have all of it.
+const TITLE_ROWS: usize = 2;
+
+/// Narrower columns have the states of a card below its key instead of its title, so
+/// that `● working` stays on one line and `finalizing` or a date is seldom cut.
+const INDENTED_STATES_WIDTH: usize = CARD_INDENT.len() + "finalizing".len();
 
 /// Where the parts of the board are, for drawing and for the mouse alike.
 pub(super) struct BoardLayout {
@@ -255,69 +266,144 @@ pub(super) fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
         .map(|item| item.key.as_str())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A card for a column that has `width` cells inside its frame, broken into lines
+/// that fit: ratatui would start further ones at the left edge.
 fn card_lines(
+    view: &BoardView,
+    column: usize,
+    row: usize,
     item: &Item,
-    agent_status: Option<&str>,
-    review: Option<&ItemReview>,
-    finalize: Option<&ItemFinalize>,
-    // Worker operation in flight for this item, shown before SQLite knows
-    // about it (herdr may take seconds to create the tab and boot the agent).
-    pending: Option<&PendingOperation>,
-    selected: bool,
-    dim: bool,
-    open_blockers: bool,
-    marked: bool,
+    width: u16,
 ) -> Vec<Line<'static>> {
+    let selected = column == view.selected_col && row == view.selected_row;
     let style = if selected {
         Style::default()
             .bg(selection_bg())
             .add_modifier(Modifier::BOLD)
-    } else if dim {
+    } else if view.columns()[column].is_dim() {
         Style::default().add_modifier(Modifier::DIM)
     } else {
         Style::default()
     };
-    // The arrow occupies the gutter only; the text run always starts at the
-    // same column, so switching rows cannot shift the card.
-    let arrow = if selected { "▸" } else { " " };
-    let agent = item.agent_name.as_deref().unwrap_or("-");
-    let meta = match agent_status {
-        Some(status) => format!(
-            "{CARD_GUTTER}{} · {} · {}:{}",
-            item.points_label(),
-            item.priority_label(),
-            agent,
-            status
-        ),
-        None => format!(
-            "{CARD_GUTTER}{} · {} · {}",
-            item.points_label(),
-            item.priority_label(),
-            agent
-        ),
+    let width = usize::from(width);
+
+    let mut lines = vec![card_heading(view, item, selected, style, width)];
+    let indent = Span::styled(CARD_INDENT, style);
+    lines.extend(clamped(indent, &item.title, style, width, TITLE_ROWS));
+    let indent = if width < INDENTED_STATES_WIDTH {
+        CARD_GUTTER
+    } else {
+        CARD_INDENT
     };
+    for (mark, text, color) in card_states(view, item) {
+        let style = style.fg(color);
+        let first = Span::styled(format!("{indent}{mark}"), style);
+        let further = Span::styled(" ".repeat(first.width()), style);
+        lines.extend(hanging(first, further, &text, style, width));
+    }
+    lines
+}
 
-    let mut title = vec![Span::styled(format!("{arrow} "), style.fg(accent()))];
-    if marked {
-        title.push(Span::styled("✓ ", style.fg(Color::Green)));
+/// The first line of a card: its key, its marks, and its points and priority.
+fn card_heading(
+    view: &BoardView,
+    item: &Item,
+    selected: bool,
+    style: Style,
+    width: usize,
+) -> Line<'static> {
+    // The arrow occupies the gutter only; the key always starts at the same
+    // column, so switching rows cannot shift the card.
+    let arrow = if selected { "▸" } else { " " };
+    let mut heading = Line::from(vec![
+        Span::styled(format!("{arrow} "), style.fg(accent())),
+        Span::styled(item.key.clone(), style.fg(accent())),
+    ]);
+    for (shown, mark, color) in [
+        (view.marked.contains(&item.key), " ✓", Color::Green),
+        (has_open_blockers(view, item), " ⛓", Color::Yellow),
+        (item.goal_item, " ◎", accent()),
+    ] {
+        if shown {
+            heading.push_span(Span::styled(mark, style.fg(color)));
+        }
     }
-    title.push(Span::styled(format!("{} ", item.key), style.fg(accent())));
-    if open_blockers {
-        title.push(Span::styled("⛓ ", style.fg(Color::Yellow)));
-    }
-    if item.goal_item {
-        title.push(Span::styled("◎ ", style.fg(accent())));
-    }
-    title.push(Span::styled(item.title.clone(), style));
 
-    let mut lines = vec![
-        Line::from(title),
-        Line::from(Span::styled(meta, style.fg(Color::Gray))),
+    // A narrow column gets a shorter form, never a part of a number.
+    let (points, priority) = (item.points_label(), item.priority_label());
+    let bare_points = points.trim_end_matches("pt");
+    let room = width.saturating_sub(heading.width());
+    let meta = [
+        format!("  {points} · {priority}"),
+        format!(" {points}·{priority}"),
+        format!(" {bare_points}·{priority}"),
+        format!(" {priority}"),
     ];
+    let mut meta = meta.into_iter().map(Span::raw);
+    if let Some(meta) = meta.find(|meta| meta.width() <= room) {
+        heading.push_span(meta.style(style.fg(Color::Gray)));
+    }
+    fit_line(heading, width)
+}
+
+fn has_open_blockers(view: &BoardView, item: &Item) -> bool {
+    let is_open = |id: &i64| {
+        let blocker = view.items.iter().find(|item| item.id == *id);
+        blocker.is_some_and(|blocker| {
+            blocker.archived_at.is_none()
+                && !matches!(blocker.status, Status::Done | Status::Cancelled)
+        })
+    };
+    let blockers = view.dependencies.get(&item.id);
+    blockers.is_some_and(|blockers| blockers.iter().any(is_open))
+}
+
+/// What a card says below its title: a mark, the text and its colour. What needs
+/// the human comes first, where a long card is least likely to be cut off.
+fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Color)> {
+    const WARNING: &str = "⚠ ";
+    let mut states = Vec::new();
+
+    let auto_review = view.auto_review(item);
+    // It says so once, whatever else needs the human.
+    if let Some(review) = auto_review.filter(|review| !review.needs_process()) {
+        let text = match review.waiting_agent() {
+            Some(waiting) => fill(
+                "{} waits for you in {}: f, then {}",
+                &[
+                    waiting.agent.as_str(),
+                    waiting.repo_name(),
+                    waiting.assignment.key(),
+                ],
+            ),
+            None => tr(review.step.label()).to_string(),
+        };
+        states.push((WARNING, text, Color::Yellow));
+    } else if let Some(finalize) = view.stopped_finalize(item) {
+        states.push((WARNING, tr(finalize.label()).to_string(), Color::Yellow));
+    }
+    if view.completions.get(&item.id) == Some(&Completion::Missing) {
+        states.push((WARNING, tr("no report").to_string(), Color::Yellow));
+    }
+    if view.not_ready.contains_key(&item.id) {
+        states.push((WARNING, tr("not ready").to_string(), Color::Yellow));
+    }
+
+    // Its name is in the details: it repeats the board and the key.
+    let pane_id = item.pane_id.as_ref();
+    if let Some(status) = pane_id.and_then(|pane_id| view.agent_status.get(pane_id)) {
+        let color = match AgentStatus::parse(status) {
+            AgentStatus::Working => Color::Green,
+            AgentStatus::Blocked => Color::Yellow,
+            AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => Color::Gray,
+        };
+        states.push(("● ", status.clone(), color));
+    }
+
     // A verdict describes the Review column, not the item forever. Once the
     // item leaves Review (changes requested, blocked, accepted, cancelled) the
     // badge is stale; the round itself stays in `item review show` history.
+    let review = view.review(item.id);
     if let Some(review) = review
         && item.status == Status::Review
         && review.state != ReviewState::Cancelled
@@ -328,11 +414,9 @@ fn card_lines(
             ReviewState::Rejected => Color::Red,
             ReviewState::Cancelled => muted_text(),
         };
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{}", tr(review.state.label())),
-            style.fg(color),
-        )));
+        states.push(("", tr(review.state.label()).to_string(), color));
     }
+    let finalize = view.finalize(item.id);
     if let Some(finalize) = finalize
         && finalize.state != FinalizeState::Cancelled
     {
@@ -342,12 +426,11 @@ fn card_lines(
             FinalizeState::Failed => Color::Red,
             FinalizeState::Cancelled => muted_text(),
         };
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{}", tr(finalize.state.label())),
-            style.fg(color),
-        )));
+        states.push(("", tr(finalize.state.label()).to_string(), color));
     }
-    if let Some(pending) = pending {
+    // Worker operation in flight for this item, shown before SQLite knows
+    // about it (herdr may take seconds to create the tab and boot the agent).
+    if let Some(pending) = view.pending.get(&item.key) {
         // Once SQLite records the pending review/finalize round, its own badge
         // already says the same thing. Keep the optimistic line only until
         // then, so the card never shows "finalizing" twice.
@@ -359,10 +442,7 @@ fn card_lines(
             SpawnKind::Start | SpawnKind::Rework => false,
         };
         if !already_shown {
-            lines.push(Line::from(Span::styled(
-                format!("{CARD_GUTTER}{}", pending_label(pending)),
-                style.fg(Color::Yellow),
-            )));
+            states.push(("", pending_label(pending), Color::Yellow));
         }
     }
     if let Some(due) = &item.due_on {
@@ -370,19 +450,23 @@ fn card_lines(
         let overdue = due.as_str() < today.as_str()
             && item.archived_at.is_none()
             && !matches!(item.status, Status::Done | Status::Cancelled);
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{CARD_GUTTER}due {due}{}",
-                if overdue { " · overdue" } else { "" }
-            ),
-            if overdue {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default().fg(Color::Gray)
-            },
-        )));
+        states.push(if overdue {
+            ("", format!("due {due} · overdue"), Color::Yellow)
+        } else {
+            ("", format!("due {due}"), Color::Gray)
+        });
     }
-    lines
+    if view.marks_sprint(item) {
+        states.push(("", tr("this sprint").to_string(), accent()));
+    }
+    if let Some(round) = view.checks.get(&item.id) {
+        let text = tr(round.state.label()).to_string();
+        states.push(("", text, check_color(round.state)));
+    }
+    if let Some(review) = auto_review.filter(|review| review.needs_process()) {
+        states.push(("", tr(review.step.label()).to_string(), Color::Yellow));
+    }
+    states
 }
 
 fn card_height(lines: &[Line<'_>], width: u16) -> u16 {
@@ -437,7 +521,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         let cards: Vec<Vec<Line<'static>>> = items
             .iter()
             .enumerate()
-            .map(|(row, item)| card_lines_for(view, index, row, item))
+            .map(|(row, item)| card_lines(view, index, row, item, inner.width))
             .collect();
 
         let offset = if selected_column {
@@ -467,92 +551,6 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
     }
 }
 
-fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> Vec<Line<'static>> {
-    let selected = column == view.selected_col && row == view.selected_row;
-    let agent_status = item
-        .pane_id
-        .as_ref()
-        .and_then(|pane_id| view.agent_status.get(pane_id))
-        .map(String::as_str);
-    let open_blockers = view.dependencies.get(&item.id).is_some_and(|blockers| {
-        blockers.iter().any(|id| {
-            view.items
-                .iter()
-                .find(|item| item.id == *id)
-                .is_some_and(|blocker| {
-                    blocker.archived_at.is_none()
-                        && !matches!(blocker.status, Status::Done | Status::Cancelled)
-                })
-        })
-    });
-    let mut lines = card_lines(
-        item,
-        agent_status,
-        view.review(item.id),
-        view.finalize(item.id),
-        view.pending.get(&item.key),
-        selected,
-        view.columns()[column].is_dim(),
-        open_blockers,
-        view.marked.contains(&item.key),
-    );
-    // Appended to the meta line so the card keeps its height.
-    if view.not_ready.contains_key(&item.id)
-        && let Some(meta) = lines.get_mut(1)
-    {
-        meta.spans.push(Span::styled(
-            format!(" · ⚠ {}", tr("not ready")),
-            Style::default().fg(Color::Yellow),
-        ));
-    }
-    if view.marks_sprint(item) {
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{}", tr("this sprint")),
-            Style::default().fg(accent()),
-        )));
-    }
-    if let Some(round) = view.checks.get(&item.id) {
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{}", tr(round.state.label())),
-            Style::default().fg(check_color(round.state)),
-        )));
-    }
-    let review = view.auto_review(item);
-    if let Some(review) = review {
-        let mark = if review.needs_process() { "" } else { "⚠ " };
-        let text = match review.waiting_agent() {
-            Some(waiting) => fill(
-                "{} waits for you in {}: f, then {}",
-                &[
-                    waiting.agent.as_str(),
-                    waiting.repo_name(),
-                    waiting.assignment.key(),
-                ],
-            ),
-            None => tr(review.step.label()).to_string(),
-        };
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}{mark}{text}"),
-            Style::default().fg(Color::Yellow),
-        )));
-    }
-    if let Some(finalize) = view.stopped_finalize(item)
-        && review.is_none_or(AutoReview::needs_process)
-    {
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}⚠ {}", tr(finalize.label())),
-            Style::default().fg(Color::Yellow),
-        )));
-    }
-    if view.completions.get(&item.id) == Some(&Completion::Missing) {
-        lines.push(Line::from(Span::styled(
-            format!("{CARD_GUTTER}⚠ {}", tr("no report")),
-            Style::default().fg(Color::Yellow),
-        )));
-    }
-    lines
-}
-
 pub(super) fn check_color(state: CheckState) -> Color {
     match state {
         CheckState::Pending | CheckState::Running | CheckState::Cancelled => Color::Yellow,
@@ -577,7 +575,7 @@ pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, 
     let cards: Vec<Vec<Line<'static>>> = items
         .iter()
         .enumerate()
-        .map(|(row, item)| card_lines_for(view, column, row, item))
+        .map(|(row, item)| card_lines(view, column, row, item, inner.width))
         .collect();
     let offset = if column == view.selected_col {
         selected_offset(&cards, view.selected_row, inner.height, inner.width)
@@ -615,10 +613,11 @@ mod tests {
     use std::time::Instant;
 
     use crate::domain::{
-        Assignment, AutoReviewStep, ReviewState, SprintState, Status, StopCause, Waiting,
+        Assignment, AutoReviewStep, ItemFinalize, ReviewState, SprintState, Status, StopCause,
+        Waiting,
     };
     use crate::service::PreparationStep;
-    use crate::tui::app::{BoardView, Keymap, SpawnKind, SprintView};
+    use crate::tui::app::{BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -844,104 +843,62 @@ mod tests {
         }
     }
 
+    /// The lines of the only card of `view`, in a column that is wide enough.
+    fn card(view: &BoardView) -> Vec<String> {
+        let status = view.items[0].status.label();
+        let mut columns = view.columns().into_iter();
+        let column = columns.position(|column| column.label() == status);
+        let column = column.expect("a column");
+        let lines = card_lines(view, column, 0, &view.items[0], 60);
+        lines.iter().map(Line::to_string).collect()
+    }
+
+    /// The same without its heading and its title.
+    fn states(view: &BoardView) -> Vec<String> {
+        card(view).split_off(2)
+    }
+
     #[test]
     fn a_backlog_card_says_that_it_is_in_the_active_sprint() {
         let mut view = sample_view();
         view.sprint = Some(burndown_sprint());
         view.items[0].status = Status::Backlog;
-        let card = |view: &BoardView| card_text(&card_lines_for(view, 0, 0, &view.items[0]));
-        assert!(!card(&view).contains("this sprint"));
+        assert!(states(&view).is_empty());
         view.items[0].sprint_id = Some(1);
-        assert!(card(&view).contains("this sprint"));
+        assert_eq!(states(&view), ["    this sprint"]);
     }
 
     #[test]
-    fn pending_badge_yields_to_the_recorded_finalize_badge() {
-        let item = sample_view().items.remove(0);
-        let finalize = pending_finalize(item.id);
-        let lines = card_lines(
-            &item,
-            None,
-            None,
-            Some(&finalize),
-            Some(&SpawnKind::Finalize.into()),
-            false,
-            false,
-            false,
-            false,
-        );
-        let text = card_text(&lines);
-        assert!(
-            text.contains("finalizing"),
-            "missing finalize badge: {text}"
-        );
-        assert!(
-            !text.contains("finalizing…"),
-            "pending line duplicated the recorded badge: {text}"
-        );
+    fn a_pending_action_yields_to_the_recorded_finalize_round() {
+        let mut view = sample_view();
+        view.pending
+            .insert("S-1".to_string(), SpawnKind::Finalize.into());
+        assert_eq!(states(&view), ["    finalizing…"]);
+        view.finalizes.insert(1, pending_finalize(1));
+        assert_eq!(states(&view), ["    finalizing"]);
     }
 
     #[test]
-    fn pending_action_renders_immediately_on_the_card() {
-        let item = sample_view().items.remove(0);
-        let lines = card_lines(
-            &item,
-            None,
-            None,
-            None,
-            Some(&SpawnKind::Finalize.into()),
-            false,
-            false,
-            false,
-            false,
-        );
-        assert!(card_text(&lines).contains("finalizing…"));
-    }
-
-    #[test]
-    fn a_review_badge_only_renders_while_the_item_is_in_review() {
-        let mut item = sample_view().items.remove(0);
-        let rejected = finished_review(ReviewState::Rejected);
-
-        item.status = Status::Review;
-        let lines = card_lines(
-            &item,
-            None,
-            Some(&rejected),
-            None,
-            None,
-            false,
-            false,
-            false,
-            false,
-        );
-        assert!(card_text(&lines).contains("agent rejected"));
+    fn a_verdict_only_shows_while_the_item_is_in_review() {
+        let mut view = sample_view();
+        view.reviews
+            .insert(1, finished_review(ReviewState::Rejected));
+        view.items[0].status = Status::Review;
+        assert_eq!(states(&view), ["    agent rejected"]);
 
         // Requesting changes moves the item out of Review; the stale verdict
         // must not keep painting the card. `item review show` keeps the round.
-        item.status = Status::InProgress;
-        let lines = card_lines(
-            &item,
-            None,
-            Some(&rejected),
-            None,
-            None,
-            false,
-            false,
-            false,
-            false,
-        );
-        assert!(!card_text(&lines).contains("agent rejected"));
+        view.items[0].status = Status::InProgress;
+        assert!(states(&view).is_empty());
     }
 
     #[test]
     fn a_card_says_when_its_agent_stopped_without_a_report() {
         let mut view = sample_view();
         view.items[0].status = Status::Review;
-        let card = |view: &BoardView| card_text(&card_lines_for(view, 4, 0, &view.items[0]));
-        assert!(!card(&view).contains("no report"));
+        assert!(states(&view).is_empty());
         view.completions.insert(1, Completion::Missing);
-        assert!(card(&view).contains("no report"));
+        assert_eq!(states(&view), ["    ⚠ no report"]);
     }
 
     #[test]
@@ -950,21 +907,15 @@ mod tests {
         view.items[0].status = Status::Review;
         for (step, text) in [
             (AutoReviewStep::Checking, None),
-            (AutoReviewStep::Asking, Some("  starting a Reviewer")),
+            (AutoReviewStep::Asking, Some("    starting a Reviewer")),
             (AutoReviewStep::Reviewing, None),
-            (AutoReviewStep::Returning, Some("  returning for Rework")),
-            (AutoReviewStep::Accepting, Some("  accepting")),
+            (AutoReviewStep::Returning, Some("    returning for Rework")),
+            (AutoReviewStep::Accepting, Some("    accepting")),
             (AutoReviewStep::Approved, None),
-            (AutoReviewStep::Stopped, Some("  ⚠ needs you")),
+            (AutoReviewStep::Stopped, Some("    ⚠ needs you")),
         ] {
-            view.auto_reviews.clear();
-            let lines = card_lines_for(&view, 4, 0, &view.items[0]).len();
             view.auto_reviews.insert(1, auto_review(1, step));
-            let card = card_lines_for(&view, 4, 0, &view.items[0]);
-            assert_eq!(card.len(), lines + usize::from(text.is_some()), "{step:?}");
-            if let Some(text) = text {
-                assert!(card_text(&card[lines..]).starts_with(text), "{step:?}");
-            }
+            assert_eq!(states(&view), Vec::from_iter(text), "{step:?}");
         }
     }
 
@@ -981,17 +932,15 @@ mod tests {
         };
         review.note = Some(waiting.to_string());
         view.auto_reviews.insert(1, review);
-        let card = card_text(&card_lines_for(&view, 4, 0, &view.items[0]));
-        assert!(
-            card.contains("⚠ codex waits for you in demo: f, then v"),
-            "{card}"
+        assert_eq!(
+            states(&view),
+            ["    ⚠ codex waits for you in demo: f, then v"]
         );
 
         TEST_LOCALE.set(Some(Locale::Zh));
-        let card = card_text(&card_lines_for(&view, 4, 0, &view.items[0]));
-        assert!(
-            card.contains("⚠ codex 在 demo 等你确认：先按 f，再按 v"),
-            "{card}"
+        assert_eq!(
+            states(&view),
+            ["    ⚠ codex 在 demo 等你确认：先按 f，再按 v"]
         );
     }
 
@@ -1001,7 +950,7 @@ mod tests {
         view.items[0].status = Status::Review;
         view.reviews
             .insert(1, finished_review(ReviewState::Pending));
-        let card = |view: &BoardView| card_text(&card_lines_for(view, 4, 0, &view.items[0]));
+        let card = |view: &BoardView| card(view).join("\n");
         let mut review = auto_review(1, AutoReviewStep::Reviewing);
         review.review_id = Some(1);
         view.auto_reviews.insert(1, review.clone());
@@ -1026,7 +975,7 @@ mod tests {
     fn a_card_does_not_say_finalizing_when_the_finalizer_needs_the_human() {
         let mut view = sample_view();
         view.items[0].status = Status::Review;
-        let card = |view: &BoardView| card_text(&card_lines_for(view, 4, 0, &view.items[0]));
+        let card = |view: &BoardView| card(view).join("\n");
         let mut finalize = pending_finalize(1);
         view.finalizes.insert(1, finalize.clone());
         let text = card(&view);
@@ -1066,6 +1015,317 @@ mod tests {
             assert!(text.contains(part), "{part} in {text}");
         }
         assert!(!text.contains("needs you"), "{text}");
+    }
+
+    const TITLES: [&str; 2] = [
+        "Sync as soon as an agent changes its status",
+        "重排卡片：标题缩进、最多两行，不重复 Agent 名",
+    ];
+
+    /// Two cards in In Progress, one with a title in English and one in Chinese,
+    /// whose agents are `working` and `blocked`.
+    fn two_cards() -> BoardView {
+        let mut view = sample_view();
+        let template = view.items.remove(0);
+        for (id, title, key, status) in [
+            (1, TITLES[0], "S-5", "working"),
+            (2, TITLES[1], "S-45", "blocked"),
+        ] {
+            let mut item = template.clone();
+            (item.id, item.key, item.title) = (id, key.to_string(), title.to_string());
+            (item.points, item.priority) = (Some(5), 1);
+            item.status = Status::InProgress;
+            item.goal_item = id == 1;
+            item.agent_name = Some(format!("scrum-herdr-scrum-{}", key.to_lowercase()));
+            item.pane_id = Some(format!("w1:p{id}"));
+            view.agent_status
+                .insert(format!("w1:p{id}"), status.to_string());
+            view.items.push(item);
+        }
+        view
+    }
+
+    /// What is inside the frame of a column on a screen that is `width` wide,
+    /// without the empty rows at its end.
+    fn column_rows(view: &BoardView, width: u16, column: usize) -> Vec<String> {
+        let cells = screen_cells(width, 40, |frame| draw(frame, view));
+        let area = board_layout(view, Rect::new(0, 0, width, 40)).columns[column];
+        let inner = Block::bordered().inner(area);
+        let row = |y: u16| {
+            let row = &cells[usize::from(y)][usize::from(inner.x)..usize::from(inner.right())];
+            row.concat().trim_end().to_string()
+        };
+        let mut rows: Vec<String> = (inner.y..inner.bottom()).map(row).collect();
+        while rows.last().is_some_and(String::is_empty) {
+            rows.pop();
+        }
+        rows
+    }
+
+    #[test]
+    fn a_card_has_its_title_below_the_key_and_a_line_for_its_agent() {
+        let view = two_cards();
+        for (width, rows) in [
+            (
+                80,
+                [
+                    "  S-5 ◎ P1",
+                    "    Sync as",
+                    "    soon a…",
+                    "  ● working",
+                    "  S-45 5·P1",
+                    "    重排卡",
+                    "    片：标…",
+                    "  ● blocked",
+                ],
+            ),
+            (
+                120,
+                [
+                    "  S-5 ◎  5pt · P1",
+                    "    Sync as soon",
+                    "    as an agent c…",
+                    "    ● working",
+                    "  S-45  5pt · P1",
+                    "    重排卡片：标题",
+                    "    缩进、最多两…",
+                    "    ● blocked",
+                ],
+            ),
+            (
+                200,
+                [
+                    "  S-5 ◎  5pt · P1",
+                    "    Sync as soon as an agent",
+                    "    changes its status",
+                    "    ● working",
+                    "  S-45  5pt · P1",
+                    "    重排卡片：标题缩进、最多两",
+                    "    行，不重复 Agent 名",
+                    "    ● blocked",
+                ],
+            ),
+        ] {
+            assert_eq!(column_rows(&view, width, 2), rows, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_card_without_an_agent_or_a_state_has_at_most_three_lines() {
+        let mut view = two_cards();
+        view.agent_status.clear();
+        for item in &mut view.items {
+            // The name stays when the agent is gone.
+            item.pane_id = None;
+            item.title = item.title.repeat(3);
+        }
+        for width in [80, 120, 200] {
+            let rows = column_rows(&view, width, 2);
+            assert_eq!(rows.len(), 6, "{width}: {rows:#?}");
+            assert!(
+                rows[2].ends_with('…') && rows[5].ends_with('…'),
+                "{rows:#?}"
+            );
+        }
+        view.items[0].title = "Short".to_string();
+        assert_eq!(column_rows(&view, 120, 2).len(), 5);
+    }
+
+    #[test]
+    fn the_heading_of_a_card_gets_shorter_but_never_cuts_a_number() {
+        let mut view = two_cards();
+        let blocker = view.items[1].id;
+        view.dependencies.insert(1, vec![blocker]);
+        view.marked.insert("S-5".to_string());
+        view.items[0].points = Some(13);
+        let heading = |width| card_lines(&view, 2, 0, &view.items[0], width)[0].to_string();
+        for (width, text) in [
+            (31, "  S-5 ✓ ⛓ ◎  13pt · P1"),
+            (22, "  S-5 ✓ ⛓ ◎  13pt · P1"),
+            (21, "  S-5 ✓ ⛓ ◎ 13pt·P1"),
+            (18, "  S-5 ✓ ⛓ ◎ 13·P1"),
+            (16, "  S-5 ✓ ⛓ ◎ P1"),
+            (11, "  S-5 ✓ ⛓ ◎"),
+            (9, "  S-5 ✓ …"),
+        ] {
+            assert_eq!(heading(width), text, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_details_name_the_agent_that_the_card_leaves_out() {
+        const NAME: &str = "scrum-herdr-scrum-s-5";
+        let mut view = two_cards();
+        view.selected_col = 2;
+        view.show_details = true;
+        let card = column_rows(&view, 200, 2).concat();
+        assert!(!card.contains("scrum"), "{card}");
+        let screen = |view: &BoardView| {
+            let cells = screen_cells(200, 40, |frame| draw(frame, view));
+            cells.concat().concat()
+        };
+        let text = format!("agent={NAME} (working)");
+        assert!(screen(&view).contains(&text), "the panel");
+
+        view.show_details = false;
+        assert!(!screen(&view).contains(NAME));
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: 0,
+        });
+        assert!(screen(&view).contains(&text), "the full details");
+    }
+
+    /// The first card of [`two_cards`] in Review, with as much to say as possible.
+    fn busy_card() -> BoardView {
+        let mut view = two_cards();
+        view.items.truncate(1);
+        view.items[0].status = Status::Review;
+        view.items[0].due_on = Some("2020-01-15".to_string());
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.stop_cause = Some(StopCause::Failed);
+        let waiting = Waiting {
+            assignment: Assignment::Review,
+            agent: "codex".to_string(),
+            repo: "~/work/demo".to_string(),
+        };
+        review.note = Some(waiting.to_string());
+        view.auto_reviews.insert(1, review);
+        view.completions.insert(1, Completion::Missing);
+        view.not_ready.insert(1, vec!["points".to_string()]);
+        view.reviews
+            .insert(1, finished_review(ReviewState::Rejected));
+        let failed = ItemFinalize {
+            state: FinalizeState::Failed,
+            ..pending_finalize(1)
+        };
+        view.finalizes.insert(1, failed);
+        view
+    }
+
+    #[test]
+    fn what_needs_the_human_is_right_below_the_title() {
+        let view = busy_card();
+        assert_eq!(
+            card(&view),
+            [
+                "  S-5 ◎  5pt · P1",
+                "    Sync as soon as an agent changes its status",
+                "    ⚠ codex waits for you in demo: f, then v",
+                "    ⚠ no report",
+                "    ⚠ not ready",
+                "    ● working",
+                "    agent rejected",
+                "    finalize failed",
+                "    due 2020-01-15 · overdue",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_states_of_a_card_are_aligned_when_they_take_several_lines() {
+        let view = busy_card();
+        for (locale, width, rows) in [
+            (
+                Locale::En,
+                120,
+                [
+                    "    ⚠ codex waits",
+                    "      for you in",
+                    "      demo: f,",
+                    "      then v",
+                    "    ⚠ no report",
+                ]
+                .as_slice(),
+            ),
+            (
+                Locale::Zh,
+                120,
+                &[
+                    "    ⚠ codex 在",
+                    "      demo 等你确",
+                    "      认：先按 f，",
+                    "      再按 v",
+                    "    ⚠ 未报告完工",
+                ],
+            ),
+            (
+                Locale::Zh,
+                200,
+                &[
+                    "    ⚠ codex 在 demo 等你确认：先",
+                    "      按 f，再按 v",
+                    "    ⚠ 未报告完工",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let all = column_rows(&view, width, 4);
+            assert_eq!(&all[3..3 + rows.len()], rows, "{all:#?}");
+        }
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for (width, indent) in [(80, 2), (120, 4), (200, 4)] {
+                let rows = column_rows(&view, width, 4);
+                let mut text_at = indent;
+                for row in &rows[3..] {
+                    let text = row.trim_start_matches(' ');
+                    let at = row.len() - text.len();
+                    // Behind a mark, or below the text of the row before.
+                    assert!(at == indent || at == text_at, "{width}: {rows:#?}");
+                    if at == indent {
+                        let marked = text.starts_with(['⚠', '●']);
+                        text_at = indent + if marked { 2 } else { 0 };
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_selection_moves_without_moving_the_text() {
+        let mut view = two_cards();
+        view.selected_col = 2;
+        for width in [80, 120, 200] {
+            let [first, second] = [0, 1].map(|row| {
+                view.selected_row = row;
+                column_rows(&view, width, 2)
+            });
+            assert!(first[0].starts_with("▸ S-5"), "{first:#?}");
+            assert!(second[4].starts_with("▸ S-45"), "{second:#?}");
+            let bare = |rows: Vec<String>| rows.join("\n").replace('▸', " ");
+            assert_eq!(bare(first), bare(second), "{width}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_any_line_selects_the_card() {
+        let mut busy = busy_card();
+        let mut second = busy.items[0].clone();
+        (second.id, second.key) = (2, "S-6".to_string());
+        busy.items.push(second);
+        for (mut view, column) in [(two_cards(), 2), (busy, 4)] {
+            for (width, selected_col) in [(80, 0), (120, 0), (200, 0), (80, column)] {
+                view.selected_col = selected_col;
+                let rows = column_rows(&view, width, column);
+                let area = Rect::new(0, 0, width, 40);
+                let inner = Block::bordered().inner(board_layout(&view, area).columns[column]);
+                let mut card = None;
+                for (y, row) in (inner.y..).zip(&rows) {
+                    if row.contains(" S-") {
+                        card = Some(card.map_or(0, |card: usize| card + 1));
+                    }
+                    for x in [inner.x, inner.right() - 1] {
+                        let hit = hit_test(&view, area, x, y);
+                        assert_eq!(hit, card.map(|card| (column, card)), "{width}: {row}");
+                    }
+                }
+                assert_eq!(card, Some(1), "{rows:#?}");
+                let below = inner.y + rows.len() as u16;
+                assert_eq!(hit_test(&view, area, inner.x, below), None);
+            }
+        }
     }
 
     #[test]
