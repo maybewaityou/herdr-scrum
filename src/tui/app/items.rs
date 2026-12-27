@@ -325,7 +325,7 @@ impl App {
         let result = match form.action {
             NoteAction::Block => self
                 .store
-                .block_item(self.board.id, key, note.as_deref())
+                .block_item(self.board.id, key, note.as_deref(), None)
                 .map(|item| {
                     refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
                     format!("{key} blocked")
@@ -522,7 +522,7 @@ mod tests {
                 .start_item_link(app.board.id, &key, "w9", "w9:p1", None, "dev")
                 .unwrap();
             app.store
-                .block_item(app.board.id, &key, Some("which key?"))
+                .block_item(app.board.id, &key, Some("which key?"), None)
                 .unwrap();
             app.load_items().unwrap();
             app.select_item(&key);

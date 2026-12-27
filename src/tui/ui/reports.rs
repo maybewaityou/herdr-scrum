@@ -404,7 +404,7 @@ mod tests {
             store.move_item(board.id, &item.key, status).unwrap();
         }
         store
-            .block_item(board.id, &item.key, Some("no API key"))
+            .block_item(board.id, &item.key, Some("no API key"), None)
             .unwrap();
         store.close_sprint_with_goal(board.id, None, None).unwrap();
         RetroView {

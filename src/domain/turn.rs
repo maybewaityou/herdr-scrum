@@ -1,0 +1,213 @@
+//! When an item cannot go on without the human.
+//!
+//! The history of an item says whose turn it is: its last event that has a say
+//! in that ([`Automation::decisive`]) either asks for the human or shows that
+//! somebody goes on. The human is notified of each such event once.
+
+use super::{EventKind, Status};
+
+/// What a board leaves to someone other than the human.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Automation {
+    /// Automatic Review judges what is reported.
+    pub review: bool,
+    /// An approval accepts the item, `review.auto_done`.
+    pub auto_done: bool,
+    /// The Facilitator escalates a Waiting for Approval once it lasts too long.
+    pub facilitator: bool,
+}
+
+impl Automation {
+    /// The events that decide whose turn it is on an item in Review or Blocked.
+    pub fn decisive(self) -> Vec<EventKind> {
+        let mut kinds = vec![
+            EventKind::Moved,
+            EventKind::Blocked,
+            EventKind::AgentSync,
+            EventKind::ReviewRequested,
+            EventKind::ReviewApproved,
+            EventKind::ReviewRejected,
+            EventKind::ReviewCancelled,
+            EventKind::ReviewAborted,
+            EventKind::AutoReviewStopped,
+            EventKind::AutoDoneFailed,
+            EventKind::FinalizeRequested,
+            EventKind::FinalizeCancelled,
+            EventKind::FinalizeAborted,
+            EventKind::FinalizeFailed,
+        ];
+        // Automatic Review does not begin again for a report without new work, so
+        // that must not hide why it has stopped.
+        if !self.review {
+            kinds.push(EventKind::CompletionReported);
+        }
+        kinds
+    }
+}
+
+/// The last decisive event of an item that is in Review or Blocked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnEvent {
+    pub id: i64,
+    pub key: String,
+    pub kind: EventKind,
+    pub to: Option<Status>,
+    pub note: Option<String>,
+    /// Whether the latest review round is that of the current Automatic Review,
+    /// which does what follows from it.
+    pub automatic: bool,
+}
+
+impl TurnEvent {
+    /// What the item needs the human for. `None` when somebody else goes on, or
+    /// when it was the human who did this.
+    ///
+    /// The store has marked what a human reported, blocked or cancelled as known,
+    /// so that does not get here.
+    pub fn reason(&self, by: Automation) -> Option<String> {
+        let note = self.note.as_deref().and_then(first_line);
+        let with_note = |what: &str| match note {
+            Some(note) => format!("{what} · {note}"),
+            None => what.to_string(),
+        };
+        let judged = by.review && self.automatic;
+        match self.kind {
+            EventKind::CompletionReported => Some(with_note("reported as finished")),
+            EventKind::AgentSync => match self.to {
+                Some(Status::Review) => Some(
+                    note.unwrap_or("its agent stopped without a report")
+                        .to_string(),
+                ),
+                Some(Status::Blocked) if !by.facilitator => {
+                    Some("its agent is Waiting for Approval".to_string())
+                }
+                _ => None,
+            },
+            EventKind::Blocked => Some(with_note("blocked")),
+            // With `auto_done` it is accepted next, or an event says why not.
+            EventKind::ReviewApproved if !by.auto_done => {
+                Some(with_note("approved and waiting to be accepted"))
+            }
+            EventKind::ReviewRejected if !judged => Some(with_note("rejected")),
+            EventKind::ReviewAborted if !judged => {
+                Some(note.unwrap_or("its review has no verdict").to_string())
+            }
+            EventKind::ReviewCancelled if !judged => Some(with_note("its Reviewer gave up")),
+            EventKind::AutoReviewStopped => note.map(str::to_string),
+            EventKind::AutoDoneFailed => Some(with_note("approved, but it could not be accepted")),
+            EventKind::FinalizeFailed | EventKind::FinalizeAborted => {
+                Some(with_note("the merge failed"))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Notes can be long, and a notification has little room.
+fn first_line(note: &str) -> Option<&str> {
+    note.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALONE: Automation = Automation {
+        review: false,
+        auto_done: false,
+        facilitator: false,
+    };
+    const REVIEW: Automation = Automation {
+        review: true,
+        ..ALONE
+    };
+
+    fn event(kind: EventKind, note: Option<&str>) -> TurnEvent {
+        TurnEvent {
+            id: 1,
+            key: "S-1".to_string(),
+            kind,
+            to: None,
+            note: note.map(str::to_string),
+            automatic: false,
+        }
+    }
+
+    fn synced(to: Status) -> TurnEvent {
+        TurnEvent {
+            to: Some(to),
+            ..event(EventKind::AgentSync, Some("agent stopped"))
+        }
+    }
+
+    #[test]
+    fn a_report_needs_the_human_unless_it_is_reviewed_automatically() {
+        assert!(ALONE.decisive().contains(&EventKind::CompletionReported));
+        assert!(!REVIEW.decisive().contains(&EventKind::CompletionReported));
+        // An agent that only stopped is left to the human in any case.
+        for by in [ALONE, REVIEW] {
+            let reason = synced(Status::Review).reason(by);
+            assert_eq!(reason.as_deref(), Some("agent stopped"));
+        }
+    }
+
+    #[test]
+    fn a_wait_for_approval_is_left_to_the_facilitator() {
+        let facilitator = Automation {
+            facilitator: true,
+            ..ALONE
+        };
+        assert!(synced(Status::Blocked).reason(ALONE).is_some());
+        assert_eq!(synced(Status::Blocked).reason(facilitator), None);
+        // A declared block is news at once.
+        let blocked = event(EventKind::Blocked, Some("\n which key?\nand where?"));
+        assert_eq!(
+            blocked.reason(facilitator).as_deref(),
+            Some("blocked · which key?")
+        );
+    }
+
+    #[test]
+    fn a_verdict_needs_the_human_unless_something_follows_from_it() {
+        let auto_done = Automation {
+            auto_done: true,
+            ..ALONE
+        };
+        let approved = event(EventKind::ReviewApproved, Some("reviewer r: fine"));
+        for by in [ALONE, REVIEW] {
+            assert_eq!(
+                approved.reason(by).as_deref(),
+                Some("approved and waiting to be accepted · reviewer r: fine")
+            );
+        }
+        assert_eq!(approved.reason(auto_done), None);
+
+        for kind in [
+            EventKind::ReviewRejected,
+            EventKind::ReviewAborted,
+            EventKind::ReviewCancelled,
+        ] {
+            let by_human = event(kind, Some("reviewer r"));
+            let automatic = TurnEvent {
+                automatic: true,
+                ..by_human.clone()
+            };
+            assert!(by_human.reason(REVIEW).is_some(), "{kind}");
+            assert_eq!(automatic.reason(REVIEW), None, "{kind}");
+            assert!(automatic.reason(ALONE).is_some(), "it was turned off");
+        }
+    }
+
+    #[test]
+    fn what_a_human_did_or_someone_works_on_is_no_news() {
+        for kind in [
+            EventKind::Moved,
+            EventKind::ReviewRequested,
+            EventKind::FinalizeRequested,
+            EventKind::FinalizeCancelled,
+        ] {
+            assert!(ALONE.decisive().contains(&kind));
+            assert_eq!(event(kind, Some("note")).reason(ALONE), None, "{kind}");
+        }
+    }
+}

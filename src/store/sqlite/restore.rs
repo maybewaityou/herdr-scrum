@@ -252,8 +252,9 @@ impl Store {
             if let Some(events) = payload.events.get(&item.key) {
                 for event in events {
                     tx.execute(
-                        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
+                                                 announced_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2)",
                         params![
                             item_id,
                             event.at,

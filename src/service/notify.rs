@@ -1,64 +1,74 @@
 use std::process::Command;
 
-use crate::config::NotificationsConfig;
-use crate::domain::{Board, Item, Status};
-use crate::store::AgentSyncChange;
+use crate::config::{Config, NotificationsConfig};
+use crate::domain::{Automation, Board};
+use crate::store::Store;
 
-/// Notify the user about a change `sync` made that is worth interrupting for.
-///
-/// Only Review and Blocked transitions are announced; working/done bookkeeping
-/// stays silent. Notification failures are reported but never block syncing.
-///
-/// `board` names the board in the title; `sync --all-boards` passes it so a
-/// notification says which board it is about.
-pub fn notify_change(
-    config: &NotificationsConfig,
-    change: &AgentSyncChange,
-    board: Option<&str>,
-) -> Result<(), String> {
-    if !matches!(change.to, Status::Review | Status::Blocked) {
-        return Ok(());
-    }
-
-    let body = move_body(&change.key, change.from, change.to) + no_report_suffix(change);
-    notify(config, &notification_title(board), &body)
+/// What becomes of a notification that this process fails to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undelivered {
+    /// Nobody tries again: a notifier that does not work would complain with
+    /// every sync.
+    Drop,
+    /// The next sync sends it. This process may belong to an agent, whose sandbox
+    /// does not let it start the notifier.
+    LeaveToSync,
 }
 
-/// Notify the user that an item's own agent moved it, by reporting completion
-/// or a block. `sync` only announces the moves it makes itself.
+/// Notify the human of every item on a board that has come to need them.
 ///
-/// `caller_pane` is the Herdr pane the command runs in. A user who moves an
-/// item knows about it, so only a call from the item's own pane counts.
-pub fn notify_agent_move(
-    config: &NotificationsConfig,
+/// Everything that may have changed that calls this, and so does every sync. It
+/// goes by the history of the items and not by what the caller has done, so it
+/// does not matter which of them comes first; the others find the event claimed.
+///
+/// Returns what went wrong. That never keeps anybody from their work.
+pub fn announce(
+    store: &Store,
     board: &Board,
-    before: &Item,
-    after: &Item,
-    caller_pane: Option<&str>,
-) -> Result<(), String> {
-    let by_its_agent = caller_pane.is_some() && caller_pane == before.pane_id.as_deref();
-    if !config.enabled || !by_its_agent || before.status == after.status {
-        return Ok(());
+    config: &Config,
+    undelivered: Undelivered,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if config.notifications.enabled
+        && let Err(error) = try_announce(store, board, config, undelivered, &mut warnings)
+    {
+        warnings.push(format!("notifications: {error:#}"));
     }
-    notify(
-        config,
-        &notification_title(Some(&board.slug)),
-        &move_body(&after.key, before.status, after.status),
-    )
+    warnings
 }
 
-fn move_body(key: &str, from: Status, to: Status) -> String {
-    format!("{key}: {} -> {}", from.label(), to.label())
-}
-
-/// The sync only moves an item to Review when its agent stopped without a
-/// Completion Report; a reader must not take that for finished work.
-pub fn no_report_suffix(change: &AgentSyncChange) -> &'static str {
-    if change.to == Status::Review {
-        " · no Completion Report"
-    } else {
-        ""
+fn try_announce(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    undelivered: Undelivered,
+    warnings: &mut Vec<String>,
+) -> anyhow::Result<()> {
+    let review = config.review_for(&board.slug);
+    let by = Automation {
+        review: review.automatic(),
+        auto_done: review.auto_done,
+        facilitator: config.facilitator_for(&board.slug).enabled,
+    };
+    let title = notification_title(Some(&board.slug));
+    for event in store.undecided_turns(board.id, by)? {
+        let Some(reason) = event.reason(by) else {
+            continue;
+        };
+        if !store.claim_announcement(event.id)? {
+            continue;
+        }
+        let body = format!("{} needs you: {reason}", event.key);
+        if let Err(error) = notify(&config.notifications, &title, &body) {
+            warnings.push(format!("notification: {error}"));
+            if undelivered == Undelivered::LeaveToSync {
+                store.release_announcement(event.id)?;
+                // The others would fail as well.
+                break;
+            }
+        }
     }
+    Ok(())
 }
 
 /// `herdr-scrum`, or `herdr-scrum · <board>`.
@@ -127,20 +137,10 @@ fn platform_notify(_title: &str, _body: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{ItemKind, NewItem, Status};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
-
-    fn change(to: Status) -> AgentSyncChange {
-        AgentSyncChange {
-            board_id: 1,
-            event_id: 1,
-            key: "S-1".to_string(),
-            from: Status::InProgress,
-            to,
-            agent_status: "done".to_string(),
-        }
-    }
 
     fn script(dir: &Path, body: &str) -> String {
         let path = dir.join("notify");
@@ -151,60 +151,86 @@ mod tests {
         path.to_string_lossy().into_owned()
     }
 
-    #[test]
-    fn review_and_blocked_are_announced() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let log = temp.path().join("calls");
-        let command = script(
-            temp.path(),
-            &format!(
-                "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
-                log.display()
-            ),
-        );
-        let config = NotificationsConfig {
-            enabled: true,
-            command: Some(command),
+    /// S-1 is blocked by its own agent, and `script` sends the notifications.
+    fn blocked(script_body: &str, dir: &Path) -> (Store, Board, Config) {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let new = NewItem {
+            kind: ItemKind::Task,
+            title: "work".to_string(),
+            description: None,
+            acceptance: None,
+            priority: 2,
+            points: None,
+            labels: vec![],
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
         };
-
-        notify_change(&config, &change(Status::Review), None).expect("review notification");
-        notify_change(&config, &change(Status::Blocked), None).expect("blocked notification");
-
-        let calls = fs::read_to_string(&log).expect("read log");
-        assert_eq!(
-            calls,
-            "herdr-scrum|S-1: In Progress -> Review · no Completion Report\nherdr-scrum|S-1: In Progress -> Blocked\n"
-        );
+        let key = store.create_item(board.id, &new, None).expect("item").key;
+        store.move_item(board.id, &key, Status::Ready).unwrap();
+        store
+            .start_item_link(board.id, &key, "w1", "w1:p1", None, "dev")
+            .expect("start");
+        store
+            .block_item(board.id, &key, Some("which key?"), Some("w1:p1"))
+            .expect("block");
+        let config = Config {
+            notifications: NotificationsConfig {
+                enabled: true,
+                command: Some(script(dir, script_body)),
+            },
+            ..Config::default()
+        };
+        (store, board, config)
     }
 
     #[test]
-    fn other_transitions_are_silent() {
+    fn an_item_that_needs_the_human_is_announced_once() {
         let temp = tempfile::tempdir().expect("tempdir");
         let log = temp.path().join("calls");
-        let command = script(
-            temp.path(),
-            &format!("#!/bin/sh\ntouch '{}'\n", log.display()),
+        let body = format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
+            log.display()
         );
-        let config = NotificationsConfig {
-            enabled: true,
-            command: Some(command),
-        };
+        let (store, board, mut config) = blocked(&body, temp.path());
 
-        notify_change(&config, &change(Status::InProgress), None).expect("silent");
+        config.notifications.enabled = false;
+        assert!(announce(&store, &board, &config, Undelivered::Drop).is_empty());
         assert!(!log.exists());
+
+        config.notifications.enabled = true;
+        for undelivered in [Undelivered::Drop, Undelivered::LeaveToSync] {
+            assert!(announce(&store, &board, &config, undelivered).is_empty());
+        }
+        assert_eq!(
+            fs::read_to_string(&log).expect("read log"),
+            "herdr-scrum · demo|S-1 needs you: blocked · which key?\n"
+        );
     }
 
     #[test]
-    fn a_failing_command_is_reported() {
+    fn a_failing_command_is_reported_and_may_be_left_to_the_next_sync() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let command = script(temp.path(), "#!/bin/sh\necho boom >&2\nexit 3\n");
-        let config = NotificationsConfig {
-            enabled: true,
-            command: Some(command),
+        let body = "#!/bin/sh\necho boom >&2\nexit 3\n";
+        let (store, board, config) = blocked(body, temp.path());
+        let fails = |undelivered| {
+            let warnings = announce(&store, &board, &config, undelivered);
+            if let Some(warning) = warnings.first() {
+                assert!(warning.contains("exited with"), "{warning}");
+                assert!(warning.contains("boom"), "{warning}");
+            }
+            warnings.len()
         };
-
-        let error = notify_change(&config, &change(Status::Review), None).expect_err("must fail");
-        assert!(error.contains("exited with"), "error: {error}");
-        assert!(error.contains("boom"), "error: {error}");
+        assert_eq!(fails(Undelivered::LeaveToSync), 1);
+        assert_eq!(fails(Undelivered::LeaveToSync), 1);
+        assert_eq!(fails(Undelivered::Drop), 1);
+        assert_eq!(fails(Undelivered::Drop), 0);
     }
 }

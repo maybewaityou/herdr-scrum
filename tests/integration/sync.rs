@@ -350,7 +350,7 @@ fn m7_sync_runs_the_configured_notification_command() {
     let calls = fs::read_to_string(&notification_log).expect("read notification log");
     assert_eq!(
         calls,
-        "herdr-scrum|S-1: In Progress -> Review · no Completion Report\n"
+        "herdr-scrum · demo-project|S-1 needs you: agent stopped without a Completion Report\n"
     );
 
     let shown = scrum_json(

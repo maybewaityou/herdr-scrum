@@ -70,8 +70,7 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         .filter(|sprint| sprint.state == SprintState::Active)
         .and_then(|sprint| sprint.days_left(ZonedDateTime::now().date()))
         .is_some_and(|days| days <= 1);
-    let overdue = viewed_sprint
-        .and_then(|sprint| crate::service::flow::days_overdue(sprint, ZonedDateTime::now().date()));
+    let overdue = viewed_sprint.and_then(|sprint| sprint.days_overdue(ZonedDateTime::now().date()));
     let sprint_ending = sprint_ending || overdue.is_some();
     let sprint_label = match overdue {
         Some(days) => format!(

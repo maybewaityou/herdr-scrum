@@ -285,7 +285,7 @@ herdr-scrum sprint review --sprint sprint-1 --print
 
 # 同步 Agent 状态并刷新工作区/窗格徽章
 herdr-scrum sync --json
-# 不打开 TUI 也持续同步;进入 Review/Blocked 时通知并捕获输出
+# 不打开 TUI 也持续同步;轮到你处理时通知,并捕获输出
 herdr-scrum sync --watch --interval 10s --notify --capture
 # 由 launchd 或 systemd 每分钟同步一次所有看板,并运行 Facilitator
 herdr-scrum watch install
@@ -634,7 +634,7 @@ enforce = "block"
 2. 请审核者(`[review] agent`)审核,与 `item review start` 相同。有校验失败时,`enforce = "warn"` 把结果写进审核简报,由审核者判断;`block` 不经审核直接退回。
 3. 审核通过后,工作项留在 Review 等你接受。审核驳回时,工作项带着审核者的备注退回[返工](#返工rework),下次报告完工时从头再来。
 
-需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时通知你一次。这些情况会停下:
+需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时[通知你一次](#通知)。这些情况会停下:
 
 - 没有通过,而且已经连续自动退回了 `max_rework` 次(默认 2;0 表示从不自动退回)。你自己用 `item rework` 退回之后重新计数。
 - 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
@@ -656,7 +656,7 @@ enforce = "block"
 
 - **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
 - **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
-- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。配置
+- **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。[Facilitator](#facilitator推动者) 每天通知你一次。配置
 
   ```toml
   [sprint]
@@ -694,17 +694,17 @@ standup_at = "off"
 它们可以同时运行,不会重复提醒。如果某个看板开启了 Facilitator,却既没有定时任务也没有
 `sync --watch` 在运行它,`doctor` 会给出警告。
 
-通知标题为 `herdr-scrum · <看板>`,使用 `[notifications] command` 或系统默认方式,与 `--notify` 无关。
+不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。
 
-- **Escalation(障碍升级)**:Agent 处于 Waiting for Approval(`blocked_by = agent`)
-  满 10 分钟时升级,每段等待只通知一次(Agent 恢复后重新计时);Impediment
-  (`item block --reason`)满 4 小时升级,此后每 24 小时最多一次。`--notify` 报告「发生了」,
-  Escalation 报告「已持续多久」。每次升级记为 `escalated` 工作项事件,
-  `report impediments` 与 `retro write` 会统计。
+- **Escalation(障碍升级)**:Agent 处于 Waiting for Approval 满 10 分钟时升级,每段等待只通知一次
+  (Agent 恢复后重新计时)。它可以是 Developer Agent(工作项这时是 Blocked),也可以是审核者或
+  Finalizer(工作项一直在 Review)。Impediment(`item block --reason`)满 4 小时升级,此后每 24 小时
+  最多一次。每次升级记为 `escalated` 工作项事件,`report impediments` 与 `retro write` 会统计。
 - **每日站会**:到 `standup_at` 后发一条围绕 Sprint Goal 的摘要通知(目标项完成数、未完成目标项、
   进行中 / 审核中 / 阻塞数)。错过时间点(如机器睡眠)则当天下一次轮询补发;每天最多一次,
   无活跃冲刺时不发。不落盘,全文用 `herdr-scrum standup` 查看。
-- **事件节奏**:活跃冲刺最后一天的前一天提醒(错过则在最后一天提醒)。冲刺关闭后第二天起,
+- **事件节奏**:活跃冲刺最后一天的前一天提醒(错过则在最后一天提醒)。过了最后一天,每天提醒一次,
+  直到你关闭或取消这个冲刺;设置了 `[sprint] auto_close = true` 时由同步关闭它,不提醒。冲刺关闭后第二天起,
   每天提醒尚未举行的 Sprint Review(`sprint review`)与 Retrospective(`retro write`);
   取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
   无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
@@ -712,6 +712,28 @@ standup_at = "off"
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
 除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+
+### 通知
+
+桌面通知表示:没有你,工作项就无法继续。Agent 或自动审核会接着处理的事(例如报告完工后自动开始审核)不通知,你自己做的事也不通知。通知由两个开关控制:
+
+| 通知什么 | 由哪个开关控制 |
+|---|---|
+| 工作项审核通过,等你接受 | `[notifications] enabled` |
+| Agent 报告完工(接下来由自动审核处理时不通知) | `[notifications] enabled` |
+| Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
+| 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
+| 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
+| 接受后合并失败,或 `auto_done` 没能接受审核通过的工作项 | `[notifications] enabled` |
+| Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
+| Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
+
+- 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
+- 看板没有开启 Facilitator 时,Developer Agent 一进入 Waiting for Approval,`[notifications] enabled` 就会通知你;审核者和 Finalizer 的则没有人通知。
+- 同一件事只通知一次,不管最先发现它的是事件钩子、后台定时任务、TUI 还是 `sync`,也不管在哪个 Herdr 会话里。Agent 的沙箱不让它的命令发通知时,由下一次同步发出。
+- `sync --notify` 相当于只对这一次 `sync` 设置 `[notifications] enabled = true`。
+- 超过一天的事不再通知。
+- 通知标题为 `herdr-scrum · <看板>`,用 `[notifications] command` 发送;没有设置时,macOS 使用 `osascript`,Linux 使用 `notify-send`。发送失败时只有一条警告,其他事情照常进行。
 
 ### 后台定时任务
 
@@ -774,9 +796,7 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。看板会显示所有工作项的状态。
 
-`notifications.enabled = true` 会在工作项进入 Review 或 Blocked 时发送桌面通知,钩子写入的变化也会通知。没有这项设置时,可以用 `sync --watch --notify`。通知失败只写到 stderr,不会中断监听。
-
-Agent 报告完工或运行 `item block` 时,移动工作项的是这条命令而不是 `sync`,所以通知也由它发出。它不知道 `--notify`:要收到这两种通知,需要设置 `notifications.enabled = true`。只用 `--notify` 时,只有 Agent 没有报告就停下或等待审批才会通知。你自己移动工作项时不会通知。
+设置 `notifications.enabled = true` 后,工作项轮到你处理时会发送桌面通知,见[通知](#通知)。
 
 ```toml
 [wip_limits]
