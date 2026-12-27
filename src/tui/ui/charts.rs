@@ -7,18 +7,18 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Axis, Block, BorderType, Borders, Chart, Clear, Dataset, GraphType, Paragraph, Wrap,
+    Axis, Block, BorderType, Borders, Chart, Dataset, GraphType, Paragraph, Wrap,
 };
 
 use super::i18n::tr;
 use super::theme::{accent, muted_text, status_color};
-use super::{centered_rect, fit_line};
+use super::{centered_rect, clear_popup, fit_line};
 use crate::domain::{Item, SprintSnapshot, Status};
 use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
 pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
     let popup = centered_rect(90, 80, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -193,7 +193,7 @@ pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Re
 
 pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
     let popup = centered_rect(90, 80, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -295,7 +295,7 @@ pub(super) fn draw_cfd(frame: &mut Frame, cfd: &CfdView, area: Rect) {
 
 pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) {
     let popup = centered_rect(95, 85, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)

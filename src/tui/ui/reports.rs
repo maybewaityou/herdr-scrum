@@ -5,11 +5,11 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
-use super::centered_rect_fixed;
 use super::i18n::{fill, tr};
 use super::theme::{accent, hint_text, muted_text};
+use super::{centered_rect_fixed, clear_popup};
 use crate::service::StandupItem;
 use crate::service::retro::{action_line, render_data};
 use crate::tui::app::{RetroView, SprintReviewView, StandupView};
@@ -66,7 +66,7 @@ pub(super) fn draw_sprint_review(frame: &mut Frame, view: &SprintReviewView, are
         .max(1);
     let height = (area.height.saturating_mul(85) / 100).max(8);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -163,7 +163,7 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) {
         .max(1);
     let height = (area.height.saturating_mul(85) / 100).max(8);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -249,7 +249,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         .min(area.height.saturating_mul(80) / 100)
         .max(6);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let generated = standup
         .report

@@ -3,6 +3,7 @@
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 use ratatui::text::Span;
 
 use crate::domain::ItemKind;
@@ -215,7 +216,14 @@ pub(super) fn screen_cells(
 ) -> Vec<Vec<String>> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal.draw(draw).expect("draw");
+    terminal_cells(&terminal)
+}
+
+/// What the terminal shows after the frames drawn so far, as in [`screen_cells`].
+/// It only got the cells that ratatui found to differ from one frame to the next.
+pub(super) fn terminal_cells(terminal: &Terminal<TestBackend>) -> Vec<Vec<String>> {
     let buffer = terminal.backend().buffer();
+    let Rect { width, height, .. } = buffer.area;
     let row = |y: u16| {
         let mut covered = 0;
         let cell = |x: u16| {

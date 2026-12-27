@@ -4,11 +4,11 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::centered_rect_fixed;
 use super::i18n::tr;
 use super::theme::{accent, hint_key, hint_text};
+use super::{centered_rect_fixed, clear_popup};
 use crate::domain::{Item, Status};
 use crate::tui::app::{BoardView, KeyAction};
 
@@ -358,7 +358,7 @@ pub(super) fn draw_help(frame: &mut Frame, scroll: u16, area: Rect) {
         .min(area.height.saturating_mul(80) / 100)
         .max(6);
     let popup = centered_rect_fixed(width, height, area);
-    frame.render_widget(Clear, popup);
+    clear_popup(frame, popup);
 
     let block = Block::default()
         .borders(Borders::ALL)

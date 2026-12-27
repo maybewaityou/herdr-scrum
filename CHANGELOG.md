@@ -430,6 +430,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   gray, which Tokyo Night makes almost as dark as its background. The key hints now have
   the colour of those in the footer. `theme = "mono"` still uses only the colours of the
   terminal, with gray instead of dark gray for the text.
+- An overlay of the TUI keeps its left border over Chinese titles. Where the border
+  covered the right half of a character, it was missing from that row. A character that
+  is covered by half is now a space.
 
 ## [0.3.0] - 2026-12-26
 
