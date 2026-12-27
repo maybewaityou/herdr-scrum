@@ -34,7 +34,7 @@ A lightweight personal Scrum board for agent work, built as a [Herdr](https://he
 ## Requirements
 
 - Herdr `>= 0.9.5`
-- Rust `1.89+` (for a local build)
+- Rust `1.89+` (Herdr builds the plugin from source)
 - macOS or Linux
 
 ## Install
@@ -61,21 +61,6 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 
 Every `herdr plugin update` installs into a new directory and then moves this
 link along.
-
-To use a prebuilt binary instead, clone the repository and download the
-matching release asset into its `target/release/`:
-
-```bash
-git clone https://github.com/maybewaityou/herdr-scrum
-cd herdr-scrum
-./scripts/install.sh
-herdr plugin link "$PWD"
-```
-
-The script verifies the asset's SHA-256 and refuses to overwrite an existing
-binary unless `--force` is passed; `--version vX.Y.Z` pins a release. Linux
-arm64 currently has no prebuilt asset, so build it with
-`cargo build --release`.
 
 ## Local development
 
@@ -1225,8 +1210,9 @@ herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
 Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which audits
-dependencies, publishes prebuilt macOS/Linux tarballs plus `.sha256` files;
-`scripts/install.sh` consumes those assets.
+dependencies and publishes a GitHub release with that version's changelog
+section as its notes. A release has no prebuilt packages, because Herdr builds
+the plugin from source.
 
 ## Security
 

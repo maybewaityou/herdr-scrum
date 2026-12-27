@@ -26,7 +26,7 @@
 ## 环境要求
 
 - Herdr `>= 0.9.5`
-- Rust `1.89+`(本地构建)
+- Rust `1.89+`(Herdr 从源码构建插件)
 - macOS 或 Linux
 
 ## 安装
@@ -47,17 +47,6 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 ```
 
 每次 `herdr plugin update` 都会装进新目录,装完会让这个软链接指向新版本。
-
-若想使用预编译二进制,请先克隆仓库,再把匹配的 release 资源下载到 `target/release/`:
-
-```bash
-git clone https://github.com/maybewaityou/herdr-scrum
-cd herdr-scrum
-./scripts/install.sh
-herdr plugin link "$PWD"
-```
-
-脚本会校验资源的 SHA-256;已有二进制默认不会被覆盖,除非传 `--force`;`--version vX.Y.Z` 可固定版本。Linux arm64 目前没有预编译资源,请使用 `cargo build --release`。
 
 ## 本地开发
 
@@ -754,7 +743,7 @@ npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
-给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 macOS/Linux 预编译包与 `.sha256` 校验文件;`scripts/install.sh` 会使用这些资源。
+给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 GitHub release,说明取自 CHANGELOG 中该版本的一节。发布不含预编译包,因为 Herdr 从源码构建插件。
 
 ## 安全
 

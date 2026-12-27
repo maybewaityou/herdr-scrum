@@ -23,6 +23,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `base_branch` moved from `[finalize]` to the new `[worktree]` section. The old
   place still works; if both are set, `[worktree]` wins.
 
+### Removed
+
+- Releases no longer carry prebuilt packages, and `scripts/install.sh`, which
+  downloaded them, is gone. Herdr builds the plugin from source, so hardly anyone
+  used them, and a release could not be published while GitHub had no free macOS
+  machine. Release notes now contain the version's changelog section.
+
 ### Fixed
 
 - `doctor` also warns about overrides for unknown boards while the database has

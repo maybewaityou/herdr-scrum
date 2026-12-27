@@ -23,72 +23,28 @@ jobs:
       - name: Audit
         run: cargo audit
 
-  build:
-    name: Build ${{ matrix.target }}
-    needs: audit
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: macos-15
-            target: x86_64-apple-darwin
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Update Rust
-        run: rustup update stable && rustup default stable
-
-      - name: Add target
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: Package
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          asset="herdr-scrum-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$asset" -C "target/${{ matrix.target }}/release" herdr-scrum
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "dist/$asset" > "dist/$asset.sha256"
-          else
-            shasum -a 256 "dist/$asset" > "dist/$asset.sha256"
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: herdr-scrum-${{ matrix.target }}
-          path: dist/*
-
   release:
     name: Publish release
-    needs: build
+    needs: audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Upload assets
+      # Herdr builds the plugin from source, so a release has no packages. Its
+      # notes are the version's section of the changelog.
+      - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          awk -v heading="## [${TAG#v}]" '
+            /^## \[/ { found = index($0, heading) == 1; next }
+            found
+          ' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" dist/* \
-              --title "$TAG" \
-              --notes "See CHANGELOG.md for details."
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
           fi
