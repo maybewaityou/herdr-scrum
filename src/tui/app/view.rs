@@ -1,7 +1,9 @@
 //! What the board shows: columns, selection, filters and overlay snapshots.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+
+use ratatui::layout::Size;
 
 use super::PendingOperation;
 use super::forms::{
@@ -255,7 +257,7 @@ pub struct ItemDetailView {
 /// Archived items are orthogonal to workflow status (they keep their last
 /// status while soft-archived), so they get their own bucket instead of a
 /// synthetic `Status` variant that would leak into the state machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BoardColumn {
     Status(Status),
     Archived,
@@ -276,6 +278,17 @@ impl BoardColumn {
             BoardColumn::Status(Status::Cancelled) | BoardColumn::Archived
         )
     }
+}
+
+/// How far a column is scrolled, always by whole cards. Only drawing knows how
+/// tall they are, so it decides, and keeps this for the next frame and the mouse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ColumnScroll {
+    /// The row of the first card on the screen.
+    pub top: usize,
+    /// How many cards the column had then, and the room for them.
+    pub cards: usize,
+    pub size: Size,
 }
 
 #[derive(Debug, Default)]
@@ -327,6 +340,9 @@ pub struct BoardView {
     pub columns: Vec<Status>,
     pub selected_col: usize,
     pub selected_row: usize,
+    /// The item id selected last in each column that the selection has left.
+    pub last_selected: HashMap<BoardColumn, i64>,
+    pub column_scroll: RefCell<HashMap<BoardColumn, ColumnScroll>>,
     pub pending_done: Option<String>,
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
@@ -639,14 +655,12 @@ impl BoardView {
 
     /// Toggle the Cancelled column and keep the selection inside the board.
     pub fn toggle_cancelled(&mut self) {
-        self.show_cancelled = !self.show_cancelled;
-        self.clamp_after_column_change();
+        self.change_columns(|view| view.show_cancelled = !view.show_cancelled);
     }
 
     /// Toggle the Archived column and keep the selection inside the board.
     pub fn toggle_archived(&mut self) {
-        self.show_archived = !self.show_archived;
-        self.clamp_after_column_change();
+        self.change_columns(|view| view.show_archived = !view.show_archived);
     }
 
     /// Show or hide the Details panel. It always appears scrolled to the top.
@@ -655,32 +669,101 @@ impl BoardView {
         self.details_scroll.set(0);
     }
 
-    fn clamp_after_column_change(&mut self) {
-        if self.selected_col >= self.columns().len() {
-            self.selected_col = self.columns().len().saturating_sub(1);
-            self.selected_row = 0;
+    /// The selection stays in its column, which may be in another place then. If it
+    /// is hidden, the last column gets the selection. A hidden column is forgotten:
+    /// it starts at its top when it is shown again.
+    fn change_columns(&mut self, change: impl FnOnce(&mut Self)) {
+        self.remember_selected();
+        let selected = self.columns().get(self.selected_col).copied();
+        change(self);
+        let columns = self.columns();
+        self.last_selected
+            .retain(|column, _| columns.contains(column));
+        self.column_scroll
+            .get_mut()
+            .retain(|column, _| columns.contains(column));
+        let column = columns.iter().position(|column| Some(*column) == selected);
+        self.selected_col = column.unwrap_or(columns.len().saturating_sub(1));
+        self.selected_row = self.last_selected_row(self.selected_col);
+        self.clamp_selection();
+        self.clamp_details_scroll();
+    }
+
+    /// Show other sprints' items, from the top of the first column. They have to be
+    /// loaded next; until then there are none, so that no place on the board before
+    /// is carried over.
+    pub fn show_sprint_view(&mut self, sprint_view: SprintView) {
+        self.sprint_view = sprint_view;
+        self.items.clear();
+        self.last_selected.clear();
+        self.column_scroll.get_mut().clear();
+        self.selected_col = 0;
+        self.selected_row = 0;
+        self.details_scroll.set(0);
+    }
+
+    /// Replace the items with a newer state of them. Each column keeps its place:
+    /// the same item stays selected, and the same card stays the first on the screen.
+    pub fn refresh_items(&mut self, items: Vec<Item>) {
+        let ids = |items: Vec<&Item>| -> Vec<i64> { items.iter().map(|item| item.id).collect() };
+        let before = self.columns().into_iter().enumerate();
+        let before: Vec<_> = before
+            .map(|(index, column)| {
+                let shown = ids(self.items_in_column(index));
+                (column, shown, ids(self.all_in_column(column)))
+            })
+            .collect();
+        let selected = self.selected_item().map(|item| item.id);
+        self.items = items;
+
+        for (index, (column, shown, all)) in before.into_iter().enumerate() {
+            let shown_now = ids(self.items_in_column(index));
+            if index == self.selected_col {
+                let row = shown_now.iter().position(|id| Some(*id) == selected);
+                self.selected_row =
+                    row.unwrap_or_else(|| moved_row(&shown, self.selected_row, &shown_now));
+            }
+            if let Some(scroll) = self.column_scroll.get_mut().get_mut(&column) {
+                scroll.top = moved_row(&shown, scroll.top, &shown_now);
+            }
+            // An item that only the filter hides is still remembered.
+            let all_now = ids(self.all_in_column(column));
+            if let Some(id) = self.last_selected.get(&column).copied()
+                && !all_now.contains(&id)
+            {
+                let row = all.iter().position(|other| *other == id).unwrap_or(0);
+                match all_now.get(moved_row(&all, row, &all_now)) {
+                    Some(near) => self.last_selected.insert(column, *near),
+                    None => self.last_selected.remove(&column),
+                };
+            }
         }
         self.clamp_selection();
         self.clamp_details_scroll();
     }
 
     pub fn items_in_column(&self, column: usize) -> Vec<&Item> {
-        let Some(column_kind) = self.columns().get(column).copied() else {
+        let Some(column) = self.columns().get(column).copied() else {
             return Vec::new();
         };
-        match column_kind {
+        let mut items = self.all_in_column(column);
+        items.retain(|item| self.matches_filter(item));
+        items
+    }
+
+    /// The items of a column, also those that the filter hides.
+    fn all_in_column(&self, column: BoardColumn) -> Vec<&Item> {
+        match column {
             BoardColumn::Status(status) => self
                 .items
                 .iter()
-                .filter(|item| {
-                    item.archived_at.is_none() && item.status == status && self.matches_filter(item)
-                })
+                .filter(|item| item.archived_at.is_none() && item.status == status)
                 .collect(),
             BoardColumn::Archived => {
                 let mut items: Vec<&Item> = self
                     .items
                     .iter()
-                    .filter(|item| item.archived_at.is_some() && self.matches_filter(item))
+                    .filter(|item| item.archived_at.is_some())
                     .collect();
                 // Most recently archived first.
                 items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
@@ -723,7 +806,7 @@ impl BoardView {
     /// usually in another row then.
     pub fn clear_filter(&mut self) {
         let selected = self.selected_item().map(|item| item.id);
-        self.filter.clear();
+        self.edit_filter(String::clear);
         if let Some(row) = self
             .items_in_column(self.selected_col)
             .iter()
@@ -731,8 +814,66 @@ impl BoardView {
         {
             self.selected_row = row;
         }
+        self.clamp_details_scroll();
+    }
+
+    pub fn edit_filter(&mut self, edit: impl FnOnce(&mut String)) {
+        let before = self.filter.clone();
+        edit(&mut self.filter);
+        if self.filter != before {
+            self.filter_changed();
+        }
+    }
+
+    /// Keep the selection inside its column after the filter has changed. The
+    /// columns show what is found from the top.
+    pub fn filter_changed(&mut self) {
+        self.column_scroll.get_mut().clear();
         self.clamp_selection();
         self.clamp_details_scroll();
+    }
+
+    /// Select the card in this row. The column that the selection leaves remembers
+    /// its item; see [`Self::select_column`].
+    pub fn select(&mut self, column: usize, row: usize) {
+        if column != self.selected_col {
+            self.remember_selected();
+        }
+        self.selected_col = column;
+        self.selected_row = row;
+        self.clamp_selection();
+        self.clamp_details_scroll();
+    }
+
+    /// Go to a column, to the item that was selected there last.
+    pub fn select_column(&mut self, column: usize) {
+        if column != self.selected_col && column < self.columns().len() {
+            self.select(column, self.last_selected_row(column));
+        }
+    }
+
+    fn remember_selected(&mut self) {
+        let Some(column) = self.columns().get(self.selected_col).copied() else {
+            return;
+        };
+        match self.selected_item().map(|item| item.id) {
+            Some(id) => self.last_selected.insert(column, id),
+            None => self.last_selected.remove(&column),
+        };
+    }
+
+    /// The row of the item selected last in a column, or where it would be while the
+    /// filter hides it.
+    fn last_selected_row(&self, column: usize) -> usize {
+        let Some(column) = self.columns().get(column).copied() else {
+            return 0;
+        };
+        let Some(id) = self.last_selected.get(&column) else {
+            return 0;
+        };
+        let items = self.all_in_column(column).into_iter();
+        let above = items.take_while(|item| item.id != *id);
+        above.filter(|item| self.matches_filter(item)).count()
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
@@ -756,6 +897,41 @@ impl BoardView {
             self.selected_row = len - 1;
         }
     }
+}
+
+/// Where the part of a column that began at `row` begins now. Between the item ids
+/// `before` and `after`, items may have come, gone and changed places: the row is
+/// that of the item from this part with the fewest items on the wrong side of it.
+fn moved_row(before: &[i64], row: usize, after: &[i64]) -> usize {
+    // At the top a column stays at the top, where new items are seen.
+    if row == 0 {
+        return 0;
+    }
+    let rows: HashMap<i64, usize> = before.iter().copied().zip(0..).collect();
+    let was_above = |id: &i64| rows.get(id).map(|old| *old < row);
+
+    let above = after.iter().filter(|id| was_above(id) == Some(true));
+    let mut misplaced = above.count();
+    let mut best: Option<(usize, usize)> = None;
+    let mut end = 0;
+    for (index, id) in after.iter().enumerate() {
+        match was_above(id) {
+            Some(true) => {
+                misplaced -= 1;
+                end = index + 1;
+            }
+            Some(false) => {
+                if best.is_none_or(|(fewest, _)| misplaced < fewest) {
+                    best = Some((misplaced, index));
+                }
+                misplaced += 1;
+            }
+            None => {}
+        }
+    }
+    // Without any item of this part, it is what follows the part above.
+    let row = best.map_or(end, |(_, index)| index);
+    row.min(after.len().saturating_sub(1))
 }
 
 /// Notes worth showing under an event in the Details panel.
@@ -826,6 +1002,170 @@ mod tests {
         assert_eq!(view.selected_col, 5);
         assert_eq!(view.selected_row, 0);
         assert!(view.items_in_column(6).is_empty());
+    }
+
+    /// Items 1 to 9 in Ready and 11 to 13 in Review.
+    fn two_columns() -> BoardView {
+        let mut view = blocked_view();
+        let template = view.items.remove(0);
+        let item = |id: i64, status| Item {
+            id,
+            key: format!("S-{id}"),
+            title: format!("item {id}"),
+            status,
+            ..template.clone()
+        };
+        view.items = (1..=9).map(|id| item(id, Status::Ready)).collect();
+        view.items
+            .extend((11..=13).map(|id| item(id, Status::Review)));
+        view.selected_col = READY;
+        view
+    }
+
+    const READY: usize = 1;
+    const REVIEW: usize = 4;
+
+    fn selected_id(view: &BoardView) -> Option<i64> {
+        view.selected_item().map(|item| item.id)
+    }
+
+    /// Refresh with the same items, except for these, which are done now.
+    fn finish(view: &mut BoardView, ids: &[i64]) {
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if ids.contains(&item.id) {
+                item.status = Status::Done;
+            }
+        }
+        view.refresh_items(items);
+    }
+
+    #[test]
+    fn a_column_remembers_its_selected_item() {
+        let mut view = two_columns();
+        view.selected_row = 5;
+        view.select_column(REVIEW);
+        assert_eq!(selected_id(&view), Some(11), "never been there");
+        view.selected_row = 2;
+        view.select_column(READY);
+        assert_eq!(selected_id(&view), Some(6));
+
+        // It is in another row by the time the selection returns.
+        view.select_column(REVIEW);
+        assert_eq!(selected_id(&view), Some(13));
+        finish(&mut view, &[1, 3]);
+        view.select_column(READY);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(6), 3));
+    }
+
+    #[test]
+    fn a_column_whose_selected_item_left_selects_one_near_it() {
+        for (left, near) in [
+            (vec![6], 7),
+            // The rows above have changed, too.
+            (vec![1, 2, 3, 6], 7),
+            (vec![6, 7, 8], 9),
+            (vec![6, 7, 8, 9], 5),
+        ] {
+            let mut view = two_columns();
+            view.selected_row = 5;
+            view.select_column(REVIEW);
+            finish(&mut view, &left);
+            view.select_column(READY);
+            assert_eq!(selected_id(&view), Some(near), "{left:?}");
+
+            // The same without going to another column.
+            let mut view = two_columns();
+            view.selected_row = 5;
+            finish(&mut view, &left);
+            assert_eq!(selected_id(&view), Some(near), "{left:?}");
+        }
+
+        let mut view = two_columns();
+        view.select_column(REVIEW);
+        finish(&mut view, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        view.select_column(READY);
+        assert_eq!((selected_id(&view), view.selected_row), (None, 0));
+    }
+
+    #[test]
+    fn a_column_remembers_an_item_that_the_filter_hides() {
+        let mut view = two_columns();
+        for item in &mut view.items {
+            if [2, 4, 8, 11].contains(&item.id) {
+                item.title = "found".to_string();
+            }
+        }
+        view.selected_row = 5;
+        view.select_column(REVIEW);
+        view.edit_filter(|filter| filter.push_str("found"));
+        let items = view.items.clone();
+        view.refresh_items(items);
+        view.select_column(READY);
+        assert_eq!(selected_id(&view), Some(8), "the next one after S-6");
+
+        view.select_column(REVIEW);
+        view.clear_filter();
+        view.select_column(READY);
+        assert_eq!(selected_id(&view), Some(8), "what was selected last");
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_item_when_a_refresh_moves_it() {
+        let mut view = two_columns();
+        view.selected_row = 5;
+        let mut items = view.items.clone();
+        items.swap(5, 1);
+        view.refresh_items(items);
+        assert_eq!((selected_id(&view), view.selected_row), (Some(6), 1));
+    }
+
+    #[test]
+    fn toggling_a_column_keeps_the_selected_item() {
+        let mut view = two_columns();
+        for item in &mut view.items[9..] {
+            item.archived_at = Some(format!("2026-12-{}T00:00:00Z", item.id));
+        }
+        view.toggle_archived();
+        view.select_column(6);
+        view.selected_row = 1;
+        assert_eq!(selected_id(&view), Some(12));
+
+        // The Cancelled column comes and goes before the Archived one.
+        view.toggle_cancelled();
+        assert_eq!((selected_id(&view), view.selected_col), (Some(12), 7));
+        view.toggle_cancelled();
+        assert_eq!((selected_id(&view), view.selected_col), (Some(12), 6));
+
+        view.toggle_archived();
+        assert_eq!(view.selected_col, 5);
+        view.toggle_archived();
+        view.select_column(6);
+        assert_eq!(view.selected_row, 0, "a hidden column is forgotten");
+    }
+
+    #[test]
+    fn a_row_moves_with_the_items_around_it() {
+        let before = [1, 2, 3, 4, 5, 6];
+        for (name, row, after, moved) in [
+            ("the same", 3, vec![1, 2, 3, 4, 5, 6], 3),
+            ("the top stays the top", 0, vec![9, 1, 2, 3], 0),
+            ("new above", 3, vec![9, 1, 2, 3, 4, 5, 6], 4),
+            ("new right above", 3, vec![1, 2, 3, 9, 4, 5, 6], 4),
+            ("new below", 3, vec![1, 2, 3, 4, 9, 5, 6], 3),
+            ("gone above", 3, vec![2, 4, 5, 6], 1),
+            ("itself gone", 3, vec![1, 2, 3, 5, 6], 3),
+            ("itself one down", 3, vec![1, 2, 3, 5, 4, 6], 3),
+            ("itself to the top", 3, vec![4, 1, 2, 3, 5, 6], 4),
+            ("itself to the end", 3, vec![1, 2, 3, 5, 6, 4], 3),
+            ("from above to the end", 3, vec![1, 3, 4, 5, 6, 2], 2),
+            ("nothing left below", 3, vec![1, 2, 3], 2),
+            ("only new ones below", 3, vec![1, 2, 3, 8, 9], 3),
+            ("only new ones", 3, vec![7, 8, 9], 0),
+            ("empty", 3, vec![], 0),
+        ] {
+            assert_eq!(moved_row(&before, row, &after), moved, "{name}");
+        }
     }
 
     #[test]

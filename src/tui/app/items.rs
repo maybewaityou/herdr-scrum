@@ -165,7 +165,7 @@ impl App {
         match self.store.create_item(self.board.id, &new, sprint_id) {
             Ok(item) => {
                 self.view.new_item = None;
-                self.view.filter.clear();
+                self.view.clear_filter();
                 self.view
                     .info(format!("created {} {}", item.key, item.title));
                 self.pending_select = Some(item.key);
@@ -183,8 +183,7 @@ impl App {
                 .iter()
                 .position(|item| item.key == key)
             {
-                self.view.selected_col = column;
-                self.view.selected_row = row;
+                self.view.select(column, row);
                 return;
             }
         }

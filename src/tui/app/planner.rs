@@ -309,10 +309,7 @@ impl App {
                 }
                 self.view.planner_preview = None;
                 self.view.planner_open = false;
-                self.view.sprint_view = SprintView::CurrentWork;
-                self.view.selected_col = 0;
-                self.view.selected_row = 0;
-                self.view.details_scroll.set(0);
+                self.view.show_sprint_view(SprintView::CurrentWork);
                 self.pending_select = created
                     .first()
                     .or_else(|| reused.first())

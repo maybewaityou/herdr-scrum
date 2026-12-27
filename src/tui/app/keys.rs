@@ -29,10 +29,7 @@ impl App {
                 let area = Rect::new(0, 0, width, height);
                 if let Some((column, row)) = ui::hit_test(&self.view, area, mouse.column, mouse.row)
                 {
-                    self.view.selected_col = column;
-                    self.view.selected_row = row;
-                    self.view.clamp_selection();
-                    self.view.clamp_details_scroll();
+                    self.view.select(column, row);
                 }
             }
             _ => {}
@@ -90,7 +87,7 @@ impl App {
             KeyAction::RankDown => self.rank_selected(true),
             KeyAction::Mark => self.toggle_mark(),
             KeyAction::Filter => {
-                self.view.filter.clear();
+                self.view.edit_filter(String::clear);
                 self.view.filter_mode = true;
                 self.view.selected_row = 0;
                 self.view.clamp_details_scroll();
@@ -400,21 +397,13 @@ impl App {
     fn key_filter(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         match code {
             KeyCode::Enter | KeyCode::Esc => self.view.filter_mode = false,
-            KeyCode::Backspace => {
-                self.view.filter.pop();
-                self.view.clamp_selection();
-                self.view.clamp_details_scroll();
-            }
+            KeyCode::Backspace => self.view.edit_filter(|filter| {
+                filter.pop();
+            }),
             KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
-                self.view.filter.clear();
-                self.view.clamp_selection();
-                self.view.clamp_details_scroll();
+                self.view.edit_filter(String::clear);
             }
-            KeyCode::Char(character) => {
-                self.view.filter.push(character);
-                self.view.clamp_selection();
-                self.view.clamp_details_scroll();
-            }
+            KeyCode::Char(character) => self.view.edit_filter(|filter| filter.push(character)),
             _ => {}
         }
     }
@@ -459,15 +448,11 @@ impl App {
             KeyCode::Home => self.view.details_scroll.set(0),
             KeyCode::End => self.view.details_scroll.set(u16::MAX),
             KeyCode::Left | KeyCode::Char('h') => {
-                self.view.selected_col = self.view.selected_col.saturating_sub(1);
-                self.view.selected_row = 0;
-                self.view.clamp_details_scroll();
+                let column = self.view.selected_col.saturating_sub(1);
+                self.view.select_column(column);
             }
             KeyCode::Right | KeyCode::Char('l') => {
-                self.view.selected_col =
-                    (self.view.selected_col + 1).min(self.view.columns().len().saturating_sub(1));
-                self.view.selected_row = 0;
-                self.view.clamp_details_scroll();
+                self.view.select_column(self.view.selected_col + 1);
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.view.selected_row = self.view.selected_row.saturating_sub(1);
@@ -566,6 +551,7 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    use crate::domain::Status;
     use crate::tui::app::App;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
@@ -690,6 +676,51 @@ mod tests {
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.marked.is_empty());
         assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn the_keys_return_to_the_item_that_was_selected_in_a_column() {
+        let mut app = test_app();
+        for number in 1..=9 {
+            let item = sample_new_item(&format!("item {number}"));
+            let item = app.store.create_item(app.board.id, &item, None);
+            let key = item.expect("item").key;
+            if number > 6 {
+                app.store
+                    .move_item(app.board.id, &key, Status::Ready)
+                    .expect("move");
+            }
+        }
+        app.reload();
+        for (away, back) in [
+            (KeyCode::Char('l'), KeyCode::Char('h')),
+            (KeyCode::Right, KeyCode::Left),
+        ] {
+            app.select_item("S-4");
+            app.handle_key(away, KeyModifiers::NONE);
+            assert_eq!(app.view.selected_col, 1);
+            app.select_item("S-8");
+            app.handle_key(back, KeyModifiers::NONE);
+            assert_eq!(selected_key(&app), Some("S-4"));
+            // There is no column further left.
+            app.handle_key(back, KeyModifiers::NONE);
+            assert_eq!(selected_key(&app), Some("S-4"));
+            app.handle_key(away, KeyModifiers::NONE);
+            assert_eq!(selected_key(&app), Some("S-8"));
+        }
+
+        // Others move both items while the selection is in Ready.
+        app.handle_key(KeyCode::Char('h'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('l'), KeyModifiers::NONE);
+        for key in ["S-1", "S-4", "S-8"] {
+            app.store
+                .move_item(app.board.id, key, Status::Cancelled)
+                .expect("move");
+        }
+        app.reload();
+        assert_eq!(selected_key(&app), Some("S-9"));
+        app.handle_key(KeyCode::Char('h'), KeyModifiers::NONE);
+        assert_eq!(selected_key(&app), Some("S-5"));
     }
 
     /// Three items in the Backlog, the filter `target` typed and applied. It
