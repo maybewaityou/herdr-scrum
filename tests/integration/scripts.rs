@@ -26,6 +26,7 @@ fn build(checkout: &Path, home: &Path) {
         .arg("scripts/refresh-cli-link.sh")
         .current_dir(checkout)
         .env("HOME", home)
+        .env_remove("HERDR_PLUGIN_STATE_DIR")
         .output()
         .expect("run the script");
     assert!(output.status.success(), "aborts the install: {output:?}");
@@ -48,6 +49,25 @@ fn an_update_moves_the_cli_link_to_the_new_build() {
         fs::read_link(&link).expect("still a link"),
         new.join("target/release/herdr-scrum")
     );
+}
+
+#[test]
+fn an_update_moves_the_link_of_the_background_timer() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(temp.path()).expect("root");
+    let link = root.join(".local/state/herdr/plugins/maybewaityou.scrum/watch/herdr-scrum");
+    fs::create_dir_all(link.parent().unwrap()).expect("watch dir");
+    let old = install(&root, "100-0").join("target/release/herdr-scrum");
+    let new = install(&root, "200-0");
+
+    symlink(&old, &link).expect("link");
+    build(&new, &root);
+
+    assert_eq!(
+        fs::read_link(&link).expect("still a link"),
+        new.join("target/release/herdr-scrum")
+    );
+    assert!(!root.join(".local/bin").exists(), "no other link was made");
 }
 
 #[test]

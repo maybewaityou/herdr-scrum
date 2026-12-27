@@ -26,6 +26,7 @@ pub mod sprint_events;
 pub mod standup;
 pub mod start;
 pub mod sync;
+pub mod watch;
 pub mod worktree;
 
 pub use backup::{auto_backup, build_backup};

@@ -1,4 +1,4 @@
-//! The Facilitator step of `sync --watch`.
+//! The Facilitator step of every sync.
 //!
 //! Applies the rules in [`crate::domain::facilitator`] to one board: records
 //! Escalations as item events, keeps board-level reminder marks, and returns
@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Serialize;
@@ -52,6 +53,9 @@ impl NoticeKind {
 /// `agent_status` maps pane ids to Herdr agent statuses for the standup
 /// digest. Escalations are recorded before they are returned, so a failed
 /// notification is not retried; reminder marks likewise.
+///
+/// The Background Timer, a `sync --watch` and a `sync` by hand can get here at
+/// the same moment. One after the other, each sees what the one before it said.
 pub fn facilitate(
     store: &mut Store,
     board: &Board,
@@ -60,6 +64,7 @@ pub fn facilitate(
     tz: &TimeZone,
     agent_status: &HashMap<String, String>,
 ) -> anyhow::Result<Vec<Notice>> {
+    let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
     escalate(store, board, settings, now, &mut notices)?;
 

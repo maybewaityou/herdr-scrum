@@ -92,6 +92,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `retro write --draft` does the same in the CLI. Without a terminal, or with
   `--json`, it only prints the draft. `retro write --from FILE` (`-` for stdin)
   takes edited notes; actions marked `[x]` go into the Product Backlog.
+- `watch install` has launchd (macOS) or a systemd user timer (Linux) sync every
+  board once a minute and run the Facilitator, which so far only ran inside a
+  `sync --watch` that you had to keep open. Plugin updates move the timer to the new
+  version, so it is installed only once. `watch status` shows whether it works and
+  when it last ran, and `watch uninstall` removes it.
+- `doctor` shows the state of the background timer. It warns when the Facilitator is
+  on for a board while neither the timer nor a `sync --watch` runs it.
 - The Retrospective document has new sections: *Rework* with the reasons, *Time in
   each stage*, and the unfinished items that went back to the Product Backlog,
   whose impediments used to be missing.
@@ -104,6 +111,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   another action to `T` under `[keys]`, that binding is ignored until you also
   bind `retro` to a free key.
 
+- A `sync` without `--watch` runs the Facilitator as well, once.
+- `sync --watch` remembers in the database when it last said that a sprint is
+  overdue, so restarting it does not repeat that within the hour.
 - `sync --watch` reports every change that agents caused since its previous poll,
   not only those it made itself, because the event hook usually gets there first.
   This covers its output, `--json`, `--notify` and `--capture`. A `sync` without
@@ -198,6 +208,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   background no longer waits for it either.
 - The TUI no longer replaces the error of a failed start with the item count when
   the start had written to the database.
+- A sync no longer returns an item to Review, aborts its review or closes a tab with
+  the same number because its agent runs in another Herdr session. Each session only
+  knows its own agents, and such an agent looked as if it had exited.
+- Processes that run the Facilitator at the same time no longer send a reminder twice.
 - `doctor` also warns about overrides for unknown boards while the database has
   no board at all.
 - `item block --reason` no longer fails on an item that is blocked by its agent.

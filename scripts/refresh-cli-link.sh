@@ -1,5 +1,7 @@
 #!/bin/sh
-# Point an existing ~/.local/bin/herdr-scrum link at the build in this checkout.
+# Point the links to an installed herdr-scrum at the build in this checkout:
+# ~/.local/bin/herdr-scrum, if the user made one, and the one that the background
+# timer runs (src/service/watch).
 #
 # Herdr runs this on every install and update (see [[build]] in the manifest).
 # Each one lands in a new directory, and Herdr deletes the old directory later,
@@ -9,14 +11,16 @@
 # <plugin>/<install>/checkout/scripts/refresh-cli-link.sh
 checkout=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 0
 plugin=$(basename -- "$(dirname -- "$(dirname -- "$checkout")")")
-link=$HOME/.local/bin/herdr-scrum
+state=${HERDR_PLUGIN_STATE_DIR:-$HOME/.local/state/herdr/plugins/maybewaityou.scrum}
 
-case "$(readlink "$link" 2>/dev/null)" in
-  */"$plugin"/*/checkout/target/release/herdr-scrum)
-    ln -sfn "$checkout/target/release/herdr-scrum" "$link" ||
-      echo "could not update $link" >&2
-    ;;
-esac
+for link in "$HOME/.local/bin/herdr-scrum" "$state/watch/herdr-scrum"; do
+  case "$(readlink "$link" 2>/dev/null)" in
+    */"$plugin"/*/checkout/target/release/herdr-scrum)
+      ln -sfn "$checkout/target/release/herdr-scrum" "$link" ||
+        echo "could not update $link" >&2
+      ;;
+  esac
+done
 
 # A failing build step aborts the whole install; a stale link must not do that.
 exit 0

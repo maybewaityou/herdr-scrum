@@ -12,8 +12,12 @@ use clap::Parser;
 fn main() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
     // Load the plugin config once per operation and hand it down. Restore
-    // needs none, and doctor loads it itself to report parse errors.
-    let needs_config = !matches!(cli.command, cli::Command::Restore(_) | cli::Command::Doctor);
+    // needs none. Doctor and watch load it themselves, to report parse errors
+    // instead of going on with the defaults.
+    let needs_config = !matches!(
+        cli.command,
+        cli::Command::Restore(_) | cli::Command::Doctor | cli::Command::Watch(_)
+    );
     let config = if needs_config {
         config::Config::load()
     } else {
@@ -35,6 +39,7 @@ fn main() -> anyhow::Result<()> {
         cli::Command::Report(args) => commands::report::run(args, ctx),
         cli::Command::Retro(args) => commands::retro::run(args, ctx),
         cli::Command::Sync(args) => commands::sync::run(args, ctx),
+        cli::Command::Watch(args) => commands::watch::run(args),
         cli::Command::Badges => commands::badges::run(ctx),
         cli::Command::Export(args) => commands::export::run(args, ctx),
         cli::Command::Import(args) => commands::import::run(args, ctx),

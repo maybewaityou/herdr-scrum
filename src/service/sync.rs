@@ -49,7 +49,7 @@ struct Observation {
 
 impl Observation {
     fn new(store: &Store, herdr: &Herdr) -> anyhow::Result<Self> {
-        let lock = lock(store).context("lock the agent sync")?;
+        let lock = lock(store, "sync").context("lock the agent sync")?;
         let agents = herdr.agents().context("read herdr agents")?.agents;
         let updates = agents
             .iter()
@@ -162,12 +162,13 @@ impl HandBack {
     }
 }
 
-/// Held until the file is dropped. An in-memory database has no other process.
-fn lock(store: &Store) -> std::io::Result<Option<File>> {
+/// Let only one process at a time do `what`, until the file is dropped. An
+/// in-memory database has no other process.
+pub(super) fn lock(store: &Store, what: &str) -> std::io::Result<Option<File>> {
     let Some(path) = store.path() else {
         return Ok(None);
     };
-    let lock = File::create(path.with_extension("sync.lock"))?;
+    let lock = File::create(path.with_extension(format!("{what}.lock")))?;
     lock.lock()?;
     Ok(Some(lock))
 }

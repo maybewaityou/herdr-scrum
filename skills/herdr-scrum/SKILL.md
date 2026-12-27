@@ -463,6 +463,7 @@ machine-readable view.
 | Standup | `standup --json` |
 | Read the Increment | `sprint review --print --json` |
 | Draft a Retrospective (writes nothing) | `retro write --draft --json` |
+| Does the background timer work? | `watch status --json` |
 | Diagnostics | `doctor` |
 
 ## More detail
