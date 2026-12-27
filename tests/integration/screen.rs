@@ -113,6 +113,13 @@ impl Screen {
         )
     }
 
+    /// Change the database behind the back of the board.
+    pub fn sql(&self, statement: &str) {
+        let path = self.root.path().join("state/scrum.db");
+        let changed = rusqlite::Connection::open(path).and_then(|db| db.execute(statement, []));
+        assert!(changed.expect("change the database") > 0, "{statement}");
+    }
+
     pub fn herdr_log(&self) -> PathBuf {
         self.root.path().join("herdr.log")
     }
@@ -133,7 +140,7 @@ impl Screen {
         let start = Instant::now();
         while !is_shown(&self.shown()) {
             let shown = self.shown();
-            assert!(start.elapsed().as_secs() < 10, "not {what}:\n{shown}");
+            assert!(start.elapsed() < PATIENCE, "not {what}:\n{shown}");
             sleep(Duration::from_millis(5));
         }
     }
@@ -148,7 +155,7 @@ impl Screen {
         let start = Instant::now();
         while !self.output().contains(text) {
             let output = self.output();
-            assert!(start.elapsed().as_secs() < 10, "no {text:?}: {output:?}");
+            assert!(start.elapsed() < PATIENCE, "no {text:?}: {output:?}");
             sleep(Duration::from_millis(5));
         }
     }

@@ -16,8 +16,8 @@ use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 #[derive(Debug)]
 pub struct Running {
     child: Child,
-    /// Gets one message, once the process has ended.
-    ended: Receiver<io::Result<()>>,
+    /// Gets one message, once the process has ended. `None` after that.
+    ended: Option<Receiver<io::Result<()>>>,
 }
 
 impl Running {
@@ -33,7 +33,10 @@ impl Running {
             // Nobody listens any more if the caller has given up on the process.
             let _ = tell.send(end.map(|_| ()).map_err(io::Error::from));
         });
-        Ok(Self { child, ended })
+        Ok(Self {
+            child,
+            ended: Some(ended),
+        })
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
@@ -42,11 +45,14 @@ impl Running {
 
     /// `None` if it is still running after `limit`.
     pub fn wait_for(&mut self, limit: Duration) -> io::Result<Option<ExitStatus>> {
-        match self.ended.recv_timeout(limit) {
-            Ok(end) => end?,
-            Err(RecvTimeoutError::Timeout) => return Ok(None),
-            // The message has been read already, so the status is there.
-            Err(RecvTimeoutError::Disconnected) => {}
+        if let Some(ended) = &self.ended {
+            let end = ended.recv_timeout(limit);
+            if matches!(end, Err(RecvTimeoutError::Timeout)) {
+                return Ok(None);
+            }
+            self.ended = None;
+            // Without a message the thread is gone, and there is nothing to wait for.
+            end.unwrap_or(Ok(()))?;
         }
         self.child.wait().map(Some)
     }
@@ -56,7 +62,9 @@ impl Running {
         // Like `Child::wait`: it may be waiting for the end of its input.
         drop(self.take_stdin());
         // The thread has to be done with the process id before that is given up.
-        let _ = self.ended.recv();
+        if let Some(ended) = self.ended.take() {
+            let _ = ended.recv();
+        }
         self.child.wait()
     }
 
@@ -120,6 +128,17 @@ fn finish(reader: Reader) -> io::Result<Vec<u8>> {
     })
 }
 
+/// What `attempt` returns once its time limit is long enough. It gives `None` if the
+/// command was stopped before it got as far as the test needs. On a busy machine, only
+/// starting a shell can take seconds.
+#[cfg(test)]
+pub fn with_enough_time<T>(attempt: impl Fn(Duration) -> Option<T>) -> T {
+    [1, 2, 4, 8, 16]
+        .into_iter()
+        .find_map(|secs| attempt(Duration::from_secs(secs)))
+        .expect("it got far enough within 16 s")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,9 +149,10 @@ mod tests {
     /// More than any machine needs.
     const LONG: Duration = Duration::from_secs(60);
 
-    /// How long the processes here run that nobody ends. On macOS they can inherit the
-    /// pipe of a test that runs next to them, which then waits just as long.
-    const LINGER: &str = "sleep 6";
+    /// How many seconds longer than their limit the processes here run that nobody ends.
+    /// On macOS they can inherit the pipe of a test that runs next to them, which then
+    /// waits just as long.
+    const LINGER: u64 = 5;
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -192,18 +212,21 @@ mod tests {
 
     #[test]
     fn at_the_limit_it_is_killed_even_if_a_child_keeps_the_pipes() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let script = format!("{LINGER} & echo $$ >pid; exec {LINGER}");
-        let started = Instant::now();
-        let limit = Duration::from_secs(1);
+        let pid = with_enough_time(|limit| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let linger = limit.as_secs() + LINGER;
+            let script = format!("sleep {linger} & echo $$ >pid; exec sleep {linger}");
+            let started = Instant::now();
 
-        let output = output_within(sh(&script).current_dir(dir.path()), limit).expect("run");
+            let output = output_within(sh(&script).current_dir(dir.path()), limit).expect("run");
 
-        assert!(output.is_none());
-        assert!(started.elapsed() >= limit);
-        assert!(started.elapsed() < Duration::from_secs(5), "it waited");
-        let pid = std::fs::read_to_string(dir.path().join("pid")).expect("it ran");
-        let pid = Pid::from_raw(pid.trim().parse().expect("a pid")).expect("a pid");
+            assert!(output.is_none());
+            assert!(started.elapsed() >= limit);
+            assert!(started.elapsed().as_secs() < linger, "it waited");
+            let pid = std::fs::read_to_string(dir.path().join("pid")).ok()?;
+            Some(pid.strip_suffix('\n')?.parse().expect("a pid"))
+        });
+        let pid = Pid::from_raw(pid).expect("a pid");
         let gone = rustix::process::test_kill_process(pid);
         assert_eq!(gone, Err(rustix::io::Errno::SRCH));
     }

@@ -174,8 +174,19 @@ unfinished. The shortcut alone only moves the old one.
 
 ## Commands
 
-The global `--board <slug|id>` selects a board; without it the board is
-resolved from the current workspace's repo, then created on first use.
+The global `--board <slug|id>` selects a board; without it you get the board of the
+repository you are in, which is created on first use. Commands that only read, such as
+`item list`, and dry runs create neither a board nor the database.
+
+- Repositories are told apart by their path. Of two with the folder name `api`, the
+  first gets the slug `api` and the next one `api-2`. A name without any ASCII letter
+  or digit, such as a Chinese one, gives `default`, `default-2` and so on, while the
+  board itself shows the name of the folder. `herdr-scrum boards` lists them all.
+- When you move a repository, its board follows, and the first command there says so
+  in one line, also if you select the board with `--board` or `default_board`. It goes
+  by the exact folder name, so a renamed folder gets a new board. An archived board
+  does not follow.
+- `boards` and `doctor` mark the boards whose directory no longer exists.
 
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
@@ -434,10 +445,13 @@ Goal, and then the names of the board and the sprint.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
+The Done column has the items completed last on top. The columns before it go by
+priority, and `[` / `]` move an item within its priority.
+
 A card shows what you need to scan the board; the details have the rest:
 
 ```
-S-5 ◎  5pt · P1       key, marks, points and priority
+S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   Sync as soon as     title, on at most two lines
   an agent change…
   ⚠ needs you         what needs you comes first
@@ -446,9 +460,17 @@ S-5 ◎  5pt · P1       key, marks, points and priority
 ```
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
-`◎` for one that serves the Sprint Goal. A narrow column shortens the first line, to
-`5·P1` or only the priority. In its title it shortens the status and keeps the number of
-items: `In Pr… (12)`.
+`◎` for one that serves the Sprint Goal.
+
+The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
+It says for how long the current step has gone on, so that an agent that may be stuck and
+an item that has waited for a day stand out. It counts from the last change of the status,
+or from the start of the checks, the review or the merge while one of them is under way.
+It goes on by itself.
+
+A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
+time is left out, and then the points. In its title a narrow column shortens the status and
+keeps the number of items: `In Pr… (12)`.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
@@ -1463,7 +1485,8 @@ quits when there is neither.
 `item move --to STATUS --key KEY ...` moves several items in one SQLite
 transaction; an illegal transition rolls the whole batch back. `item rank`
 reorders inside the same status + priority group (`--top` or `--after KEY`),
-and the TUI `[` / `]` keys do the same. `item list` can filter by `--kind`,
+and the TUI `[` / `]` keys do the same, except in Done, which the board sorts by
+completion time. `item list` can filter by `--kind`,
 `--label` (repeatable, all must match), `--priority`, `--text` (key, title,
 description, acceptance, external ref, labels) and `--limit`.
 
@@ -1730,11 +1753,11 @@ items than rows the heights are approximate.
 `W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
 statuses, with each cell listing the item keys in that status. Keys that do not
 fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
-shows only the number, such as `+5`. Lanes are grouped by item kind by default;
-`g` cycles kind, label and agent. Grouping by label lists an item in each of its
-label lanes. The overlay reads the items currently shown on the board (respecting
-the view and filter), skips archived and cancelled items, and closes with Esc or
-`q`.
+shows only the number, such as `+5`. Done begins with what was completed last, as on
+the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
+agent. Grouping by label lists an item in each of its label lanes. The overlay
+reads the items currently shown on the board (respecting the view and filter),
+skips archived and cancelled items, and closes with Esc or `q`.
 
 When a sprint closes while the TUI is open, the board asks whether to hold its
 Sprint Review now, and once that is written, whether to go on with the
@@ -1881,7 +1904,7 @@ TUI item actions mirror the CLI:
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
 | `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
 | — | `P` (into the active sprint or back to the backlog, also for all marked items) |
-| `item rank` | `[` / `]` (within the same priority group) |
+| `item rank` | `[` / `]` (within the same priority group; not in Done) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
