@@ -30,6 +30,7 @@ impl Automation {
             EventKind::AutoReviewStopped,
             EventKind::AutoDoneFailed,
             EventKind::FinalizeRequested,
+            EventKind::FinalizeStopped,
             EventKind::FinalizeCancelled,
             EventKind::FinalizeAborted,
             EventKind::FinalizeFailed,
@@ -94,7 +95,7 @@ impl TurnEvent {
                 Some(note.unwrap_or("its review has no verdict").to_string())
             }
             EventKind::ReviewCancelled if !judged => Some(with_note("its Reviewer gave up")),
-            EventKind::AutoReviewStopped => note.map(str::to_string),
+            EventKind::AutoReviewStopped | EventKind::FinalizeStopped => note.map(str::to_string),
             EventKind::AutoDoneFailed => Some(with_note("approved, but it could not be accepted")),
             EventKind::FinalizeFailed | EventKind::FinalizeAborted => {
                 Some(with_note("the merge failed"))
@@ -198,6 +199,16 @@ mod tests {
             assert!(by_human.reason(REVIEW).is_some(), "{kind}");
             assert_eq!(automatic.reason(REVIEW), None, "{kind}");
             assert!(automatic.reason(ALONE).is_some(), "it was turned off");
+        }
+    }
+
+    #[test]
+    fn a_finalizer_that_stopped_says_itself_what_is_needed() {
+        let why = "finalize-s-1 stopped without a result; answer it in its tab";
+        for by in [ALONE, REVIEW] {
+            assert!(by.decisive().contains(&EventKind::FinalizeStopped));
+            let stopped = event(EventKind::FinalizeStopped, Some(why));
+            assert_eq!(stopped.reason(by).as_deref(), Some(why));
         }
     }
 

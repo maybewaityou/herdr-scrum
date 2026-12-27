@@ -11,6 +11,7 @@ use crate::domain::{Assignment, AutoReview, Board, Item, ItemFinalize, Status, s
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
+use crate::service::dod::changes;
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
@@ -153,9 +154,7 @@ pub fn request_finalize(
             review.reviewer_agent
         ));
     }
-    if let Some(finalize) = store.current_finalize(item.id)?
-        && finalize.is_pending()
-    {
+    if let Some(finalize) = store.blocking_finalize(item.id)? {
         return Err(anyhow!(
             "{} already has a pending finalize by {}; run `herdr-scrum item finalize show {}`",
             item.key,
@@ -206,7 +205,7 @@ pub fn request_finalize(
     }
 
     if options.auto_review.is_none() {
-        store.take_over_review(item.id)?;
+        store.take_over_item(item.id)?;
     }
 
     // A test command run without a path has to test the item's checkout.
@@ -260,6 +259,8 @@ pub fn request_finalize(
         boot.give_up(&error);
         return Err(error);
     }
+    // It is at work. Without this the board only takes longer to notice that it stops.
+    let _ = store.finalizer_is_briefed(round.id);
 
     Ok(Some(StartOutcome {
         key: item.key.clone(),
@@ -460,12 +461,12 @@ fn merge_into_base(
     if let Some(reviewed) = reviewed {
         guard_reviewed(repo, head, &tested, reviewed, &old)?;
     }
-    let changes = git(checkout, &["status", "--porcelain"])?;
+    let changes = changes(checkout)?;
     if !changes.is_empty() {
         return Err(MergeError::Refused(anyhow!(
             "{place} contains modified or untracked files, which would be lost with it; \
              commit or remove them, then accept the item again:\n{}",
-            String::from_utf8_lossy(&changes).trim_end()
+            changes.trim_end()
         )));
     }
 
@@ -1043,6 +1044,8 @@ fn git_worktree_remove(repo: &Path, path: &str) -> anyhow::Result<()> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
+        // Git only refuses to delete the untracked files that it would show.
+        .args(["-c", "status.showUntrackedFiles=normal"])
         .args(["worktree", "remove", path])
         .output()
         .with_context(|| format!("run git worktree remove in {}", repo.display()))?;

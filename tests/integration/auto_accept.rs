@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
@@ -129,8 +130,8 @@ fn a_reported_item_is_checked_reviewed_and_merged_without_a_human() {
     assert_eq!(finalizer(&board)["reviewed_commit"], commit);
 
     // Herdr kills it together with its workspace.
-    finalize(&board, "finish", "merged");
-    assert_eq!(status(&board), "done");
+    let output = finalize(&board, "finish", "merged");
+    assert_eq!(status(&board), "done", "{output:?}");
     let main = git(&board.project, &["log", "--format=%H", "main"]);
     assert!(main.contains(&commit), "{main}");
     let grounds = format!("reviewer {REVIEWER} approved commit {}", &commit[..7]);
@@ -249,9 +250,19 @@ fn changed_after_the_review(review: &str) {
     let add: fn(&Board) = |board| {
         fs::write(board.project.join("left behind"), "").expect("write");
     };
+    let add_unseen: fn(&Board) = |board| {
+        let hide = ["config", "status.showUntrackedFiles", "no"];
+        git(&board.project, &hide);
+        fs::write(board.project.join("left behind"), "").expect("write");
+    };
     let changed = "its checkout is not at the reviewed commit ";
     let uncommitted = "its checkout has uncommitted changes";
-    for (act, why) in [(commit, changed), (change, uncommitted), (add, uncommitted)] {
+    for (act, why) in [
+        (commit, changed),
+        (change, uncommitted),
+        (add, uncommitted),
+        (add_unseen, uncommitted),
+    ] {
         // Before the verdict, before the next sync, or before its tab does it.
         for moment in 0..3 {
             let config = format!("{review}{FINALIZE}");
@@ -319,6 +330,91 @@ fn without_git_there_is_nothing_to_compare() {
     let shown = board.show();
     let grounds = format!("reviewer {REVIEWER} approved it");
     assert_eq!(shown["automatic_acceptance"]["note"], grounds);
+}
+
+/// Git is there, and nobody knows what the Reviewer has looked at.
+#[test]
+fn a_repository_without_a_commit_is_not_taken_for_none() {
+    for (config, left_behind) in [(BOTH, true), (ACCEPT, true), (ACCEPT, false)] {
+        let board = Board::new(config);
+        fs::remove_dir_all(board.project.join(".git")).expect("remove the repository");
+        git(&board.project, &["init", "--quiet"]);
+        if left_behind {
+            fs::write(board.project.join("work"), "").expect("write");
+        }
+        review(&board, config);
+        approve(&board, config, true);
+        everybody_syncs(&board);
+        assert_eq!(
+            (status(&board), board.step()),
+            ("review".into(), "stopped".into())
+        );
+        let why = format!("{NOT_ACCEPTED}it is not known which commit was reviewed");
+        assert_eq!(sent(&board), [why]);
+
+        board.ok(&["item", "move", "S-1", "done"]);
+        assert_eq!(status(&board), "done");
+    }
+}
+
+/// The guard of the start does not see a dependency that is added after it.
+#[test]
+fn an_item_with_open_dependencies_is_left_to_the_human() {
+    let depend = |board: &Board| {
+        for blocker in ["S-2", "S-3", "S-4"] {
+            board.ok(&["item", "new", "needed first"]);
+            board.ok(&["item", "depend", "S-1", "--on", blocker]);
+        }
+        board.ok(&["item", "move", "S-4", "cancelled"]);
+    };
+    let why = "it depends on unfinished items: S-2, S-3";
+    for finalizer in ["", FINALIZE] {
+        // Before the verdict, before the next sync, or before its tab does it.
+        for moment in 0..3 {
+            let config = format!("{BOTH}{finalizer}");
+            let board = under_review(&config);
+            if moment == 0 {
+                depend(&board);
+            }
+            approve(&board, &config, true);
+            if moment == 1 {
+                depend(&board);
+            }
+            if moment == 2 {
+                board.ok(&["sync"]);
+                depend(&board);
+                let transcript = succeeded(board.run_tab());
+                assert!(transcript.contains(why), "{transcript}");
+            }
+            everybody_syncs(&board);
+            board.ok(&["sync"]);
+            assert_eq!(
+                (status(&board), board.step()),
+                ("review".into(), "stopped".into())
+            );
+            assert_eq!(count(&board, FINALIZER), 0);
+            assert_eq!(board.events("auto_accepted"), 0);
+            assert_eq!(sent(&board), [format!("{NOT_ACCEPTED}{why}")]);
+
+            // The human knows whether it matters.
+            board.ok(&["item", "move", "S-1", "done"]);
+            if !finalizer.is_empty() {
+                succeeded(finalize(&board, "finish", "merged"));
+            }
+            assert_eq!(status(&board), "done");
+            assert!(board.show()["automatic_acceptance"].is_null());
+        }
+    }
+
+    // Those that are finished do not count.
+    let board = under_review(BOTH);
+    depend(&board);
+    for blocker in ["S-2", "S-3"] {
+        board.ok(&["item", "move", blocker, "cancelled"]);
+    }
+    approve(&board, BOTH, false);
+    succeeded(board.run_tab());
+    assert_eq!(status(&board), "done");
 }
 
 #[test]
@@ -438,6 +534,55 @@ fn whoever_deals_with_an_approved_item_comes_before_its_acceptance() {
     assert!(output.contains("not accepted automatically"), "{output}");
     let refused = board.fails(&cancel);
     assert!(refused.contains("no pending review"), "{refused}");
+}
+
+/// Until its agent has booted, the acceptance looks as if it could be cancelled.
+#[test]
+fn an_item_that_a_finalizer_has_taken_over_is_not_kept_by_cancelling_its_review() {
+    let cancel = ["item", "review", "cancel", "S-1"];
+    let refused = |board: &Board| {
+        let refused = board.fails(&cancel);
+        assert!(refused.contains(FINALIZER), "{refused}");
+        let instead = "`item finalize cancel S-1`";
+        assert!(refused.contains(instead), "{refused}");
+        assert_eq!(finalizer(board)["state"], "pending");
+    };
+    let config = format!("{BOTH}{FINALIZE}");
+    for cancelled in [false, true] {
+        let board = under_review(&config);
+        approve(&board, &config, false);
+        let state = PathBuf::from(format!("{}.state", board.log.display()));
+        let slow = state.join("agents_slow");
+        fs::write(&slow, "").expect("slow agents down");
+        let mut tab = board.tab();
+        let mut tab = tab.stdout(Stdio::null()).spawn().expect("accept");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while finalizer(&board)["state"] != "pending" {
+            assert!(Instant::now() < deadline, "no Finalizer");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        assert_eq!(board.step(), "accepting", "it is starting");
+        refused(&board);
+        assert_eq!(board.step(), "accepting", "nothing has changed");
+        if cancelled {
+            board.ok(&["item", "finalize", "cancel", "S-1"]);
+        }
+        fs::remove_file(&slow).expect("let it boot");
+        assert!(tab.wait().expect("wait").success());
+        assert_eq!(board.step(), "");
+        if !cancelled {
+            refused(&board);
+        }
+
+        let finished = finalize(&board, "finish", "merged");
+        assert_eq!(finished.status.success(), !cancelled, "{finished:?}");
+        everybody_syncs(&board);
+        assert_eq!(status(&board), if cancelled { "review" } else { "done" });
+        assert_eq!(sent(&board), [""; 0]);
+        let over = board.fails(&cancel);
+        assert!(over.contains("no pending review"), "{over}");
+    }
 }
 
 #[test]

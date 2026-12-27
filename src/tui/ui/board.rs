@@ -12,8 +12,8 @@ use super::i18n::{fill, tr};
 use super::theme::{accent, on_accent, selection_bg};
 use super::{fit_line, pending_label, step_label};
 use crate::domain::{
-    CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState, Sprint,
-    SprintState, Status,
+    AutoReview, CheckState, Completion, FinalizeState, Item, ItemFinalize, ItemReview, ReviewState,
+    Sprint, SprintState, Status,
 };
 use crate::tui::app::{BoardView, KeyAction, PendingOperation, SpawnKind, SprintView};
 
@@ -467,7 +467,7 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         item,
         agent_status,
         view.review(item.id),
-        view.finalizes.get(&item.id),
+        view.finalize(item.id),
         view.pending.get(&item.key),
         selected,
         view.columns()[column].is_dim(),
@@ -495,7 +495,8 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
             Style::default().fg(check_color(round.state)),
         )));
     }
-    if let Some(review) = view.auto_review(item) {
+    let review = view.auto_review(item);
+    if let Some(review) = review {
         let mark = if review.needs_process() { "" } else { "⚠ " };
         let text = match review.waiting_agent() {
             Some(waiting) => fill(
@@ -510,6 +511,14 @@ fn card_lines_for(view: &BoardView, column: usize, row: usize, item: &Item) -> V
         };
         lines.push(Line::from(Span::styled(
             format!("{CARD_GUTTER}{mark}{text}"),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
+    if let Some(finalize) = view.stopped_finalize(item)
+        && review.is_none_or(AutoReview::needs_process)
+    {
+        lines.push(Line::from(Span::styled(
+            format!("{CARD_GUTTER}⚠ {}", tr(finalize.label())),
             Style::default().fg(Color::Yellow),
         )));
     }
@@ -1020,6 +1029,43 @@ mod tests {
         let text = card(&view);
         assert!(!text.contains("needs you"), "{text}");
         assert_eq!(text.matches("reviewing").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn a_card_does_not_say_finalizing_when_the_finalizer_needs_the_human() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        let card = |view: &BoardView| card_text(&card_lines_for(view, 4, 0, &view.items[0]));
+        let mut finalize = pending_finalize(1);
+        view.finalizes.insert(1, finalize.clone());
+        let text = card(&view);
+        assert!(text.contains("finalizing"), "{text}");
+        assert!(!text.contains("needs you"), "{text}");
+
+        finalize.stopped_at = Some("2026-12-10T00:05:00Z".to_string());
+        view.finalizes.insert(1, finalize.clone());
+        let text = card(&view);
+        assert!(text.contains("⚠ needs you"), "{text}");
+        assert!(!text.contains("finalizing"), "{text}");
+
+        // It says so once, whatever else needs the human.
+        view.auto_reviews
+            .insert(1, auto_review(1, AutoReviewStep::Stopped));
+        assert_eq!(card(&view).matches("needs you").count(), 1);
+        view.auto_reviews.clear();
+
+        // The human has just accepted it again.
+        view.pending
+            .insert("S-1".to_string(), SpawnKind::Finalize.into());
+        let text = card(&view);
+        assert!(!text.contains("needs you"), "{text}");
+        assert_eq!(text.matches("finalizing").count(), 1, "{text}");
+        view.pending.clear();
+
+        // Its result came after all.
+        finalize.state = FinalizeState::Failed;
+        view.finalizes.insert(1, finalize);
+        assert!(!card(&view).contains("needs you"));
     }
 
     #[test]

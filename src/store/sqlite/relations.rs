@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::error::StoreError;
@@ -16,6 +16,30 @@ use crate::domain::Item;
 pub struct ItemDependency {
     pub blocker_key: String,
     pub blocked_key: String,
+}
+
+/// See [`Store::open_blockers`].
+pub(super) fn open_blockers(conn: &Connection, item: &Item) -> Result<Vec<Item>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
+         JOIN item_dependency dep ON dep.blocker_id = item.id
+         WHERE item.board_id = ?1 AND dep.blocked_id = ?2
+           AND item.status NOT IN ('done', 'cancelled')
+           AND item.archived_at IS NULL
+         ORDER BY item.priority ASC, item.rank ASC, item.id ASC"
+    ))?;
+    let rows = stmt.query_map(params![item.board_id, item.id], map_item)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Refuse to have `item` accepted without a human while it has open blockers.
+pub(super) fn guard_dependencies(conn: &Connection, item: &Item) -> Result<(), StoreError> {
+    let blockers = open_blockers(conn, item)?;
+    if blockers.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<&str> = blockers.iter().map(|item| item.key.as_str()).collect();
+    Err(StoreError::OpenDependencies(keys.join(", ")))
 }
 
 /// True when making `parent_id` the parent of `item_id` would close a cycle,
@@ -244,16 +268,7 @@ impl Store {
         let item = self
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {ITEM_COLUMNS_QUALIFIED} FROM item
-             JOIN item_dependency dep ON dep.blocker_id = item.id
-             WHERE item.board_id = ?1 AND dep.blocked_id = ?2
-               AND item.status NOT IN ('done', 'cancelled')
-               AND item.archived_at IS NULL
-             ORDER BY item.priority ASC, item.rank ASC, item.id ASC"
-        ))?;
-        let rows = stmt.query_map(params![board_id, item.id], map_item)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        open_blockers(&self.conn, &item)
     }
 
     /// Ready items whose blockers are all Done or Cancelled.

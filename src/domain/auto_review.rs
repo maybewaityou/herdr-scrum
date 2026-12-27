@@ -169,7 +169,8 @@ impl AutoReview {
     pub const UNKNOWN_COMMIT: &str = "it is not known which commit was reviewed";
     pub const DOD_UNMET: &str = "it does not meet the Definition of Done: {}";
     pub const REPORTED_AGAIN: &str = "it was reported again after its review";
-    const NOTES: [&str; 17] = [
+    pub const OPEN_DEPENDENCIES: &str = "it depends on unfinished items: {}";
+    const NOTES: [&str; 18] = [
         Assignment::Review.waiting(),
         Assignment::Rework.waiting(),
         Assignment::Finalize.waiting(),
@@ -183,6 +184,7 @@ impl AutoReview {
         Self::UNKNOWN_COMMIT,
         Self::DOD_UNMET,
         Self::REPORTED_AGAIN,
+        Self::OPEN_DEPENDENCIES,
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
         Self::REJECTED,
@@ -312,6 +314,10 @@ mod tests {
             ),
             (CheckRound::NEVER_RAN, Some(vec![])),
             (AutoReview::UNCOMMITTED, Some(vec![])),
+            (
+                "it depends on unfinished items: S-2, S-3",
+                Some(vec!["S-2, S-3"]),
+            ),
             (
                 "its checkout is not at the reviewed commit 1a2b3c4 any more",
                 Some(vec!["1a2b3c4"]),

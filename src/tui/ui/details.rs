@@ -14,8 +14,8 @@ use super::theme::accent;
 use super::wrap::hanging;
 use super::{centered_rect_fixed, pending_label};
 use crate::domain::{
-    AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ReviewState, Status,
-    automatic_acceptance,
+    AutoReview, CheckRound, Completion, DodStatus, FinalizeState, ItemEvent, ItemFinalize,
+    ItemReview, ReviewState, Status, automatic_acceptance,
 };
 use crate::tui::app::{BoardView, ItemDetailView, SpawnKind};
 
@@ -48,6 +48,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let yellow = Style::default().fg(Color::Yellow);
             let text = auto_review_text(review);
             lines.extend(panel_field("auto review:", &text, yellow, width));
+        }
+        if let Some(finalize) = view.stopped_finalize(item) {
+            let yellow = Style::default().fg(Color::Yellow);
+            let text = stopped_finalize_text(finalize);
+            lines.extend(panel_field("finalize:", &text, yellow, width));
         }
         if item.archived_at.is_some() {
             lines.push(Line::from(Span::styled(
@@ -82,22 +87,15 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
-        if let Some(review) = view.review(item.id)
-            && review.state != ReviewState::Cancelled
-        {
-            let note = review
-                .note
-                .as_deref()
-                .map(|note| format!(" · {note}"))
-                .unwrap_or_default();
-            let state = tr(review.state.label());
-            let text = format!("{state} · {}{note}", review.reviewer_agent);
+        if let Some((verdict, note)) = review_text(view, item.id) {
+            let note = note.map(|note| format!(" · {note}")).unwrap_or_default();
+            let text = format!("{verdict}{note}");
             lines.extend(panel_field("review:", &text, Style::default(), width));
         }
         if let Some(accepted) = accepted_text(view.events_for_selected()) {
             lines.extend(panel_field("accepted:", &accepted, Style::default(), width));
         }
-        if let Some(finalize) = view.finalizes.get(&item.id)
+        if let Some(finalize) = view.finalize(item.id)
             && finalize.state != FinalizeState::Cancelled
         {
             let note = finalize
@@ -141,8 +139,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(pending) = view.pending.get(&item.key) {
             let already_shown = match pending.kind {
                 SpawnKind::Finalize => view
-                    .finalizes
-                    .get(&item.id)
+                    .finalize(item.id)
                     .is_some_and(|finalize| finalize.state == FinalizeState::Pending),
                 SpawnKind::Review => view
                     .review(item.id)
@@ -360,6 +357,13 @@ pub(super) fn draw_item_detail(
         let text = auto_review_text(review);
         lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
     }
+    if let Some(finalize) = view.stopped_finalize(item) {
+        detail_section(&mut lines, "Finalizer");
+        let blank = Span::raw("  ");
+        let yellow = Style::default().fg(Color::Yellow);
+        let text = stopped_finalize_text(finalize);
+        lines.extend(hanging(blank.clone(), blank, &text, yellow, text_width));
+    }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
         for text_line in description.lines() {
@@ -387,6 +391,15 @@ pub(super) fn draw_item_detail(
             )));
         }
         None => {}
+    }
+
+    if let Some((verdict, note)) = review_text(view, item.id) {
+        detail_section(&mut lines, "Agent review");
+        lines.push(Line::from(format!("  {verdict}")));
+        if let Some(note) = note {
+            let (blank, style) = (Span::raw("  "), Style::default());
+            lines.extend(hanging(blank.clone(), blank, note, style, text_width));
+        }
     }
 
     let round = view.checks.get(&item.id);
@@ -548,6 +561,20 @@ fn auto_review_text(review: &AutoReview) -> String {
     with_detail(review.step.label(), detail)
 }
 
+fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
+    let detail = (ItemFinalize::STOPPED, finalize.agent.clone());
+    with_detail(finalize.label(), Some(detail))
+}
+
+/// How the review of an item stands and who does it, and the Reviewer's note.
+fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+    let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
+    let review = view.review(item_id).filter(|review| !cancelled(review))?;
+    let state = tr(review.state.label());
+    let verdict = format!("{state} · {}", review.reviewer_agent);
+    Some((verdict, review.note.as_deref()))
+}
+
 /// For an item that was accepted without the human.
 fn accepted_text(events: &[ItemEvent]) -> Option<String> {
     let event = automatic_acceptance(events)?;
@@ -626,10 +653,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::{auto_review_text, draw_details};
+    use super::{auto_review_text, draw_details, draw_item_detail};
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, ItemEvent, Status, StopCause, Waiting,
+        DodItem, DodStatus, Enforce, ItemEvent, ReviewState, Status, StopCause, Waiting,
     };
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
@@ -886,6 +913,49 @@ mod tests {
     }
 
     #[test]
+    fn a_finalizer_that_stopped_is_explained_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let mut finalize = pending_finalize(1);
+        view.finalizes.insert(1, finalize.clone());
+        let screens = |view: &mut BoardView| {
+            view.item_detail = None;
+            let panel = panel(view);
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: 0,
+            });
+            (panel, render(view, 60))
+        };
+        let (rows, overlay) = screens(&mut view);
+        assert!(rows.concat().contains("finalizing"), "{rows:#?}");
+        assert!(!overlay.contains("needs you"), "{overlay}");
+
+        finalize.stopped_at = Some("2026-12-10T00:05:00Z".to_string());
+        view.finalizes.insert(1, finalize);
+        for (locale, text) in [
+            (
+                Locale::En,
+                "needs you · finalize-s-1 stopped without a result; answer it in its tab",
+            ),
+            (Locale::Zh, "finalize-s-1没有给出结果就停下了"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let (rows, overlay) = screens(&mut view);
+            let squeeze = |text: &str| text.replace(' ', "");
+            // Why it needs the human comes first.
+            assert!(rows[2].starts_with("finalize:"), "{rows:#?}");
+            assert!(squeeze(&rows[2]).contains(&squeeze(text)), "{rows:#?}");
+            assert!(squeeze(&overlay).contains(&squeeze(text)), "{overlay}");
+            for shown in [&rows.concat(), &overlay] {
+                assert!(!shown.contains("finalizing"), "{shown}");
+                assert!(!squeeze(shown).contains("收尾中"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
     fn long_criteria_and_notes_are_aligned_in_both_detail_views() {
         for text in LONG_ENTRIES {
             let mut view = sample_view();
@@ -958,6 +1028,53 @@ mod tests {
                 let note = &cells[event.expect("the event") + 1..];
                 assert_wrapped(&entry_rows(note, "    ").0, text);
             }
+        }
+    }
+
+    #[test]
+    fn the_suggestions_of_an_approval_are_shown_once_and_in_full() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let suggestions = LONG_ENTRIES.map(|text| format!("- {text}")).join("\n");
+        let mut review = finished_review(ReviewState::Approved);
+        review.note = Some(format!("All good.\n{suggestions}"));
+        let event = ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: review.finished_at.clone().expect("a verdict"),
+            kind: "review_approved".to_string(),
+            from_status: None,
+            to_status: None,
+            note: review.note.clone(),
+        };
+        let earlier = ItemEvent {
+            at: "2026-12-10T00:01:00Z".to_string(),
+            kind: "review_rejected".to_string(),
+            note: Some("no tests".to_string()),
+            ..event.clone()
+        };
+        let events = vec![earlier, event];
+        view.reviews.insert(1, review);
+        view.events.insert(1, events.clone());
+        // What wrapping adds is all blank.
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        for overlay in [false, true] {
+            let detail = ItemDetailView {
+                item: view.items[0].clone(),
+                events: events.clone(),
+                scroll: 0,
+            };
+            let cells = screen_cells(80, 90, |frame| match overlay {
+                true => draw_item_detail(frame, &view, &detail, frame.area()),
+                false => draw_details(frame, &view, frame.area()),
+            });
+            let rows = cells.iter().map(|row| row.concat().replace('│', " "));
+            let shown = bare(&rows.collect::<Vec<_>>().join("\n"));
+            assert!(shown.contains("agentapproved·reviewer"), "{shown}");
+            for text in LONG_ENTRIES {
+                assert_eq!(shown.matches(&bare(text)).count(), 1, "{text}: {shown}");
+            }
+            assert_eq!(shown.matches("notests").count(), 1, "{shown}");
         }
     }
 

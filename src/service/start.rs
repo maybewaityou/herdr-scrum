@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, Item, Rework, Status, short_commit,
+    EventKind, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -24,7 +24,9 @@ use super::dod::head;
 use super::finalize::own_command;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
-use super::rework::{brief_section as rework_brief_section, failed_check, guard_rework};
+use super::rework::{
+    brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
+};
 use super::worktree::{
     base_branch_for_start, item_worktree_path, local_branch_exists, started_base_branch,
 };
@@ -654,14 +656,12 @@ pub fn request_review(
         .and_then(|_| started_base_branch(repo, item, options.base_branch.as_deref()).ok());
     let herdr = Herdr::new();
     let token = agent_token();
-    let completion = store.completion(item)?;
-    let checks = finished_checks(store, item)?;
+    let record = ReviewRecord::load(store, item)?;
 
     if options.dry_run {
         let prompt = build_review_prompt(
             item,
-            completion.as_ref(),
-            checks.as_ref(),
+            &record,
             repo_root,
             &board.slug,
             &token,
@@ -703,9 +703,7 @@ pub fn request_review(
             review.reviewer_agent
         ));
     }
-    if let Some(finalize) = store.current_finalize(item.id)?
-        && finalize.is_pending()
-    {
+    if let Some(finalize) = store.blocking_finalize(item.id)? {
         return Err(anyhow!(
             "{} has a pending finalize by {}; wait for it or cancel it before reviewing",
             item.key,
@@ -722,7 +720,7 @@ pub fn request_review(
             reviewer_agent
         ));
     }
-    store.take_over_review(item.id)?;
+    store.take_over_item(item.id)?;
 
     let target = create_target(
         store,
@@ -743,8 +741,7 @@ pub fn request_review(
         .unwrap_or_else(|| repo_root.to_string());
     let prompt = build_review_prompt(
         item,
-        completion.as_ref(),
-        checks.as_ref(),
+        &record,
         &prompt_repo,
         &board.slug,
         &token,
@@ -851,11 +848,30 @@ pub(crate) fn agent_token() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// What the board knows about the work that a Reviewer is to judge.
+#[derive(Default)]
+struct ReviewRecord {
+    completion: Option<Completion>,
+    /// The checks of this visit to Review, if they are through.
+    checks: Option<(CheckRound, Vec<DodCheckResult>)>,
+    /// What the item was returned for in the rounds before this one.
+    reworks: Vec<Rework>,
+}
+
+impl ReviewRecord {
+    fn load(store: &Store, item: &Item) -> anyhow::Result<Self> {
+        Ok(Self {
+            completion: store.completion(item)?,
+            checks: finished_checks(store, item)?,
+            reworks: reworks_since_acceptance(&store.events_for_item(item.id)?),
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_review_prompt(
     item: &Item,
-    completion: Option<&Completion>,
-    checks: Option<&(CheckRound, Vec<DodCheckResult>)>,
+    record: &ReviewRecord,
     repo_root: &str,
     board_slug: &str,
     token: &str,
@@ -876,11 +892,13 @@ fn build_review_prompt(
         criteria.numbered()
     };
     let description = item.description.as_deref().unwrap_or(none);
-    let report = review_section(completion, language);
-    let checks = match checks {
+    let report = review_section(record.completion.as_ref(), language);
+    let checks = match &record.checks {
         Some((round, results)) => check_section(round, results, language),
         None => String::new(),
     };
+    let reworks = review_brief_section(&record.reworks, language);
+    let bar = rejection_bar(branch.is_some(), &record.reworks, language);
     let after_rejection = match (language.is_chinese(), options.auto_review.is_some()) {
         (true, false) => "驳回同样停留在 Review，由人决定下一步。",
         (true, true) => {
@@ -903,25 +921,28 @@ fn build_review_prompt(
         (true, false, _) => "审核通过后，工作项仍停留在 Review 等待人工接受。",
         (true, true, true) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，并直接合并到它的基础分支。\
-             只要还有疑问，就驳回。只有你审核的那个提交会被接受，\
+             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然写成建议。只有你审核的那个提交会被接受，\
              所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
         }
         (true, true, false) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，直接进入 Done。\
-             只要还有疑问，就驳回。只有你审核的那个提交会被接受，\
+             驳回的门槛不变：缺少证据仍然要驳回，达不到门槛的仍然写成建议。只有你审核的那个提交会被接受，\
              所以不要在检出目录里留下任何改动或新文件，否则要由人来处理。"
         }
         (false, false, _) => "An approval keeps the item in Review for a human to accept.",
         (false, true, true) => {
             "Nobody looks at the item again: once you approve it, it is accepted automatically and \
-             merged into its Base Branch. Reject it if you have any doubt. Only the commit you \
-             review is accepted, so leave no changed or new files in the checkout, or a human has \
-             to step in."
+             merged into its Base Branch. The bar for a rejection stays the same: missing evidence \
+             is still a reason to reject, and what is below the bar is still a suggestion. Only the \
+             commit you review is accepted, so leave no changed or new files in the checkout, or a \
+             human has to step in."
         }
         (false, true, false) => {
             "Nobody looks at the item again: once you approve it, it is accepted automatically and \
-             goes to Done. Reject it if you have any doubt. Only the commit you review is \
-             accepted, so leave no changed or new files in the checkout, or a human has to step in."
+             goes to Done. The bar for a rejection stays the same: missing evidence is still a \
+             reason to reject, and what is below the bar is still a suggestion. Only the commit you \
+             review is accepted, so leave no changed or new files in the checkout, or a human has \
+             to step in."
         }
     };
     let scrum = own_command();
@@ -975,14 +996,15 @@ fn build_review_prompt(
 验收标准：\n{acceptance}\n\n\
 {report}\n\n\
 {checks}\
+{reworks}\
 你是一名独立审核者。工作项当前处于 Review 状态。\n\n\
 规则：\n\
 - 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
 - 对照每条验收标准检查实现。\n\
 - 运行相关的测试或构建命令，并说明你运行了什么。\n\
 - {diff_hint}\n\
-- 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\
-- 不要盲目通过。缺少证据时请驳回，并说明缺少什么。\n\n\
+- 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\n\
+{bar}\n\n\
 用下面的命令记录恰好一条结论（token 证明你是审核者）：\n\
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
@@ -1013,14 +1035,15 @@ Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
 {report}\n\n\
 {checks}\
+{reworks}\
 You are the independent reviewer. The item is in Review.\n\n\
 Rules:\n\
 - Review only. Do not modify code, commit, push, or move the item.\n\
 - Check the implementation against every acceptance criterion.\n\
 - Run the relevant tests or build commands, and note what you ran.\n\
 - {diff_hint}\n\
-- Never print or share the token; use it only in the finish/cancel commands below.\n\
-- Do not approve on faith. If evidence is missing, reject and say what is missing.\n\n\
+- Never print or share the token; use it only in the finish/cancel commands below.\n\n\
+{bar}\n\n\
 Record exactly one verdict with this command (the token proves you are the reviewer):\n\
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
@@ -1103,6 +1126,60 @@ fn check_section(
     }
     section.push('\n');
     section
+}
+
+/// What is worth another round of work, and what is only a suggestion.
+///
+/// Without a branch the work is not expected to be committed (`shared` and
+/// `per-item` mode). What a human returned the item for counts whatever it is.
+fn rejection_bar(on_branch: bool, reworks: &[Rework], language: &AgentLanguage) -> String {
+    let zh = language.is_chinese();
+    let uncommitted = match (on_branch, zh) {
+        (true, true) => "- 实现依赖没有提交的改动。\n",
+        (true, false) => "- The implementation depends on uncommitted changes.\n",
+        (false, _) => "",
+    };
+    let by_human = reworks.iter().any(|rework| rework.by == ReworkBy::Human);
+    let unresolved = match (by_human, zh) {
+        (true, true) => "- 上面由人工退回的原因没有解决。\n",
+        (true, false) => "- A reason above that a human gave is not resolved.\n",
+        (false, _) => "",
+    };
+    if zh {
+        format!(
+            "驳回的门槛：\n\
+每次驳回都要再走一轮返工、校验和审核，所以只在有下面的问题时驳回：\n\
+- 验收标准或完成定义（DoD）在实际会遇到的情况下没有满足。\n\
+- 有会造成错误结果、崩溃、丢失数据或安全问题的缺陷。\n\
+- 改坏了原有的行为。\n\
+- 缺少证据，无法确认上面几点。不要盲目通过；请说明缺少什么。\n\
+{uncommitted}\
+{unresolved}\
+其他的都达不到门槛：只在罕见的组合下才会出现的问题、措辞、风格、可以更好的写法。\
+不要因为它们驳回：请通过，并把它们作为建议写进通过结论的 `--note`，由人决定要不要另开工作项。\
+一条验收标准或完成定义是否满足，也按这个门槛判断。\n\
+完工报告里写明的限制用同一个门槛判断：写明了不是驳回的理由，达到门槛的也不因为写明了就可以放过。\n\
+驳回时，`--note` 里只写要在返工中解决的问题，不写建议。"
+        )
+    } else {
+        format!(
+            "The bar for a rejection:\n\
+Every rejection costs another round of Rework, checks and review, so reject only for one of these:\n\
+- An acceptance criterion or a Definition of Done entry is not met in situations that really occur.\n\
+- A defect causes wrong results, a crash, lost data or a security problem.\n\
+- The change broke existing behaviour.\n\
+- Evidence for the points above is missing. Do not approve on faith; say what is missing.\n\
+{uncommitted}\
+{unresolved}\
+Everything else is below the bar: a problem that only a rare combination of circumstances brings out, \
+wording, style, a better way to write it. Do not reject for those: approve, and put them as \
+suggestions in the `--note` of the approval. A human decides whether they become items of their own. \
+Whether a criterion or a Definition of Done entry is met is judged by the same bar.\n\
+So is a limitation that the Completion Report states: stating it is no reason to reject, and no \
+excuse for what reaches the bar.\n\
+When you reject, put only what the Rework has to resolve in the `--note`, no suggestions."
+        )
+    }
 }
 
 /// The reviewer's duty to judge every acceptance criterion and report it.
@@ -2214,6 +2291,10 @@ mod tests {
             ),
         ] {
             let brief = |checks, automatic: bool| {
+                let record = ReviewRecord {
+                    checks,
+                    ..ReviewRecord::default()
+                };
                 let options = ReviewOptions {
                     language: language.clone(),
                     auto_review: automatic.then_some(1),
@@ -2221,10 +2302,10 @@ mod tests {
                 };
                 let (item, base) = (item(), Some("main"));
                 build_review_prompt(
-                    &item, None, checks, "/repo", "demo", "token", base, base, &options,
+                    &item, &record, "/repo", "demo", "token", base, base, &options,
                 )
             };
-            let asked = brief(Some(&checks), true);
+            let asked = brief(Some(checks.clone()), true);
             for part in [heading, passed, failed, automatic] {
                 assert!(asked.contains(part), "{part} in {asked}");
             }
@@ -2264,8 +2345,7 @@ mod tests {
                 };
                 build_review_prompt(
                     &item(),
-                    None,
-                    None,
+                    &ReviewRecord::default(),
                     "/repo",
                     "demo",
                     "token",
@@ -2289,6 +2369,133 @@ mod tests {
     }
 
     #[test]
+    fn the_review_brief_says_what_is_worth_a_rejection() {
+        for (language, bar, evidence, uncommitted, suggestion, same_bar) in [
+            (
+                AgentLanguage::English,
+                "\n\nThe bar for a rejection:\n",
+                "- Evidence for the points above is missing.",
+                "- The implementation depends on uncommitted changes.\n",
+                "suggestions in the `--note` of the approval",
+                "The bar for a rejection stays the same: missing evidence is still a reason",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "\n\n驳回的门槛：\n",
+                "- 缺少证据，",
+                "- 实现依赖没有提交的改动。\n",
+                "作为建议写进通过结论的 `--note`",
+                "驳回的门槛不变：缺少证据仍然要驳回",
+            ),
+        ] {
+            let brief = |auto_done, branch: Option<&str>| {
+                let options = ReviewOptions {
+                    language: language.clone(),
+                    auto_done,
+                    ..ReviewOptions::default()
+                };
+                let record = ReviewRecord::default();
+                build_review_prompt(
+                    &item(),
+                    &record,
+                    "/repo",
+                    "demo",
+                    "token",
+                    branch,
+                    branch.and(Some("main")),
+                    &options,
+                )
+            };
+            let branch = Some("scrum/demo/s-12");
+            for auto_done in [false, true] {
+                let prompt = brief(auto_done, branch);
+                for part in [bar, evidence, uncommitted, suggestion] {
+                    assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
+                }
+                assert_eq!(prompt.contains(same_bar), auto_done, "{prompt}");
+                assert!(!prompt.contains("any doubt"), "{prompt}");
+                assert!(!prompt.contains("还有疑问"), "{prompt}");
+                // Nobody has returned it yet.
+                assert!(!prompt.contains("（Rework）：这个工作项"), "{prompt}");
+                assert!(!prompt.contains("Rework: this item"), "{prompt}");
+            }
+            // Agents are not told to commit there.
+            let shared = brief(false, None);
+            assert!(shared.contains(bar), "{shared}");
+            assert!(!shared.contains(uncommitted), "{shared}");
+        }
+    }
+
+    #[test]
+    fn the_review_brief_after_a_rework_starts_with_the_reasons_for_it() {
+        let rework = |by, reason: &str| Rework {
+            at: "2026-12-20T10:00:00Z".to_string(),
+            by,
+            reason: reason.to_string(),
+        };
+        for (language, unresolved, parts) in [
+            (
+                AgentLanguage::English,
+                "\n- A reason above that a human gave is not resolved.\n",
+                [
+                    "\n\nRework: this item was returned from Review 2 times,",
+                    "\n\n1. 2026-12-20T10:00:00Z, by Automatic Review:\nno tests\nfor {key}\n",
+                    "\n\n2. 2026-12-20T10:00:00Z, by a human:\nno docs\n",
+                    "\n\nCheck first whether each of these reasons is resolved",
+                    "only if it reaches the bar.\n\nYou are the independent reviewer.",
+                    "\n\nThe bar for a rejection:\n",
+                ],
+            ),
+            (
+                AgentLanguage::Chinese,
+                "\n- 上面由人工退回的原因没有解决。\n",
+                [
+                    "\n\n返工（Rework）：这个工作项已从 Review 退回 2 次，",
+                    "\n\n1. 2026-12-20T10:00:00Z，由自动审核（Automatic Review）退回：\nno tests\nfor {key}\n",
+                    "\n\n2. 2026-12-20T10:00:00Z，由人工退回：\nno docs\n",
+                    "\n\n先逐条核对这些原因是否已经解决",
+                    "达到门槛才提出。\n\n你是一名独立审核者。",
+                    "\n\n驳回的门槛：\n",
+                ],
+            ),
+        ] {
+            let options = ReviewOptions {
+                language,
+                ..ReviewOptions::default()
+            };
+            let brief = |reworks: &[Rework]| {
+                let record = ReviewRecord {
+                    reworks: reworks.to_vec(),
+                    ..ReviewRecord::default()
+                };
+                build_review_prompt(
+                    &item(),
+                    &record,
+                    "/repo",
+                    "demo",
+                    "token",
+                    None,
+                    None,
+                    &options,
+                )
+            };
+            let reworks = [
+                rework(ReworkBy::AutomaticReview, "no tests\nfor {key}"),
+                rework(ReworkBy::Human, "no docs\n"),
+            ];
+            let prompt = brief(&reworks);
+            let at = parts.map(|part| {
+                let at = prompt.find(part);
+                at.unwrap_or_else(|| panic!("no {part} in {prompt}"))
+            });
+            assert!(at.is_sorted(), "{at:?}: {prompt}");
+            assert!(prompt.contains(unresolved), "{prompt}");
+            // What only a Reviewer asked for has to reach the bar.
+            assert!(!brief(&reworks[..1]).contains(unresolved));
+        }
+    }
+
+    #[test]
     fn the_review_brief_numbers_the_criteria_and_asks_for_each_verdict() {
         for (language, duty) in [
             (
@@ -2308,7 +2515,14 @@ mod tests {
                     ..item()
                 };
                 build_review_prompt(
-                    &item, None, None, "/repo", "demo", "token", None, None, &options,
+                    &item,
+                    &ReviewRecord::default(),
+                    "/repo",
+                    "demo",
+                    "token",
+                    None,
+                    None,
+                    &options,
                 )
             };
             let dod = [DodItem {
@@ -2341,8 +2555,7 @@ mod tests {
             let branch = Some("scrum/demo/s-12");
             build_review_prompt(
                 &item(),
-                None,
-                None,
+                &ReviewRecord::default(),
                 "/repo",
                 "demo",
                 "token",

@@ -73,8 +73,9 @@ pub fn move_one(
     }
     if accepts_done(&before, target) {
         if options.accepting.is_none() {
-            // The checks may take minutes, in which a verdict must not return it.
-            store.take_over_review(before.id)?;
+            // The checks may take minutes, in which a verdict must not return it, and
+            // a Finalizer that had stopped must not merge it.
+            store.take_over_item(before.id)?;
         }
         dod_gate(store, board, config, &before, options, &mut outcome)?;
         if let Some(id) = options.accepting {
@@ -305,7 +306,7 @@ pub fn move_many(
             dor_gate(store, board, config, item, options.force, &mut outcome)?;
         }
         if accepts_done(item, target) {
-            store.take_over_review(item.id)?;
+            store.take_over_item(item.id)?;
             dod_gate(store, board, config, item, options, &mut outcome)?;
         }
     }

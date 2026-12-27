@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
@@ -13,17 +13,22 @@ use super::items::query_item;
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{EventKind, FinalizeState, Item, ItemFinalize, Status};
+use crate::domain::{AgentStatus, EventKind, FinalizeState, Item, ItemFinalize, Status};
 
 const FINALIZE_COLUMNS: &str = "id, item_id, agent, pane_id, workspace_id, tab_id, token, \
                                 base_ref, head_ref, worktree_path, source_checkout, requested_at, \
-                                state, note, finished_at, reviewed_commit, merge_commit";
+                                state, note, finished_at, reviewed_commit, merge_commit, \
+                                briefed_at, stopped_at";
 
 const FINALIZE_COLUMNS_QUALIFIED: &str = "f.id, f.item_id, f.agent, f.pane_id, f.workspace_id, \
                                           f.tab_id, f.token, f.base_ref, f.head_ref, \
                                           f.worktree_path, f.source_checkout, f.requested_at, \
                                           f.state, f.note, f.finished_at, f.reviewed_commit, \
-                                          f.merge_commit";
+                                          f.merge_commit, f.briefed_at, f.stopped_at";
+
+/// How long it may take until a Finalizer has its brief. Herdr waits for the shell
+/// of its tab, the agent and the prompt, more than three minutes at the very most.
+const BRIEFING_LIMIT_SECS: i64 = 300;
 
 /// The link data created when a finalizer agent is started for an item.
 #[derive(Debug, Clone)]
@@ -66,6 +71,30 @@ pub(super) fn pending_finalize(
         .optional()?)
 }
 
+/// The pending round that keeps a human from returning, accepting or reviewing the
+/// item: its Finalizer is at work.
+///
+/// One whose Finalizer has stopped does not. The human may wait for its result or go
+/// on without, see [`Store::take_over_item`].
+pub(super) fn blocking_finalize(
+    conn: &Connection,
+    item_id: i64,
+) -> Result<Option<ItemFinalize>, StoreError> {
+    Ok(pending_finalize(conn, item_id)?.filter(|finalize| !finalize.has_stopped()))
+}
+
+/// How long the state of a Finalizer says nothing yet: a new one is idle until it
+/// has read its brief, and what a sync knows about the agents may be a moment old.
+/// Whoever was to brief it may be gone, so that does not take forever either.
+fn settles_in(finalize: &ItemFinalize) -> Option<SignedDuration> {
+    let (since, wait) = match &finalize.briefed_at {
+        Some(briefed_at) => (briefed_at, REVIEW_SETTLE_GRACE_SECS),
+        None => (&finalize.requested_at, BRIEFING_LIMIT_SECS),
+    };
+    let settled = since.parse::<Timestamp>().ok()? + SignedDuration::from_secs(wait);
+    Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
+}
+
 fn latest_finalize(conn: &Connection, item_id: i64) -> Result<Option<ItemFinalize>, StoreError> {
     Ok(conn
         .query_row(
@@ -97,7 +126,9 @@ fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
         worktree_path: row.get("worktree_path")?,
         source_checkout: row.get("source_checkout")?,
         requested_at: row.get("requested_at")?,
+        briefed_at: row.get("briefed_at")?,
         state: FinalizeState::parse(&state).unwrap_or(FinalizeState::Cancelled),
+        stopped_at: row.get("stopped_at")?,
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
         reviewed_commit: row.get("reviewed_commit")?,
@@ -180,6 +211,15 @@ impl Store {
 
         self.finalize_by_id(finalize_id)?
             .ok_or_else(|| StoreError::FinalizeNotFound(request.key.to_string()))
+    }
+
+    /// Take down that the Finalizer of a round has its brief.
+    pub fn finalizer_is_briefed(&self, finalize_id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_finalize SET briefed_at = ?1 WHERE id = ?2",
+            params![now_rfc3339(), finalize_id],
+        )?;
+        Ok(())
     }
 
     /// Complete a finalize round: clear the implementation link and move the
@@ -332,6 +372,36 @@ impl Store {
         latest_finalize(&self.conn, item_id)
     }
 
+    /// The pending round that a human has to wait for or cancel before they return,
+    /// accept or review the item.
+    pub fn blocking_finalize(&self, item_id: i64) -> Result<Option<ItemFinalize>, StoreError> {
+        blocking_finalize(&self.conn, item_id)
+    }
+
+    /// A human goes on with an item without whoever has stopped before saying what
+    /// became of it, be it a Reviewer (see [`Store::take_over_review`]) or a
+    /// Finalizer. What either of them says from now on comes too late.
+    pub fn take_over_item(&mut self, item_id: i64) -> Result<(), StoreError> {
+        self.take_over_review(item_id)?;
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        let note = "a human went on without its result";
+        let cancelled = tx.execute(
+            "UPDATE item_finalize SET state = 'cancelled', note = ?1, finished_at = ?2
+             WHERE item_id = ?3 AND state = 'pending' AND stopped_at IS NOT NULL",
+            params![note, now, item_id],
+        )?;
+        if cancelled > 0 {
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, 'finalize_cancelled', 'review', 'review', ?3)",
+                params![item_id, now, note],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Every finalize round for an item, oldest first.
     pub fn finalizes_for_item(&self, item_id: i64) -> Result<Vec<ItemFinalize>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
@@ -405,67 +475,168 @@ impl Store {
         Ok(())
     }
 
+    /// The pending rounds with a Finalizer in this Herdr session, with the keys of
+    /// their items.
+    fn pending_finalizes_here(
+        &self,
+        board_id: i64,
+    ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
+        let here = on_this_server();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.key, {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
+             JOIN item i ON i.id = f.item_id
+             WHERE i.board_id = ?1 AND f.state = 'pending' AND {here}"
+        ))?;
+        let rows = stmt.query_map(params![board_id, this_server()], |row| {
+            Ok((row.get("key")?, map_finalize(row)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Cancel pending finalize rounds whose finalizer agent disappeared.
     pub fn abort_stale_finalizes(
         &mut self,
         board_id: i64,
         live: &[AgentStateUpdate],
     ) -> Result<Vec<String>, StoreError> {
-        let pending: Vec<(i64, String, ItemFinalize)> = {
-            let here = on_this_server();
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT i.key, {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
-                 JOIN item i ON i.id = f.item_id
-                 WHERE i.board_id = ?1 AND f.state = 'pending' AND {here}"
-            ))?;
-            let rows = stmt.query_map(params![board_id, this_server()], |row| {
-                Ok((row.get::<_, String>(0)?, map_finalize(row)?))
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .map(|(key, finalize)| (finalize.item_id, key, finalize))
-                .collect()
-        };
-
         let now = Timestamp::now();
         let now_text = now_rfc3339();
         let mut aborted = Vec::new();
-        for (item_id, key, finalize) in pending {
+        for (key, finalize) in self.pending_finalizes_here(board_id)? {
             let fresh = finalize
                 .requested_at
                 .parse::<Timestamp>()
                 .map(|at| now.duration_since(at).as_secs() < REVIEW_SETTLE_GRACE_SECS)
                 .unwrap_or(true);
-            if fresh {
-                continue;
-            }
-            let alive = live
-                .iter()
-                .any(|agent| agent.is(finalize.pane_id.as_deref(), &finalize.agent));
-            if alive {
+            if fresh || live.iter().any(|agent| agent.is_finalizer_of(&finalize)) {
                 continue;
             }
 
             let tx = self.write_tx()?;
-            tx.execute(
+            // A human may have gone on without it, and have started another one.
+            let cancelled = tx.execute(
                 "UPDATE item_finalize
                  SET state = 'cancelled', note = 'finalizer exited', finished_at = ?1
-                 WHERE item_id = ?2 AND state = 'pending'",
-                params![now_text, item_id],
+                 WHERE id = ?2 AND state = 'pending'",
+                params![now_text, finalize.id],
             )?;
+            if cancelled == 0 {
+                continue;
+            }
+            // Whoever has heard that it stopped knows that they have to go on.
             tx.execute(
-                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-                 VALUES (?1, ?2, 'finalize_aborted', 'review', 'review', ?3)",
+                "INSERT INTO item_event
+                   (item_id, at, kind, from_status, to_status, note, announced_at)
+                 VALUES (?1, ?2, 'finalize_aborted', 'review', 'review', ?3,
+                         CASE WHEN ?4 THEN (
+                           SELECT announced_at FROM item_event
+                           WHERE item_id = ?1 AND kind = 'finalize_stopped'
+                           ORDER BY id DESC LIMIT 1
+                         ) END)",
                 params![
-                    item_id,
+                    finalize.item_id,
                     now_text,
-                    format!("finalizer {} exited without finishing", finalize.agent)
+                    format!("finalizer {} exited without finishing", finalize.agent),
+                    finalize.has_stopped()
                 ],
             )?;
             tx.commit()?;
             aborted.push(key);
         }
         Ok(aborted)
+    }
+
+    /// Leave it to the human where a Finalizer has ended its turn without a result:
+    /// it may have a question, or have forgotten to record one. Returns those rounds
+    /// with the keys of their items.
+    ///
+    /// The round stays pending, because the result can still come. Once the Finalizer
+    /// goes on, it does not need the human until it stops again. This writes only if
+    /// one has stopped or gone on.
+    pub fn record_stopped_finalizers(
+        &mut self,
+        board_id: i64,
+        live: &[AgentStateUpdate],
+    ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
+        let mut stopped = Vec::new();
+        for (key, finalize) in self.pending_finalizes_here(board_id)? {
+            let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
+                continue;
+            };
+            if finalize.has_stopped() {
+                if agent.status == AgentStatus::Working {
+                    self.finalizer_goes_on(&finalize)?;
+                }
+            } else if agent.status.is_at_rest()
+                && settles_in(&finalize).is_none()
+                && self.finalizer_stops(&finalize)?
+            {
+                stopped.push((key, finalize));
+            }
+        }
+        Ok(stopped)
+    }
+
+    /// `false` when it has recorded a result, or another process was faster.
+    fn finalizer_stops(&mut self, finalize: &ItemFinalize) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        let changed = tx.execute(
+            "UPDATE item_finalize SET stopped_at = ?1
+             WHERE id = ?2 AND state = 'pending' AND stopped_at IS NULL",
+            params![now, finalize.id],
+        )?;
+        if changed == 1 {
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 VALUES (?1, ?2, 'finalize_stopped', 'review', 'review', ?3)",
+                params![finalize.item_id, now, finalize.stopped_because()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed == 1)
+    }
+
+    fn finalizer_goes_on(&mut self, finalize: &ItemFinalize) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        tx.execute(
+            "UPDATE item_finalize SET stopped_at = NULL WHERE id = ?1 AND state = 'pending'",
+            [finalize.id],
+        )?;
+        // It is no news any more, should nobody have been told.
+        tx.execute(
+            "UPDATE item_event SET announced_at = at
+             WHERE announced_at IS NULL AND item_id = ?1 AND kind = 'finalize_stopped'",
+            [finalize.item_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How long to wait before looking again whether the Finalizer in `pane_id` has
+    /// stopped, if it seems to have: no event will follow then.
+    pub fn finalizer_settles_in(
+        &self,
+        board_id: i64,
+        pane_id: &str,
+        live: &[AgentStateUpdate],
+    ) -> Result<Option<SignedDuration>, StoreError> {
+        let rests = |finalize: &ItemFinalize| {
+            live.iter().any(|agent| {
+                agent.is_finalizer_of(finalize)
+                    && agent.pane_id.as_deref() == Some(pane_id)
+                    && agent.status.is_at_rest()
+            })
+        };
+        let longest = self
+            .pending_finalizes_here(board_id)?
+            .iter()
+            .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
+            .filter_map(|(_, finalize)| settles_in(finalize))
+            .max();
+        // One that is still being started normally gets its brief long before the limit.
+        let grace = SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
+        Ok(longest.map(|wait| wait.min(grace)))
     }
 
     fn finalize_by_id(&self, id: i64) -> Result<Option<ItemFinalize>, StoreError> {
@@ -694,5 +865,265 @@ mod tests {
         assert_eq!(finalize.note.as_deref(), Some("finalizer exited"));
         let events = store.events_for_item(item.id).expect("events");
         assert!(events.iter().any(|event| event.kind == "finalize_aborted"));
+    }
+
+    /// The Finalizer that `start_test_finalize` starts.
+    fn finalizer(status: &str) -> [AgentStateUpdate; 1] {
+        [AgentStateUpdate {
+            pane_id: Some("w20:p1".to_string()),
+            agent_name: Some("finalize-s-1".to_string()),
+            status: AgentStatus::parse(status),
+        }]
+    }
+
+    fn age(store: &Store, column: &str, secs: i64) {
+        let at = Timestamp::now() - SignedDuration::from_secs(secs);
+        store
+            .conn
+            .execute(
+                &format!("UPDATE item_finalize SET {column} = ?1 WHERE state = 'pending'"),
+                [at.to_string()],
+            )
+            .expect("age");
+    }
+
+    fn count(store: &Store, item: &Item, kind: &str) -> usize {
+        let events = store.events_for_item(item.id).expect("events");
+        events.iter().filter(|event| event.kind == kind).count()
+    }
+
+    /// An item whose Finalizer got its brief a minute ago.
+    fn finalizing(store: &mut Store, board_id: i64) -> Item {
+        let item = item_in_review(store, board_id, "merge me");
+        let round = start_test_finalize(store, board_id, &item.key);
+        store.finalizer_is_briefed(round.id).expect("briefed");
+        age(store, "briefed_at", 60);
+        item
+    }
+
+    /// The same, but it has stopped without a result.
+    fn stopped(store: &mut Store, board_id: i64) -> Item {
+        let item = finalizing(store, board_id);
+        let rounds = store.record_stopped_finalizers(board_id, &finalizer("idle"));
+        assert_eq!(rounds.expect("record").len(), 1);
+        item
+    }
+
+    #[test]
+    fn a_finalizer_that_stops_without_a_result_is_recorded_once() {
+        for status in ["done", "idle"] {
+            let dir = tempfile::tempdir().expect("temporary directory");
+            let path = dir.path().join("scrum.db");
+            let mut store = Store::open(&path).expect("open");
+            let board = board(&mut store);
+            let item = finalizing(&mut store, board.id);
+
+            let live = finalizer(status);
+            let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
+            assert_eq!(rounds.len(), 1, "{status}");
+            assert_eq!(rounds[0].0, item.key);
+            assert_eq!(count(&store, &item, "finalize_stopped"), 1);
+            let round = store.current_finalize(item.id).unwrap().unwrap();
+            assert!(round.is_pending() && round.has_stopped());
+
+            // Whoever looks next finds nothing to write.
+            let other = Store::open(&path).expect("open again");
+            let version = other.data_version().unwrap();
+            for status in ["done", "idle", "blocked"] {
+                let live = finalizer(status);
+                let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
+                assert!(rounds.is_empty());
+                assert!(
+                    store
+                        .abort_stale_finalizes(board.id, &live)
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            assert_eq!(other.data_version().unwrap(), version);
+        }
+    }
+
+    #[test]
+    fn a_finalizer_that_works_waits_or_has_just_started_has_not_stopped() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = finalizing(&mut store, board.id);
+        let stops = |store: &mut Store, status| {
+            let rounds = store.record_stopped_finalizers(board.id, &finalizer(status));
+            !rounds.expect("record").is_empty()
+        };
+        // Escalation tells the human about one that waits for approval.
+        for status in ["working", "blocked", "unknown"] {
+            assert!(!stops(&mut store, status), "{status}");
+        }
+
+        // It may not have begun to read its brief.
+        age(&store, "requested_at", 200);
+        age(&store, "briefed_at", 5);
+        assert!(!stops(&mut store, "idle"));
+
+        // Herdr may still be waiting for its shell or for the agent.
+        store
+            .conn
+            .execute("UPDATE item_finalize SET briefed_at = NULL", [])
+            .expect("take back the brief");
+        assert!(!stops(&mut store, "idle"));
+        assert_eq!(count(&store, &item, "finalize_stopped"), 0);
+
+        // Whoever was to brief it is gone.
+        age(&store, "requested_at", BRIEFING_LIMIT_SECS + 1);
+        assert!(stops(&mut store, "idle"));
+    }
+
+    #[test]
+    fn what_a_finalizer_of_another_session_does_is_not_known() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = finalizing(&mut store, board.id);
+        run_in_another_session(&store, item.id);
+        // An agent there may have the same pane as one here.
+        let live = finalizer("idle");
+        let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
+        assert!(rounds.is_empty());
+    }
+
+    #[test]
+    fn the_result_of_a_finalizer_that_stopped_still_counts() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = stopped(&mut store, board.id);
+        let outcome = store
+            .finish_finalize(board.id, &item.key, "finalize-token", Some("merged"), None)
+            .expect("finish");
+        assert_eq!(outcome.item.status, Status::Done);
+        assert_eq!(outcome.finalize.state, FinalizeState::Completed);
+        assert!(!outcome.finalize.has_stopped());
+
+        let item = stopped(&mut store, board.id);
+        let round = store
+            .fail_finalize(board.id, &item.key, "finalize-token", Some("conflicts"))
+            .expect("fail");
+        assert_eq!(round.state, FinalizeState::Failed);
+        assert!(!round.has_stopped());
+        assert_eq!(count(&store, &item, "finalize_failed"), 1);
+    }
+
+    #[test]
+    fn a_finalizer_that_goes_on_can_stop_again() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = stopped(&mut store, board.id);
+        assert!(store.blocking_finalize(item.id).unwrap().is_none());
+
+        let live = finalizer("working");
+        let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
+        assert!(rounds.is_empty());
+        assert!(store.blocking_finalize(item.id).unwrap().is_some());
+        let unannounced: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM item_event
+                 WHERE kind = 'finalize_stopped' AND announced_at IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(unannounced, 0, "it does not need the human any more");
+
+        let live = finalizer("done");
+        let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(count(&store, &item, "finalize_stopped"), 2);
+    }
+
+    #[test]
+    fn a_human_goes_on_without_a_finalizer_only_if_it_has_stopped() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = finalizing(&mut store, board.id);
+        store.take_over_item(item.id).expect("take over");
+        assert!(store.blocking_finalize(item.id).unwrap().is_some());
+        assert_eq!(count(&store, &item, "finalize_cancelled"), 0);
+
+        let live = finalizer("idle");
+        let rounds = store.record_stopped_finalizers(board.id, &live).unwrap();
+        assert_eq!(rounds.len(), 1);
+        for _ in 0..2 {
+            store.take_over_item(item.id).expect("take over");
+            assert_eq!(count(&store, &item, "finalize_cancelled"), 1);
+        }
+        let round = store.current_finalize(item.id).unwrap().unwrap();
+        assert_eq!(round.state, FinalizeState::Cancelled);
+        assert!(!round.has_stopped());
+        let late = store.finish_finalize(board.id, &item.key, "finalize-token", None, None);
+        assert!(matches!(late, Err(StoreError::FinalizeNotFound(_))));
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+    }
+
+    #[test]
+    fn a_finalizer_that_exits_after_it_stopped_is_no_news() {
+        let announced = |store: &Store, kind: &str| -> Option<String> {
+            let of = "SELECT announced_at FROM item_event WHERE kind = ?1 ORDER BY id DESC";
+            store
+                .conn
+                .query_row(of, [kind], |row| row.get(0))
+                .expect("an event")
+        };
+        for told in [true, false] {
+            let mut store = store();
+            let board = board(&mut store);
+            let item = stopped(&mut store, board.id);
+            age(&store, "requested_at", 60);
+            if told {
+                store
+                    .conn
+                    .execute("UPDATE item_event SET announced_at = at", [])
+                    .expect("announce");
+            }
+            let aborted = store.abort_stale_finalizes(board.id, &[]).unwrap();
+            assert_eq!(aborted, vec![item.key]);
+            assert_eq!(announced(&store, "finalize_aborted").is_some(), told);
+        }
+
+        // One that was at work is.
+        let mut store = store();
+        let board = board(&mut store);
+        finalizing(&mut store, board.id);
+        age(&store, "requested_at", 60);
+        store
+            .conn
+            .execute("UPDATE item_event SET announced_at = at", [])
+            .expect("announce");
+        store.abort_stale_finalizes(board.id, &[]).unwrap();
+        assert_eq!(announced(&store, "finalize_aborted"), None);
+    }
+
+    #[test]
+    fn the_hook_waits_only_for_the_finalizer_it_was_told_of() {
+        let mut store = store();
+        let board = board(&mut store);
+        finalizing(&mut store, board.id);
+        let wait = |store: &Store, pane: &str, status: &str| {
+            let live = finalizer(status);
+            let wait = store.finalizer_settles_in(board.id, pane, &live).unwrap();
+            wait.map(|wait| wait.as_secs())
+        };
+        assert_eq!(wait(&store, "w20:p1", "done"), None, "it has settled");
+
+        age(&store, "briefed_at", 5);
+        let left = wait(&store, "w20:p1", "done").expect("a while");
+        assert!((13..=15).contains(&left), "{left}");
+        assert_eq!(wait(&store, "w20:p1", "working"), None);
+        assert_eq!(wait(&store, "w1:p1", "done"), None);
+
+        // Without a brief it looks again after a while, not after the whole limit.
+        store
+            .conn
+            .execute("UPDATE item_finalize SET briefed_at = NULL", [])
+            .expect("take back the brief");
+        let left = wait(&store, "w20:p1", "idle").expect("a while");
+        assert!(left <= REVIEW_SETTLE_GRACE_SECS, "{left}");
     }
 }

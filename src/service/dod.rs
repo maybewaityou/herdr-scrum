@@ -184,9 +184,30 @@ pub fn clean_commit(dir: &Path) -> Option<String> {
 
 /// Whether the checkout in `dir` holds nothing but a commit.
 pub(super) fn is_clean(dir: &Path) -> anyhow::Result<bool> {
-    // The user may run Git there at the same moment, so do not take a lock.
-    let status = ["--no-optional-locks", "status", "--porcelain"];
-    Ok(git(dir, &status)?.is_empty())
+    Ok(changes(dir)?.is_empty())
+}
+
+/// What the checkout in `dir` holds besides a commit, in the words of `git status`.
+pub(super) fn changes(dir: &Path) -> anyhow::Result<String> {
+    let status = [
+        // The user may run Git there at the same moment, so do not take a lock.
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        // They may have turned this off. Tests that pass here can fail without a new
+        // file that nobody has committed.
+        "--untracked-files=normal",
+    ];
+    Ok(String::from_utf8_lossy(&git(dir, &status)?).into_owned())
+}
+
+/// Whether `dir` is in a Git repository, even if that has no commit yet.
+///
+/// This does not ask Git, which also fails if it does not trust the owner of the
+/// repository, or cannot read it.
+pub(super) fn is_in_repository(dir: &Path) -> bool {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    dir.ancestors().any(|dir| dir.join(".git").exists())
 }
 
 /// The commit the checkout in `dir` is on.
@@ -258,6 +279,35 @@ mod tests {
 
     fn runs(repo: &Path) -> String {
         std::fs::read_to_string(repo.join("../ran")).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_checkout_with_a_new_file_is_not_clean_whatever_git_shows_the_user() {
+        let (_dir, repo) = repository();
+        assert!(is_clean(&repo).expect("status"));
+        git_ok(&repo, &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(repo.join("new"), "x").expect("write");
+        assert_eq!(git_ok(&repo, &["status", "--porcelain"]), "");
+        assert_eq!(changes(&repo).expect("status"), "?? new\n");
+        assert!(!is_clean(&repo).expect("status"));
+        assert_eq!(clean_commit(&repo), None);
+    }
+
+    #[test]
+    fn a_repository_is_one_before_its_first_commit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inside = dir.path().join("a/b");
+        std::fs::create_dir_all(&inside).expect("mkdir");
+        assert!(!is_in_repository(&inside));
+        git_ok(dir.path(), &["init", "-q"]);
+        assert_eq!(head(&inside), None);
+        assert!(is_in_repository(&inside));
+
+        let (dir, repo) = repository();
+        let worktree = dir.path().join("worktree");
+        let path = worktree.to_str().expect("UTF-8");
+        git_ok(&repo, &["worktree", "add", "-q", path]);
+        assert!(is_in_repository(&worktree));
     }
 
     #[test]

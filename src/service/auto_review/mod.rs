@@ -23,19 +23,20 @@ use anyhow::anyhow;
 use jiff::{SignedDuration, Timestamp};
 
 use super::boot::is_waiting;
-use super::dod::{check_dir, clean_commit, head, is_clean};
+use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::rework::{failed_checks, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
-    AgentStatus, AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview,
-    ReviewState, ReworkBy, Status, StopCause, automatic_reworks, short_commit,
+    AutoReview, AutoReviewStep, Board, CheckState, Enforce, Item, ItemReview, ReviewState,
+    ReworkBy, Status, StopCause, automatic_reworks, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
     AgentStateUpdate, FirstStep, NewRework, NextStep, REVIEW_SETTLE_GRACE_SECS, Store, StoreError,
+    TakeOver,
 };
 
 mod checks;
@@ -263,6 +264,22 @@ impl Checkout {
     }
 }
 
+/// Why an item that a Reviewer has approved is not accepted without a human all the
+/// same, if it is not.
+fn obstacle(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    review: &AutoReview,
+) -> anyhow::Result<Option<String>> {
+    match store.guard_dependencies(item) {
+        Ok(()) => unreviewed(board, config, item, review),
+        Err(open @ StoreError::OpenDependencies(_)) => Ok(Some(open.to_string())),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Why the checkout of an item is not what its Reviewer approved, if it is not.
 /// Nobody has judged anything else, so nothing else is accepted without a human.
 fn unreviewed(
@@ -276,8 +293,9 @@ fn unreviewed(
         Err(error) => return Ok(review.commit.is_some().then(|| format!("{error:#}"))),
     };
     let Some(commit) = &review.commit else {
-        // Without Git there is nothing to compare.
-        return Ok(head(&dir).map(|_| AutoReview::UNKNOWN_COMMIT.to_string()));
+        // Without Git there is nothing to compare. In a repository without a commit,
+        // nobody can tell what has changed since.
+        return Ok(is_in_repository(&dir).then(|| AutoReview::UNKNOWN_COMMIT.to_string()));
     };
     if head(&dir).as_ref() != Some(commit) {
         return Ok(Some(
@@ -300,7 +318,7 @@ pub(super) fn confirm(
         .current_auto_review(item.id)?
         .filter(|it| it.id == id && it.step == AutoReviewStep::Accepting)
         .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
-    match unreviewed(board, config, item, &review)? {
+    match obstacle(store, board, config, item, &review)? {
         Some(why) => Err(anyhow!(why)),
         None => Ok(()),
     }
@@ -413,9 +431,17 @@ pub fn after_cancelled_review(
 }
 
 /// Leave it to the human after all to accept an item that a Reviewer has approved.
-/// `false` when nobody was about to accept it.
+/// `false` when nobody was about to accept it, and an error when it is too late.
 pub fn cancel_acceptance(store: &mut Store, item: &Item) -> anyhow::Result<bool> {
-    Ok(store.take_over_review(item.id)?)
+    match store.take_over_review(item.id)? {
+        TakeOver::Nothing => Ok(false),
+        TakeOver::Acceptance => Ok(true),
+        TakeOver::Merging { finalizer } => Err(anyhow!(
+            "{key} is already accepted and being merged by {finalizer}; run \
+             `item finalize cancel {key}` to stop that and keep it in Review",
+            key = item.key
+        )),
+    }
 }
 
 /// Go on with an item whose checks the human has just run themselves.
@@ -595,7 +621,7 @@ impl<'a> Conductor<'a> {
                 if self.store.leave_to_human(review)? {
                     return Ok(true);
                 }
-                match unreviewed(self.board, self.config, item, review)? {
+                match obstacle(self.store, self.board, self.config, item, review)? {
                     Some(why) => self.stop(review, StopCause::NotAccepted, Some(&why)),
                     None => Ok(false),
                 }
@@ -960,8 +986,7 @@ impl<'a> Conductor<'a> {
 /// question, or wait to be told to go on.
 fn has_stopped(round: &ItemReview, review: &AutoReview, agents: &[AgentStateUpdate]) -> bool {
     let agent = agents.iter().find(|agent| agent.is_reviewer_of(round));
-    let idle = agent.is_some_and(|it| matches!(it.status, AgentStatus::Done | AgentStatus::Idle));
-    idle && settles_in(review).is_none()
+    agent.is_some_and(|it| it.status.is_at_rest()) && settles_in(review).is_none()
 }
 
 /// How long the state of a Reviewer says nothing yet: a new one is idle until it
@@ -998,8 +1023,7 @@ pub fn reviewer_settles_in(
         };
         let agent = agents.iter().find(|agent| agent.is_reviewer_of(&round));
         let pane = agent.map_or(&round.reviewer_pane, |agent| &agent.pane_id);
-        let over =
-            agent.is_none_or(|it| matches!(it.status, AgentStatus::Done | AgentStatus::Idle));
+        let over = agent.is_none_or(|it| it.status.is_at_rest());
         if over && pane.as_deref() == Some(pane_id) {
             longest = longest.max(settles_in(&review));
         }

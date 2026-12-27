@@ -1,6 +1,6 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::Status;
+use crate::domain::{ItemFinalize, Status};
 use crate::service::focus::Message;
 
 /// Localized label for a status, for use in TUI messages.
@@ -280,6 +280,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "its checkout has uncommitted changes" => "检出目录里有未提交的改动",
         "it is not known which commit was reviewed" => "不知道审核的是哪个提交",
         "it was reported again after its review" => "审核之后又报告了完工",
+        "it depends on unfinished items: {}" => "它依赖的工作项还没有完成：{}",
         "it does not meet the Definition of Done: {}" => "不满足完成定义：{}",
         "tab {}" => "标签页 {}",
         "commit {}" => "提交 {}",
@@ -308,6 +309,10 @@ pub fn tr(text: &'static str) -> &'static str {
         "finalized" => "已完成合并与清理",
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
+        "Finalizer" => "收尾 Agent",
+        ItemFinalize::STOPPED => {
+            "{} 没有给出结果就停下了；请到它的标签页里答复，或者重新接受、退回工作项"
+        }
         "daily standup" => "每日站会",
         "burndown for the active/closed sprint" => "活跃/最近关闭冲刺的燃尽图",
         "cumulative flow for the active/closed sprint" => "活跃/最近关闭冲刺的累积流图",

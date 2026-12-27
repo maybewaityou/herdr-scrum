@@ -839,6 +839,36 @@ fn uncommitted_work_in_the_worktree_keeps_the_item_in_review() {
     assert!(!calls.contains("tab close"), "{calls}");
 }
 
+/// `git status` and `git worktree remove` go by a setting of the user, under
+/// which a new file that nobody committed would get lost without a word.
+#[test]
+fn a_file_that_git_does_not_show_keeps_the_item_in_review_as_well() {
+    // The second one has nothing to merge: its agent has committed nothing.
+    for committed in [true, false] {
+        let item = WorktreeItem::in_review();
+        let hide = ["config", "status.showUntrackedFiles", "no"];
+        git_run(&item.project, &hide);
+        if !committed {
+            git_run(&item.checkout, &["reset", "--quiet", "--hard", "main"]);
+        }
+        let main = item.tip("main");
+        item.accept_and_merge();
+        let new = item.checkout.join("new.txt");
+        fs::write(&new, "not committed\n").expect("write");
+
+        let output = item.finish();
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(item.status(), "review");
+        let finalize = item.finalize();
+        assert_eq!(finalize["state"], "failed");
+        let reason = finalize["note"].as_str().expect("a reason");
+        assert!(reason.contains("modified or untracked files"), "{reason}");
+        assert!(new.exists(), "the file was deleted");
+        assert_eq!(item.tip("main"), main);
+    }
+}
+
 #[test]
 fn a_finalizer_outside_the_worktree_workspace_survives_finish() {
     let item = WorktreeItem::in_review();

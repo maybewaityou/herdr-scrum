@@ -80,6 +80,8 @@ pub enum EventKind {
     /// The same, by Automatic Review.
     AutoReworkRequested,
     FinalizeRequested,
+    /// The Finalizer ended its turn without a result; the note names it.
+    FinalizeStopped,
     FinalizeCancelled,
     FinalizeAborted,
     FinalizeFailed,
@@ -99,7 +101,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 47] = [
+    pub const ALL: [EventKind; 48] = [
         EventKind::Created,
         EventKind::Edited,
         EventKind::Moved,
@@ -136,6 +138,7 @@ impl EventKind {
         EventKind::ReworkRequested,
         EventKind::AutoReworkRequested,
         EventKind::FinalizeRequested,
+        EventKind::FinalizeStopped,
         EventKind::FinalizeCancelled,
         EventKind::FinalizeAborted,
         EventKind::FinalizeFailed,
@@ -187,6 +190,7 @@ impl EventKind {
             EventKind::ReworkRequested => "rework_requested",
             EventKind::AutoReworkRequested => "auto_rework_requested",
             EventKind::FinalizeRequested => "finalize_requested",
+            EventKind::FinalizeStopped => "finalize_stopped",
             EventKind::FinalizeCancelled => "finalize_cancelled",
             EventKind::FinalizeAborted => "finalize_aborted",
             EventKind::FinalizeFailed => "finalize_failed",

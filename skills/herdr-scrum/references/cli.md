@@ -141,7 +141,8 @@ reason and `--from-file`, or neither, is an error.
   human has to answer it (`herdr agent focus <agent>`) before the item can be
   returned.
 - It also fails, and the item stays in Review, if the item is not in Review, has a
-  pending review (see [Agent review](#agent-review) for the exception) or finalize, has
+  pending review or finalize (see [Agent review](#agent-review) and
+  [Done finalize gate](#done-finalize-gate) for the exceptions), has
   open dependencies (`--force` skips this), or if
   the reason cannot be delivered or the new agent does not start.
 
@@ -263,6 +264,7 @@ for S-1. It is separate from the runtime `Blocked` status.
 
 - `item move <key> in-progress` and `item start <key>` fail while any blocker is
   not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` returns Ready items whose blockers are all finished.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
@@ -680,18 +682,22 @@ of the checks to stderr.
 
 With `[review] auto_done = true` (or `[boards.<slug>.review] auto_done = true`), an item
 that a Reviewer approves is accepted without the human, as `item move <key> done` would:
-dependencies, the Definition of Done and the finalizer. This also applies to reviews that
+with the Definition of Done checks and the finalizer. This also applies to reviews that
 a human starts, with `auto` on or off. `doctor` lists the boards.
 
 - It is a step of its own (`auto_review.step` is `accepting`), taken from a Herdr tab
   by whichever process reaches Herdr first, normally the next sync.
 - Only the reviewed commit is accepted. A new commit, uncommitted changes in the
-  checkout, an open dependency, a failed DoD check with `enforce = "block"` or a
+  checkout (new files included, whatever `status.showUntrackedFiles` says), a repository
+  without a commit, an open dependency, a failed DoD check with `enforce = "block"` or a
   finalizer that cannot start leave the item in Review: `auto_review.stop_cause` is
   `not_accepted`, `note` says why, and the human is notified once. A failed merge is
   reported as after any acceptance. Nothing is tried again.
+- `item move <key> done` does not check dependencies: the human decides whether to accept
+  an item before those it depends on.
 - The human comes first: `item move`, `item rework`, `item review start` and `item review
-  cancel` end it. With `auto` on, a new report starts another review.
+  cancel` end it. Once the finalizer has started, `item review cancel` fails, and `item
+  finalize cancel` stops the merge. With `auto` on, a new report starts another review.
 - What was approved before `auto_done` was turned on stays with the human.
 - `item show` prints `accepted: automatically (...)`; with `--json`,
   `automatic_acceptance` is that event or `null`. The history has it as `auto_accepted`,
@@ -718,6 +724,15 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - `item show --json` returns `criteria`: `[{"text", "met", "note"}]`, where `met` is
   `null` until a reviewer has judged that text. `item review show --json` has the
   verdicts of every round in `criteria`.
+- The brief says what is worth a rejection: a criterion or Definition of Done entry that is
+  not met in situations that really occur, a defect with real consequences, broken existing
+  behaviour, missing evidence or, in `worktree` mode, a dependency on uncommitted changes.
+  Smaller problems go into the `--note` of an approval as suggestions.
+- After a Rework the brief lists every reason since the item was last accepted
+  (`rework_requested` and `auto_rework_requested` events), for the reviewer to check first.
+- `item show` prints the state of the last review with its whole note; with `--json`,
+  `review` is that round or `null`, in the format of `item review show --json`. In `Review`
+  only a round of the current visit counts.
 - `approved` leaves the item in `Review` and marks it `agent approved`. With
   `[review] auto_done = true` the board [accepts it](#automatic-acceptance) next. The
   command does not do that itself, so what it prints still shows the item in `Review`.
@@ -729,7 +744,7 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 - A pending review whose reviewer exits without a verdict is cancelled by
   `sync` / TUI reload after a short grace period. `item review cancel` clears
   it explicitly. After an approval that is about to be accepted automatically, it leaves
-  the item to the human.
+  the item to the human; it fails if the finalizer has already started.
 - While a review is pending, `item rework`, `item review start` and, with a finalizer,
   `item move <key> done` fail. The exception is one that Automatic Review has given up
   on (`auto_review.stop_cause` is `no_verdict`): these commands cancel it and go on.
@@ -775,7 +790,7 @@ herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
 1. checks that the item's branch contains the current tip of the Base Branch. If
    not, it changes nothing, exits with an error and the round stays pending:
    merge and test again, then retry with the same token;
-2. fails if the worktree has uncommitted changes;
+2. fails if the worktree has uncommitted changes or untracked files;
 3. merges the item's branch into the Base Branch with `git merge <merge_args>`.
    A checkout on the Base Branch is fast-forwarded; if that would overwrite
    uncommitted or ignored files, nothing moves and the finalize fails. Checkouts
@@ -796,6 +811,17 @@ item's worktree and branch; bulk Done is rejected while it is enabled.
 [Automatic Acceptance](#automatic-acceptance) also goes through the finalizer, which may
 then only add merges with the Base Branch to the reviewed commit. `sync` / TUI reload
 cancels a pending finalize whose agent exited.
+
+If the agent is still there but has ended its turn without `finish` or `fail`, the item
+needs the human:
+
+- `sync` / TUI reload records a `finalize_stopped` event and the human is notified once.
+  An agent that got its brief less than 20 seconds ago is left alone.
+- `item show --json` → `finalize` is `null` or the current round, and `item finalize show
+  --json` has it in `current`. Its `state` is still `pending`, and `stopped_at` is set.
+- `finish` and `fail` still work. When the agent goes on, `stopped_at` is `null` again.
+- `item move <key> done`, `item rework` and `item review start`, which fail while the
+  agent is at work, cancel the round and go on. `finish` and `fail` fail from then on.
 
 ### `sync`
 

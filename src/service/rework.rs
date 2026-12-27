@@ -135,7 +135,7 @@ pub fn rework_item(
     };
 
     let recipient = rework_recipient(store, board, &before, options.force)?;
-    store.take_over_review(before.id)?;
+    store.take_over_item(before.id)?;
     match recipient {
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)
@@ -434,6 +434,49 @@ pub(super) fn brief_section(reworks: &[Rework], language: &AgentLanguage) -> Str
              Why it was returned, oldest first (earlier reasons may be fixed already; check):\n\n"
         )
     };
+    push_reasons(&mut section, reworks, zh);
+    section
+}
+
+/// The same reasons for the Reviewer of the Rework, who is to start with them;
+/// empty in the first round.
+pub(super) fn review_brief_section(reworks: &[Rework], language: &AgentLanguage) -> String {
+    if reworks.is_empty() {
+        return String::new();
+    }
+    let zh = language.is_chinese();
+    let count = reworks.len();
+    let mut section = if zh {
+        format!(
+            "返工（Rework）：这个工作项已从 Review 退回 {count} 次，你审核的是返工之后的工作。\
+             历次退回的原因，从早到晚：\n\n"
+        )
+    } else {
+        let times = if count == 1 {
+            "once".to_string()
+        } else {
+            format!("{count} times")
+        };
+        format!(
+            "Rework: this item was returned from Review {times}, and you review the work after \
+             that. Why it was returned, oldest first:\n\n"
+        )
+    };
+    push_reasons(&mut section, reworks, zh);
+    section.push_str(if zh {
+        "先逐条核对这些原因是否已经解决，没有解决的按下面的门槛判断。\n\
+         然后检查返工有没有改坏别的。以前就有、上面却没有提到的问题，达到门槛才提出。\n\n"
+    } else {
+        "Check first whether each of these reasons is resolved, and judge what is not by the bar \
+         below.\n\
+         Then check whether the Rework broke anything else. Raise a problem that was there before \
+         and is not listed above only if it reaches the bar.\n\n"
+    });
+    section
+}
+
+/// Every Rework as an entry of a numbered list, each followed by a blank line.
+fn push_reasons(section: &mut String, reworks: &[Rework], zh: bool) {
     for (index, rework) in reworks.iter().enumerate() {
         let by = match (rework.by, zh) {
             (ReworkBy::Human, true) => "由人工退回",
@@ -448,7 +491,6 @@ pub(super) fn brief_section(reworks: &[Rework], language: &AgentLanguage) -> Str
             format!("{number}. {at}, {by}:\n{reason}\n\n")
         });
     }
-    section
 }
 
 #[cfg(test)]

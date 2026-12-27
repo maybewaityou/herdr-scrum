@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use crate::domain::{DomainError, MAX_SPRINT_DAYS, SprintState, Status, TransitionError};
+use crate::domain::{
+    AutoReview, DomainError, MAX_SPRINT_DAYS, SprintState, Status, TransitionError,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -102,6 +104,10 @@ pub enum StoreError {
 
     #[error("item {0} was reported again or left Review")]
     AutoReviewOver(String),
+
+    /// Only what is accepted without a human has to wait for them.
+    #[error("{}", AutoReview::OPEN_DEPENDENCIES.replace("{}", .0))]
+    OpenDependencies(String),
 
     #[error("review token for {0} does not match the reviewer's token")]
     ReviewTokenMismatch(String),

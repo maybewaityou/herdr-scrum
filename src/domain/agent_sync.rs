@@ -36,6 +36,11 @@ impl AgentStatus {
         value.map_or_else(|| Self::Other("unknown".to_string()), Self::parse)
     }
 
+    /// Whether the agent has ended its turn, or has yet to begin one.
+    pub fn is_at_rest(&self) -> bool {
+        matches!(self, Self::Done | Self::Idle)
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::Working => "working",

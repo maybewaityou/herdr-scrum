@@ -555,6 +555,20 @@ impl BoardView {
         self.reviews.get(&item_id).filter(|round| !given_up(round))
     }
 
+    /// The finalize round of an item, unless its Finalizer has stopped: see
+    /// [`Self::stopped_finalize`].
+    pub fn finalize(&self, item_id: i64) -> Option<&ItemFinalize> {
+        let finalize = self.finalizes.get(&item_id);
+        finalize.filter(|round| !round.has_stopped())
+    }
+
+    /// The finalize round of an item that needs the human, because its Finalizer has
+    /// stopped without a result. It does not need one who is at it.
+    pub fn stopped_finalize(&self, item: &Item) -> Option<&ItemFinalize> {
+        let finalize = self.finalizes.get(&item.id);
+        finalize.filter(|round| round.has_stopped() && !self.pending.contains_key(&item.key))
+    }
+
     /// The Automatic Review of an item, while it says more than the checks and
     /// the review that belong to it. It does not need a human who is at it.
     pub fn auto_review(&self, item: &Item) -> Option<&AutoReview> {
@@ -572,12 +586,18 @@ impl BoardView {
     }
 
     /// The note to show under an event in the history. The current Completion
-    /// Report has its own section, so it is not repeated.
+    /// Report and the last verdict have sections of their own, so they are not
+    /// repeated.
     pub fn history_note<'a>(&self, event: &'a ItemEvent) -> Option<&'a str> {
-        match self.completions.get(&event.item_id) {
-            Some(Completion::Reported { event_id, .. }) if *event_id == event.id => None,
-            _ => visible_event_note(event),
+        let reported = matches!(
+            self.completions.get(&event.item_id),
+            Some(Completion::Reported { event_id, .. }) if *event_id == event.id
+        );
+        let judged = self.review(event.item_id);
+        if reported || judged.is_some_and(|review| review.is_recorded_in(event)) {
+            return None;
         }
+        visible_event_note(event)
     }
 
     /// Go back to the top of the details once another item is selected.
@@ -729,6 +749,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "auto_accepted"
             | "auto_done_failed"
             | "finalize_failed"
+            | "finalize_stopped"
             | "rework_requested"
             | "auto_rework_requested"
             | "dod_checked"
