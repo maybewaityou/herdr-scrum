@@ -23,7 +23,7 @@ use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
 use crate::service::{
     BoardPane, RepoBoard, change_board_in_pane, edit_item_interactive, edit_text_interactive,
-    leave_board_pane, show_board_pane,
+    give_up_board_in_pane, leave_board_pane, show_board_pane,
 };
 use crate::store::Store;
 use crate::tui::app::App;
@@ -164,6 +164,9 @@ fn run_loop(
         changed |= app.poll_left_boards();
         changed |= app.reload_if_changed();
         changed |= app.view.advance_to(Timestamp::now());
+        if app.take_loss() {
+            give_up_pane(app);
+        }
 
         // To draw a long board takes time, which an idle one must not take.
         if changed {
@@ -244,6 +247,18 @@ fn do_what_was_asked_for(
         app.reload();
     }
     Ok(())
+}
+
+/// Have the shortcut in the repository of the deleted board open another window for the
+/// next board there, instead of bringing this one, which only says that it is deleted.
+fn give_up_pane(app: &mut App) {
+    if let Some(pane) = own_pane_id()
+        && let Err(error) = give_up_board_in_pane(&Herdr::new(), &pane)
+    {
+        let error = format!("{error:#}");
+        app.view
+            .error(status_text!("the shortcut may still lead here: {}", error));
+    }
 }
 
 /// Have the process and its pane belong to the board that has come on the screen in place

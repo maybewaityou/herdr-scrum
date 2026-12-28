@@ -323,7 +323,8 @@ which, and its tab is closed.
 
 `item prompt` sends a message to the agent already linked to an item
 and records a `prompted` event. `--from-file -` reads stdin. It fails when the
-item has no linked agent or its agent is in another Herdr session, and it does
+item has no linked agent or its agent is in
+[another Herdr session](#several-herdr-sessions), and it does
 **not** retry `agent_blocked` or `agent_prompt_stalled`; inspect the pane before
 resending. The TUI `p` key
 opens a form for the message and sends it in the background. If it does not arrive,
@@ -346,7 +347,8 @@ before all of them. If the agent is not running, it goes to the tab the agent wa
 in, then to its workspace. If the workspace is closed as well but the item's
 worktree still exists, the worktree is opened again. When there is nowhere to go,
 the message says why: the item has not been started, for example, its worktree
-was removed after the merge, or it is worked on in another Herdr session.
+was removed after the merge, or it is worked on in
+[another Herdr session](#several-herdr-sessions).
 
 ## How an item follows its agent
 
@@ -393,6 +395,13 @@ Automatic Review accepts or returns such an item, the line is in its tab and, as
 `item rework` begin with a new agent in this session, to which the item belongs from then
 on; the old agent goes on until you stop it. In `shared` mode the board has a workspace
 in each session.
+
+Once a session has ended, its agents, tabs and workspaces are gone, and nothing sends you
+there any more. There is no line about a tab that stays open, and no `tab_left_open` event.
+`item prompt` says that the session has ended and which commands bring the item a new agent
+in this one. `item focus` opens the item's worktree; without one, it says why there is
+nowhere to go. If nobody can tell whether the session has ended, as in a sandbox that hides
+the sockets of Herdr, it counts as one that still exists.
 
 What you start or link outside Herdr belongs to the session that the `herdr` command
 uses there: the default one, or the one that `HERDR_SESSION` names.

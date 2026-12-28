@@ -173,7 +173,13 @@ impl App {
         // What its workers still come to must not reach the view any more.
         (self.start_tx, self.start_rx) = mpsc::channel();
         (self.planner_tx, self.planner_rx) = mpsc::channel();
+        self.has_lost_board = true;
         true
+    }
+
+    /// Whether the board of this window has just turned out to be deleted.
+    pub fn take_loss(&mut self) -> bool {
+        std::mem::take(&mut self.has_lost_board)
     }
 
     /// In place of a deleted board: go to another one, or quit.
@@ -851,6 +857,7 @@ mod tests {
                 assert!(tick(&mut app), "the screen changes");
             }
             assert_eq!(app.view.open_modals(), [Modal::Deleted]);
+            assert!(app.take_loss() && !app.take_loss(), "it is lost once");
             assert!(titles(&app).is_empty() && app.view.marked.is_empty());
             assert!(app.view.show_details, "the panel belongs to the window");
 
@@ -863,6 +870,7 @@ mod tests {
             assert!(titles(&app).is_empty() && !app.should_quit);
             assert_eq!(other.data_version().expect("version"), version);
             assert!(!asked.exists(), "nobody looks after its agents");
+            assert!(!app.take_loss());
 
             // The new one is a board like any other, and nothing of the old one is on it.
             press(&mut app, "o");
@@ -927,6 +935,7 @@ mod tests {
             tick(&mut app);
 
             assert!(!app.view.is_deleted && app.left.is_empty(), "{place:?}");
+            assert!(!app.take_loss(), "the window shows another one");
             let mut listed = app.view.boards.iter();
             let listed = listed.find(|board| board.label == place.0);
             let listed = listed.expect("the new board");

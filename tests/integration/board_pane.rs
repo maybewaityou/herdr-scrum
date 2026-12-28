@@ -1,26 +1,44 @@
 //! `board --overlay`, the command behind the plugin's "open board" action.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::all_boards::switch;
 use crate::common::*;
+use crate::screen::Screen;
 
 /// A user in Herdr, who starts in pane `w1:p1`. Panes that the plugin opens
 /// count up from `w1:p2`.
 struct Desk {
-    root: tempfile::TempDir,
+    root: PathBuf,
     herdr: PathBuf,
     log: PathBuf,
+    /// Removes the directory, if that is not up to somebody else.
+    _temp: Option<tempfile::TempDir>,
 }
 
 impl Desk {
     fn new() -> Self {
-        let root = tempfile::tempdir().expect("tempdir");
-        let (herdr, log) = fake_herdr(root.path());
-        let desk = Self { root, herdr, log };
+        let temp = tempfile::tempdir().expect("tempdir");
+        fake_herdr(temp.path());
+        let root = temp.path().to_path_buf();
+        Self {
+            _temp: Some(temp),
+            ..Self::around(&root)
+        }
+    }
+
+    /// With the fake herdr that is in `root` already.
+    fn around(root: &Path) -> Self {
+        let desk = Self {
+            root: root.to_path_buf(),
+            herdr: root.join("herdr"),
+            log: root.join("herdr.log"),
+            _temp: None,
+        };
         desk.add_pane("w1:p1", "w1:t1");
         desk.go_to("w1:t1");
         desk
@@ -51,13 +69,13 @@ impl Desk {
     }
 
     fn press_with(&self, project: &str, context: &Value) -> String {
-        let cwd = self.root.path().join(project);
+        let cwd = self.root.join(project);
         fs::create_dir_all(&cwd).expect("project dir");
         let output = herdr_scrum()
             .args(["board", "--overlay"])
             .current_dir(&cwd)
-            .env("HERDR_PLUGIN_STATE_DIR", self.root.path().join("state"))
-            .env("HERDR_PLUGIN_CONFIG_DIR", self.root.path().join("config"))
+            .env("HERDR_PLUGIN_STATE_DIR", self.root.join("state"))
+            .env("HERDR_PLUGIN_CONFIG_DIR", self.root.join("config"))
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             .env("HERDR_PLUGIN_CONTEXT_JSON", context.to_string())
@@ -83,9 +101,9 @@ impl Desk {
         let mut board = herdr_scrum();
         board
             .arg("board")
-            .current_dir(self.root.path().join(project))
-            .env("HERDR_PLUGIN_STATE_DIR", self.root.path().join("state"))
-            .env("HERDR_PLUGIN_CONFIG_DIR", self.root.path().join("config"))
+            .current_dir(self.root.join(project))
+            .env("HERDR_PLUGIN_STATE_DIR", self.root.join("state"))
+            .env("HERDR_PLUGIN_CONFIG_DIR", self.root.join("config"))
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             .env("HERDR_PANE_ID", opened_in)
@@ -371,7 +389,7 @@ fn the_config_decides_whether_the_board_opens_with_the_details() {
         ("", "iq", true),
         ("[ui]\ndetails = true\n", "q", true),
     ] {
-        write_config(&desk.root.path().join("config"), config);
+        write_config(&desk.root.join("config"), config);
         let output = desk.run_board("alpha", "w1:p2", keys);
         // Without an item only the panel has this word; the footer does not.
         assert_eq!(output.contains("Details"), shown, "{config:?} {keys}");
@@ -413,11 +431,11 @@ fn every_board_has_its_own_pane() {
 #[test]
 fn a_worktree_shows_the_board_of_its_repository() {
     let desk = Desk::new();
-    let project = desk.root.path().join("alpha");
+    let project = desk.root.join("alpha");
     fs::create_dir(&project).expect("project dir");
     git_init(&project);
     for worktree in ["alpha-s-1", "alpha-s-2"] {
-        let path = desk.root.path().join(worktree);
+        let path = desk.root.join(worktree);
         let path = path.to_str().expect("utf-8");
         git_run(&project, &["worktree", "add", "--quiet", path]);
     }
@@ -528,8 +546,39 @@ fn the_shortcut_prefers_the_board_in_the_tab() {
     assert_eq!(desk.calls("plugin pane open"), 3);
 }
 
+/// The next board of a repository has the slug of the deleted one. The window of that one
+/// is still a board, in which the human can go on with another.
+#[test]
+fn the_shortcut_does_not_bring_the_window_of_a_deleted_board() {
+    let mut window = Screen::open_in(Some("w1:p2"), "");
+    let desk = Desk::around(window.root());
+    desk.add_pane("w4:p1", "w4:t1");
+    let said = desk.press("project");
+    assert!(said.contains("opened project in w1:p2"), "{said}");
+    window.wait_to_see("first");
+    window.scrum_in("web", &["item", "new", "a new page", "--json"]);
+
+    window.scrum(&["boards", "delete", "project", "--yes", "--json"]);
+    window.wait_to_see("project has been deleted");
+    let said = desk.press("project");
+    assert!(said.contains("opened project in w1:p3"), "{said}");
+    let marks = [("w1:p2", "board:deleted"), ("w1:p3", "project")];
+    assert_eq!(shown_in(&desk), pairs(&marks));
+
+    switch(&mut window, "web");
+    desk.go_to("w4:t1");
+    let said = desk.press("web");
+    assert!(said.contains("moved web here"), "{said}");
+    assert_eq!(desk.calls("plugin pane open"), 2);
+    let shown: Vec<String> = shown_in(&desk)
+        .into_iter()
+        .map(|(_, board)| board)
+        .collect();
+    assert_eq!(shown, ["project", "web"]);
+}
+
 /// `herdr-scrum board` also runs in a pane of the user's own. The shortcut never takes
-/// that one away.
+/// that one away, also not once its board is deleted.
 #[test]
 fn a_pane_that_the_shortcut_did_not_open_stays_unmarked() {
     let desk = Desk::new();
@@ -540,4 +589,12 @@ fn a_pane_that_the_shortcut_did_not_open_stays_unmarked() {
     desk.run_board("alpha", "w1:p1", "oj\rq");
 
     assert_eq!(shown_in(&desk), before);
+
+    let window = Screen::open_in(Some("w1:p1"), "");
+    let desk = Desk::around(window.root());
+    window.wait_to_see("first");
+    window.scrum(&["boards", "delete", "project", "--yes", "--json"]);
+    window.wait_to_see("project has been deleted");
+    assert_eq!(shown_in(&desk), []);
+    assert_eq!(desk.calls("pane get"), 1, "it has looked");
 }

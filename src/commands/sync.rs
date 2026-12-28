@@ -100,6 +100,12 @@ fn with_flags(config: &Config, args: &SyncArgs) -> Config {
     config
 }
 
+/// The board that a `sync` was started for does not exist any more. A new board may have
+/// its id by now, and its slug as well.
+#[derive(Debug, thiserror::Error)]
+#[error("board {0} has been deleted; there is nothing left to sync")]
+struct BoardDeleted(String);
+
 /// The boards one `sync` covers.
 enum Target {
     Board(Box<Board>),
@@ -108,8 +114,13 @@ enum Target {
 }
 
 impl Target {
+    /// The boards as they are now. Every poll asks anew, because a board can be deleted
+    /// at any time; for a single one, that is the error [`BoardDeleted`].
     fn boards(&self, store: &Store) -> anyhow::Result<Vec<Board>> {
         match self {
+            Target::Board(board) if !store.has_board(board)? => {
+                Err(BoardDeleted(board.slug.clone()).into())
+            }
             Target::Board(board) => Ok(vec![(**board).clone()]),
             Target::AllBoards => Ok(store.list_boards()?),
         }
@@ -214,8 +225,8 @@ pub(super) fn review_warnings(
         .collect()
 }
 
-/// Poll forever. A transient Herdr failure is reported and retried instead of
-/// killing the watcher.
+/// Poll forever, or until the only board is deleted. A transient Herdr failure is
+/// reported and retried instead of killing the watcher.
 ///
 /// Every poll is its own operation and re-reads the plugin config, so edits
 /// (workspace mode, timebox, notifications, facilitator) apply without
@@ -262,6 +273,7 @@ fn watch(
                     }
                 }
             }
+            Err(error) if error.is::<BoardDeleted>() => return Err(error),
             Err(error) => eprintln!("sync: {error:#}"),
         }
         polls += 1;

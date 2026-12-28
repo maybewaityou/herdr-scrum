@@ -155,13 +155,13 @@ Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每
 
 ## 给 Agent 发消息
 
-`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在另一个 Herdr 会话里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 ## 跳到工作项的 Agent
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在另一个 Herdr 会话里。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里。
 
 ## 工作项怎样跟随 Agent
 
@@ -178,6 +178,8 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 在[合并队列](review-and-merge.zh-CN.md#一次只合并一项)里的工作项,轮到时在它所属的会话里合并,由那里的下一次同步开始。如果两分钟内没有同步,后面的工作项先合并;它保留自己的位置,等它的会话里有同步时再开始。在[启动队列](#排队启动)里的工作项按同样的规则在你排队时所在的会话里启动。那个会话已经结束时,两种队列都不用等它:轮到这一项时,由最先发现的会话合并或启动它。
 
 每个会话都从 1 开始给工作区、标签页和窗格编号,所以工作项在另一个会话里的东西不会被碰:在这里完成、取消、归档、转移工作项,取消它的关联,或关闭它所在的冲刺时,它的标签页保持打开,也不写徽章,并有一行提示(例如 `the tab of S-1 stays open in the Herdr session work`)说明要到哪个会话里关闭。自动审核接受或退回这样的工作项时,这行提示写在它的标签页里,也作为 `tab_left_open` 事件留在工作项的历史和详情里。`item prompt` 和 `item focus` 只说明在哪个会话。`item start` 和 `item rework` 会在当前会话里启动新的 Agent,工作项从此属于当前会话;原来的 Agent 会继续运行,直到你停止它。`shared` 模式下,看板在每个会话里各有一个工作区。
+
+会话结束后,它的 Agent、标签页和工作区都已经不在,看板也就不再叫你到那里去:不再提示标签页没有关闭,也不记录 `tab_left_open` 事件;`item prompt` 说明那个会话已经结束,并给出在当前会话里为工作项启动新 Agent 的命令;`item focus` 打开工作项的 worktree,没有 worktree 时说明为什么没有地方可跳。无法判断会话是否已经结束时(例如沙箱看不到 Herdr 的 socket),仍按会话还在处理。
 
 在 Herdr 之外启动或关联的工作项,属于 `herdr` 命令在那里使用的会话:默认会话,或 `HERDR_SESSION` 指定的会话。
 

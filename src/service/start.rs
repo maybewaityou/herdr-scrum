@@ -442,9 +442,9 @@ fn launch(
     let mut item = item.clone();
     let mut left_open = LeftOpen::default();
     if item.agent_name.is_some() || item.pane_id.is_some() || item.tab_id.is_some() {
-        if let Some(session) = store.other_session_of_item(item.id)? {
+        if let Some(socket) = store.other_session_of_item(item.id)? {
             // Over there it may even be alive. It is not asked, and its tab stays.
-            left_open.add(&item, &session);
+            left_open.add(&herdr, &item, &socket);
         } else {
             if linked_agent_alive(&herdr, &item) {
                 let or_none = |name: Option<String>| name.unwrap_or_else(|| "-".to_string());

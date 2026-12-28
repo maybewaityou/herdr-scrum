@@ -1,7 +1,9 @@
-//! The keys of the board on an item whose agent is in another Herdr session. There,
-//! its ids are those of somebody else.
+//! The keys of the board on an item whose agent is in another Herdr session, or was in
+//! one that has ended. There, its ids are those of somebody else.
 
 use std::fs;
+use std::os::unix::net::UnixListener;
+use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -23,6 +25,31 @@ const HINT: [&str; 2] = [
 
 /// What the human does on the board.
 type Keys<'a> = &'a dyn Fn(&mut App);
+
+/// Where the agent of S-1 was started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Session {
+    This,
+    /// Another one, `work`.
+    Work,
+    /// The same, which does not exist any more.
+    WorkUntilItEnded,
+}
+
+impl Session {
+    /// Its socket, if it is not this one. The session exists for as long as the listener.
+    fn open(self, dir: &Path) -> (Option<String>, Option<UnixListener>) {
+        if self == Self::This {
+            return (None, None);
+        }
+        let socket = dir.join("sessions/work/herdr.sock");
+        fs::create_dir_all(socket.parent().expect("a directory")).expect("mkdir");
+        let _ = fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket).expect("listen");
+        let socket = socket.to_string_lossy().into_owned();
+        (Some(socket), (self == Self::Work).then_some(listener))
+    }
+}
 
 /// A board with S-1 in progress, in an active sprint.
 fn board(socket: Option<&str>) -> App {
@@ -47,15 +74,16 @@ fn board(socket: Option<&str>) -> App {
 
 /// What the board says after `act`, in English and in Chinese, and whether Herdr was
 /// told to close the tab of S-1 or to change its badges.
-fn said(socket: Option<&str>, act: impl Fn(&mut App)) -> ([String; 2], [bool; 2]) {
+fn said(session: Session, act: impl Fn(&mut App)) -> ([String; 2], [bool; 2]) {
     let dir = tempfile::tempdir().expect("dir");
+    let (socket, _listener) = session.open(dir.path());
     let log = dir.path().join("log");
     // Without a pane of the board in it, a tab can be closed.
     let no_panes = r#"echo '{"result":{"panes":[]}}'"#;
     let herdr = format!("echo \"$*\" >> '{}'; {no_panes}", log.display());
     let say = || {
         herdr_running(dir.path(), &herdr);
-        let mut app = board(socket);
+        let mut app = board(socket.as_deref());
         act(&mut app);
         app.view.status.to_string()
     };
@@ -135,25 +163,27 @@ fn what_ends_the_work_says_where_the_tab_stays_open() {
         ("reload", &reload_overdue),
     ];
     for (name, act) in ways {
-        let (texts, is_called) = said(Some("/sessions/work/herdr.sock"), act);
+        let (texts, is_called) = said(Session::Work, act);
         for (text, hint) in texts.iter().zip(HINT) {
             assert!(text.contains(hint), "{name}: {text}");
             assert_eq!(text.matches("work").count(), 1, "{name}: {text}");
         }
         assert_eq!(is_called, [false, false], "{name}");
 
-        let (texts, is_called) = said(None, act);
-        for (text, hint) in texts.iter().zip(HINT) {
-            assert!(!text.contains(hint), "{name}: {text}");
+        for (session, closes) in [(Session::This, true), (Session::WorkUntilItEnded, false)] {
+            let (texts, is_called) = said(session, act);
+            for (text, hint) in texts.iter().zip(HINT) {
+                assert!(!text.is_empty() && !text.contains(hint), "{name}: {text}");
+            }
+            assert_eq!(is_called, [closes, closes], "{name} {session:?}");
         }
-        assert_eq!(is_called, [true, true], "{name}");
     }
 }
 
 /// A start or a rework from here takes the item over.
 #[test]
 fn a_new_agent_leaves_the_tab_of_the_old_one_open() {
-    let (texts, _) = said(Some("/sessions/work/herdr.sock"), |app| {
+    let (texts, _) = said(Session::Work, |app| {
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
         let mode = app.workspace_mode();
         let started = StartOutcome {
@@ -179,7 +209,7 @@ fn a_new_agent_leaves_the_tab_of_the_old_one_open() {
 #[test]
 fn the_focus_does_not_go_to_somebody_else() {
     let focus = |app: &mut App| press(app, &[KeyCode::Char('f')]);
-    let (texts, _) = said(Some("/sessions/work/herdr.sock"), focus);
+    let (texts, _) = said(Session::Work, focus);
     assert_eq!(
         texts,
         [
@@ -187,10 +217,46 @@ fn the_focus_does_not_go_to_somebody_else() {
             "S-1 的 Agent 在 Herdr 会话 work 里",
         ]
     );
+    let (texts, _) = said(Session::WorkUntilItEnded, focus);
+    assert_eq!(
+        texts,
+        [
+            "S-1: its Herdr session work has ended, and it has no worktree",
+            "S-1 所在的 Herdr 会话 work 已结束，它也没有 worktree",
+        ]
+    );
+}
+
+/// The numbers of its tab and its workspace are those of somebody else by now.
+#[test]
+fn the_focus_goes_to_the_worktree_of_an_item_whose_session_has_ended() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (socket, _) = Session::WorkUntilItEnded.open(dir.path());
+    let log = dir.path().join("log");
+    let worktree = r#"{"path":"/wt","branch":"scrum/demo/s-1","is_linked_worktree":true}"#;
+    let herdr = format!(
+        "echo \"$*\" >> '{}'; echo '{{\"result\":{{\"worktrees\":[{worktree}]}}}}'",
+        log.display()
+    );
+    herdr_running(dir.path(), &herdr);
+    let mut app = board(socket.as_deref());
+    app.board.repo_root = Some(dir.path().to_string_lossy().into_owned());
+
+    press(&mut app, &[KeyCode::Char('f')]);
+
+    let text = "S-1: its agent is not running; reopened its worktree";
+    assert_eq!(app.view.status, text);
+    let calls = fs::read_to_string(&log).expect("calls");
+    let focused: Vec<&str> = calls.lines().filter(|it| it.contains("focus")).collect();
+    assert!(
+        matches!(focused[..], [call] if call.starts_with("worktree open ")
+            && call.contains(" --path /wt ")),
+        "{calls}"
+    );
 }
 
 #[test]
-fn a_message_is_refused_with_the_session_to_go_to() {
+fn a_message_is_refused_with_what_to_do_instead() {
     let prompt = |app: &mut App| {
         let result = crate::service::prompt_item(&mut app.store, &app.board, "S-1", "go on", None);
         let key = "S-1".to_string();
@@ -199,12 +265,22 @@ fn a_message_is_refused_with_the_session_to_go_to() {
             .expect("send");
         app.poll_start_results();
     };
-    let (texts, _) = said(Some("/sessions/work/herdr.sock"), prompt);
+    let (texts, _) = said(Session::Work, prompt);
     assert_eq!(
         texts,
         [
             "prompt S-1: the agent of S-1 is in the Herdr session work; go on there",
             "S-1 的消息：S-1 的 Agent 在 Herdr 会话 work 里；请到那里操作",
+        ]
+    );
+    let (texts, _) = said(Session::WorkUntilItEnded, prompt);
+    assert_eq!(
+        texts,
+        [
+            "prompt S-1: the agent of S-1 is gone: its Herdr session work has ended; \
+             move it to Ready (m), then s starts a new one",
+            "S-1 的消息：S-1 的 Agent 已经不在：它所在的 Herdr 会话 work 已结束；\
+             请先把它移到“就绪”（m），再按 s 启动新的 Agent",
         ]
     );
 }

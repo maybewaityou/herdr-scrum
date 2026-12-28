@@ -226,7 +226,10 @@ reads stdin; passing both a message and `--from-file` is an error.
 
 - The item must have an `agent_name`; otherwise the command fails and writes
   nothing. Run `item start` or `item link --agent` first.
-- It also fails if the agent is in another Herdr session, and names that session.
+- It also fails if the agent is in another Herdr session, and names that session. If that
+  session has ended, it names the commands that bring the item a new agent in this one,
+  depending on the status: `item rework` in Review, otherwise `item start` once the item is
+  Ready again.
 - `agent_blocked` and `agent_prompt_stalled` are returned as errors and are
   **not** retried. Inspect the pane before sending again.
 - `--capture` (optional line count, default 40) also records the agent's
@@ -249,7 +252,8 @@ if needed.
   and `target` (the agent name, the Herdr id or the worktree path).
 - With nowhere to go it exits with status 1 and says why: the item has not been
   started, its worktree is gone after the merge, everything is closed, or it is worked on
-  in another Herdr session.
+  in another Herdr session. If that session has ended, only the item's worktree is left to
+  go to.
 - It changes nothing on the board.
 
 ### Cross-board transfer
@@ -1058,6 +1062,8 @@ gives it right away and `item finalize finish --json` has it in `warnings`. `ite
 and `item rework` begin with a new agent in this session and give the same warning. When
 Automatic Review accepts or returns such an item, nobody may see what it prints, so the
 history has the warning too, as a `tab_left_open` event (`item show --json` → `.events`).
+Once the other session has ended, nothing is open there any more, so there is neither a
+warning nor an event.
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
@@ -1065,7 +1071,8 @@ change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
 TUI applied first. `--capture` records recent agent output for every item whose
 status changed (`agent_output` event, 2 KB cap). It ends when nobody reads its output any
-more, also while idle. Agents should not run `--watch` and should not poll `sync` in a loop.
+more, also while idle, and with exit status 1 once its board is deleted; with `--all-boards`
+it goes on with the others. Agents should not run `--watch` and should not poll `sync` in a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
 them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the

@@ -16,7 +16,7 @@ fn two_boards() -> Screen {
 }
 
 /// Go to the other of two boards.
-fn switch(board: &mut Screen, to: &str) {
+pub fn switch(board: &mut Screen, to: &str) {
     board.send("o");
     board.wait_to_see("Boards · ");
     // It is above or below the selected one, and the selection goes around.

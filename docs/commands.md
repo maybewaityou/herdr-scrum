@@ -391,7 +391,8 @@ or waits in the [merge queue](review-and-merge.md#one-merge-at-a-time), and whil
 the texts is open in an editor. The command names them all. It is also refused if the
 configuration file cannot be read, because the directory for backups is not known then.
 
-A window that has the board open [says that it is deleted](board.md#all-boards).
+A window that has the board open [says that it is deleted](board.md#all-boards), and a
+[`sync --watch`](facilitator-and-notifications.md#sync---watch) on it ends.
 
 The files, branches and worktrees of the repository stay, and so do workspaces that are
 open in Herdr and the `[boards.<slug>]` settings, which `doctor` points out. The next

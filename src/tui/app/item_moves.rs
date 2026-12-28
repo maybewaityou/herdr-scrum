@@ -1,7 +1,5 @@
 //! Moving items: status moves, ranking, marks, batch moves, archiving and undo.
 
-use std::slice;
-
 use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use crate::domain::{Item, Status, allowed_transitions};
@@ -9,7 +7,7 @@ use crate::herdr::Herdr;
 use crate::service::moves;
 use crate::service::{
     LeftOpen, MoveOptions, MoveOutcome, move_many, move_one, refresh_workspace_summary,
-    release_items,
+    release_item,
 };
 use crate::store::ReorderTarget;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -266,9 +264,8 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    let released = slice::from_ref(&before);
                     let mode = self.workspace_mode();
-                    left_open.append(release_items(&herdr, &self.store, released, mode));
+                    release_item(&herdr, &self.store, &before, mode, &mut left_open);
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()
                         || item.pane_id.is_some()

@@ -267,7 +267,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A window whose board is deleted says so. From there, `o` goes to another board and `q`
   quits. Without this it would look like an empty board, and later show and change the
   items of a new board that has got the same number in the database. To tell the two apart,
-  `created_at` of a new board has microseconds, also in `boards --json`.
+  `created_at` of a new board has microseconds, also in `boards --json`. The shortcut does
+  not bring such a window for the next board of the same repository, but opens another one,
+  until you go to another board in it.
+- `sync --watch` ends when its board is deleted: it says so at the next poll and exits with
+  status 1. It would go on with the new board that has got the same number, under the name
+  and with the settings of the old one. With `--all-boards` it goes on with the others.
 - Items can start by themselves. `item start S-1 S-2 S-3 --queue` starts what can start now
   and puts the rest into a start queue. Each of them starts once everything it depends on is
   Done and fewer items are In Progress than `[wip_limits] in_progress` allows; without that
@@ -750,12 +755,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   where; on the command line it is a warning on stderr. When Automatic Review accepts or
   returns such an item, the history (`tab_left_open`) and the details keep the line. Within
   one session, and for items that were started before sessions were recorded, nothing
-  changes.
+  changes. If the other session has ended, its tabs are gone with it, so neither the line
+  nor the event appears.
 - From another session, `item prompt` and `p` refuse to send a message, which could reach
-  somebody else's agent, and `item focus` and `f` say in which session the item is. Start
-  and Rework begin with a new agent, as before, and no longer ask or close what has the
-  same numbers here. A Finalizer or a tab for checks is not opened in somebody else's
-  workspace. `item link` drops what the item had in the other session.
+  somebody else's agent, and `item focus` and `f` say in which session the item is. If that
+  session has ended, the former say how the item gets a new agent in this one, and the
+  latter open the worktree of the item, or say that it has none. Start and Rework begin with
+  a new agent, as before, and no longer ask or close what has the same numbers here. A
+  Finalizer or a tab for checks is not opened in somebody else's workspace. `item link` drops
+  what the item had in the other session.
 - In `shared` mode a board has one workspace in each Herdr session. It used to take a
   workspace of another session with the same number for its own, renamed it, opened tabs
   in it and wrote its summary there. The database moves to schema v30, which records the

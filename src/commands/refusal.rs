@@ -2,6 +2,7 @@
 
 use anyhow::anyhow;
 
+use crate::domain::Status;
 use crate::service::{NotStartable, Refusal, Unsaved};
 use crate::store::StoreError;
 
@@ -97,6 +98,22 @@ fn explained(error: &anyhow::Error) -> Option<String> {
              or pass --force to skip the merge/cleanup gate"
             .to_string(),
         Refusal::InAnotherSession { .. } => "; run this command there".to_string(),
+        Refusal::SessionEnded { key, status, .. } => match status {
+            Status::Review => {
+                format!("\n`item rework {key} \"...\"` sends the message to a new agent here")
+            }
+            Status::Ready => format!("\n`item start {key}` starts a new one here"),
+            Status::Backlog | Status::InProgress => {
+                format!("\n`item move {key} ready` and `item start {key}` start a new one here")
+            }
+            Status::Blocked => format!(
+                "\n`item unblock {key}`, `item move {key} ready` and `item start {key}` \
+                 start a new one here"
+            ),
+            Status::Done | Status::Cancelled => {
+                format!("\n`item link {key} --agent <name>` links it to one here")
+            }
+        },
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")
         }

@@ -228,6 +228,8 @@ pub struct App {
     is_left: bool,
     /// The human has just come here from another board; see `take_arrival`.
     has_arrived: bool,
+    /// The open board is deleted, which has only just come out; see `take_loss`.
+    has_lost_board: bool,
     /// The last scroll with the wheel, which may still go on.
     scroll: Option<Scroll>,
     /// The last click, while a second one can still make it a double click.
@@ -291,6 +293,7 @@ impl App {
             left: HashMap::new(),
             is_left: false,
             has_arrived: false,
+            has_lost_board: false,
             scroll: None,
             last_click: None,
         }

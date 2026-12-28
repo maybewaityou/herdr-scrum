@@ -1,11 +1,17 @@
 //! `sync`: applying agent status, notifications and automatic backups.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
 
-use serde_json::Value;
+use rustix::fs::OFlags;
+use serde_json::{Value, json};
 
-use crate::common::{fake_herdr, list_agent, scrum_json, scrum_json_with_fake, write_script};
+use crate::common::{
+    fake_herdr, herdr_scrum, list_agent, scrum_json, scrum_json_with_fake, wait_until, write_script,
+};
 
 #[test]
 fn m2_sync_applies_agent_status() {
@@ -411,4 +417,103 @@ fn m7_sync_writes_an_automatic_backup() {
     );
     let count = fs::read_dir(&backup_dir).expect("backup dir").count();
     assert_eq!(count, 1);
+}
+
+/// Run `sync --watch` with `more` in a repository whose board is deleted after the first
+/// poll. At the next one there is a new board, with the same id, slug and keys, and with an
+/// item whose agent waits for an approval. Returns how the watcher ended, and that item
+/// before and after the poll.
+fn watch_while_the_board_is_replaced(more: &[&str]) -> (Output, Value, Value) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = |name: &str| temp.path().join(name);
+    let (herdr, log) = fake_herdr(temp.path());
+    fs::create_dir(path("api")).expect("project dir");
+    let run = |args: &[&str]| {
+        let args = [args, &["--json"]].concat();
+        let (state, config, api) = (path("state"), path("config"), path("api"));
+        scrum_json_with_fake(&state, &config, &api, &herdr, &log, None, &args)
+    };
+    let new_board = || {
+        run(&["item", "new", "work"]);
+        run(&["item", "move", "S-1", "ready"]);
+        run(&["item", "move", "S-1", "in-progress"]);
+        run(&["item", "link", "S-1", "--pane", "w1:p7", "--agent", "dev"]);
+        let board = &run(&["boards"])[0];
+        json!([board["id"], board["slug"]])
+    };
+    let old = new_board();
+
+    // The watcher reads its configuration when it starts and at the beginning of every
+    // later poll. This one makes it wait until somebody writes it.
+    fs::create_dir(path("its-config")).expect("config dir");
+    let config = path("its-config").join("config.toml");
+    let made = Command::new("mkfifo").arg(&config).status();
+    assert!(made.expect("run mkfifo").success());
+    let once_it_reads = || -> File {
+        let mut end = None;
+        wait_until("the watcher reads its configuration", || {
+            let mut fifo = File::options();
+            fifo.write(true);
+            fifo.custom_flags(OFlags::NONBLOCK.bits().cast_signed());
+            end = fifo.open(&config).ok();
+            end.is_some()
+        });
+        end.expect("a reader")
+    };
+    let its_log = path("its-herdr.log");
+    list_agent(&its_log, "dev", "w1:p7", "working");
+    let watcher = herdr_scrum()
+        .args(["sync", "--watch", "--interval", "1s", "--polls", "2"])
+        .args(more)
+        .current_dir(path("api"))
+        .env("HERDR_PLUGIN_STATE_DIR", path("state"))
+        .env("HERDR_PLUGIN_CONFIG_DIR", path("its-config"))
+        .env("HERDR_BIN_PATH", &herdr)
+        .env("FAKE_HERDR_LOG", &its_log)
+        .env_remove("HERDR_PANE_ID")
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("watch");
+    drop(once_it_reads());
+    wait_until("the first poll", || {
+        let calls = fs::read_to_string(&its_log).or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => Ok(String::new()),
+            _ => Err(error),
+        });
+        calls.expect("its calls").contains("agent list")
+    });
+
+    let second_poll = once_it_reads();
+    run(&["item", "unlink", "S-1"]);
+    run(&["boards", "delete", "api", "--yes"]);
+    assert_eq!(new_board(), old);
+    list_agent(&its_log, "dev", "w1:p7", "blocked");
+    let before = run(&["item", "show", "S-1"]);
+    drop(second_poll);
+    let output = watcher.wait_with_output().expect("wait");
+    (output, before, run(&["item", "show", "S-1"]))
+}
+
+#[test]
+fn a_watcher_ends_with_its_board_and_leaves_the_next_one_alone() {
+    let (output, before, after) = watch_while_the_board_is_replaced(&[]);
+    let [stdout, stderr] = [output.stdout, output.stderr].map(|it| String::from_utf8(it).unwrap());
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    let reason = "Error: board api has been deleted; there is nothing left to sync\n";
+    assert_eq!(stderr, reason);
+    assert_eq!(stdout, "watching api every 1s · Ctrl-C to stop\n");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_watcher_of_all_boards_goes_on_with_the_next_one() {
+    let (output, before, after) = watch_while_the_board_is_replaced(&["--all-boards"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    let change = "[api] S-1: In Progress -> Blocked (agent blocked)";
+    assert!(stdout.contains(change), "{stdout}");
+    assert_eq!(before["item"]["status"], "in_progress");
+    assert_eq!(after["item"]["status"], "blocked");
 }

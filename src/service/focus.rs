@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::boot::waiting_agent;
+use super::queue::has_ended;
 use super::start::{item_label, worktree_branch};
 use crate::config::session_name;
 use crate::domain::{Board, FinalizeState, Item, ItemFinalize, ItemReview, Message, Status};
@@ -58,6 +59,12 @@ pub enum FocusError {
     Herdr(#[from] HerdrError),
 }
 
+impl From<Nowhere> for FocusError {
+    fn from(reason: Nowhere) -> Self {
+        Self::Nowhere(reason)
+    }
+}
+
 /// Why there is no place to jump to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Nowhere {
@@ -76,6 +83,12 @@ pub enum Nowhere {
     },
     /// Its ids lead to somebody else here.
     InAnotherSession {
+        key: String,
+        session: String,
+    },
+    /// Everything that it had was in a Herdr session that no longer exists, and it has no
+    /// worktree.
+    SessionEnded {
         key: String,
         session: String,
     },
@@ -98,6 +111,10 @@ impl Nowhere {
             }
             Self::InAnotherSession { key, session } => Message::new(
                 "{} is worked on in the Herdr session {}",
+                [key.clone(), session.clone()],
+            ),
+            Self::SessionEnded { key, session } => Message::new(
+                "{}: its Herdr session {} has ended, and it has no worktree",
                 [key.clone(), session.clone()],
             ),
         }
@@ -166,7 +183,8 @@ impl Seat {
 }
 
 /// Focus the agent that works on `key`. If it is not running, focus the tab or
-/// workspace it was in, or else the item's worktree, reopened if necessary.
+/// workspace it was in, or else the item's worktree, reopened if necessary. If its Herdr
+/// session has ended, only the worktree is left.
 pub fn focus_item(
     store: &Store,
     herdr: &Herdr,
@@ -179,14 +197,18 @@ pub fn focus_item(
     let mut seat = Seat::of(store, &item)?;
     // Nothing goes on before that one has an answer.
     let waiting = waiting_agent(herdr, board, &item).and_then(|agent| agent.name);
+    let mut ended = None;
     if let Some(socket) = seat.elsewhere.take().filter(|_| !seat.is_empty()) {
+        let session = session_name(&socket);
         if waiting.is_none() {
-            return Err(FocusError::Nowhere(Nowhere::InAnotherSession {
-                key: item.key,
-                session: session_name(&socket),
-            }));
+            if !has_ended(herdr, &socket) {
+                let key = item.key;
+                return Err(Nowhere::InAnotherSession { key, session }.into());
+            }
+            ended = Some(session);
         }
-        (seat.tab, seat.workspace) = (None, None);
+        // Over here, all of them are somebody else's.
+        (seat.agent, seat.tab, seat.workspace) = (None, None, None);
     }
     if waiting.is_some() {
         seat.agent = waiting;
@@ -236,7 +258,11 @@ pub fn focus_item(
         }
     }
     listed?;
-    Err(FocusError::Nowhere(nowhere(store, &item, &seat)?))
+    if let Some(session) = ended {
+        let key = item.key;
+        return Err(Nowhere::SessionEnded { key, session }.into());
+    }
+    Err(nowhere(store, &item, &seat)?.into())
 }
 
 /// `false` when what should have the focus no longer exists.

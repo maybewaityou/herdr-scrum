@@ -60,9 +60,9 @@ pub fn prompt_item(
             "{key} has no linked agent; run `item start {key}` or `item link {key} --agent <name>` first"
         )
     })?;
-    guard_this_session(store, &item)?;
-
     let herdr = Herdr::new();
+    guard_this_session(&herdr, store, &item)?;
+
     herdr
         .agent_prompt(&agent, message)
         .map_err(|error| anyhow!("cannot send the prompt to {agent}: {}", error.reason()))?;
