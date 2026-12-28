@@ -809,6 +809,7 @@ translations! {
         "unlabeled" => "未标记",
         "unassigned" => "未分配",
         "No items to show." => "没有可显示的工作项。",
+        "No items here match the filter." => "这里没有匹配过滤条件的工作项。",
         "Swimlanes need a wider window." => "窗口太窄,无法显示泳道图。",
         "No status history yet. Items appear once they are in the sprint." => {
             "尚无状态历史。工作项进入冲刺后才会出现。"

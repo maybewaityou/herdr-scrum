@@ -1,20 +1,30 @@
-use anyhow::Context;
+use std::io::{IsTerminal, Write};
+
+use anyhow::{Context, bail};
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
 use serde::Serialize;
 
-use crate::cli::{BoardsArgs, BoardsCommand, BoardsRenameArgs, BoardsTargetArgs, GoalCommand};
+use crate::cli::{
+    BoardsArgs, BoardsCommand, BoardsDeleteArgs, BoardsRenameArgs, BoardsTargetArgs, GoalCommand,
+};
 use crate::commands::context::{Ctx, open_board, resolve_board};
-use crate::config::Config;
+use crate::commands::refusal::with_advice;
+use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
-use crate::service::{BoardOverview, board_overview, missing_repo};
-use crate::store::Store;
+use crate::service::{
+    Backups, BoardOverview, automatic_backups, board_overview, delete_board, missing_repo,
+    shell_quote,
+};
+use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::tui::ui::padded;
 
 pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
         Some(BoardsCommand::Rename(rename)) => rename_board(rename, ctx),
         Some(BoardsCommand::Archive(target)) => set_archived(target, ctx, true),
         Some(BoardsCommand::Unarchive(target)) => set_archived(target, ctx, false),
+        Some(BoardsCommand::Delete(args)) => delete(args).map_err(with_advice),
         Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, ctx),
         None => list(args.json, args.archived, ctx.config),
     }
@@ -119,10 +129,10 @@ fn list(json: bool, archived: bool, config: &Config) -> anyhow::Result<()> {
     for listed in boards {
         let board = &listed.board;
         println!(
-            "{:<4} {:<24} {:<24} {}{}",
+            "{:<4} {} {} {}{}",
             board.id,
-            board.slug,
-            board.name,
+            padded(&board.slug, 24),
+            padded(&board.name, 24),
             board.repo_root.as_deref().unwrap_or("-"),
             if listed.repo_missing {
                 " (missing)"
@@ -174,6 +184,123 @@ fn set_archived(args: BoardsTargetArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::
     }
 
     Ok(())
+}
+
+fn delete(args: BoardsDeleteArgs) -> anyhow::Result<()> {
+    // Not the settings of `Ctx`: those are the defaults if the file cannot be read, and
+    // then the board would be gone without the backup that the user counts on.
+    let config = Config::try_load()
+        .context("nothing was deleted, because the settings may name a directory for backups")?
+        .backup;
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = board_to_delete(&store, &args.board)?;
+    store.guard_board_unused(&board)?;
+
+    let everything = ItemFilter {
+        status: None,
+        sprint: SprintFilter::All,
+        include_archived: true,
+    };
+    let items = store.list_items(board.id, everything)?.len();
+    let sprints = store.list_sprints(board.id)?.len();
+    let contents = format!("{}, {}", counted(items, "item"), counted(sprints, "sprint"));
+    let backups = if args.with_backups {
+        Backups::Delete
+    } else {
+        Backups::Keep
+    };
+    let repo = board.repo_root.as_deref().unwrap_or("none");
+    let missing = missing_repo(&board).map_or("", |_| " (missing)");
+    // Not to stdout, which is for the result.
+    eprintln!("board:      {} ({})", board.slug, board.name);
+    eprintln!("repository: {repo}{missing}; its files and branches stay");
+    eprintln!("contents:   {contents}");
+    eprintln!("backup:     {}", backup_plan(&board, &config, backups)?);
+    if !args.yes {
+        confirm(&board)?;
+    }
+
+    let deleted = delete_board(&mut store, &board, &config, backups)?;
+    if args.json {
+        let summary = serde_json::json!({
+            "board": board,
+            "items": items,
+            "sprints": sprints,
+            "backup": deleted.backup,
+            "deleted_backups": deleted.deleted_backups,
+        });
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(());
+    }
+    println!("deleted board {} ({contents})", board.slug);
+    if let Some(path) = deleted.backup {
+        println!("backup: {}", path.display());
+        println!(
+            "to get it back: herdr-scrum restore --from {} --as-slug {}",
+            shell_quote(&path.to_string_lossy()),
+            board.slug
+        );
+    }
+    if !deleted.deleted_backups.is_empty() {
+        let count = counted(deleted.deleted_backups.len(), "automatic backup");
+        println!("deleted {count}");
+    }
+    Ok(())
+}
+
+/// The board called `value`, which can be its slug or its id.
+fn board_to_delete(store: &Store, value: &str) -> anyhow::Result<Board> {
+    let board = store
+        .board_by_slug_or_id(value)?
+        .with_context(|| format!("board not found: {value}"))?;
+    if board.slug != value
+        && let Some(other) = store.board_by_slug(value)?
+    {
+        bail!(
+            "{value} is the id of board {} and the slug of board {}; \
+             give the slug of the first or the id of the second",
+            board.slug,
+            other.id
+        );
+    }
+    Ok(board)
+}
+
+/// What happens to the backups of the board, and whether it can be restored.
+fn backup_plan(board: &Board, config: &BackupConfig, backups: Backups) -> anyhow::Result<String> {
+    Ok(match (backups, &config.dir) {
+        (Backups::Keep, Some(dir)) => format!("written to {dir} first"),
+        (Backups::Keep, None) => {
+            "none, so the board CANNOT be restored; set `[backup] dir` to get one".to_string()
+        }
+        (Backups::Delete, _) => {
+            let count = automatic_backups(board, config)?.len();
+            let existing = counted(count, "automatic backup");
+            format!("none will be left, {existing} included, so the board CANNOT be restored")
+        }
+    })
+}
+
+/// Have the human type the slug of the board.
+fn confirm(board: &Board) -> anyhow::Result<()> {
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() || !std::io::stderr().is_terminal() {
+        bail!("nothing was deleted: confirm it in a terminal, or pass --yes");
+    }
+    eprint!("Type {} to delete the board: ", board.slug);
+    std::io::stderr().flush()?;
+    let mut answer = String::new();
+    stdin.read_line(&mut answer).context("read the answer")?;
+    if answer.trim() != board.slug {
+        bail!("nothing was deleted: that is not {}", board.slug);
+    }
+    Ok(())
+}
+
+/// Such as `1 item` or `2 items`.
+fn counted(count: usize, what: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {what}{plural}")
 }
 
 fn product_goal(command: GoalCommand, ctx: Ctx<'_>) -> anyhow::Result<()> {

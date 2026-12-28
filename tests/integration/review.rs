@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use crate::auto_review::Board;
 use crate::common::{
     fake_herdr, git_init, item_in_review_with_fake, review_token_from_log, scrum, scrum_json,
     scrum_json_with_fake, write_config,
@@ -234,6 +235,37 @@ fn the_reviewer_is_told_to_diff_against_the_base_branch() {
     );
     let shown = run(&["item", "review", "show", &key, "--json"]);
     assert_eq!(shown["reviews"][0]["base_ref"], "main", "{shown}");
+}
+
+/// Elsewhere nobody would resolve a conflict after the review.
+#[test]
+fn a_conflict_with_the_base_branch_is_left_to_the_finalizer() {
+    const FINALIZER: &str = "[finalize]\nagent = \"claude\"\n";
+    let board = Board::new("");
+    board.report();
+    for (language, rule) in [
+        ("en", "A conflict with the Base Branch, being behind it"),
+        ("zh", "和基础分支有冲突、落后于基础分支"),
+    ] {
+        for (mode, more, ruled_out) in [
+            ("worktree", FINALIZER, true),
+            ("worktree", "", false),
+            ("shared", FINALIZER, false),
+            ("per-item", FINALIZER, false),
+            // This board goes without the one that the others have.
+            (
+                "worktree",
+                "[finalize]\nagent = \"claude\"\n[boards.demo.finalize]\nagent = \"\"\n",
+                false,
+            ),
+        ] {
+            let config =
+                format!("agent_language = \"{language}\"\nworkspace_mode = \"{mode}\"\n{more}");
+            write_config(&board.temp.path().join("config"), &config);
+            let brief = board.ok(&["item", "review", "start", "S-1", "--dry-run"]);
+            assert_eq!(brief.contains(rule), ruled_out, "{config}: {brief}");
+        }
+    }
 }
 
 #[test]

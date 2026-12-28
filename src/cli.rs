@@ -1545,6 +1545,8 @@ pub enum BoardsCommand {
     Archive(BoardsTargetArgs),
     /// Restore an archived board
     Unarchive(BoardsTargetArgs),
+    /// Delete a board and its data, after a last backup if `[backup] dir` is set
+    Delete(BoardsDeleteArgs),
     /// Product Goal of the current board
     Goal(BoardsGoalArgs),
 }
@@ -1596,6 +1598,24 @@ pub struct GoalCloseArgs {
 pub struct BoardsTargetArgs {
     /// Board slug or id (default: the current board)
     pub slug: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardsDeleteArgs {
+    /// Board slug or id. There is no default
+    #[arg(value_name = "SLUG|ID")]
+    pub board: String,
+
+    /// Do not ask for confirmation
+    #[arg(long)]
+    pub yes: bool,
+
+    /// Write no last backup, and delete the automatic backups of the board as well
+    #[arg(long)]
+    pub with_backups: bool,
 
     #[arg(long)]
     pub json: bool,

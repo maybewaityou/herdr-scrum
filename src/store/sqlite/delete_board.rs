@@ -1,0 +1,327 @@
+//! Deleting a board with all that belongs to it alone.
+
+use rusqlite::{Connection, params};
+
+use super::Store;
+use super::error::StoreError;
+use crate::domain::Board;
+
+const ON_THE_BOARD: &str = "board_id = ?1";
+const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
+
+/// Every table with rows of a board, and which of them are those of the board `?1`.
+/// A row comes before the one that it refers to.
+const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
+    ("auto_review", ON_AN_ITEM),
+    ("item_review", ON_AN_ITEM),
+    ("item_finalize", ON_AN_ITEM),
+    ("item_check", ON_AN_ITEM),
+    ("item_event", ON_AN_ITEM),
+    ("follow_up", ON_AN_ITEM),
+    (
+        "item_dependency",
+        "blocked_id IN (SELECT id FROM item WHERE board_id = ?1)",
+    ),
+    ("item", ON_THE_BOARD),
+    (
+        "sprint_snapshot",
+        "sprint_id IN (SELECT id FROM sprint WHERE board_id = ?1)",
+    ),
+    ("sprint", ON_THE_BOARD),
+    ("product_goal", ON_THE_BOARD),
+    ("facilitator_mark", ON_THE_BOARD),
+    ("board_workspace", ON_THE_BOARD),
+    ("board", "id = ?1"),
+];
+
+/// Refuse to delete a board while somebody works on its items, or if it is gone.
+fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
+    // Ids are given out again, so the id alone could be that of a newer board.
+    let mut found = conn.prepare("SELECT 1 FROM board WHERE id = ?1 AND slug = ?2")?;
+    if !found.exists(params![board.id, board.slug])? {
+        return Err(StoreError::BoardNotFound(board.slug.clone()));
+    }
+    // A step of Automatic Review is named only if no round says more about it.
+    let mut stmt = conn.prepare(
+        "WITH open_round (item_id, what) AS (
+           SELECT item_id, 'being reviewed by ' || reviewer_agent
+           FROM item_review WHERE state = 'pending'
+           UNION ALL
+           SELECT item_id, 'its DoD checks are running'
+           FROM item_check WHERE state IN ('pending', 'running')
+           UNION ALL
+           SELECT item_id, 'being merged by ' || agent
+           FROM item_finalize WHERE state = 'pending'
+         ), in_use (item_id, what) AS (
+           SELECT id, 'linked to ' || COALESCE(agent_name, pane_id, tab_id, workspace_id)
+           FROM item
+           WHERE COALESCE(agent_name, pane_id, tab_id, workspace_id) IS NOT NULL
+           UNION ALL
+           SELECT item_id, what FROM open_round
+           UNION ALL
+           SELECT item_id, 'in Automatic Review'
+           FROM auto_review
+           WHERE superseded_at IS NULL AND step NOT IN ('approved', 'stopped')
+             AND item_id NOT IN (SELECT item_id FROM open_round)
+         )
+         SELECT i.key || ': ' || group_concat(u.what, ', ' ORDER BY u.what)
+         FROM in_use u JOIN item i ON i.id = u.item_id
+         WHERE i.board_id = ?1
+         GROUP BY i.id
+         ORDER BY i.id",
+    )?;
+    let items = stmt
+        .query_map([board.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    if items.is_empty() {
+        return Ok(());
+    }
+    Err(StoreError::BoardInUse {
+        board: board.slug.clone(),
+        items,
+    })
+}
+
+impl Store {
+    /// Whether [`Self::delete_board`] would refuse to delete the board as it is now.
+    pub fn guard_board_unused(&self, board: &Board) -> Result<(), StoreError> {
+        guard_unused(&self.conn, board)
+    }
+
+    /// Delete a board with all that belongs to it alone, in one transaction. Refused
+    /// while an item is linked to an agent, or is being checked, reviewed or merged.
+    ///
+    /// Returns `false` and deletes nothing if another process has written anything since
+    /// the store was at `version` (see [`Self::data_version`]). What the caller has read
+    /// since then, such as a backup, is therefore exactly what is deleted.
+    pub fn delete_board(&mut self, board: &Board, version: i64) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let now: i64 = tx.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        if now != version {
+            return Ok(false);
+        }
+        guard_unused(&tx, board)?;
+        for (table, condition) in ROWS_OF_A_BOARD {
+            let delete = format!("DELETE FROM {table} WHERE {condition}");
+            tx.execute(&delete, [board.id])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::domain::Status;
+    use crate::store::sqlite::test_support::*;
+    use crate::store::{FirstStep, NewReport};
+
+    /// A board with at least one row in every table. The foreign keys show which rows
+    /// belong to it, so the ids need not be told from those of other boards.
+    fn board_with_everything(store: &mut Store, slug: &str) -> Board {
+        let board = store
+            .get_or_create_board(slug, slug, None)
+            .expect("a board");
+        let id = board.id;
+        store
+            .conn
+            .execute_batch(&format!(
+                "INSERT INTO sprint (board_id, name, starts_on, ends_on, state, created_at)
+                   VALUES ({id}, 's1', '', '', 'closed', '');
+                 CREATE TEMP TABLE new_sprint AS SELECT last_insert_rowid() AS id;
+                 INSERT INTO sprint_snapshot SELECT id, '2026-12-27', 3, 2 FROM new_sprint;
+                 INSERT INTO item (board_id, key, kind, title, status, sprint_id,
+                                   created_at, updated_at)
+                   SELECT {id}, 'S-1', 'story', 'parent', 'done', id, '', '' FROM new_sprint;
+                 CREATE TEMP TABLE new_item AS SELECT last_insert_rowid() AS id;
+                 INSERT INTO item (board_id, key, kind, title, status, parent_id,
+                                   created_at, updated_at, archived_at)
+                   SELECT {id}, 'S-2', 'task', 'child', 'backlog', id, '', '', '' FROM new_item;
+                 INSERT INTO item_dependency SELECT id, last_insert_rowid(), '' FROM new_item;
+                 INSERT INTO follow_up (item_id, text, source, created_at, state, filed_id)
+                   SELECT id, 'later', 'reviewer', '', 'filed', last_insert_rowid()
+                   FROM new_item;
+                 INSERT INTO item_event (item_id, at, kind) SELECT id, '', 'moved' FROM new_item;
+                 INSERT INTO item_check (item_id, requested_at, state)
+                   SELECT id, '', 'passed' FROM new_item;
+                 INSERT INTO item_finalize (item_id, agent, token, requested_at, state)
+                   SELECT id, 'merger', '', '', 'completed' FROM new_item;
+                 INSERT INTO item_review (item_id, reviewer_agent, token, requested_at, state)
+                   SELECT id, 'reviewer', '', '', 'approved' FROM new_item;
+                 INSERT INTO auto_review (item_id, requested_at, step, review_id)
+                   SELECT id, '', 'approved', last_insert_rowid() FROM new_item;
+                 INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
+                 INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
+                 INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
+                 DROP TABLE new_sprint;
+                 DROP TABLE new_item;"
+            ))
+            .expect("rows in every table");
+        board
+    }
+
+    /// Every row of every table, as text.
+    fn contents(store: &Store) -> BTreeMap<String, Vec<String>> {
+        let strings = |sql: &str| -> Vec<String> {
+            let mut stmt = store.conn.prepare(sql).expect(sql);
+            let columns = stmt.column_count();
+            let rows = stmt.query_map([], |row| {
+                let values = (0..columns).map(|column| match row.get_ref(column)? {
+                    rusqlite::types::ValueRef::Text(text) => {
+                        Ok(String::from_utf8_lossy(text).into_owned())
+                    }
+                    value => Ok(format!("{value:?}")),
+                });
+                Ok(values.collect::<rusqlite::Result<Vec<_>>>()?.join("|"))
+            });
+            rows.expect(sql).collect::<Result<_, _>>().expect(sql)
+        };
+        let tables = strings(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        );
+        let rows = |table: String| {
+            let rows = strings(&format!("SELECT * FROM {table}"));
+            (table, rows)
+        };
+        tables.into_iter().map(rows).collect()
+    }
+
+    fn delete(store: &mut Store, board: &Board) -> Result<bool, StoreError> {
+        let version = store.data_version()?;
+        store.delete_board(board, version)
+    }
+
+    /// A new table fails this test until it is dealt with: see the message.
+    #[test]
+    fn nothing_of_a_deleted_board_is_left_and_other_boards_stay_as_they_are() {
+        let mut store = store();
+        board_with_everything(&mut store, "other");
+        let before = contents(&store);
+        let board = board_with_everything(&mut store, "demo");
+        for (table, rows) in contents(&store) {
+            assert!(
+                rows.len() > before[&table].len(),
+                "`board_with_everything` has no row in the table {table}: add one, and if \
+                 the table has rows of a board, add it to `ROWS_OF_A_BOARD`"
+            );
+        }
+
+        assert!(delete(&mut store, &board).expect("delete"));
+
+        assert_eq!(contents(&store), before);
+    }
+
+    #[test]
+    fn a_board_in_use_is_not_deleted_and_the_error_names_the_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let id = board.id;
+        let unlinked = |store: &mut Store| {
+            let item = item_in_review(store, id, "work");
+            store.unlink_item(id, &item.key).expect("unlink")
+        };
+        // Whatever becomes of these two, nobody works on them now.
+        let done = store.create_item(id, &new_item("done", None), None);
+        walk_to_done(&mut store, id, &done.expect("item").key);
+        let stopped = unlinked(&mut store);
+        store
+            .start_auto_review(stopped.id, None, FirstStep::Asking)
+            .expect("start");
+        store
+            .conn
+            .execute("UPDATE auto_review SET step = 'stopped'", [])
+            .expect("stop");
+        store.guard_board_unused(&board).expect("not in use");
+
+        item_in_review(&mut store, id, "linked");
+        let reviewed = item_in_review(&mut store, id, "linked and reviewed");
+        start_test_review(&mut store, id, &reviewed.key);
+        let checked = unlinked(&mut store);
+        store.request_check(id, &checked.key, None).expect("check");
+        let merged = unlinked(&mut store);
+        start_test_finalize(&mut store, id, &merged.key);
+        let automatic = unlinked(&mut store);
+        store
+            .start_auto_review(automatic.id, None, FirstStep::Asking)
+            .expect("start");
+        let before = contents(&store);
+
+        let expected = [
+            "S-3: linked to scrum-s-1",
+            "S-4: being reviewed by review-s-1, linked to scrum-s-1",
+            "S-5: its DoD checks are running",
+            "S-6: being merged by finalize-s-1",
+            "S-7: in Automatic Review",
+        ];
+        for refused in [
+            store.guard_board_unused(&board),
+            delete(&mut store, &board).map(|_| ()),
+        ] {
+            let Err(StoreError::BoardInUse { board, items }) = refused else {
+                panic!("not refused: {refused:?}");
+            };
+            assert_eq!(
+                (board.as_str(), items),
+                ("demo", expected.map(String::from).to_vec())
+            );
+        }
+        assert_eq!(contents(&store), before);
+
+        // It does not matter that other boards are in use.
+        let other = board_with_everything(&mut store, "other");
+        assert!(delete(&mut store, &other).expect("delete"));
+        // Once the work is over, the board can go as well.
+        for key in ["S-3", "S-4", "S-5", "S-6", "S-7"] {
+            store.unlink_item(id, key).expect("unlink");
+            store.move_item(id, key, Status::InProgress).expect("move");
+        }
+        assert!(delete(&mut store, &board).expect("delete"));
+    }
+
+    #[test]
+    fn nothing_is_deleted_that_the_caller_has_not_seen() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        let board = board_with_everything(&mut store, "demo");
+        let version = store.data_version().expect("version");
+        // What this store writes itself is no surprise.
+        store.rename_board(board.id, "renamed").expect("rename");
+
+        let mut other = Store::open(&path).expect("open again");
+        let report = NewReport {
+            summary: "news",
+            follow_ups: &[],
+        };
+        let late = other.create_item(board.id, &new_item("late", None), None);
+        let late = late.expect("item").key;
+        for status in [Status::Ready, Status::InProgress] {
+            other.move_item(board.id, &late, status).expect("move");
+        }
+        other
+            .report_completion(board.id, &late, report, None)
+            .expect("report");
+        let before = contents(&store);
+
+        assert!(!store.delete_board(&board, version).expect("refused"));
+        assert_eq!(contents(&store), before);
+        assert!(delete(&mut store, &board).expect("delete"));
+    }
+
+    #[test]
+    fn a_new_board_with_the_id_of_a_deleted_one_is_not_deleted_in_its_place() {
+        let mut store = store();
+        let board = board(&mut store);
+        assert!(delete(&mut store, &board).expect("delete"));
+        let new = store.get_or_create_board("new", "New", None).expect("new");
+        assert_eq!(new.id, board.id);
+
+        let error = delete(&mut store, &board).expect_err("it is gone");
+
+        assert!(matches!(error, StoreError::BoardNotFound(slug) if slug == "demo"));
+        assert!(store.board_by_slug("new").expect("look up").is_some());
+    }
+}

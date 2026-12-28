@@ -222,6 +222,7 @@ herdr-scrum boards --archived
 herdr-scrum boards rename "我的新项目"          # or --board demo
 herdr-scrum boards archive demo                 # hide from repo auto-resolution
 herdr-scrum boards unarchive demo
+herdr-scrum boards delete demo                  # with all its data; asks first
 herdr-scrum doctor
 ```
 
@@ -287,7 +288,8 @@ accounting. `item unarchive` makes it visible again.
 Archived items are still returned by `item show`, included in `backup`, and
 excluded from `item list --ready`. Boards archive the same way: an archived
 board is skipped by repository auto-resolution (use `--board <slug>` or
-`boards unarchive` to reach it).
+`boards unarchive` to reach it). To get rid of a board and its data for good,
+[delete it](#delete-a-board).
 
 ### Move an item to another board
 
@@ -342,3 +344,32 @@ dir = "/path/to/backups"   # omit to disable automatic backups
 interval_hours = 24        # 1..=720
 keep = 7                   # 1..=100
 ```
+
+## Delete a board
+
+`boards delete <slug|id>` deletes a board with everything that belongs to it: items,
+history, sprints, Product Goals, reviews and follow-ups. The board has to be named, also
+in its own repository. An archived board can be deleted, and so can one whose directory
+no longer exists.
+
+The command shows the board, its repository and how many items and sprints it has, and
+then asks for the slug. `--yes` skips the question; without a terminal it is required.
+
+- With `[backup] dir` set, a last backup is written there first. The command prints its
+  path and the `restore` command that brings the board back, without what a
+  [restore](#backup-and-restore) leaves out.
+- Without it there is no backup, and the board cannot be restored. The command says so
+  before it asks.
+- `--with-backups` writes no backup and deletes the automatic backups of this board as
+  well. Files that you wrote with `backup --out` stay, and so do the copies of the whole
+  database from [before an upgrade](updating.md#go-back-to-an-older-version), which still
+  have the board in them.
+
+It is refused while an item is linked to an agent, or is being checked, reviewed or
+merged, and names these items. It is also refused if the configuration file cannot be
+read, because the directory for backups is not known then.
+
+The files, branches and worktrees of the repository stay, and so do workspaces that are
+open in Herdr and the `[boards.<slug>]` settings, which `doctor` points out. The next
+command in the repository that needs a board creates a new, empty one;
+[archive](#archive) the board instead if you do not want that.

@@ -964,9 +964,14 @@ fn charts(screens: &mut Screens) {
                 .into();
         });
     }
-    screens.overlay(Modal::Swimlane, "empty", |view| {
-        view.swimlane.as_mut().unwrap().items.clear();
-    });
+    for (name, filter, hidden) in [("empty", "", 0), ("a filter", "没有", 3)] {
+        screens.overlay(Modal::Swimlane, name, |view| {
+            let lane = view.swimlane.as_mut().unwrap();
+            lane.items.clear();
+            lane.filter = filter.to_string();
+            lane.hidden = hidden;
+        });
+    }
     for (name, size) in [("narrow", (50, 30)), ("low", (200, 12))] {
         let mut view = board();
         open(&mut view, Modal::Swimlane);

@@ -186,6 +186,11 @@ in its [Completion Report](#completion-report) is judged by the same bar. After 
 you or by Automatic Review. The reviewer checks these reasons first, and rejects the item
 if one of yours is not resolved.
 
+In `worktree` mode with `[finalize] agent` set, the brief also says that a conflict with the
+Base Branch is no reason to reject, and neither is a branch that is behind it. The finalizer
+deals with both [after the acceptance](#accept-and-merge). Without one, or in `shared` and
+`per-item` mode, nobody would, so the brief leaves this out.
+
 ### Acceptance criteria
 
 The reviewer judges the acceptance criteria one by one. Each Markdown list item in

@@ -115,6 +115,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::LiveBoardInDebugBuild(_)
         | StoreError::UpgradeBackupFailed { .. }
         | StoreError::BoardNotFound(_)
+        | StoreError::BoardInUse { .. }
         | StoreError::BoardSlugExists(_)
         | StoreError::BoardArchived(_)
         | StoreError::EmptyBoardName
@@ -122,7 +123,6 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::NoActiveProductGoal => return None,
         // Backups.
         StoreError::UnsupportedBackupVersion(_)
-        | StoreError::EmptyBackup
         | StoreError::DuplicateItemKey(_)
         | StoreError::UnknownSprintReference { .. }
         | StoreError::UnknownEventItem(_)

@@ -62,7 +62,8 @@ shows only the number, such as `+5`. Done begins with what was completed last, a
 the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
 agent. Grouping by label lists an item in each of its label lanes. The overlay
 reads the items currently shown on the board (respecting the view and filter),
-skips archived and cancelled items, and closes with Esc or `q`.
+skips archived and cancelled items, and closes with Esc or `q`. While a filter is
+set, the title names it, and an overlay without a match says so.
 
 ## Velocity, lead time and cycle time
 

@@ -251,6 +251,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Until now the columns only said `empty`.
 - `boards` marks a board whose directory no longer exists with `(missing)`
   (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
+- `boards delete SLUG|ID` deletes a board with all its data; until now a board could only be
+  archived. It shows the board and asks for its slug, unless you pass `--yes`. With
+  `[backup] dir` set it writes a last backup first and says how to restore it, and
+  `--with-backups` deletes the automatic backups of the board instead. While an item is
+  linked to an agent, or is being checked, reviewed or merged, nothing is deleted. The
+  repository with its branches and worktrees stays as it is.
 
 ### Changed
 
@@ -443,6 +449,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   situations that really occur, a defect with real consequences, broken existing behaviour,
   missing evidence, or a dependency on uncommitted changes. Anything smaller goes into the
   note of the approval as a suggestion. With `auto_done` the same bar applies.
+- In `worktree` mode with `[finalize] agent` set, Reviewers no longer return an item because
+  it conflicts with its Base Branch or is behind it. The review brief says that this is no
+  reason to reject: the finalizer merges the Base Branch and resolves conflicts after the
+  acceptance. Such a rejection used up one of the `max_rework` rounds for nothing.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
 - The help (`?`) shows the keys as `[keys]` binds them, and marks an action as `no key` if
@@ -744,6 +754,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `item finalize cancel` works while the finalizer is still starting. The finalizer got
   its brief all the same, and an item that was accepted automatically could be announced
   as one that could not be accepted.
+- `restore` takes the backup of a board without any item. It refused it, although such a
+  board can have sprints and a Product Goal.
+- The swimlanes (`W` in the TUI) only show the items that match the filter, as the board
+  does. They showed all of them. The title names the filter, and if nothing matches, the
+  overlay says so.
+- The columns of `boards`, `requirements list`, `report velocity` and `retro actions` are
+  aligned next to Chinese names. A Chinese character takes two columns but was counted as
+  one. Longer names are still shown in full.
 
 ## [0.3.0] - 2026-12-26
 

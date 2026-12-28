@@ -17,6 +17,7 @@ mod auto_review;
 mod boards;
 mod checks;
 mod completion;
+mod delete_board;
 mod error;
 mod events;
 mod facilitator;
@@ -233,6 +234,7 @@ mod tests {
             include_str!("boards.rs"),
             include_str!("checks.rs"),
             include_str!("completion.rs"),
+            include_str!("delete_board.rs"),
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),

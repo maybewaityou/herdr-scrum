@@ -53,7 +53,7 @@ Each fact has one home among the pages for users. Change it there, and link to i
 | When the change is about | Update |
 |---|---|
 | The board on the screen: header, cards, keys, forms, overlays without a page of their own | `docs/board.md` |
-| Creating, listing, moving, linking or archiving items; choosing a board; import, export, backup | `docs/commands.md`, which also has examples of the commands |
+| Creating, listing, moving, linking or archiving items; choosing or deleting a board; import, export, backup | `docs/commands.md`, which also has examples of the commands |
 | Planning, goals, Definition of Ready, timebox, capacity, Sprint Review, Retrospective | `docs/sprints.md` |
 | `standup` and `report`, with their charts on the board | `docs/reports.md` |
 | Starting agents, workspace modes, worktree setup, task briefs, messages, status sync, Herdr sessions | `docs/working-with-agents.md` |

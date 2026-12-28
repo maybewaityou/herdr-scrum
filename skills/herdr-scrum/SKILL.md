@@ -125,6 +125,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 13. **Archiving is a human decision.** Do not run `item archive`,
     `item unarchive`, `boards archive`, or `boards unarchive` unless the user
     asks. Archiving hides work, releases managed tabs, and clears the link.
+    The same goes for `boards delete`, which deletes a board with all its data:
+    run it only when the user asks for that board to be deleted, and pass
+    `--with-backups` only when they want the backups gone too.
 14. **Holding a Sprint Review or Retrospective is up to the human.** Run
     `retro write` or `sprint review` without `--print` only when the user asks.
     You may print a draft with `retro write --draft --json`, but the user edits
@@ -402,6 +405,9 @@ Rules for the reviewer role:
   `--follow-up "..."`, once for each. A human decides whether it becomes an item of its
   own, so make each one understandable by itself. Do not repeat the follow-ups that your
   brief lists. A rejection takes none, and no suggestions in its `--note` either.
+- If your brief says that a conflict with the Base Branch is no reason to reject, do not
+  reject for one, nor because the branch is behind, and do not try the merge: the Finalizer
+  does that after the acceptance.
 - If the brief lists why the item was returned before, check those reasons first. Reject if
   one that a human gave is not resolved. Then check whether the Rework broke anything else.
   Raise an older problem that the list does not name only if it reaches the bar.

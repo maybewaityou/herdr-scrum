@@ -8,6 +8,7 @@ use crate::commands::context::{Ctx, look_up_board};
 use crate::domain::Board;
 use crate::service::requirements_dir;
 use crate::store::Store;
+use crate::tui::ui::padded;
 
 struct Doc {
     name: String,
@@ -154,7 +155,7 @@ fn list(json: bool, ctx: Ctx<'_>) -> anyhow::Result<()> {
             .as_deref()
             .map(|sprint| format!("linked: {sprint}"))
             .unwrap_or_default();
-        println!("{:<32} {:<20} {}", doc.name, modified, link);
+        println!("{} {:<20} {}", padded(&doc.name, 32), modified, link);
     }
     Ok(())
 }
