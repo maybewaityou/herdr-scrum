@@ -29,7 +29,8 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 - 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。没有设置这个上限时只等依赖。在 `worktree` 模式下,所依赖的改动这时已经合并,工作项的 worktree 里有它们。要超出上限启动,运行不加 `--queue` 的 `item start`。
 - 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。
 - 卡片、详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
-- 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
+- 标记的工作项里有已经在队列里的,不影响其他项:对话框列出它们各在等什么,确认后它们的位置和 Agent 都不变。`item start --queue` 则会全部拒绝,并列出这些项。
+- 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。有标记时 `s` 针对的是标记的项,所以先按 `Esc` 清除标记。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
 - 启动失败时不会重试,例如 `setup` 失败,或者 Agent [启动时要你确认](#agent-启动时要你确认)。工作项留在 Ready、离开队列、算轮到你,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因。它等待的工作项被取消或归档时也一样。其他工作项不受影响。你启动它、让它重新排队或把它移走之后,不再算轮到你。
 - Agent 是排队时选的那一种。任务简报和其他设置以启动时为准,所以排队期间仍然可以编辑工作项。
 - 不需要打开看板;关掉 Herdr 或重启电脑也不会改变队列。空出位置的命令会接着启动下一项,在工作项旁边的 Herdr 标签页里进行,做完自动关闭。没有命令会注意到的情况,例如 Agent 的窗格被关掉,由下一次同步处理,例如[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)的同步。有几个 Herdr 会话时,见[工作项在哪个会话里启动](#多个-herdr-会话)。

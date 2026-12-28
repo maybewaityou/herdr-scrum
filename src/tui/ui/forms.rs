@@ -216,17 +216,15 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let gap = u16::from(plan_height > 0);
     let height = plan_height.saturating_add(gap + FIELDS + 3);
     let popup = centered_rect_fixed(width, height.min(area.height), area);
-    let keys = form.item_keys.join(", ");
+    let to_start = form.keys_to_start();
+    let keys = to_start.join(", ");
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(match form.mode {
-            StartMode::Start if form.item_keys.len() > 1 => format!(
+            StartMode::Start if to_start.len() > 1 => format!(
                 " {}: {keys} ",
-                fill(
-                    "Start {} marked item(s)",
-                    &[form.item_keys.len().to_string()]
-                )
+                fill("Start {} marked item(s)", &[to_start.len().to_string()])
             ),
             StartMode::Start => format!(" {} ", fill("Start {}", &[&keys])),
             StartMode::Review => format!(" {} ", fill("Review {}", &[&keys])),
@@ -284,21 +282,21 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
 /// Which items start now and what the others wait for, in at most `room` lines. A single
 /// item that just starts needs no explanation.
 fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'static>> {
-    if let [(_, only)] = &form.plan[..]
-        && only.is_starting()
+    if let [only] = &form.plan[..]
+        && only.starts_now()
     {
         return Vec::new();
     }
-    let key_width = form.plan.iter().map(|(key, _)| key.len()).max();
+    let key_width = form.plan.iter().map(|planned| planned.key.len()).max();
     let mut lines = Vec::with_capacity(form.plan.len());
-    for (key, queued) in &form.plan {
-        let key = padded(key, key_width.unwrap_or_default());
-        let color = if queued.is_starting() {
+    for planned in &form.plan {
+        let key = padded(&planned.key, key_width.unwrap_or_default());
+        let color = if planned.starts_now() {
             green()
         } else {
             gray()
         };
-        let outlook = Span::styled(translate(&queued.outlook()), Style::default().fg(color));
+        let outlook = Span::styled(translate(&planned.outlook()), Style::default().fg(color));
         let line = Line::from(vec![Span::raw(format!("{key}  ")), outlook]);
         lines.push(fit_line(line, width));
     }
@@ -628,11 +626,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::QueuedStart;
     use crate::tui::app::{
         BoardView, Dropdown, DropdownTarget, LinkForm, NewItemField, NewItemForm, NoteAction,
-        NoteForm, PromptForm, RenameForm, ReworkForm, SprintEditField, SprintEditForm, SprintField,
-        SprintForm, SprintMode, StartField, StartForm, StartMode,
+        NoteForm, PlannedStart, PromptForm, RenameForm, ReworkForm, SprintEditField,
+        SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -675,12 +672,12 @@ mod tests {
     #[test]
     fn the_start_form_says_what_starts_now_and_what_waits() {
         const WIDTH: u16 = 80;
-        let screen = |plan: Vec<(String, QueuedStart)>, height| {
+        let screen = |plan: Vec<PlannedStart>, height| {
             let backend = TestBackend::new(WIDTH, height);
             let mut terminal = Terminal::new(backend).expect("terminal");
             let mut view = sample_view();
             view.start_form = Some(StartForm {
-                item_keys: plan.iter().map(|(key, _)| key.clone()).collect(),
+                item_keys: plan.iter().map(|planned| planned.key.clone()).collect(),
                 agent_kind: "claude".to_string(),
                 dry_run: false,
                 field: StartField::Start,
@@ -693,13 +690,11 @@ mod tests {
             rows.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
                 .collect::<Vec<_>>()
         };
-        let plan = |key: &str, queued| (key.to_string(), queued);
-
         let mixed = screen(
             vec![
-                plan("S-1", starting(1)),
-                plan("S-12", queued_start(2, &["S-1", "S-3"], 0)),
-                plan("S-4", queued_start(3, &[], 1)),
+                planned("S-1", starting(1)),
+                planned("S-12", queued_start(2, &["S-1", "S-3"], 0)),
+                planned("S-4", queued_start(3, &[], 1)),
             ],
             40,
         );
@@ -716,19 +711,45 @@ mod tests {
         assert!(mixed.concat().contains("[ Start ]"), "{mixed:#?}");
 
         // A single item that just starts needs no explanation.
-        let single = screen(vec![plan("S-1", starting(1))], 40).concat();
+        let single = screen(vec![planned("S-1", starting(1))], 40).concat();
         assert!(!single.contains("starts now"), "{single}");
         assert!(single.contains("[ Start ]"), "{single}");
 
-        let waits = screen(vec![plan("S-1", queued_start(1, &["S-2"], 0))], 40).concat();
+        let waits = screen(vec![planned("S-1", queued_start(1, &["S-2"], 0))], 40).concat();
         assert!(waits.contains("waits for S-2"), "{waits}");
         assert!(waits.contains("[ Queue ]"), "{waits}");
 
         // More than fit leave the form usable.
-        let many = (1..=30).map(|id| plan(&format!("S-{id}"), queued_start(id, &["S-99"], 0)));
+        let many = (1..=30).map(|id| planned(&format!("S-{id}"), queued_start(id, &["S-99"], 0)));
         let many = screen(many.collect(), 24).concat();
         assert!(many.contains("more"), "{many}");
         assert!(many.contains("[ Queue ]"), "{many}");
+
+        // The title and the button are about what is not in the queue yet.
+        let queued_before = [
+            kept("S-5", starting(5)),
+            kept("S-6", queued_start(6, &["S-9"], 0)),
+        ];
+        let with_queued = |new: &[PlannedStart]| {
+            let screen = screen([new, &queued_before].concat(), 40);
+            for shown in [
+                "S-5  starting already",
+                "S-6  already queued · waits for S-9",
+            ] {
+                assert!(screen.iter().any(|row| row.contains(shown)), "{screen:#?}");
+            }
+            screen.concat()
+        };
+        let one = with_queued(&[planned("S-1", starting(1))]);
+        assert!(one.contains(" Start S-1 "), "{one}");
+        assert!(one.contains("S-1  starts now"), "{one}");
+        assert!(one.contains("[ Start ]"), "{one}");
+        let two = with_queued(&[
+            planned("S-1", queued_start(1, &["S-9"], 0)),
+            planned("S-2", queued_start(2, &["S-9"], 0)),
+        ]);
+        assert!(two.contains("Start 2 marked item(s): S-1, S-2 "), "{two}");
+        assert!(two.contains("[ Queue ]"), "{two}");
     }
 
     #[test]

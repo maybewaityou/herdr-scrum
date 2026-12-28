@@ -548,6 +548,12 @@ translations! {
         "its agent was started" => "已启动 Agent",
         "its agent was not started" => "Agent 没有启动",
         "taken out of the start queue" => "已移出启动队列",
+        "starting already" => "已经在启动",
+        "already queued · waits for {}" => "已经在排队 · 等 {}",
+        "already queued · next once In Progress has room" => {
+            "已经在排队 · “进行中”有空位时是下一项"
+        }
+        "already queued · waits for room, {} ahead" => "已经在排队 · 等空位，前面 {} 项",
         "starts now" => "马上启动",
         "waits until In Progress has room, {} ahead" => "等“进行中”有空位，前面 {} 项",
         "finalized" => "已完成合并与清理",
@@ -1164,6 +1170,11 @@ translations! {
         "{} prompt warning: {}" => "{} 的简报可能没有送达：{}",
         "{} (prompt warning: {})" => "{}（简报可能没有送达：{}）",
         "queued to start by itself: {}" => "已排队，之后自动启动：{}",
+        "in the start queue already: {}" => "之前就在启动队列里：{}",
+        "all marked items are queued already; press Esc to clear the marks, \
+         then {} on an item to take it out" => {
+            "标记的工作项都已经在启动队列里；先按 Esc 清除标记，再在工作项上按 {} 取消排队"
+        }
         "dry run: prompt preview" => "试运行：简报预览",
         "{} is {}; only Review items can be reviewed" => "{} 处于“{}”状态；只有“评审”状态的工作项可以审核",
         "{}: the review goes on" => "{} 的审核继续进行",

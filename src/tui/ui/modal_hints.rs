@@ -710,7 +710,11 @@ pub(super) mod tests {
         let only_waits = |view: &mut BoardView| {
             let form = view.start_form.as_mut().unwrap();
             form.field = StartField::Start;
-            form.plan = vec![("S-1".to_string(), queued_start(1, &["S-2"], 0))];
+            // The agent of S-3 is starting without this form.
+            form.plan = vec![
+                planned("S-1", queued_start(1, &["S-2"], 0)),
+                kept("S-3", starting(3)),
+            ];
         };
         let queues = format!("⏎ Put in the queue  • {fields}");
         check(Modal::StartForm, &only_waits, &queues);

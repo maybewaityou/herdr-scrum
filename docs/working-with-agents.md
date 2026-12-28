@@ -62,9 +62,13 @@ waits for, and confirming it queues those. Nothing is ever started that you have
 - The card, the details and `item show` say `queued to start · waits for S-1`, `· waits for
   room, 2 ahead` or `· next once In Progress has room`. In `item show --json` that is
   `queued_start`. The item stays Ready, and it is not [your turn](board.md#your-turn).
+- Marked items that are in the queue already do not stand in the way of the others: the
+  dialog lists them with what they wait for, and confirming it leaves them and their agents
+  as they are. `item start --queue` refuses all the items instead, and names those.
 - To take an item out of the queue, press `s` on it, then `c` and `y`, or run `item unqueue
-  S-2`. That also works while its agent is being started. An item leaves the queue by itself
-  when it leaves Ready or is archived. A plain `item start` starts it without waiting.
+  S-2`. That also works while its agent is being started. With marks, `s` is about the marked
+  items, so clear them with `Esc` first. An item leaves the queue by itself when it leaves
+  Ready or is archived. A plain `item start` starts it without waiting.
 - If the start fails, for example because `setup` fails or the agent [asks
   something](#when-an-agent-asks-something-at-its-start), it is not tried again. The item
   stays Ready, leaves the queue and is your turn, and you are [told

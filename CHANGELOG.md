@@ -272,9 +272,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - `s` on the board queues marked items that cannot start yet instead of refusing all of them,
-  and says before you confirm which start now and what the others wait for. It keeps to
-  `[wip_limits] in_progress`, which used to be only a warning there; `item start` without
-  `--queue` still starts items past the limit.
+  and says before you confirm which start now and what the others wait for. Marked items that
+  are in the queue already are listed as well and stay as they are; if all of them are, the
+  status line says how to take one out. `s` keeps to `[wip_limits] in_progress`, which used to
+  be only a warning there; `item start` without `--queue` still starts items past the limit.
 - A board merges one item at a time. Items that you accept with `d`, `item move KEY done` or
   `item finalize start`, or that `[review] auto_done` accepts, wait in a merge queue while
   another one is being merged, and follow by themselves in the order in which they were

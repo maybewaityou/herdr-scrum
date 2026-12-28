@@ -734,7 +734,9 @@ fn forms(screens: &mut Screens) {
             if mode == StartMode::Start {
                 let plan = waiting_to_start().into_iter().enumerate();
                 let plan = plan.skip(if count == 1 { 3 } else { 0 });
-                form.plan = plan.map(|(id, it)| (format!("S-{id}"), it)).collect();
+                form.plan = plan
+                    .map(|(id, it)| planned(&format!("S-{id}"), it))
+                    .collect();
             }
             form.item_keys = (1..=count).map(|id| format!("S-{id}")).collect();
         });
@@ -754,7 +756,12 @@ fn forms(screens: &mut Screens) {
         let form = view.start_form.as_mut().unwrap();
         form.field = StartField::Start;
         let [queued, ..] = waiting_to_start();
-        form.plan = vec![("S-1".to_string(), queued)];
+        form.plan = vec![planned("S-1", queued)];
+    });
+    screens.overlay(Modal::StartForm, "some are queued already", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        form.plan = waiting_to_start().map(|queued| kept("S-2", queued)).into();
+        form.plan.push(planned("S-1", starting(1)));
     });
     screens.overlay(Modal::LinkForm, "Link", |view| {
         view.link_form.as_mut().unwrap().field = LinkField::Link;

@@ -4,7 +4,9 @@ use std::cell::Cell;
 
 use super::input::Input;
 use super::view::scroll_by;
-use crate::domain::{GoalOutcome, GoalProgress, Item, ItemKind, QueuedStart, Sprint, Status};
+use crate::domain::{
+    GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
+};
 use crate::service::{Round, ScopeChange};
 use crate::tui::ui::{StatusText, tr};
 
@@ -227,6 +229,30 @@ pub enum StartMode {
     Review,
 }
 
+/// An item in the form that starts agents, and what will become of it.
+#[derive(Debug, Clone)]
+pub struct PlannedStart {
+    pub key: String,
+    pub queued: QueuedStart,
+    /// It was in the Start Queue before the form, which changes nothing about it.
+    pub is_kept: bool,
+}
+
+impl PlannedStart {
+    /// Whether confirming the form starts its agent.
+    pub fn starts_now(&self) -> bool {
+        !self.is_kept && self.queued.is_starting()
+    }
+
+    pub fn outlook(&self) -> Message {
+        if self.is_kept {
+            self.queued.already()
+        } else {
+            self.queued.outlook()
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StartForm {
     /// One item, or every marked one when starting a batch.
@@ -235,15 +261,25 @@ pub struct StartForm {
     pub dry_run: bool,
     pub field: StartField,
     pub mode: StartMode,
-    /// What will become of each item, in the order in which they start. Empty for a
-    /// review.
-    pub plan: Vec<(String, QueuedStart)>,
+    /// What will become of each item, in the order in which they start, and then those that
+    /// are in the Start Queue already. Empty for a review.
+    pub plan: Vec<PlannedStart>,
 }
 
 impl StartForm {
     /// Whether Enter only puts the items into the Start Queue.
     pub fn only_queues(&self) -> bool {
-        !self.plan.is_empty() && !self.plan.iter().any(|(_, queued)| queued.is_starting())
+        !self.plan.is_empty() && !self.plan.iter().any(PlannedStart::starts_now)
+    }
+
+    /// The items that confirming the form is about.
+    pub fn keys_to_start(&self) -> Vec<&str> {
+        let new = self.plan.iter().filter(|planned| !planned.is_kept);
+        let new: Vec<&str> = new.map(|planned| planned.key.as_str()).collect();
+        if new.is_empty() {
+            return self.item_keys.iter().map(String::as_str).collect();
+        }
+        new
     }
 
     pub(super) fn next_field(&mut self) {

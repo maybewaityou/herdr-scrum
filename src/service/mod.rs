@@ -90,7 +90,9 @@ pub use start::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,
     start_items, startable_items, unknown_prompt_placeholders,
 };
-pub use start_queue::{QueuedAgent, preview_starts, queue_starts, start_claimed};
+pub use start_queue::{
+    QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts, start_claimed,
+};
 pub use sync::{
     AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,
     sync_agents,

@@ -57,7 +57,7 @@ pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
-pub use self::start_queue::NewQueuedStart;
+pub use self::start_queue::{NewQueuedStart, NewStarts};
 #[cfg(test)]
 pub use self::test_support::link_in_session;
 
