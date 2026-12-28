@@ -517,6 +517,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   selection used to stay in its column, where nothing was selected if nothing matched. An
   item that still matches stays selected; `/` jumped to the first one in the column, even
   if you typed nothing.
+- A filter that is the key of an item in the view, such as `S-3`, selects that item. Another
+  one was often selected, and opened by Enter, because it mentions S-3 or because its key
+  has that text in it, as S-30 does. The filter still shows all of them.
 - While you type a filter, the footer shows how to clear it and how to end the input. It
   showed the keys of the board, which were typed into the filter.
 - The Product Backlog item for feedback of several lines from a Sprint Review has the

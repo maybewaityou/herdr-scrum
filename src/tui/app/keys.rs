@@ -552,7 +552,7 @@ mod tests {
     use crate::tui::app::App;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
-    use crate::tui::app::view::{Modal, NoCards};
+    use crate::tui::app::view::{Modal, NoCards, SprintView};
 
     #[test]
     fn question_mark_toggles_the_help_overlay() {
@@ -891,6 +891,187 @@ mod tests {
                 assert_eq!(app.view.filter, "", "{case}");
                 assert_eq!(selected_key(&app), found, "{case}, cleared");
             }
+        }
+    }
+
+    /// S-1 to S-13, of which some mention others. S-12 is archived.
+    fn items_that_mention_others() -> App {
+        let mut app = test_app();
+        let review = [Status::Ready, Status::InProgress, Status::Review];
+        for (number, mentions, moves) in [
+            (1, "S-12, S-13", &review[..]),
+            (2, "S-3, S-11", &review[..0]),
+            (3, "", &review[..0]),
+            (4, "S-7", &review[..1]),
+            (5, "S-1, S-12, S-13, S-99", &review[..1]),
+            (6, "", &review[..0]),
+            (7, "", &review[..]),
+            (8, "", &review[..0]),
+            (9, "", &review[..0]),
+            (10, "", &review[..0]),
+            (11, "", &review[..0]),
+            (12, "", &review[..0]),
+            (13, "", &review[..0]),
+        ] {
+            let mut new = sample_new_item("work");
+            new.description = Some(mentions.to_string());
+            let item = app.store.create_item(app.board.id, &new, None);
+            let key = item.expect("item").key;
+            assert_eq!(key, format!("S-{number}"));
+            for status in moves {
+                app.store
+                    .move_item(app.board.id, &key, *status)
+                    .expect("move");
+            }
+        }
+        app.store
+            .archive_item(app.board.id, "S-12")
+            .expect("archive");
+        app.reload();
+        app
+    }
+
+    fn keys_on_the_board(app: &App) -> Vec<&str> {
+        let columns = 0..app.view.columns().len();
+        let items = columns.flat_map(|column| app.view.items_in_column(column));
+        items.map(|item| item.key.as_str()).collect()
+    }
+
+    #[test]
+    fn a_filter_that_is_a_key_selects_its_item() {
+        for (selected, filter, found) in [
+            // The selected item mentions it, in the same column and from another one.
+            ("S-2", "S-3", "S-3"),
+            ("S-4", "S-7", "S-7"),
+            // One further up mentions it.
+            ("S-6", "S-3", "S-3"),
+            // The key of the selected item has the text in it, and so have others.
+            ("S-11", "S-1", "S-1"),
+            ("S-13", "S-1", "S-1"),
+            // Neither case nor blanks around it matter.
+            ("S-2", "s-3", "S-3"),
+            ("S-4", "  s-7 ", "S-7"),
+            // Typing it goes past S-1.
+            ("S-5", "S-13", "S-13"),
+            ("S-2", "S-11", "S-11"),
+            // Not in the view: what the other rules select.
+            ("S-5", "S-12", "S-5"),
+            ("S-1", "S-12", "S-1"),
+            ("S-4", "S-12", "S-5"),
+            ("S-2", "S-12", "S-5"),
+            ("S-7", "S-12", "S-1"),
+            ("S-2", "S-99", "S-5"),
+            // More than a key.
+            ("S-5", "S-1,", "S-5"),
+            ("S-2", "S-1, S", "S-5"),
+        ] {
+            for (way, enter) in WAYS {
+                let case = format!("{selected}, {filter:?} {way}");
+                let mut app = items_that_mention_others();
+                app.select_item(selected);
+                press(&mut app, &[KeyCode::Char('/')]);
+                enter(&mut app, filter);
+                assert_eq!(selected_key(&app), Some(found), "{case}");
+
+                press(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+                let detail = app.view.item_detail.as_ref();
+                let opened = detail.map(|detail| detail.item.key.as_str());
+                assert_eq!(opened, Some(found), "{case}");
+
+                press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+                assert_eq!(app.view.filter, "", "{case}");
+                assert_eq!(selected_key(&app), Some(found), "{case}, cleared");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_selects_an_item_only_in_the_view() {
+        for (way, enter) in WAYS {
+            let mut app = items_that_mention_others();
+            app.view.toggle_archived();
+            app.reload();
+            app.select_item("S-5");
+            press(&mut app, &[KeyCode::Char('/')]);
+            enter(&mut app, "S-12");
+            assert_eq!(selected_key(&app), Some("S-12"), "archived, {way}");
+
+            let mut app = items_that_mention_others();
+            let board = app.board.id;
+            let sprint = app.store.start_sprint(board, "s1", 7, None);
+            let sprint = sprint.expect("sprint");
+            for key in ["S-1", "S-5"] {
+                app.store
+                    .set_item_sprint(board, key, Some(sprint.id))
+                    .expect("plan");
+            }
+            app.view.sprint_view = SprintView::Sprint(sprint.id);
+            app.reload();
+            app.select_item("S-5");
+            press(&mut app, &[KeyCode::Char('/')]);
+            enter(&mut app, "S-13");
+            assert_eq!(keys_on_the_board(&app), ["S-5", "S-1"], "{way}");
+            assert_eq!(selected_key(&app), Some("S-5"), "sprint, {way}");
+        }
+    }
+
+    #[test]
+    fn a_filter_that_is_a_key_still_shows_all_that_match() {
+        for (way, enter) in WAYS {
+            let mut app = items_that_mention_others();
+            press(&mut app, &[KeyCode::Char('/')]);
+            enter(&mut app, "S-1");
+            let shown = ["S-2", "S-10", "S-11", "S-13", "S-5", "S-1"];
+            assert_eq!(keys_on_the_board(&app), shown, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_key_on_the_way_to_the_filter_changes_nothing() {
+        // The typing error is a key as well.
+        let mut app = items_that_mention_others();
+        app.select_item("S-5");
+        press(&mut app, &[KeyCode::Char('/')]);
+        type_text(&mut app, "S-13");
+        assert_eq!(selected_key(&app), Some("S-13"));
+        press(&mut app, &[KeyCode::Backspace]);
+        assert_eq!(selected_key(&app), Some("S-1"));
+        type_text(&mut app, "2");
+        assert_eq!(selected_key(&app), Some("S-5"));
+
+        // A blank after the key does not count as going on.
+        press(&mut app, &[KeyCode::Backspace]);
+        type_text(&mut app, " ");
+        assert_eq!(selected_key(&app), Some("S-1"));
+
+        // Unlike the filter, a click on that item chooses it.
+        let place = (app.view.selected_col, app.view.selected_row);
+        app.view.select(place.0, place.1);
+        press(&mut app, &[KeyCode::Backspace]);
+        type_text(&mut app, "2");
+        assert_eq!(selected_key(&app), Some("S-1"));
+    }
+
+    #[test]
+    fn deleting_a_key_from_the_filter_keeps_its_item() {
+        for clear in [
+            (KeyCode::Char('u'), KeyModifiers::CONTROL, 1),
+            (KeyCode::Backspace, KeyModifiers::NONE, 3),
+        ] {
+            let (code, modifiers, times) = clear;
+            let mut app = items_that_mention_others();
+            app.select_item("S-2");
+            press(&mut app, &[KeyCode::Char('/')]);
+            type_text(&mut app, "S-3");
+            for _ in 0..times {
+                app.handle_key(code, modifiers);
+                assert_eq!(selected_key(&app), Some("S-3"), "{code:?}");
+            }
+            assert_eq!(app.view.filter, "", "{code:?}");
+
+            // What is typed next goes on from it, as after `/`.
+            type_text(&mut app, "S-");
+            assert_eq!(selected_key(&app), Some("S-3"), "{code:?}");
         }
     }
 

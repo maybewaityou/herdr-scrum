@@ -2,11 +2,11 @@
 //! cannot be written: they do their work to the end all the same.
 
 use std::fs;
-use std::io::pipe;
+use std::io::{Write, pipe};
 use std::process::{Command, Output, Stdio};
 
 use crate::auto_review::{Board, CHECKS};
-use crate::common::{fake_planner, in_terminal, list_agent, open_terminal};
+use crate::common::{fake_planner, in_terminal, list_agent, open_terminal, wait_until};
 
 /// The end of a pipe whose reader is gone.
 pub fn nobody() -> Stdio {
@@ -17,8 +17,10 @@ pub fn nobody() -> Stdio {
 
 /// A terminal that is gone. Writing to it fails for another reason than a missing reader.
 fn broken() -> Stdio {
-    let (user, program) = open_terminal();
+    let (user, mut program) = open_terminal();
     drop(user);
+    // A program that another test is just starting has the end of the user for a moment.
+    wait_until("the terminal is gone", || program.write(b"x").is_err());
     Stdio::from(program)
 }
 

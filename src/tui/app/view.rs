@@ -462,6 +462,9 @@ pub struct BoardView {
     /// The column that the human was in before the filter being typed selected
     /// anything. See [`Self::start_filter`].
     pub filter_home: usize,
+    /// The id of the item that the filter being typed would have selected if its text
+    /// had never been a key, while another one is selected. See [`Self::edit_filter`].
+    pub filter_from: Option<i64>,
     /// Show the Cancelled column (hidden by default).
     pub show_cancelled: bool,
     /// Show the Archived column (hidden by default).
@@ -1062,9 +1065,14 @@ impl BoardView {
         is_filtered.then_some(NoCards::Filtered)
     }
 
-    pub fn matches_filter(&self, item: &Item) -> bool {
+    /// What the filter looks for.
+    fn filter_query(&self) -> String {
         // A pasted line often ends in a line break, which became a blank.
-        let query = self.filter.trim().to_ascii_lowercase();
+        self.filter.trim().to_ascii_lowercase()
+    }
+
+    pub fn matches_filter(&self, item: &Item) -> bool {
+        let query = self.filter_query();
         if query.is_empty() {
             return true;
         }
@@ -1110,33 +1118,43 @@ impl BoardView {
     fn set_filter_home(&mut self) {
         self.remember_selected();
         self.filter_home = self.selected_col;
+        self.filter_from = None;
     }
 
-    /// Change the text of the filter. The selected item stays selected if it still
-    /// matches. Otherwise it is the first match in its column, or else in the first
-    /// column that has one. The columns show what is found from the top.
+    /// Change the text of the filter. If it is the key of an item in the view, that item
+    /// is selected. Otherwise see [`Self::first_found`]. The columns show what is found
+    /// from the top.
+    ///
+    /// On the way to `S-12` the text is `S-1`, and what is selected in the end must not
+    /// depend on that, or else typing and pasting come to different items. So a longer
+    /// text goes on from [`Self::filter_from`]. A shorter one keeps what is selected.
     pub fn edit_filter(&mut self, edit: impl FnOnce(&mut String)) {
-        let before = self.filter.clone();
+        let before = self.filter_query();
         let mut selected = self.selected_item().map(|item| item.id);
         edit(&mut self.filter);
-        if self.filter == before {
+        let query = self.filter_query();
+        if query == before {
             return;
         }
 
-        let columns = self.columns();
         if selected.is_none() {
             // The filter before found nothing, so it is what was selected before that.
+            let columns = self.columns();
             let column = columns.get(self.selected_col);
             selected = column.and_then(|column| self.last_selected.get(column).copied());
         }
-        let found = std::iter::once(self.selected_col)
-            .chain(0..columns.len())
-            .map(|column| (column, self.items_in_column(column)))
-            .find(|(_, items)| !items.is_empty())
-            .map(|(column, items)| {
-                let row = items.iter().position(|item| Some(item.id) == selected);
-                (column, row.unwrap_or(0))
-            });
+        let typed = self.first_found(self.filter_from.or(selected));
+        let is_shorter = before.contains(&query);
+        let found = match self.place_of_key(&query) {
+            None if is_shorter => self.first_found(selected),
+            None => typed,
+            place => place,
+        };
+        // Without a text the human sees every item, and the selected one is the choice.
+        self.filter_from = typed
+            .filter(|_| found != typed && !query.is_empty())
+            .and_then(|(column, row)| Some(self.items_in_column(column).get(row)?.id));
+
         let nothing = if self.filter_mode {
             (self.filter_home, 0)
         } else {
@@ -1145,6 +1163,36 @@ impl BoardView {
         (self.selected_col, self.selected_row) = found.unwrap_or(nothing);
         self.column_scroll.get_mut().clear();
         self.clamp_details_scroll();
+    }
+
+    /// The column and row of the item with this id if it matches the filter. Otherwise
+    /// those of the first match in its column, or else in the first column that has one.
+    fn first_found(&self, id: Option<i64>) -> Option<(usize, usize)> {
+        let columns = self.columns();
+        let is_in = |column: &BoardColumn| {
+            let items = self.items_of(*column);
+            items.iter().any(|item| Some(item.id) == id)
+        };
+        let home = columns.iter().position(is_in).unwrap_or(self.selected_col);
+        std::iter::once(home)
+            .chain(0..columns.len())
+            .map(|column| (column, self.items_in_column(column)))
+            .find(|(_, items)| !items.is_empty())
+            .map(|(column, items)| {
+                let row = items.iter().position(|item| Some(item.id) == id);
+                (column, row.unwrap_or(0))
+            })
+    }
+
+    /// The column and row of the item in the view that has this key, in any case. An
+    /// item always matches its own key.
+    fn place_of_key(&self, key: &str) -> Option<(usize, usize)> {
+        (0..self.columns().len()).find_map(|column| {
+            let items = self.items_in_column(column);
+            let mut keys = items.iter().map(|item| &item.key);
+            let row = keys.position(|other| other.eq_ignore_ascii_case(key))?;
+            Some((column, row))
+        })
     }
 
     /// Select the card in this row. The column that the selection leaves remembers

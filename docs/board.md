@@ -272,10 +272,15 @@ within about 250 ms. What is written while it reloads is shown right after that.
 or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
 the selected item stays selected.
 
-With every change of the text, the selected item stays selected as long as it matches.
-Otherwise the first match in its column is selected, or if there is none, the first match
-in the leftmost column that has one. So if only S-11 matches, `/`, `S-11`, Enter and Enter
-again open its details, whichever column it is in.
+If the text is the key of an item in the view, that item is selected, whichever column it is
+in and whatever else matches. So `/`, `S-11`, Enter and Enter again open the details of S-11,
+also if other items mention it. Upper and lower case are the same, and so are blanks around
+the key.
+
+With any other text, the selected item stays selected as long as it matches. Otherwise the
+first match in its column is selected, or if there is none, the first match in the leftmost
+column that has one. A key that you only type on the way to a longer text, such as `S-1` in
+`S-12`, makes no difference to what the longer text selects.
 
 If no item in the view matches, none is selected, and the board says so, with the key that
 clears the filter. When you clear it, the item you had selected before you typed the filter
