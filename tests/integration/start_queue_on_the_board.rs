@@ -41,9 +41,9 @@ fn marked_items_start_or_wait_as_the_dialog_says() {
     assert_eq!(queued(&board, "S-2"), Value::Null);
     // The list of agents, the dry run and the button.
     board.send("\t\t\r");
-    // A narrow card has it on several lines.
-    board.wait_to_see("start · waits");
-    board.wait_to_see("for S-1");
+    // A narrow card has it on two lines, below its title.
+    board.wait_to_see("│    starts after");
+    board.wait_to_see("│    S-1");
     board.wait_until("started", |_| started(&board) == 1);
     // Herdr knows of no agents here, so that of S-1 has stopped soon after.
     board.wait_to_see("Review (1)");

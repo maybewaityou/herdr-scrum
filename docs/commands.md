@@ -326,9 +326,8 @@ board must exist and must not be archived.
 `--due` accepts `YYYY-MM-DD` and is rejected when it does not parse.
 `--estimate` / `--spent` are minutes; clear them with `--clear-due`,
 `--clear-estimate`, `--clear-spent`. `item show` prints all three. Overdue
-items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
-details panel; `item list --overdue` filters them on the CLI. Done and
-Cancelled items are not shown as overdue.
+items are marked on [TUI cards](board.md#cards) and in the details panel; `item list
+--overdue` filters them on the CLI. Done and Cancelled items are not shown as overdue.
 
 ## Export and import
 

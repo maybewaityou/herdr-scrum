@@ -258,7 +258,7 @@ herdr-scrum doctor
 
 ### 截止日与时间
 
-`--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
+`--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。[TUI 卡片](board.zh-CN.md#卡片)和详情面板会标出逾期的工作项;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
 ## 导出与导入
 

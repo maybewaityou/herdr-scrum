@@ -73,9 +73,12 @@ fn try_advance(
         if store.is_merging(board.id)? {
             return Ok(());
         }
-        if let Some(socket) = store.other_session_of_item(round.item_id)? {
+        // Nobody else merges an item whose session is gone.
+        if let Some(socket) = store.other_session_of_item(round.item_id)?
+            && !has_ended(herdr, &socket)
+        {
             let is_due = || store.merge_is_due(round.id);
-            if !has_ended(herdr, &socket) && is_awaited(round.due_at.as_deref(), is_due)? {
+            if is_awaited(round.due_at.as_deref(), is_due)? {
                 return Ok(());
             }
             continue;
