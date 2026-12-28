@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::fd::BorrowedFd;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus, Output, Stdio};
@@ -12,7 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, ioctl_tiocsctty, setsid, test_kill_process};
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::pty::{OpenptFlags, grantpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::Value;
 
@@ -798,8 +798,17 @@ pub fn is_running(pid_file: &Path) -> bool {
 
 /// A terminal: the end of the user, who presses keys and reads the screen, and the
 /// end of the program in it.
+///
+/// Programs that other tests start meanwhile must not inherit the end of the user, or the
+/// terminal stays when it is closed here. `openpt` cannot see to that on macOS, but `File`
+/// does with everything it opens.
 pub fn open_terminal() -> (File, File) {
-    let user = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open a pty");
+    let user = File::options()
+        .read(true)
+        .write(true)
+        .custom_flags(OpenptFlags::NOCTTY.bits().cast_signed())
+        .open("/dev/ptmx")
+        .expect("open a pty");
     grantpt(&user).expect("grant the pty");
     unlockpt(&user).expect("unlock the pty");
     let name = ptsname(&user, Vec::new()).expect("its name");
@@ -815,7 +824,7 @@ pub fn open_terminal() -> (File, File) {
         ws_ypixel: 0,
     };
     tcsetwinsize(&program, size).expect("set its size");
-    (File::from(user), program)
+    (user, program)
 }
 
 /// Have `command` be the first process in `terminal`. Without a terminal of its own it
