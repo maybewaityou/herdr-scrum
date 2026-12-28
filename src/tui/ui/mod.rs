@@ -45,8 +45,10 @@ mod language_tests;
 mod selection_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wheel_tests;
 
-pub use self::board::{hit_test, sprint_view_label};
+pub use self::board::{BoardPart, hit_test, part_at, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};

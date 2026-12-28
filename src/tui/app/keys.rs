@@ -1,41 +1,19 @@
-//! Input dispatch: mouse, the board keys and the read-only overlays.
+//! Key dispatch: the board keys and the read-only overlays.
 //!
 //! [`App::handle_key`] routes each key to the topmost open overlay first.
 
 use std::collections::HashSet;
 
-use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
 use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
 use super::view::{ChatRole, Modal, scroll_by};
-use crate::tui::ui::{self, status_text};
+use crate::tui::ui::status_text;
 
 impl App {
-    /// Wheel navigation and click-to-select while no modal is open.
-    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
-        match mouse.kind {
-            MouseEventKind::ScrollUp => self.handle_key(KeyCode::Up, KeyModifiers::NONE),
-            MouseEventKind::ScrollDown => self.handle_key(KeyCode::Down, KeyModifiers::NONE),
-            MouseEventKind::ScrollLeft => self.handle_key(KeyCode::Left, KeyModifiers::NONE),
-            MouseEventKind::ScrollRight => self.handle_key(KeyCode::Right, KeyModifiers::NONE),
-            MouseEventKind::Down(MouseButton::Left) if !self.has_modal() => {
-                let Ok((width, height)) = crossterm::terminal::size() else {
-                    return;
-                };
-                let area = Rect::new(0, 0, width, height);
-                if let Some((column, row)) = ui::hit_test(&self.view, area, mouse.column, mouse.row)
-                {
-                    self.view.select(column, row);
-                }
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn has_modal(&self) -> bool {
         self.view.active_modal().is_some()
     }
@@ -161,6 +139,14 @@ impl App {
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        let before = self.view.active_modal();
+        self.dispatch_key(code, modifiers);
+        if self.view.active_modal() != before {
+            self.let_go_of_scroll();
+        }
+    }
+
+    fn dispatch_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         // Ctrl-C quits from anywhere, including every overlay and form.
         if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
             self.should_quit = true;
@@ -456,15 +442,10 @@ impl App {
                 self.view.select_column(self.view.selected_col + 1);
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.view.selected_row = self.view.selected_row.saturating_sub(1);
-                self.view.clamp_details_scroll();
+                self.view.step_in_column(self.view.selected_col, -1);
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                let len = self.view.items_in_column(self.view.selected_col).len();
-                if len > 0 {
-                    self.view.selected_row = (self.view.selected_row + 1).min(len - 1);
-                }
-                self.view.clamp_details_scroll();
+                self.view.step_in_column(self.view.selected_col, 1);
             }
             _ => {}
         }

@@ -14,6 +14,7 @@ use crossterm::terminal::{
 use jiff::Timestamp;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
 
 use crate::cli::BoardArgs;
 use crate::commands::context::{Ctx, current_cwd, resolve_board_silently, resolve_board_unseen};
@@ -149,6 +150,8 @@ fn run_loop(
     mouse: bool,
 ) -> anyhow::Result<()> {
     let mut changed = true;
+    // Where the mouse is means something only on what was drawn last.
+    let mut screen = Rect::default();
     loop {
         // Fold in any background start results before drawing: the form was
         // closed when the start began, so the user sees progress instead of a
@@ -163,7 +166,7 @@ fn run_loop(
         if changed {
             // Best effort: the details panel shows no events rather than failing.
             let _ = app.ensure_selected_events();
-            terminal.draw(|frame| ui::draw(frame, &app.view))?;
+            screen = terminal.draw(|frame| ui::draw(frame, &app.view))?.area;
         }
 
         if app.refresh_due(refresh) {
@@ -175,9 +178,10 @@ fn run_loop(
 
         let event = input.next(Duration::from_millis(250))?;
         changed = event.is_some();
-        if let Some(event) = event {
+        if let Some((event, came)) = event {
             if let Event::Mouse(mouse) = event {
-                app.handle_mouse(mouse);
+                // The terminal reports every move of the pointer.
+                changed = app.handle_mouse(mouse, came, screen);
                 continue;
             }
             if let Event::Paste(text) = &event {
@@ -186,6 +190,7 @@ fn run_loop(
             }
             if let Event::Key(key) = event {
                 if key.kind != KeyEventKind::Press {
+                    changed = false;
                     continue;
                 }
                 app.handle_key(key.code, key.modifiers);

@@ -88,7 +88,7 @@ impl App {
         }
     }
 
-    fn select_follow_up(&mut self, step: isize) {
+    pub(super) fn select_follow_up(&mut self, step: isize) {
         let Some(selected) = self.view.selected_follow_up() else {
             return;
         };

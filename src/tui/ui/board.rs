@@ -817,6 +817,25 @@ pub(super) fn check_color(state: CheckState) -> Color {
     }
 }
 
+/// A part of the board that can be scrolled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardPart {
+    Column(usize),
+    Details,
+}
+
+/// The part of the board that a terminal cell belongs to, frames included. `None` in the
+/// header and the footer.
+pub fn part_at(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<BoardPart> {
+    let layout = board_layout(view, area);
+    if layout.details.is_some_and(|rect| contains(rect, x, y)) {
+        return Some(BoardPart::Details);
+    }
+    let mut columns = layout.columns.iter();
+    let column = columns.position(|rect| contains(*rect, x, y))?;
+    Some(BoardPart::Column(column))
+}
+
 /// Map a terminal cell to a (column, card row), or `None` outside the cards.
 pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
     let areas = board_layout(view, area).columns;
@@ -2825,6 +2844,32 @@ pub(super) mod tests {
 
         view.filter = "render".to_string();
         assert_eq!(view.items_in_column(1).len(), 1);
+    }
+
+    #[test]
+    fn every_cell_between_the_header_and_the_footer_is_in_a_part_of_the_board() {
+        let mut view = sample_view();
+        let area = Rect::new(0, 0, 120, 40);
+        let part = |view: &BoardView, x, y| part_at(view, area, x, y);
+        for (x, column) in [(0, 0), (19, 0), (20, 1), (119, 5)] {
+            // The frame, a cell without a card and the lower frame.
+            for y in [3, 20, 38] {
+                assert_eq!(part(&view, x, y), Some(BoardPart::Column(column)));
+            }
+            for y in [0, 2, 39] {
+                assert_eq!(part(&view, x, y), None, "header and footer");
+            }
+        }
+
+        view.show_details = true;
+        for (y, expected) in [
+            (29, Some(BoardPart::Column(1))),
+            (30, Some(BoardPart::Details)),
+            (38, Some(BoardPart::Details)),
+            (39, None),
+        ] {
+            assert_eq!(part(&view, 25, y), expected, "{y}");
+        }
     }
 
     #[test]

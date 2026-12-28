@@ -501,6 +501,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The wheel no longer leaves the column. Fingers on a trackpad never move quite straight, and
+  what went sideways changed the column, like `h` and `l`. The wheel now scrolls the column
+  under the pointer instead of the current one, or the Details panel, and stops at the ends;
+  scrolling sideways does nothing. One notch moves the selection by about one card instead of
+  several. A scroll belongs to the place where it began, also if the pointer moves on or an
+  overlay opens before it is over. It works while you type a filter as well.
+- In overlays, the wheel scrolls any text by one line at a time and stops at the ends of a
+  list. In forms it changed the type, the priority or the way a sprint starts, and went to
+  another field; now it does nothing there. It also leaves the result of the last action and
+  the question whether to discard what you entered on the screen.
+- The board is no longer drawn again for every move of the pointer.
 - A command whose output is cut off, as with `herdr-scrum doctor | head -1`, no longer crashes
   with `failed printing to stdout: Broken pipe` and exit status 101. It prints nothing more,
   but finishes its work, and its exit status only tells whether that was done. Before, an

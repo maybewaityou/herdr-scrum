@@ -39,6 +39,7 @@ mod item_moves;
 mod items;
 mod keymap;
 mod keys;
+mod mouse;
 mod planner;
 #[cfg(test)]
 mod refusal_tests;
@@ -78,6 +79,7 @@ pub use self::view::{
 use self::agents::StartReport;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
+use self::mouse::Scroll;
 use self::rework::ReworkDraft;
 use self::view::RetroWork;
 
@@ -224,6 +226,8 @@ pub struct App {
     is_left: bool,
     /// The human has just come here from another board; see `take_arrival`.
     has_arrived: bool,
+    /// The last scroll with the wheel, which may still go on.
+    scroll: Option<Scroll>,
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -283,6 +287,7 @@ impl App {
             left: HashMap::new(),
             is_left: false,
             has_arrived: false,
+            scroll: None,
         }
     }
 
