@@ -340,8 +340,9 @@ move to Review. All its checks together keep the machine busy for minutes, so th
    them in the item's checkout and records the results for its commit. Raise the timeout
    of your tool: a run that is stopped has no result.
 4. If it exits with an error, fix that, commit and run it again. If it warns that the
-   results do not count, commit and run it again as well. Once it passes without a
-   warning, report.
+   results do not count, commit and run it again as well. If the error says that the checks
+   `have no result`, somebody has moved or reported the item meanwhile: do what it says
+   instead. Once it passes without a warning, report.
 
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.

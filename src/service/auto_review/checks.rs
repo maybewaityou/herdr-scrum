@@ -212,7 +212,9 @@ pub enum CheckRun {
         /// closed otherwise, together with whatever still goes on in it.
         alive: Alive,
     },
-    /// The result of the round is not wanted any more, or somebody else gets it.
+    /// The result of the `automatic` round is not wanted any more, or somebody else gets
+    /// it. Whoever asks for the checks themselves gets an error instead: they would take
+    /// it for a pass.
     NotNeeded,
 }
 
@@ -253,7 +255,11 @@ pub fn check_item(
             results,
             alive,
         }),
-        Ok(None) => Ok(CheckRun::NotNeeded),
+        Ok(None) if automatic.is_some() => Ok(CheckRun::NotNeeded),
+        Ok(None) => Err(anyhow!(
+            "the checks of {key} have no result: {}",
+            why_no_result(store, board, key)?
+        )),
         Err(error) => {
             let running = CheckRound {
                 state: CheckState::Running,
@@ -289,6 +295,30 @@ fn request_by_hand(
     }
     give_up_stopped(store, board, item)?;
     Ok(store.request_check_by_hand(board.id, key, caller_pane)?)
+}
+
+/// Why nobody waits any more for the result of a run that somebody asked for themselves,
+/// and what they can do about it.
+fn why_no_result(store: &Store, board: &Board, key: &str) -> anyhow::Result<String> {
+    let item = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let status = item.status.label();
+    Ok(match item.status {
+        Status::Review if store.current_check(item.id)?.is_some() => format!(
+            "it was reported meanwhile on another commit or with uncommitted changes, and \
+             that gets a run of its own; `item show {key}` shows its result"
+        ),
+        Status::InProgress | Status::Review => {
+            format!("it was moved or reported again meanwhile; run `item check {key}` again")
+        }
+        Status::Backlog | Status::Ready | Status::Blocked => {
+            format!("it is {status} now; run `item check {key}` again once it is back In Progress")
+        }
+        Status::Done | Status::Cancelled => {
+            format!("it is {status} now, so nobody needs them any more")
+        }
+    })
 }
 
 /// See [`CheckRun::Finished`].

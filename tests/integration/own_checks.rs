@@ -2,7 +2,8 @@
 //! What has passed then does not run again.
 
 use std::fs;
-use std::process::{Child, Stdio};
+use std::io::Read;
+use std::process::{Child, Output, Stdio};
 
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
 use crate::common::list_agent;
@@ -24,19 +25,46 @@ struct Slow {
 
 impl Slow {
     fn started() -> Self {
+        Self::started_with(&[])
+    }
+
+    fn started_with(options: &[&str]) -> Self {
         let board = Board::new(&format!("{AUTO}{SLOW}"));
         fs::write(board.temp.path().join("hold"), "").expect("hold the check");
         let mut run = board.command(&["item", "check", "S-1"]);
-        let run = run.stdout(Stdio::null()).stderr(Stdio::null());
+        let run = run.args(options);
+        let run = run.stdout(Stdio::piped()).stderr(Stdio::piped());
         let run = run.spawn().expect("item check");
         // A round is running a moment before its commit is known.
         board.wait_until_ran("begin");
         Self { board, run }
     }
 
-    fn end(&mut self) {
+    fn end(&mut self) -> Output {
         fs::remove_file(self.board.temp.path().join("hold")).expect("let it end");
-        assert!(self.run.wait().expect("wait").success());
+        let status = self.run.wait().expect("wait");
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut pipe = self.run.stdout.take().expect("piped");
+        pipe.read_to_end(&mut stdout).expect("read stdout");
+        let mut pipe = self.run.stderr.take().expect("piped");
+        pipe.read_to_end(&mut stderr).expect("read stderr");
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+
+    /// The error of a run that ends without a result.
+    fn end_without_result(&mut self) -> String {
+        let output = self.end();
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            error.contains("the checks of S-1 have no result: "),
+            "{error}"
+        );
+        error
     }
 
     fn kill(&mut self) {
@@ -177,7 +205,7 @@ fn a_report_while_they_run_waits_for_that_run() {
     assert_eq!(slow.board.tab_commands(), [""; 0]);
     assert_eq!(slow.board.step(), "checking");
 
-    slow.end();
+    succeeded(slow.end());
     assert_eq!(slow.board.ran(), "begin end");
     assert_eq!(slow.board.step(), "asking");
     assert_eq!(slow.board.tab_commands().len(), 1);
@@ -194,10 +222,43 @@ fn a_report_of_another_commit_runs_them_after_the_run_that_goes_on() {
     slow.board.wait_for_round("running");
     assert_eq!(slow.board.ran(), "begin");
 
-    slow.end();
+    let error = slow.end_without_result();
+    assert!(error.contains("a run of its own"), "{error}");
+    assert!(
+        error.contains("`item show S-1` shows its result"),
+        "{error}"
+    );
     assert!(tab.wait().expect("wait").success());
     assert_eq!(slow.board.ran(), "begin end begin end");
     assert_eq!(slow.board.step(), "reviewing");
+}
+
+/// `item check S-1 && item move S-1 review` must not report it then.
+#[test]
+fn a_run_whose_item_was_moved_meanwhile_fails() {
+    let again = "run `item check S-1` again";
+    for (moves, why, advice) in [
+        (&["ready"][..], "it is Ready now", again),
+        (&["cancelled"], "it is Cancelled now", "nobody needs them"),
+        (&["ready", "in-progress"], "it was moved", again),
+    ] {
+        let mut slow = Slow::started();
+        for status in moves {
+            slow.board.ok(&["item", "move", "S-1", status]);
+        }
+        let error = slow.end_without_result();
+        assert!(error.contains(why) && error.contains(advice), "{error}");
+        assert_eq!(slow.board.events("dod_checked"), 0, "{moves:?}");
+    }
+}
+
+#[test]
+fn a_run_without_a_result_prints_no_json() {
+    let mut slow = Slow::started_with(&["--json"]);
+    slow.board.ok(&["item", "move", "S-1", "ready"]);
+    let output = slow.end();
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
 }
 
 /// A tool of the agent may give a command less time than the checks take.

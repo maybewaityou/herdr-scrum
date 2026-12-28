@@ -74,7 +74,7 @@ Consequences for agents:
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key>... [--agent KIND] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
-| `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails |
+| `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails or the run has no result |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round, or keep an item in Review that is about to be [accepted automatically](#automatic-acceptance) or waits in the [merge queue](#merge-queue) after that |
@@ -814,6 +814,10 @@ that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
 - Before the report, a `warning:` on stderr says that the results will not count: the
   checkout has uncommitted changes (`commit` is `null` if it had them from the start) or
   has changed during the run. The exit code is still 0 if all have passed.
+- If the item is moved away during the run, or reported on another commit, the run has no
+  result. It then exits with an error even if all have passed, and prints nothing on stdout
+  with `--json`. The error (`the checks of <key> have no result: ...`) says why and what to
+  do next.
 - It is refused while the checks of the item already run. A report meanwhile does not start
   a second run of the same commit: Automatic Review waits for the first one.
 
