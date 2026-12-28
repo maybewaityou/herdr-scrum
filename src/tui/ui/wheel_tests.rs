@@ -6,6 +6,7 @@ use crossterm::event::MouseEventKind::{self, ScrollDown, ScrollLeft, ScrollRight
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::modal_hints::tests::{MODALS, opened};
+use super::selection_tests::selection_lists;
 use super::test_support::*;
 use super::{draw, status_text};
 use crate::tui::app::test_support::{test_app, turn_wheel};
@@ -207,6 +208,34 @@ fn the_wheel_stops_at_the_ends_of_a_list_and_the_keys_go_around() {
         for (key, row) in [(KeyCode::Up, last), (KeyCode::Down, 0)] {
             press(&mut app, key);
             assert_eq!(content(&app.view, modal), List(row, rows), "{modal:?}");
+        }
+    }
+}
+
+/// They are a list for the keys and for clicks, but the wheel is for the text around them.
+#[test]
+fn the_wheel_scrolls_the_text_of_a_retrospective_and_selects_none_of_its_actions() {
+    let mut lists = selection_lists().into_iter();
+    let mut list = lists.find(|list| list.modal == Modal::Retro).expect("it");
+    list.select(2);
+    let mut app = test_app();
+    app.view = list.view;
+    let draw = |app: &App| screen_cells(170, 40, |frame| draw(frame, &app.view));
+    draw(&app);
+    let Text(mut line) = content(&app.view, Modal::Retro) else {
+        panic!("it has no text");
+    };
+    assert!(line > 3, "{line}");
+    let now = Instant::now();
+    // At the top of the text, over the actions, and outside of the overlay.
+    for at in [(80, 5), (80, 30), (1, 1)] {
+        for (kind, down) in [(ScrollUp, -1), (ScrollUp, -1), (ScrollDown, 1)] {
+            assert!(turn_wheel(&mut app, kind, at, now), "{at:?} {kind:?}");
+            draw(&app);
+            line = line.saturating_add_signed(down);
+            assert_eq!(content(&app.view, Modal::Retro), Text(line), "{at:?}");
+            let retro = app.view.retro.as_ref().expect("the retrospective");
+            assert_eq!(retro.selected_action, 2, "{at:?} {kind:?}");
         }
     }
 }

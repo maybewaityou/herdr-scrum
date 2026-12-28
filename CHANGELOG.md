@@ -274,9 +274,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   there. A click on the title of a column or below its cards returns to the card you had
   selected in it. In an overlay, it selects an entry or a field. A double click opens the
   details of a card, moves the item, switches to the board, or opens the options or the
-  editor of a field; in the list of dependencies it adds or removes one, like `Space`. A
-  click outside an overlay, or on a question, a chart or a text, changes nothing. The help
-  (`?`) lists it, unless `[ui] mouse = false`.
+  editor of a field; in the list of dependencies it adds or removes one, and in the
+  Retrospective it marks an action for the Product Backlog or takes the mark away, like
+  `Space`. A click outside an overlay, or on a question, a chart or the rest of a text,
+  changes nothing. The help (`?`) lists it, unless `[ui] mouse = false`.
 
 ### Changed
 

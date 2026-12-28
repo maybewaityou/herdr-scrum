@@ -218,10 +218,14 @@ impl RetroView {
     pub(super) fn next_action(&mut self, step: isize) {
         let count = self.work.notes.actions.len();
         if count > 0 {
-            self.selected_action =
-                (self.selected_action + count).saturating_add_signed(step) % count;
-            self.show_action.set(true);
+            self.select_action((self.selected_action + count).saturating_add_signed(step) % count);
         }
+    }
+
+    /// Select one, and bring it into view.
+    pub(super) fn select_action(&mut self, index: usize) {
+        self.selected_action = index;
+        self.show_action.set(true);
     }
 
     pub(super) fn toggle_action(&mut self) {

@@ -1160,7 +1160,7 @@ fn reports(screens: &mut Screens) {
 
 /// The Retrospective of a sprint in which nothing happened, with an action of its own
 /// and one of the sprint before.
-fn quiet_retro() -> RetroView {
+pub(super) fn quiet_retro() -> RetroView {
     let mut store = Store::open_in_memory().expect("store");
     let board = store.get_or_create_board("1", "演示", None).unwrap();
     let mut started = |name: &str| {

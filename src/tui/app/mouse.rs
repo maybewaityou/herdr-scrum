@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use super::App;
 use super::targets::{FormField, Target, Targets};
 use super::view::{BoardColumn, BoardList, BoardView, Modal, SprintView, scroll_by};
+use crate::service::retro::ProposedAction;
 use crate::tui::input::Came;
 use crate::tui::ui::{self, BoardPart};
 
@@ -78,16 +79,19 @@ impl Click {
 
 /// What Enter is for: a card, an entry or a field, and the overlay that it is in. A reload
 /// can change the place of an entry, so whatever has an id goes by that.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Selected(Option<Modal>, Option<Selection>);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Selection {
     /// The column, and the item in it if it has any.
     Card(usize, Option<i64>),
     Row(usize),
     /// A board, an item or a Follow-up.
     Id(i64),
+    /// It has no id, and a draft can come in at any time. So another one in its place, or a
+    /// changed mark, is not what the human clicked on.
+    Action(ProposedAction),
     SprintView(SprintView),
     Field(FormField),
 }
@@ -119,6 +123,10 @@ impl App {
         scroll.last_event = came.read;
         let changed = step != 0 && self.go_on_with(&mut scroll, step, came.read);
         self.scroll = Some(scroll);
+        if changed {
+            // Something else is under the pointer now, also where the selection stays.
+            self.last_click = None;
+        }
         changed
     }
 
@@ -165,8 +173,8 @@ impl App {
                 self.view.filter_mode = false;
                 KeyCode::Enter
             }
-            // Enter closes this list, and Space chooses in it.
-            (Target::Entry(_), Some(Modal::Dependencies)) => KeyCode::Char(' '),
+            // Enter does not choose in these lists, but Space does.
+            (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
             (Target::Entry(_), Some(Modal::FollowUps)) => return false,
             (Target::Field(field), _) if field.is_typed_into() => return false,
             (Target::Entry(_) | Target::Field(_), _) => KeyCode::Enter,
@@ -299,6 +307,10 @@ impl BoardView {
                 (row, self.boards.len())
             }
             Modal::FollowUps => (self.selected_follow_up()?, self.listed_follow_ups().len()),
+            Modal::Retro => {
+                let retro = self.retro.as_ref()?;
+                (retro.selected_action, retro.work.notes.actions.len())
+            }
             _ => return None,
         })
     }
@@ -326,6 +338,7 @@ impl BoardView {
                 let id = self.listed_follow_ups()[row].id;
                 self.show_follow_up(id);
             }
+            Modal::Retro => self.retro.as_mut()?.select_action(row),
             _ => return None,
         }
         Some(())
@@ -342,7 +355,7 @@ impl BoardView {
                 let overlay = self.active_modal();
                 overlay.and_then(|overlay| self.select_entry(overlay, row));
                 // Even the selected one comes into view as a whole.
-                changed = overlay == Some(Modal::FollowUps);
+                changed = matches!(overlay, Some(Modal::FollowUps | Modal::Retro));
             }
             Target::Field(field) => {
                 self.focus(field);
@@ -393,6 +406,10 @@ impl BoardView {
                     Modal::Dependencies => {
                         let shown = self.dependency_picker.as_ref()?.shown();
                         Selection::Id(shown.get(row)?.id)
+                    }
+                    Modal::Retro => {
+                        let actions = &self.retro.as_ref()?.work.notes.actions;
+                        Selection::Action(actions.get(row)?.clone())
                     }
                     Modal::SprintHistory => Selection::SprintView(self.sprint_views()[row]),
                     _ => Selection::Row(row),

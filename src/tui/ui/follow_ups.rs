@@ -9,12 +9,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::i18n::{WORDING, fill, tr};
-use super::reports::{highlight_rows, report_popup, show_rows};
+use super::reports::{add_entries, highlight_rows, report_popup, show_rows};
 use super::theme::{muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{keep_in_range, max_scroll};
 use crate::domain::{FollowUp, FollowUpState};
-use crate::tui::app::{BoardView, FollowUpsView, Target};
+use crate::tui::app::{BoardView, FollowUpsView};
 
 /// What became of it.
 fn state_text(follow_up: &FollowUp) -> String {
@@ -113,14 +113,7 @@ pub(super) fn draw_follow_ups(
     if let Some(selected) = selected {
         highlight_rows(frame, selected, offset, content);
     }
-    let mut targets = view.targets.borrow_mut();
-    for (line, row) in (usize::from(offset)..).zip(content.rows()) {
-        // Between two entries there is none.
-        if let Some(entry) = entries.iter().position(|lines| lines.contains(&line)) {
-            targets.add(row, Target::Entry(entry));
-        }
-    }
-    drop(targets);
+    add_entries(view, &entries, offset, content);
 
     let message = list.message.as_deref().unwrap_or_default();
     let message = Span::styled(message.to_string(), Style::default().fg(yellow()));

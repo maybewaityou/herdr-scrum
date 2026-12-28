@@ -20,7 +20,7 @@ use super::{
 use crate::service::StandupItem;
 use crate::service::increment::render_sprint_review;
 use crate::service::retro::{action_line, render_data};
-use crate::tui::app::{RetroView, SprintReviewView, StandupView};
+use crate::tui::app::{BoardView, RetroView, SprintReviewView, StandupView, Target};
 
 fn heading(text: &str) -> Line<'static> {
     Line::from(Span::styled(
@@ -115,6 +115,17 @@ pub(super) fn highlight_rows(frame: &mut Frame, rows: &Range<usize>, offset: u16
     }
 }
 
+/// Note where a click hits each of the `entries` in a text that `area` shows from its line
+/// `offset` on. The lines that belong to none are left out.
+pub(super) fn add_entries(view: &BoardView, entries: &[Range<usize>], offset: u16, area: Rect) {
+    let mut targets = view.targets.borrow_mut();
+    for (line, row) in (usize::from(offset)..).zip(area.rows()) {
+        if let Some(entry) = entries.iter().position(|lines| lines.contains(&line)) {
+            targets.add(row, Target::Entry(entry));
+        }
+    }
+}
+
 pub(super) fn draw_sprint_review(
     frame: &mut Frame,
     view: &SprintReviewView,
@@ -151,8 +162,8 @@ pub(super) fn draw_sprint_review(
 }
 
 /// The sprint's data and the notes in lines of at most `width` columns, and which of
-/// them have the selected action.
-fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Option<Range<usize>>) {
+/// them each proposed action has.
+fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
     let mut lines = document_lines(&render_data(&view.retro, WORDING), width);
     lines.push(Line::from(""));
     lines.extend(document_lines(&view.work.notes.reflection(WORDING), width));
@@ -168,11 +179,11 @@ fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Option<Ra
     if actions.is_empty() {
         let hint = hint("no notes yet: have the planner draft them, or write them yourself");
         lines.extend(wrapped([hint], width));
-        return (lines, None);
+        return (lines, Vec::new());
     }
     let hint = hint("the actions marked [x] go into the Product Backlog when you write");
     lines.extend(wrapped([hint], width));
-    let mut selected = None;
+    let mut entries = Vec::with_capacity(actions.len());
     for (index, action) in actions.iter().enumerate() {
         let mark = if action.selected { "x" } else { " " };
         let (cursor, style) = if index == view.selected_action {
@@ -184,37 +195,45 @@ fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Option<Ra
         let blank = blanks(&mark);
         let first = lines.len();
         lines.extend(hanging(mark, blank, &action.text, style, width));
-        if index == view.selected_action {
-            selected = Some(first..lines.len());
-        }
+        entries.push(first..lines.len());
     }
-    (lines, selected)
+    (lines, entries)
 }
 
-pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> bool {
-    let title = format!(" {} · {} ", tr("Retrospective"), view.retro.sprint.name);
+pub(super) fn draw_retro(
+    frame: &mut Frame,
+    view: &BoardView,
+    retro: &RetroView,
+    area: Rect,
+) -> bool {
+    let title = format!(" {} · {} ", tr("Retrospective"), retro.retro.sprint.name);
     let [content, status_area] = report_popup(frame, title, false, area);
 
-    let (lines, selected) = retro_lines(view, usize::from(content.width));
-    if let Some(selected) = &selected
-        && view.show_action.take()
+    let (lines, entries) = retro_lines(retro, usize::from(content.width));
+    let selected = entries.get(retro.selected_action);
+    if let Some(selected) = selected
+        && retro.show_action.take()
     {
-        show_rows(&view.scroll, &lines, selected, content.height);
+        show_rows(&retro.scroll, &lines, selected, content.height);
     }
     let max_scroll = max_scroll(&lines, content.height);
-    let scroll = keep_in_range(&view.scroll, max_scroll);
+    let scroll = keep_in_range(&retro.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), content);
-    if let Some(selected) = &selected {
+    if let Some(selected) = selected {
         highlight_rows(frame, selected, scroll, content);
     }
+    // The question about the document comes first, for clicks as well as for keys.
+    if retro.existing.is_none() {
+        add_entries(view, &entries, scroll, content);
+    }
 
-    let status = if let Some(path) = &view.existing {
+    let status = if let Some(path) = &retro.existing {
         existing_question(path)
     } else {
-        let status = if view.work.drafting {
+        let status = if retro.work.drafting {
             tr("the planner is drafting… you can close this meanwhile")
         } else {
-            view.message.as_deref().unwrap_or_default()
+            retro.message.as_deref().unwrap_or_default()
         };
         Line::from(Span::styled(
             status.to_string(),
