@@ -8,7 +8,7 @@ use super::view::{
     BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView, SwimlaneGroup,
     SwimlaneView,
 };
-use crate::domain::{Completion, ScrumEvent, Sprint};
+use crate::domain::{Completion, Item, ScrumEvent, Sprint};
 use crate::service::increment::{
     SprintReview, add_feedback, build_sprint_review, render_sprint_review_markdown, review_doc_path,
 };
@@ -79,8 +79,15 @@ impl App {
     }
 
     pub(super) fn open_swimlane(&mut self) {
+        let view = &self.view;
+        let items = view.items.iter();
+        let (shown, hidden): (Vec<&Item>, Vec<&Item>) = items
+            .filter(|item| SwimlaneView::has_column_for(item))
+            .partition(|item| view.matches_filter(item));
         self.view.swimlane = Some(SwimlaneView {
-            items: self.view.items.clone(),
+            items: shown.into_iter().cloned().collect(),
+            filter: view.filter.trim().to_string(),
+            hidden: hidden.len(),
             group_by: SwimlaneGroup::Kind,
         });
     }
@@ -610,6 +617,42 @@ mod tests {
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.swimlane.is_none());
         assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn the_swimlanes_show_what_the_filter_shows() {
+        let mut app = test_app();
+        for title in ["retry uploads", "Retry downloads", "retry never", "sign in"] {
+            app.store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+        }
+        app.store
+            .archive_item(app.board.id, "S-3")
+            .expect("archive");
+        app.view.show_archived = true;
+        app.reload();
+
+        for (filter, named, keys, hidden) in [
+            ("", "", &["S-1", "S-2", "S-4"][..], 0),
+            // Only blanks filter nothing.
+            (" ", "", &["S-1", "S-2", "S-4"], 0),
+            ("retry ", "retry", &["S-1", "S-2"], 1),
+            ("nomatch", "nomatch", &[], 3),
+            // The lanes have no archived items, with or without the filter.
+            ("never", "never", &[], 3),
+        ] {
+            app.view.filter = filter.to_string();
+            app.handle_key(KeyCode::Char('W'), KeyModifiers::NONE);
+            let swimlane = app.view.swimlane.as_ref().expect("swimlane");
+            let mut shown: Vec<&str> = swimlane.items.iter().map(|it| it.key.as_str()).collect();
+            shown.sort_unstable();
+            assert_eq!(shown, keys, "{filter:?}");
+            assert_eq!(swimlane.filter, named, "{filter:?}");
+            assert_eq!(swimlane.hidden, hidden, "{filter:?}");
+            app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+            assert_eq!(app.view.filter, filter, "closing it keeps the filter");
+        }
     }
 
     #[test]

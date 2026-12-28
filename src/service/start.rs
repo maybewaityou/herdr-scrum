@@ -933,7 +933,13 @@ fn build_review_prompt(
         }
     };
     let reworks = review_brief_section(&record.reworks, language);
-    let bar = rejection_bar(branch.is_some(), &record.reworks, language);
+    let finalizer_merges = options.finalizer && branch.is_some();
+    let bar = rejection_bar(
+        branch.is_some(),
+        finalizer_merges,
+        &record.reworks,
+        language,
+    );
     let after_rejection = match (language.is_chinese(), options.auto_review.is_some()) {
         (true, false) => "驳回同样停留在 Review，由人决定下一步。",
         (true, true) => {
@@ -948,11 +954,7 @@ fn build_review_prompt(
              for word, so name every problem, where it is, and what would resolve it."
         }
     };
-    let after_approval = match (
-        language.is_chinese(),
-        options.auto_done,
-        options.finalizer && branch.is_some(),
-    ) {
+    let after_approval = match (language.is_chinese(), options.auto_done, finalizer_merges) {
         (true, false, _) => "审核通过后，工作项仍停留在 Review 等待人工接受。",
         (true, true, true) => {
             "没有人会再看一遍：审核通过后，工作项会被自动接受，并直接合并到它的基础分支。\
@@ -1190,7 +1192,13 @@ fn passed_section(passed: &PassedChecks, language: &AgentLanguage) -> String {
 ///
 /// Without a branch the work is not expected to be committed (`shared` and
 /// `per-item` mode). What a human returned the item for counts whatever it is.
-fn rejection_bar(on_branch: bool, reworks: &[Rework], language: &AgentLanguage) -> String {
+/// A conflict with the Base Branch is only ruled out if a Finalizer will resolve it.
+fn rejection_bar(
+    on_branch: bool,
+    finalizer_merges: bool,
+    reworks: &[Rework],
+    language: &AgentLanguage,
+) -> String {
     let zh = language.is_chinese();
     let uncommitted = match (on_branch, zh) {
         (true, true) => "- 实现依赖没有提交的改动。\n",
@@ -1201,6 +1209,21 @@ fn rejection_bar(on_branch: bool, reworks: &[Rework], language: &AgentLanguage) 
     let unresolved = match (by_human, zh) {
         (true, true) => "- 上面由人工退回的原因没有解决。\n",
         (true, false) => "- A reason above that a human gave is not resolved.\n",
+        (false, _) => "",
+    };
+    let behind_base = match (finalizer_merges, zh) {
+        (true, true) => {
+            "和基础分支有冲突、落后于基础分支、缺少那里的新提交，都不是驳回的理由，也不用为此试着合并：\
+             工作项被接受之后，收尾 Agent（Finalizer）会把基础分支合入工作项的分支，解决冲突并重新测试。\
+             解决方式不明确或测试不通过时，它不会合并，而是报告失败。\n"
+        }
+        (true, false) => {
+            "A conflict with the Base Branch, being behind it and lacking its new commits are no \
+             reasons to reject, and you do not have to try the merge: once the item is accepted, the \
+             Finalizer merges the Base Branch into the item's branch, resolves conflicts and tests \
+             the result. If a resolution is not obvious or the tests fail, it does not merge the \
+             item and reports the failure.\n"
+        }
         (false, _) => "",
     };
     if zh {
@@ -1218,6 +1241,7 @@ fn rejection_bar(on_branch: bool, reworks: &[Rework], language: &AgentLanguage) 
 由人决定它要不要成为新的工作项，所以每条都要单独能看懂，含有反引号或 `$` 时用单引号。没有值得处理的就不写。\
 一条验收标准或完成定义是否满足，也按这个门槛判断。\n\
 完工报告里写明的限制用同一个门槛判断：写明了不是驳回的理由，达到门槛的也不因为写明了就可以放过。\n\
+{behind_base}\
 驳回时，`--note` 里只写要在返工中解决的问题，不写建议，也不能用 `--follow-up`。"
         )
     } else {
@@ -1238,6 +1262,7 @@ backticks or `$`. Leave the option out if nothing is worth it. \
 Whether a criterion or a Definition of Done entry is met is judged by the same bar.\n\
 So is a limitation that the Completion Report states: stating it is no reason to reject, and no \
 excuse for what reaches the bar.\n\
+{behind_base}\
 When you reject, put only what the Rework has to resolve in the `--note`: no \
 suggestions, and no `--follow-up`."
         )
@@ -2541,6 +2566,57 @@ mod tests {
             let shared = brief(false, None);
             assert!(shared.contains(bar), "{shared}");
             assert!(!shared.contains(uncommitted), "{shared}");
+        }
+    }
+
+    #[test]
+    fn the_review_brief_leaves_conflicts_with_the_base_branch_to_a_finalizer() {
+        for (language, rule) in [
+            (
+                AgentLanguage::English,
+                "\nA conflict with the Base Branch, being behind it and lacking its new commits are \
+                 no reasons to reject, and you do not have to try the merge: once the item is \
+                 accepted, the Finalizer merges the Base Branch into the item's branch,",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "\n和基础分支有冲突、落后于基础分支、缺少那里的新提交，都不是驳回的理由，\
+                 也不用为此试着合并：工作项被接受之后，收尾 Agent（Finalizer）会把基础分支合入",
+            ),
+        ] {
+            let brief = |finalizer, auto_done, branch: Option<&str>| {
+                let options = ReviewOptions {
+                    language: language.clone(),
+                    auto_done,
+                    finalizer,
+                    ..ReviewOptions::default()
+                };
+                build_review_prompt(
+                    &item(),
+                    &ReviewRecord::default(),
+                    "/repo",
+                    "demo",
+                    "token",
+                    branch,
+                    branch.and(Some("main")),
+                    &options,
+                )
+            };
+            let branch = Some("scrum/demo/s-12");
+            // Whoever accepts the item, the Finalizer comes after that.
+            for auto_done in [false, true] {
+                let merged = brief(true, auto_done, branch);
+                assert_eq!(merged.matches(rule).count(), 1, "{merged}");
+                // Nobody would resolve the conflict, or there is no branch to merge.
+                for other in [
+                    brief(false, auto_done, branch),
+                    brief(true, auto_done, None),
+                    brief(false, auto_done, None),
+                ] {
+                    assert!(!other.contains(rule), "{other}");
+                    assert!(!other.contains("Finalizer"), "{other}");
+                }
+            }
         }
     }
 

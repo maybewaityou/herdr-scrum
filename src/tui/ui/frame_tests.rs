@@ -234,6 +234,7 @@ fn full(modal: Modal, text: &str) -> BoardView {
     }
     if let Some(swimlane) = &mut view.swimlane {
         swimlane.group_by = SwimlaneGroup::Label;
+        swimlane.filter = text.to_string();
     }
     if let Some(shown) = &mut view.sprint_review {
         let review = &mut shown.review;

@@ -17,6 +17,7 @@ use crate::service::{
     shell_quote,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::tui::ui::padded;
 
 pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
@@ -128,10 +129,10 @@ fn list(json: bool, archived: bool, config: &Config) -> anyhow::Result<()> {
     for listed in boards {
         let board = &listed.board;
         println!(
-            "{:<4} {:<24} {:<24} {}{}",
+            "{:<4} {} {} {}{}",
             board.id,
-            board.slug,
-            board.name,
+            padded(&board.slug, 24),
+            padded(&board.name, 24),
             board.repo_root.as_deref().unwrap_or("-"),
             if listed.repo_missing {
                 " (missing)"

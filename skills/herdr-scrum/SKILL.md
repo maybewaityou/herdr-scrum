@@ -405,6 +405,9 @@ Rules for the reviewer role:
   `--follow-up "..."`, once for each. A human decides whether it becomes an item of its
   own, so make each one understandable by itself. Do not repeat the follow-ups that your
   brief lists. A rejection takes none, and no suggestions in its `--note` either.
+- If your brief says that a conflict with the Base Branch is no reason to reject, do not
+  reject for one, nor because the branch is behind, and do not try the merge: the Finalizer
+  does that after the acceptance.
 - If the brief lists why the item was returned before, check those reasons first. Reject if
   one that a human gave is not resolved. Then check whether the Rework broke anything else.
   Raise an older problem that the list does not name only if it reaches the bar.

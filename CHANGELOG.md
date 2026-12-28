@@ -437,6 +437,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   situations that really occur, a defect with real consequences, broken existing behaviour,
   missing evidence, or a dependency on uncommitted changes. Anything smaller goes into the
   note of the approval as a suggestion. With `auto_done` the same bar applies.
+- In `worktree` mode with `[finalize] agent` set, Reviewers no longer return an item because
+  it conflicts with its Base Branch or is behind it. The review brief says that this is no
+  reason to reject: the finalizer merges the Base Branch and resolves conflicts after the
+  acceptance. Such a rejection used up one of the `max_rework` rounds for nothing.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
 - The help (`?`) shows the keys as `[keys]` binds them, and marks an action as `no key` if
@@ -737,6 +741,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as one that could not be accepted.
 - `restore` takes the backup of a board without any item. It refused it, although such a
   board can have sprints and a Product Goal.
+- The swimlanes (`W` in the TUI) only show the items that match the filter, as the board
+  does. They showed all of them. The title names the filter, and if nothing matches, the
+  overlay says so.
+- The columns of `boards`, `requirements list`, `report velocity` and `retro actions` are
+  aligned next to Chinese names. A Chinese character takes two columns but was counted as
+  one. Longer names are still shown in full.
 
 ## [0.3.0] - 2026-12-26
 
