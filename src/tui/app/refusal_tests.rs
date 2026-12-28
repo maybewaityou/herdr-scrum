@@ -11,7 +11,7 @@ use super::{App, Keymap};
 use crate::config::Config;
 use crate::domain::{EntryVerdict, ReviewVerdict, Status};
 use crate::service::{MoveOptions, move_one};
-use crate::store::{EntryVerdicts, NewReview};
+use crate::store::{EntryVerdicts, NewQueuedStart, NewReview};
 use crate::tui::ui;
 
 /// A board whose items S-1, S-2 and so on have these statuses.
@@ -110,17 +110,37 @@ fn open_dependencies() {
     let single = refused(&mut app, move_to(Status::InProgress));
     assert_eq!(single, [format!("move: {en}"), format!("移动：{zh}")]);
 
-    let start = |app: &mut App| {
-        app.select_item("S-1");
-        press(app, KeyCode::Char('s'));
-    };
-    assert_eq!(refused(&mut app, start), [en, zh]);
-
     mark(&mut app, &["S-1", "S-2"]);
     let batch = refused(&mut app, move_to(Status::InProgress));
     let prefixed = [format!("batch move: {en}"), format!("批量移动：{zh}")];
     assert_eq!(batch, prefixed);
-    assert_eq!(refused(&mut app, start), [en, zh]);
+}
+
+/// They were queued, by this board or by another process.
+#[test]
+fn an_item_in_the_start_queue() {
+    let mut app = board("", &[Status::Ready, Status::Ready]);
+    app.store
+        .add_dependency(app.board.id, "S-1", "S-2")
+        .expect("dependency");
+    let request = NewQueuedStart {
+        agent: "claude",
+        agent_args: None,
+        limit: None,
+    };
+    let keys = ["S-1".to_string()];
+    app.store
+        .queue_starts(app.board.id, &keys, request)
+        .expect("queue");
+    mark(&mut app, &["S-1", "S-2"]);
+
+    assert_eq!(
+        refused(&mut app, |app| press(app, KeyCode::Char('s'))),
+        [
+            "S-1 is in the start queue already; press s to take it out of the queue",
+            "S-1 已经在启动队列里；按 s 可以取消排队",
+        ]
+    );
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use super::input::Input;
 use super::view::scroll_by;
-use crate::domain::{GoalOutcome, GoalProgress, Item, ItemKind, Sprint, Status};
+use crate::domain::{GoalOutcome, GoalProgress, Item, ItemKind, QueuedStart, Sprint, Status};
 use crate::service::{Round, ScopeChange};
 use crate::tui::ui::{StatusText, tr};
 
@@ -235,9 +235,17 @@ pub struct StartForm {
     pub dry_run: bool,
     pub field: StartField,
     pub mode: StartMode,
+    /// What will become of each item, in the order in which they start. Empty for a
+    /// review.
+    pub plan: Vec<(String, QueuedStart)>,
 }
 
 impl StartForm {
+    /// Whether Enter only puts the items into the Start Queue.
+    pub fn only_queues(&self) -> bool {
+        !self.plan.is_empty() && !self.plan.iter().any(|(_, queued)| queued.is_starting())
+    }
+
     pub(super) fn next_field(&mut self) {
         self.field = match self.field {
             StartField::Agent => StartField::DryRun,

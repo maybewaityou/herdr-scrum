@@ -146,6 +146,17 @@ pub enum StoreError {
     #[error("item {0} is not in the merge queue any more")]
     LeftMergeQueue(String),
 
+    /// The CLI and the board each add how to take it out of the queue.
+    #[error("{key} is already in the start queue ({standing})")]
+    WaitsToBeStarted { key: String, standing: Message },
+
+    #[error("another process is starting the agent of {0} at the moment")]
+    BeingStarted(String),
+
+    /// Somebody took the item out of the start queue while its agent was being started.
+    #[error("item {0} is not in the start queue any more")]
+    LeftStartQueue(String),
+
     #[error("follow-up not found: #{0}")]
     FollowUpNotFound(i64),
 

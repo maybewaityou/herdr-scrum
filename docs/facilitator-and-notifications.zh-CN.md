@@ -59,6 +59,7 @@ standup_at = "off"
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
 | 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
+| [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 
@@ -79,7 +80,7 @@ command = "my-notifier"
 
 ## 后台定时任务
 
-不由 Agent 触发的事需要定期同步:Facilitator 和自动备份。后台定时任务每分钟做一次:
+不由 Agent 触发的事需要定期同步:Facilitator、自动备份,以及因为 Agent 悄悄消失而可以启动的排队工作项。后台定时任务每分钟做一次:
 
 ```bash
 herdr-scrum watch install

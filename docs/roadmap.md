@@ -5,7 +5,7 @@
 > 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
 > 进展(2026-12-27):M8–M11、M12(Facilitator)第一批与第 5 节的技术债已随 `0.3.0` 发布(schema v20)。
 > M13(见 [Sprint Review](review/m13-safe-start-and-merge.md))和 M14 已完成,M15 即将结束;三者都尚未发布
-> (schema v32,改动见 [CHANGELOG](../CHANGELOG.md) 的 `[Unreleased]`)。M15 之后做什么还没有决定,见第 7 节。
+> (schema v33,改动见 [CHANGELOG](../CHANGELOG.md) 的 `[Unreleased]`)。M15 之后做什么还没有决定,见第 7 节。
 > 第 2 节「基线」列保留撰写时的状态,「现在」列为 M11 之后的状态。
 
 ## 1. 定位
@@ -266,6 +266,8 @@ base_branch = "develop"
 - [x] **更快**:审核和合并不重复运行已经通过的检查,测试套件也更快。
 - [x] **一次只合并一项**:同一看板上接受的工作项排队合并,不再因为别的工作项先合并完而重新测试,
   见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。
+- [x] **排队启动**:人选好要做哪些,依赖完成、有空位时自动启动,
+  见 [ADR 0004](adr/0004-queued-items-start-by-themselves.md)。
 - [x] **测试稳定**:机器很忙时测试也能通过。
 - [x] **文档**(S-74):README 只留要点,其余分到 `docs/` 下的几页,链接由测试检查。
 

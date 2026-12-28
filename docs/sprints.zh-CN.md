@@ -145,7 +145,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 ## 容量与 WIP 上限
 
-`sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。
+`sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。只有[启动队列](working-with-agents.zh-CN.md#排队启动)会遵守 `in_progress`:In Progress 的数量少于它时才启动下一项。
 
 ```toml
 [wip_limits]

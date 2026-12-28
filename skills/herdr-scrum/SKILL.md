@@ -83,7 +83,10 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    `item move ... in-progress`. The same applies to `item review start`,
    `item finalize start` and `item rework`: they spawn or instruct another agent,
    so run them only when the user explicitly asks. If the user asks you to start several items, pass all
-   keys to one `item start S-1 S-2`; the agents start in parallel. If a command
+   keys to one `item start S-1 S-2`; the agents start in parallel. `--queue` has those that
+   cannot start yet start by themselves later. It is as much the user's decision: never queue
+   an item, or take one out with `item unqueue`, on your own. An item whose `queued_start` in
+   `item show --json` is not `null` is spoken for, so do not claim it. If a command
    says that the new agent is Waiting for Approval, tell the user and wait: only they
    may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:

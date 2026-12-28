@@ -73,6 +73,16 @@ pub(super) fn item_in_review(store: &mut Store, board_id: i64, title: &str) -> I
     store.get_item(board_id, &item.key).unwrap().unwrap()
 }
 
+/// A new item that may be started. Returns its key.
+pub(super) fn ready_item(store: &mut Store, board_id: i64) -> String {
+    let item = store.create_item(board_id, &new_item("ready", None), None);
+    let key = item.expect("item").key;
+    store
+        .move_item(board_id, &key, Status::Ready)
+        .expect("ready");
+    key
+}
+
 /// Another Herdr session than the one the tests ask.
 pub(super) const ELSEWHERE: Option<&str> = Some("/sessions/other/herdr.sock");
 

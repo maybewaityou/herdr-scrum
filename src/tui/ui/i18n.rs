@@ -86,6 +86,9 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::Started => "启动",
         EventKind::PreparationFailed => "准备失败",
         EventKind::StartFailed => "启动失败",
+        EventKind::StartQueued => "排队等待启动",
+        EventKind::StartUnqueued => "取消排队",
+        EventKind::QueuedStartFailed => "排队启动失败",
         EventKind::Linked => "关联",
         EventKind::Unlinked => "解除关联",
         EventKind::Ranked => "排序",
@@ -315,6 +318,8 @@ translations! {
         "Cancel the review" => "取消审核",
         "Cancel the merge" => "取消合并",
         "Leave the queue" => "取消排队",
+        "Cancel the start" => "取消启动",
+        "Put in the queue" => "加入队列",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -336,8 +341,8 @@ translations! {
         "move item (or marked items)" => "移动工作项(或已标记项)",
         "mark / unmark for batch actions" => "标记/取消标记以批量操作",
         "archive / restore marked items" => "归档/恢复已标记项",
-        "start Ready item (or marked items), one agent each" => {
-            "启动就绪项(或已标记项),每项一个 Agent"
+        "start Ready item (or marked items) or queue it" => {
+            "启动就绪项(或已标记项),还不能启动的先排队"
         }
         "prompt the item's linked agent" => "向已关联 Agent 发送消息",
         "mark Done (human confirm)" => "标记完成(需人工确认)",
@@ -534,6 +539,17 @@ translations! {
         "queued to be merged · next" => "排队等待合并 · 下一项",
         "queued to be merged · {} ahead" => "排队等待合并 · 前面 {} 项",
         "starting a Finalizer" => "正在启动收尾 Agent",
+        "starting its agent" => "正在启动 Agent",
+        "queued to start · waits for {}" => "排队等待启动 · 等 {}",
+        "queued to start · next once In Progress has room" => {
+            "排队等待启动 · “进行中”有空位时是下一项"
+        }
+        "queued to start · waits for room, {} ahead" => "排队等待启动 · 等空位，前面 {} 项",
+        "its agent was started" => "已启动 Agent",
+        "its agent was not started" => "Agent 没有启动",
+        "taken out of the start queue" => "已移出启动队列",
+        "starts now" => "马上启动",
+        "waits until In Progress has room, {} ahead" => "等“进行中”有空位，前面 {} 项",
         "finalized" => "已完成合并与清理",
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
@@ -654,6 +670,8 @@ translations! {
         "{} goes on from your text in {}" => "按 {} 从你写的内容继续：{}",
         "auto review" => "自动审核",
         "finalize" => "收尾",
+        "start" => "启动",
+        "Start Queue" => "启动队列",
         "archived" => "归档",
         "yes · Space + A restores" => "是 · 按 Space + A 恢复",
         "description" => "描述",
@@ -704,6 +722,17 @@ translations! {
         "the item was reported again" => "工作项又报告了完工",
         "{} ahead" => "前面 {} 项",
         "taken out of the Merge Queue" => "已从合并队列中移出",
+        "waits for {}" => "等 {}",
+        "waits until In Progress has room" => "等“进行中”有空位",
+        "a human started it before its turn" => "还没有轮到，人就启动了它",
+        "starting its agent was interrupted" => "启动 Agent 时被中断",
+        "{}, which it waited for, was cancelled" => "它等待的 {} 已取消",
+        "{}, which it waited for, was archived before it was Done" => {
+            "它等待的 {} 还没有完成就已归档"
+        }
+        "{}, which it waited for, was moved to another board before it was Done" => {
+            "它等待的 {} 还没有完成就已转移到另一个看板"
+        }
         "a human went on with it before its turn" => "还没有轮到，人就继续处理了",
         "it is not accepted automatically any more" => "不再自动接受它",
         "starting its Finalizer was interrupted" => "启动收尾 Agent 时被中断",
@@ -825,6 +854,7 @@ translations! {
         }
         // Dialogs
         " +{} more" => " 还有 {} 个",
+        "… {} more" => "… 还有 {} 项",
         "Accept {} as Done?" => "接受 {} 为完成？",
         "review ✓" => "审核 ✓",
         "review ✗" => "审核 ✗",
@@ -842,6 +872,16 @@ translations! {
         "Review in progress" => "审核进行中",
         "Merge in progress" => "合并进行中",
         "Waiting to be merged" => "等待合并",
+        "Waiting to be started" => "等待启动",
+        "Starting its agent" => "正在启动 Agent",
+        "Not in the start queue any more" => "已不在启动队列里",
+        "Its agent starts by itself once every dependency is Done and In Progress has room." => {
+            "依赖全部完成，而且“进行中”有空位时，它的 Agent 会自动启动。"
+        }
+        "If you cancel it, the item stays Ready. You can start or queue it again." => {
+            "取消后，工作项留在“就绪”。你可以重新启动它，或再让它排队。"
+        }
+        "Cancel the start?" => "确定取消启动？",
         "Queue" => "队列",
         "Waiting for" => "已等待",
         "The board merges one item at a time. This one follows by itself when it is its turn." => {
@@ -909,6 +949,7 @@ translations! {
         "Board name:" => "看板名称:",
         "[ Create item ]" => "[ 新建工作项 ]",
         "[ Start ]" => "[ 启动 ]",
+        "[ Queue ]" => "[ 排队 ]",
         "[ Link ]" => "[ 关联 ]",
         "[ Return for rework ]" => "[ 退回返工 ]",
         "Rework" => "返工",
@@ -1122,13 +1163,17 @@ translations! {
         "starting {} as {} (waiting for agent)…" => "正在为 {} 启动 Agent {}（等待它就绪）…",
         "{} prompt warning: {}" => "{} 的简报可能没有送达：{}",
         "{} (prompt warning: {})" => "{}（简报可能没有送达：{}）",
+        "queued to start by itself: {}" => "已排队，之后自动启动：{}",
         "dry run: prompt preview" => "试运行：简报预览",
         "{} is {}; only Review items can be reviewed" => "{} 处于“{}”状态；只有“评审”状态的工作项可以审核",
         "{}: the review goes on" => "{} 的审核继续进行",
         "{}: the merge goes on" => "{} 的合并继续进行",
+        "{}: the start goes on" => "{} 的启动继续进行",
+        "{}: it stays in the queue" => "{} 仍在启动队列里",
         "{}: it is still accepted" => "{} 仍在排队等待合并",
         "{} is accepted; {}" => "已接受 {}：{}",
         "{}: taken out of the queue; it stays in Review" => "已取消 {} 的排队；它留在“评审”",
+        "{}: taken out of the queue; it stays Ready" => "已取消 {} 的排队；它留在“就绪”",
         "{}: review cancelled; it stays in Review" => "已取消 {} 的审核；它留在“评审”",
         "{}: merge cancelled; it stays in Review" => "已取消 {} 的合并；它留在“评审”",
         "{}: nothing was cancelled, the review was over already ({})" => {
@@ -1136,6 +1181,9 @@ translations! {
         }
         "{}: nothing was cancelled, the merge was over already ({})" => {
             "{} 的合并已经结束（{}），没有取消任何操作"
+        }
+        "{}: nothing was cancelled, it had left the queue already ({})" => {
+            "{} 已经离开启动队列（{}），没有取消任何操作"
         }
         "cancel: {}" => "取消：{}",
         "review: {}" => "审核：{}",
@@ -1223,6 +1271,7 @@ translations! {
         "items: {}" => "工作项：{}",
         "reviews: {}" => "审核：{}",
         "finalizes: {}" => "收尾：{}",
+        "start queue: {}" => "启动队列：{}",
         "check rounds: {}" => "校验：{}",
         "your turn: {}" => "轮到你：{}",
         "boards: {}" => "看板：{}",
@@ -1262,6 +1311,19 @@ translations! {
         "{} is accepted already and waits to be merged; \
          press {} to take it out of the queue" => {
             "{} 已被接受，正在排队等待合并；按 {} 可以取消排队"
+        }
+        "{} is in the start queue already; press {} to take it out of the queue" => {
+            "{} 已经在启动队列里；按 {} 可以取消排队"
+        }
+        "another process is starting the agent of {}; press {} to cancel that" => {
+            "另一个进程正在启动 {} 的 Agent；按 {} 可以取消"
+        }
+        "{} is not in the start queue any more" => "{} 已经不在启动队列里",
+        "the start of {} was cancelled while its agent started" => {
+            "{} 的启动在 Agent 启动期间被取消"
+        }
+        "another worktree is still being created; start the item again later: {}" => {
+            "另一个 worktree 还在创建；请稍后重新启动这个工作项：{}"
         }
         "{} is being merged already; wait for the result, \
          or press {} to cancel the merge" => {

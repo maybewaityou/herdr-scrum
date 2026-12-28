@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 32;
+pub const SCHEMA_VERSION: i64 = 33;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -202,6 +202,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         )?;
         add_columns(conn, SCHEMA_V32_COLUMNS)?;
         conn.execute_batch(SCHEMA_V32)?;
+        conn.pragma_update(None, "user_version", 32)?;
+    }
+
+    if version < 33 {
+        conn.execute_batch(SCHEMA_V33)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -881,4 +886,36 @@ const SCHEMA_V32: &str = r#"
 DROP INDEX IF EXISTS one_pending_finalize;
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_finalize
   ON item_finalize(item_id) WHERE state IN ('queued','pending');
+"#;
+
+/// The Start Queue: the Ready items that a human wants started once their dependencies
+/// are Done and In Progress has room. A `queued` row is an item in the queue, which has
+/// the order of the ids. The row stays when the item leaves the queue, until the tab that
+/// started its agent is closed.
+///
+/// `agent_kind` and `agent_args` (JSON, NULL for those in the settings) are the agent that
+/// the human chose, and `herdr_socket` is the Herdr session in which they did. `opened_at`
+/// is when a process set out to start the agent, in the tab `start_tab_id` unless it does
+/// that itself. `due_at` is since when that session could have done it.
+///
+/// None of this is backed up or restored: a restored item is still Ready, and a human
+/// decides again when it is started.
+const SCHEMA_V33: &str = r#"
+CREATE TABLE IF NOT EXISTS queued_start (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  agent_kind TEXT NOT NULL,
+  agent_args TEXT,
+  herdr_socket TEXT NOT NULL,
+  queued_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'queued'
+    CHECK(state IN ('queued','started','failed','cancelled')),
+  due_at TEXT,
+  opened_at TEXT,
+  start_workspace_id TEXT,
+  start_tab_id TEXT,
+  ended_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_queued_start
+  ON queued_start(item_id) WHERE state = 'queued';
 "#;

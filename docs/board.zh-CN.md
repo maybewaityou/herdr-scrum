@@ -80,9 +80,10 @@ In Progress、Blocked 和 Review 的卡片还显示时长,例如 `12分钟`、`3
 - 工作项等你接受,或者审核、合并结束了但没有成功;
 - Agent 运行了 `item block`,或没有报告就停下;
 - 自动审核或自动接受停下来,留给你处理;
+- [排队启动](working-with-agents.zh-CN.md#排队启动)失败;
 - 实现 Agent、审核者或收尾 Agent 处于 Waiting for Approval,从一开始就算。
 
-规则和[通知](facilitator-and-notifications.zh-CN.md#通知)相同,但不需要打开任何设置,而且不管等了多久,你处理之前一直都算。有人正在处理的不算,排队等待合并的不算,你自己阻塞或自己移到 Review 的也不算。你取消审核或合并后,工作项和之前一样等你处理。
+规则和[通知](facilitator-and-notifications.zh-CN.md#通知)相同,但不需要打开任何设置,而且不管等了多久,你处理之前一直都算。有人正在处理的不算,排队等待合并或启动的不算,你自己阻塞或自己移到 Review 的也不算。你取消审核或合并后,工作项和之前一样等你处理。
 
 ## 所有看板
 
@@ -126,6 +127,8 @@ TUI 的工作项操作与 CLI 对应:
 | 撤销上一次移动 | `Ctrl-Z`(仅单项移动) |
 | `item start` | `s`(Agent 类型下拉框 + 试运行开关;试运行显示提示词) |
 | `item start`(多个 key) | Space 标记后,`s` 一起启动 |
+| `item start --queue` | 同样是 `s`:对话框写明[哪些马上启动、哪些在等什么](working-with-agents.zh-CN.md#排队启动) |
+| `item unqueue` | 工作项在排队或正在启动 Agent 时按 `s`,再按 `c` |
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单);自动审核也会启动 |
 | `item review cancel` | 审核进行中时按 `v`,再按 `c` |
 | — | `D`(工作项的改动;见[查看改动](review-and-merge.zh-CN.md#查看改动)) |

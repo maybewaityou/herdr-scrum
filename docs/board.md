@@ -128,14 +128,15 @@ work*. An item counts while
 
 - it waits for you to accept it, or its review or merge ended without that,
 - its agent ran `item block`, or stopped without a report,
-- Automatic Review or Automatic Acceptance stopped and left it to you, or
+- Automatic Review or Automatic Acceptance stopped and left it to you,
+- its [queued start](working-with-agents.md#items-that-start-by-themselves) failed, or
 - its agent, Reviewer or Finalizer is Waiting for Approval, from the first moment.
 
 These are the rules for [notifications](facilitator-and-notifications.md#notifications),
 but the number needs no setting, and an item counts until you have dealt with it,
 however long that takes. What somebody is at work on does not count, and neither does an
-item that waits to be merged, or that you blocked or moved to Review yourself. If you
-cancel a review or a merge, the item waits for you as before.
+item that waits to be merged or started, or that you blocked or moved to Review yourself. If
+you cancel a review or a merge, the item waits for you as before.
 
 ## All boards
 
@@ -200,6 +201,8 @@ TUI item actions mirror the CLI:
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
+| `item start --queue` | `s` as well: the dialog says [what starts now and what waits](working-with-agents.md#items-that-start-by-themselves) |
+| `item unqueue` | `s` while the item is queued or its agent is being started, then `c` |
 | `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
 | `item review cancel` | `v` while the review goes on, then `c` |
 | — | `D` (the item's changes; see [Looking at the changes](review-and-merge.md#looking-at-the-changes)) |

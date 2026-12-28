@@ -25,6 +25,7 @@ mod overview;
 pub mod planner;
 mod prepare;
 pub mod prompt;
+pub mod queue;
 pub mod refine;
 mod refusal;
 pub mod release;
@@ -38,6 +39,7 @@ pub mod skills;
 pub mod sprint_events;
 pub mod standup;
 pub mod start;
+pub mod start_queue;
 pub mod sync;
 mod unsaved;
 pub mod watch;
@@ -50,7 +52,7 @@ pub use badges::{
 pub use board_pane::{
     BoardPane, change_board_in_pane, close_workspace, leave_board_pane, show_board_pane,
 };
-pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round};
+pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round, cancel_start};
 pub use cleanup::cleanup_finished_rounds;
 pub use delete_board::{Backups, delete_board};
 pub use diff::show_diff;
@@ -69,7 +71,7 @@ pub use planner::{
 };
 pub use prepare::PreparationStep;
 pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
-pub use refusal::{NotStartable, Refusal};
+pub use refusal::{NotStartable, Refusal, is_cancelled_start};
 pub use release::{LeftOpen, release_items};
 pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
@@ -88,6 +90,7 @@ pub use start::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,
     start_items, startable_items, unknown_prompt_placeholders,
 };
+pub use start_queue::{QueuedAgent, preview_starts, queue_starts, start_claimed};
 pub use sync::{
     AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,
     sync_agents,

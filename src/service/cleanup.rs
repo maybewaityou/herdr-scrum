@@ -18,7 +18,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
-use super::{board_pane, merge_queue};
+use super::{board_pane, merge_queue, start_queue};
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -89,6 +89,22 @@ pub fn cleanup_finished_rounds(
             store
                 .clear_start_tab(round)
                 .context("clear the tab of the Merge Queue")?;
+            closed += 1;
+        }
+    }
+
+    for (entry, workspace, tab) in store
+        .unused_queued_start_tabs(board.id)
+        .context("list the tabs of the Start Queue")?
+    {
+        if start_queue::is_starting(store, entry) {
+            continue;
+        }
+        touched_workspaces.extend(workspace);
+        if close_tab(herdr, Some(&tab)) {
+            store
+                .clear_queued_start_tab(entry)
+                .context("clear the tab of the Start Queue")?;
             closed += 1;
         }
     }

@@ -23,10 +23,13 @@ const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 /// `?3` is whether Automatic Review is on.
 ///
 /// A Reviewer or Finalizer that has stopped without a result is not at work. An item in
-/// the Merge Queue is merged by itself once it is its turn.
+/// the Merge Queue is merged by itself once it is its turn, and one in the Start Queue is
+/// started.
 fn nobody_at_work() -> String {
     format!(
-        "NOT EXISTS (SELECT 1 FROM item_finalize f
+        "NOT EXISTS (SELECT 1 FROM queued_start q
+                     WHERE q.item_id = i.id AND q.state = 'queued')
+         AND NOT EXISTS (SELECT 1 FROM item_finalize f
                      WHERE f.item_id = i.id
                        AND (f.state = 'queued'
                             OR (f.state = 'pending' AND f.stopped_at IS NULL)))
@@ -85,7 +88,8 @@ fn map_turn(row: &Row<'_>) -> rusqlite::Result<TurnEvent> {
 
 impl Store {
     /// For every item in Review or Blocked, the last of the events of these `kinds`
-    /// that is `decisive`, provided that the item and this event are `wanted`.
+    /// that is `decisive`, provided that the item and this event are `wanted`. A Ready
+    /// item is among them only if that is what has kept its agent from being started.
     ///
     /// The conditions are SQL. In them, `last` is any event of the item, `i` the item,
     /// `e` its last event and `?3` the `value`.
@@ -121,7 +125,8 @@ impl Store {
                  AND ({decisive})
              )
              WHERE i.board_id = ?1 AND i.archived_at IS NULL
-               AND i.status IN ('review', 'blocked')
+               AND (i.status IN ('review', 'blocked')
+                    OR (i.status = 'ready' AND e.kind = 'queued_start_failed'))
                AND ({wanted})
              ORDER BY e.id"
         ))?;
@@ -130,7 +135,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// For every item in Review or Blocked, the event that decides whose turn it
+    /// For every item that may need the human, the event that decides whose turn it
     /// is, unless it is known already. This only reads, so that a sync without
     /// any news writes nothing.
     pub fn undecided_turns(

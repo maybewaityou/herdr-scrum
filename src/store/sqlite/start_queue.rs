@@ -1,0 +1,889 @@
+//! The Start Queue of a board: the rows of `queued_start` that are `queued`, in the order
+//! of their ids.
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+
+use super::agents::this_server;
+use super::error::StoreError;
+use super::items::query_item;
+use super::{Store, clean_text, now_rfc3339};
+use crate::domain::{Item, Message, QueuedStart, StartState, Status, event_note};
+
+/// SQL: how many agents of the board `?1` are at work or about to be: the items that are
+/// In Progress, and those of the queue whose agent is being started.
+const AT_WORK: &str = "(SELECT COUNT(*) FROM item i
+                        WHERE i.board_id = ?1 AND i.archived_at IS NULL
+                          AND (i.status = 'in_progress'
+                               OR EXISTS (SELECT 1 FROM queued_start s
+                                          WHERE s.item_id = i.id AND s.state = 'queued'
+                                            AND s.opened_at IS NOT NULL)))";
+
+fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
+    let from_json = |column: &str, json: &str| {
+        serde_json::from_str::<Vec<String>>(json).map_err(|error| {
+            let index = row.as_ref().column_index(column).unwrap_or_default();
+            let kind = rusqlite::types::Type::Text;
+            rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
+        })
+    };
+    let agent_args: Option<String> = row.get("agent_args")?;
+    let waits_for: String = row.get("waits_for")?;
+    let state: String = row.get("state")?;
+    let queued = QueuedStart {
+        id: row.get("id")?,
+        item_id: row.get("item_id")?,
+        state: StartState::parse(&state).ok_or_else(|| {
+            let index = row.as_ref().column_index("state").unwrap_or_default();
+            rusqlite::Error::InvalidColumnType(index, state, rusqlite::types::Type::Text)
+        })?,
+        agent: row.get("agent_kind")?,
+        agent_args: agent_args
+            .map(|args| from_json("agent_args", &args))
+            .transpose()?,
+        herdr_socket: row.get("herdr_socket")?,
+        queued_at: row.get("queued_at")?,
+        starting_since: row.get("opened_at")?,
+        due_at: row.get("due_at")?,
+        waits_for: from_json("waits_for", &waits_for)?,
+        ahead: 0,
+    };
+    Ok((row.get("key")?, queued))
+}
+
+/// SQL: entries of the queue with the keys of their items and of what those depend on.
+const ENTRIES: &str = "SELECT i.key, q.*,
+                              (SELECT json_group_array(b.key ORDER BY b.id)
+                               FROM item_dependency d JOIN item b ON b.id = d.blocker_id
+                               WHERE d.blocked_id = i.id AND b.board_id = i.board_id
+                                 AND b.status NOT IN ('done', 'cancelled')
+                                 AND b.archived_at IS NULL) AS waits_for
+                       FROM queued_start q JOIN item i ON i.id = q.item_id";
+
+/// See [`Store::start_queue`].
+fn start_queue(conn: &Connection, board_id: i64) -> Result<Vec<(String, QueuedStart)>, StoreError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "{ENTRIES} WHERE i.board_id = ?1 AND q.state = 'queued' ORDER BY q.id"
+    ))?;
+    let rows = stmt.query_map([board_id], map_queued)?;
+    let mut queue = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut ahead = 0;
+    for (_, queued) in &mut queue {
+        queued.ahead = ahead;
+        if !queued.is_starting() && !queued.has_open_dependencies() {
+            ahead += 1;
+        }
+    }
+    Ok(queue)
+}
+
+fn queued_start(conn: &Connection, item: &Item) -> Result<Option<QueuedStart>, StoreError> {
+    let queue = start_queue(conn, item.board_id)?;
+    let mut queue = queue.into_iter().map(|(_, queued)| queued);
+    Ok(queue.find(|queued| queued.item_id == item.id))
+}
+
+/// Take an item out of the queue that has left Ready or was archived. The history has an
+/// entry of its own for that.
+pub(super) fn leave_start_queue(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE queued_start SET state = 'cancelled', ended_at = ?1
+         WHERE item_id = ?2 AND state = 'queued'",
+        params![now_rfc3339(), item_id],
+    )?;
+    Ok(())
+}
+
+/// Leave the items to the human that wait in the queue for `blocker`, which will not be
+/// Done. `why` is one of the templates of [`QueuedStart`].
+pub(super) fn fail_dependents(
+    tx: &Transaction<'_>,
+    blocker: &Item,
+    why: &'static str,
+) -> Result<(), StoreError> {
+    if matches!(blocker.status, Status::Done | Status::Cancelled) || blocker.archived_at.is_some() {
+        // Nobody waits for it.
+        return Ok(());
+    }
+    let ids = tx
+        .prepare(
+            "SELECT q.id FROM queued_start q
+             JOIN item_dependency d ON d.blocked_id = q.item_id
+             WHERE d.blocker_id = ?1 AND q.state = 'queued'
+             ORDER BY q.id",
+        )?
+        .query_map([blocker.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    let note = Message::new(why, [blocker.key.clone()]).to_string();
+    for id in ids {
+        fail(tx, id, &note)?;
+    }
+    Ok(())
+}
+
+/// End an entry of the queue because of what the `note` says. `false` if it is over.
+fn fail(tx: &Transaction<'_>, id: i64, note: &str) -> Result<bool, StoreError> {
+    let now = now_rfc3339();
+    let failed = tx.execute(
+        "UPDATE queued_start SET state = 'failed', ended_at = ?1
+         WHERE id = ?2 AND state = 'queued'",
+        params![now, id],
+    )?;
+    if failed == 1 {
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             SELECT item_id, ?1, 'queued_start_failed', 'ready', 'ready', ?2
+             FROM queued_start WHERE id = ?3",
+            params![now, clean_text(Some(note)), id],
+        )?;
+    }
+    Ok(failed == 1)
+}
+
+/// The agent of an item is at work. `turn` is the entry of the queue that it was started
+/// for; without one, a human has started it by hand.
+pub(super) fn end_queued_start(
+    tx: &Transaction<'_>,
+    item: &Item,
+    turn: Option<i64>,
+) -> Result<(), StoreError> {
+    let queued = queued_start(tx, item)?;
+    match (turn, queued) {
+        (Some(turn), Some(queued)) if queued.id == turn => {}
+        (Some(_), _) => return Err(StoreError::LeftStartQueue(item.key.clone())),
+        (None, Some(queued)) if queued.is_starting() => {
+            return Err(StoreError::BeingStarted(item.key.clone()));
+        }
+        (None, _) => {}
+    }
+    tx.execute(
+        "UPDATE queued_start SET state = 'started', ended_at = ?1
+         WHERE item_id = ?2 AND state = 'queued'",
+        params![now_rfc3339(), item.id],
+    )?;
+    Ok(())
+}
+
+/// The agent that a human wants for the items they queue.
+#[derive(Debug, Clone, Copy)]
+pub struct NewQueuedStart<'a> {
+    pub agent: &'a str,
+    /// `None` for those in the settings.
+    pub agent_args: Option<&'a [String]>,
+    /// How many items may be In Progress; `None` for any number.
+    pub limit: Option<u32>,
+}
+
+/// See [`Store::queue_starts`].
+fn queue_in_tx(
+    tx: &Transaction<'_>,
+    board_id: i64,
+    keys: &[String],
+    request: NewQueuedStart<'_>,
+) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
+    let now = now_rfc3339();
+    let args = request.agent_args.map(serde_json::to_string).transpose()?;
+    let mut items: Vec<Item> = Vec::with_capacity(keys.len());
+    for key in keys {
+        if items.iter().any(|item| item.key == *key) {
+            continue;
+        }
+        let item = query_item(tx, board_id, key)?
+            .filter(|item| item.archived_at.is_none())
+            .ok_or_else(|| StoreError::ItemNotFound(key.clone()))?;
+        if item.status != Status::Ready {
+            return Err(StoreError::ItemNotReady(item.status));
+        }
+        guard_not_queued(tx, &item)?;
+        tx.execute(
+            "INSERT INTO queued_start (item_id, agent_kind, agent_args, herdr_socket, queued_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![item.id, request.agent, args, this_server(), now],
+        )?;
+        items.push(item);
+    }
+
+    let mut at_work: u32 =
+        tx.query_row(&format!("SELECT {AT_WORK}"), [board_id], |row| row.get(0))?;
+    for (_, queued) in start_queue(tx, board_id)? {
+        let has_room = request.limit.is_none_or(|limit| at_work < limit);
+        let is_turn = has_room && !queued.has_open_dependencies() && !queued.is_starting();
+        at_work += u32::from(is_turn);
+        if !items.iter().any(|item| item.id == queued.item_id) {
+            continue;
+        }
+        if is_turn {
+            tx.execute(
+                "UPDATE queued_start SET opened_at = ?1 WHERE id = ?2",
+                params![now, queued.id],
+            )?;
+            continue;
+        }
+        let note = if queued.has_open_dependencies() {
+            let keys = queued.waits_for.join(", ");
+            Message::new(event_note::WAITS_FOR_ITEMS, [keys])
+        } else {
+            Message::new(event_note::WAITS_FOR_ROOM, [])
+        };
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, 'start_queued', 'ready', 'ready', ?3)",
+            params![queued.item_id, now, note.to_string()],
+        )?;
+    }
+
+    let mut queued = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some(entry) = queued_start(tx, &item)? {
+            queued.push((item, entry));
+        }
+    }
+    Ok(queued)
+}
+
+impl Store {
+    /// Put Ready items at the end of the Start Queue, all of them or none.
+    ///
+    /// Those whose turn it is at once [are starting](QueuedStart::is_starting) when this
+    /// returns, and the caller has to start their agents. Two callers at the same moment
+    /// cannot both get the last place in In Progress. Those that have been in the queue
+    /// longer come first, even if nobody has noticed yet that it is their turn.
+    pub fn queue_starts(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        request: NewQueuedStart<'_>,
+    ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
+        let tx = self.write_tx()?;
+        let queued = queue_in_tx(&tx, board_id, keys, request)?;
+        tx.commit()?;
+        Ok(queued)
+    }
+
+    /// What [`Self::queue_starts`] would return at the moment. Nothing is changed.
+    pub fn preview_starts(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        request: NewQueuedStart<'_>,
+    ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
+        let tx = self.write_tx()?;
+        let queued = queue_in_tx(&tx, board_id, keys, request)?;
+        tx.rollback()?;
+        Ok(queued)
+    }
+
+    /// The items of a board that wait to be started, or whose agent is being started, in
+    /// the order in which they were queued, with their keys.
+    pub fn start_queue(&self, board_id: i64) -> Result<Vec<(String, QueuedStart)>, StoreError> {
+        start_queue(&self.conn, board_id)
+    }
+
+    /// The place of an item in the Start Queue, also while its agent is being started.
+    pub fn queued_start(&self, item: &Item) -> Result<Option<QueuedStart>, StoreError> {
+        queued_start(&self.conn, item)
+    }
+
+    /// The entry `id` as it is now, also once the item has left the queue.
+    pub fn queued_start_by_id(&self, id: i64) -> Result<Option<QueuedStart>, StoreError> {
+        let query = format!("{ENTRIES} WHERE q.id = ?1");
+        let found = self.conn.query_row(&query, [id], map_queued).optional()?;
+        let Some((_, over)) = found else {
+            return Ok(None);
+        };
+        let board_id = "SELECT board_id FROM item WHERE id = ?1";
+        let board_id = self
+            .conn
+            .query_row(board_id, [over.item_id], |row| row.get(0))?;
+        // Only the queue as a whole says how many are ahead.
+        let queue = self.start_queue(board_id)?.into_iter();
+        let mut queue = queue.map(|(_, queued)| queued);
+        Ok(Some(queue.find(|queued| queued.id == id).unwrap_or(over)))
+    }
+
+    /// Refuse to queue an item again.
+    pub fn guard_start_not_queued(&self, item: &Item) -> Result<(), StoreError> {
+        guard_not_queued(&self.conn, item)
+    }
+
+    /// Whether one more item may be started if `limit` may be In Progress. `reserved` of
+    /// the free places are for others.
+    pub fn has_room(
+        &self,
+        board_id: i64,
+        limit: Option<u32>,
+        reserved: u32,
+    ) -> Result<bool, StoreError> {
+        let Some(limit) = limit else {
+            return Ok(true);
+        };
+        let query = format!("SELECT {AT_WORK} + ?2 < ?3");
+        let has_room = self
+            .conn
+            .query_row(&query, params![board_id, reserved, limit], |row| row.get(0))?;
+        Ok(has_room)
+    }
+
+    /// Get to be the only process that starts the agent of a queued item. `false` if
+    /// another one was faster, or if there is no room. Its agent will be in this Herdr
+    /// session.
+    pub fn claim_start(
+        &self,
+        board_id: i64,
+        id: i64,
+        limit: Option<u32>,
+        reserved: u32,
+    ) -> Result<bool, StoreError> {
+        // One statement, so nobody comes in between.
+        let claimed = self.conn.execute(
+            &format!(
+                "UPDATE queued_start SET opened_at = ?2, herdr_socket = ?3
+                 WHERE id = ?4 AND state = 'queued' AND opened_at IS NULL
+                   AND (?5 IS NULL OR {AT_WORK} + ?6 < ?5)"
+            ),
+            params![board_id, now_rfc3339(), this_server(), id, limit, reserved],
+        )?;
+        Ok(claimed == 1)
+    }
+
+    /// Have a claimed item wait on, because no tab could be opened or because it depends
+    /// on something again.
+    pub fn release_start(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE queued_start SET opened_at = NULL, due_at = NULL
+             WHERE id = ?1 AND state = 'queued'",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Take down since when it is the turn of an item that this Herdr session does not
+    /// start.
+    pub fn start_is_due(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE queued_start SET due_at = ?1 WHERE id = ?2 AND due_at IS NULL",
+            params![now_rfc3339(), id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether some process is to start the agent of `item` for this entry of the queue.
+    /// It is not any more once a human has taken the item out.
+    pub fn is_start_turn(&self, item: &Item, id: i64) -> Result<bool, StoreError> {
+        let queued = queued_start(&self.conn, item)?;
+        Ok(queued.is_some_and(|queued| queued.id == id && queued.is_starting()))
+    }
+
+    /// Leave an item to the human whose agent did not start, unless it has left the queue
+    /// already. `false` in that case.
+    pub fn fail_queued_start(&mut self, id: i64, note: &str) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let failed = fail(&tx, id, note)?;
+        tx.commit()?;
+        Ok(failed)
+    }
+
+    /// Take an item out of the Start Queue for a human, also while its agent is being
+    /// started: that ends before the agent gets to work. `false` if the item has left the
+    /// queue already.
+    pub fn unqueue_start(&mut self, id: i64, note: Option<&str>) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        let left = tx.execute(
+            "UPDATE queued_start SET state = 'cancelled', ended_at = ?1
+             WHERE id = ?2 AND state = 'queued'",
+            params![now, id],
+        )?;
+        if left == 1 {
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+                 SELECT item_id, ?1, 'start_unqueued', 'ready', 'ready', ?2
+                 FROM queued_start WHERE id = ?3",
+                params![now, clean_text(note), id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(left == 1)
+    }
+
+    /// The tab that starts the agent of a queued item.
+    pub fn set_queued_start_tab(
+        &self,
+        id: i64,
+        workspace_id: &str,
+        tab_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE queued_start SET start_workspace_id = ?1, start_tab_id = ?2 WHERE id = ?3",
+            params![workspace_id, tab_id, id],
+        )?;
+        Ok(())
+    }
+
+    /// The tabs of this Herdr session in which an agent was started, once that is done:
+    /// the id of the entry in the queue, the workspace and the tab.
+    pub fn unused_queued_start_tabs(
+        &self,
+        board_id: i64,
+    ) -> Result<Vec<(i64, Option<String>, String)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT q.id, q.start_workspace_id, q.start_tab_id FROM queued_start q
+             JOIN item i ON i.id = q.item_id
+             WHERE i.board_id = ?1 AND q.start_tab_id IS NOT NULL
+               AND (q.state <> 'queued' OR q.opened_at IS NULL) AND q.herdr_socket = ?2
+             ORDER BY q.id",
+        )?;
+        let rows = stmt.query_map(params![board_id, this_server()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Forget such a tab after it was closed (or was already gone).
+    pub fn clear_queued_start_tab(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE queued_start SET start_tab_id = NULL WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+}
+
+fn guard_not_queued(conn: &Connection, item: &Item) -> Result<(), StoreError> {
+    match queued_start(conn, item)? {
+        Some(queued) => Err(StoreError::WaitsToBeStarted {
+            key: item.key.clone(),
+            standing: queued.standing(),
+        }),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::{Automation, Board, EventKind};
+    use crate::store::sqlite::test_support::*;
+    use crate::store::{AgentStateUpdate, NewAgentLink};
+
+    const CLAUDE: NewQueuedStart<'static> = NewQueuedStart {
+        agent: "claude",
+        agent_args: None,
+        limit: None,
+    };
+
+    fn limit(limit: u32) -> NewQueuedStart<'static> {
+        NewQueuedStart {
+            limit: Some(limit),
+            ..CLAUDE
+        }
+    }
+
+    const AGENT: NewAgentLink<'static> = NewAgentLink {
+        workspace_id: "w9",
+        tab_id: None,
+        pane_id: "w9:p1",
+        agent_name: "scrum-s-1",
+    };
+
+    fn ready_items<const N: usize>(store: &mut Store, board: &Board) -> [String; N] {
+        std::array::from_fn(|_| ready_item(store, board.id))
+    }
+
+    /// The queue in short: the keys, and what they wait for.
+    fn queue(store: &Store, board: &Board) -> Vec<String> {
+        let queue = store.start_queue(board.id).expect("queue").into_iter();
+        queue
+            .map(|(key, queued)| format!("{key} {}", queued.standing()))
+            .collect()
+    }
+
+    fn item(store: &Store, board: &Board, key: &str) -> Item {
+        store.get_item(board.id, key).unwrap().expect("an item")
+    }
+
+    fn entry(store: &Store, board: &Board, key: &str) -> Option<QueuedStart> {
+        store.queued_start(&item(store, board, key)).expect("read")
+    }
+
+    fn start(store: &mut Store, board: &Board, key: &str) -> Result<Item, StoreError> {
+        let turn = entry(store, board, key).map_or(0, |queued| queued.id);
+        store.start_queued_item(board.id, key, AGENT, turn)
+    }
+
+    fn last_event(store: &Store, board: &Board, key: &str) -> (String, Option<String>) {
+        let events = store.events_for_item(item(store, board, key).id).unwrap();
+        let last = events.iter().max_by_key(|event| event.id).expect("events");
+        (last.kind.clone(), last.note.clone())
+    }
+
+    fn is_your_turn(store: &Store, board: &Board, key: &str) -> bool {
+        let by = Automation::default();
+        store.your_turns(board.id, by).expect("turns").contains(key)
+    }
+
+    #[test]
+    fn what_can_start_does_and_the_rest_waits_in_the_order_of_the_queue() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 5] = ready_items(&mut store, &board);
+        store
+            .add_dependency(board.id, "S-2", "S-1")
+            .expect("depend");
+
+        store
+            .queue_starts(board.id, &keys, limit(2))
+            .expect("queue");
+        assert_eq!(
+            queue(&store, &board),
+            [
+                "S-1 starting its agent",
+                "S-2 queued to start · waits for S-1",
+                "S-3 starting its agent",
+                "S-4 queued to start · next once In Progress has room",
+                "S-5 queued to start · waits for room, 1 ahead",
+            ]
+        );
+        let note = |key| last_event(&store, &board, key);
+        assert_eq!(
+            note("S-2"),
+            ("start_queued".into(), Some("waits for S-1".into()))
+        );
+        let for_room = "waits until In Progress has room".to_string();
+        assert_eq!(note("S-4"), ("start_queued".into(), Some(for_room)));
+        assert_eq!(note("S-1").0, "moved", "it does not wait");
+
+        let last = entry(&store, &board, "S-4").unwrap().id;
+        assert!(!store.has_room(board.id, Some(2), 0).unwrap());
+        assert!(!store.claim_start(board.id, last, Some(2), 0).unwrap());
+        start(&mut store, &board, "S-1").expect("start");
+        assert!(!store.claim_start(board.id, last, Some(2), 0).unwrap());
+        store.move_item(board.id, "S-1", Status::Review).unwrap();
+        assert!(store.has_room(board.id, Some(2), 0).unwrap());
+        assert!(!store.has_room(board.id, Some(2), 1).unwrap());
+        assert!(!store.claim_start(board.id, last, Some(2), 1).unwrap());
+        assert!(store.claim_start(board.id, last, Some(2), 0).unwrap());
+        assert!(
+            !store.claim_start(board.id, last, None, 0).unwrap(),
+            "twice"
+        );
+
+        store.move_item(board.id, "S-1", Status::Done).unwrap();
+        assert_eq!(
+            queue(&store, &board)[0],
+            "S-2 queued to start · next once In Progress has room"
+        );
+    }
+
+    #[test]
+    fn a_newcomer_does_not_overtake_who_has_waited_longer() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 3] = ready_items(&mut store, &board);
+        store.queue_starts(board.id, &keys[..2], limit(1)).unwrap();
+        // Nobody has noticed the free place yet.
+        store.move_item(board.id, "S-1", Status::Backlog).unwrap();
+        store.queue_starts(board.id, &keys[2..], limit(1)).unwrap();
+        assert_eq!(
+            queue(&store, &board),
+            [
+                "S-2 queued to start · next once In Progress has room",
+                "S-3 queued to start · waits for room, 1 ahead",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_ready_items_are_queued_and_each_of_them_once() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 3] = ready_items(&mut store, &board);
+        store.move_item(board.id, "S-2", Status::Backlog).unwrap();
+        let error = store.queue_starts(board.id, &keys, CLAUDE);
+        assert!(matches!(error, Err(StoreError::ItemNotReady(_))));
+        assert_eq!(queue(&store, &board), [""; 0], "none of them");
+        store.move_item(board.id, "S-2", Status::Ready).unwrap();
+        store.archive_item(board.id, "S-2").unwrap();
+        assert!(store.queue_starts(board.id, &keys, CLAUDE).is_err());
+
+        let twice = ["S-1".to_string(), "S-1".to_string()];
+        let queued = store.queue_starts(board.id, &twice, CLAUDE).unwrap();
+        assert_eq!(queued.len(), 1);
+        let error = store.queue_starts(board.id, &twice, CLAUDE).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "S-1 is already in the start queue (starting its agent)"
+        );
+    }
+
+    #[test]
+    fn the_chosen_agent_and_the_session_are_kept() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 2] = ready_items(&mut store, &board);
+        let args = ["--model".to_string(), "it's".to_string()];
+        let request = NewQueuedStart {
+            agent: "codex",
+            agent_args: Some(&args),
+            limit: Some(0),
+        };
+        store.queue_starts(board.id, &keys, request).unwrap();
+        let queued = entry(&store, &board, "S-2").expect("queued");
+        assert_eq!(queued.agent, "codex");
+        assert_eq!(queued.agent_args.as_deref(), Some(&args[..]));
+        assert_eq!(queued.herdr_socket, this_server());
+
+        // Whoever starts it does so in their own session.
+        store
+            .conn
+            .execute("UPDATE queued_start SET herdr_socket = ?1", [ELSEWHERE])
+            .unwrap();
+        store.start_is_due(queued.id).unwrap();
+        assert!(store.claim_start(board.id, queued.id, None, 0).unwrap());
+        let claimed = entry(&store, &board, "S-2").expect("queued");
+        assert_eq!(claimed.herdr_socket, this_server());
+        assert!(claimed.is_starting() && claimed.due_at.is_some());
+        store.release_start(queued.id).unwrap();
+        let released = entry(&store, &board, "S-2").expect("queued");
+        assert!(!released.is_starting() && released.due_at.is_none());
+    }
+
+    #[test]
+    fn an_item_that_leaves_ready_leaves_the_queue() {
+        type Leaves = fn(&mut Store, &Board);
+        let ways: [(&str, Leaves); 5] = [
+            ("moved", |store, board| {
+                store.move_item(board.id, "S-1", Status::Backlog).unwrap();
+            }),
+            ("archived", |store, board| {
+                store.archive_item(board.id, "S-1").unwrap();
+            }),
+            ("transferred", |store, board| {
+                let other = store.get_or_create_board("other", "Other", None).unwrap();
+                store
+                    .transfer_item(board.id, other.id, "S-1", false)
+                    .unwrap();
+            }),
+            ("sprint closed", |store, board| {
+                let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+                let id = Some(sprint.id);
+                store.set_item_sprint(board.id, "S-1", id).unwrap();
+                store.close_sprint(board.id).unwrap();
+            }),
+            ("started by hand", |store, board| {
+                store
+                    .start_item_link(board.id, "S-1", "w9", "w9:p1", None, "agent")
+                    .unwrap();
+            }),
+        ];
+        for (way, leave) in ways {
+            let mut store = store();
+            let board = board(&mut store);
+            let keys: [String; 1] = ready_items(&mut store, &board);
+            store.queue_starts(board.id, &keys, limit(0)).unwrap();
+            leave(&mut store, &board);
+            assert_eq!(queue(&store, &board), [""; 0], "{way}");
+            assert_ne!(last_event(&store, &board, "S-1").0, "queued_start_failed");
+            if way == "archived" {
+                store.unarchive_item(board.id, "S-1").unwrap();
+                assert_eq!(queue(&store, &board), [""; 0], "it stays out");
+            }
+        }
+    }
+
+    #[test]
+    fn whoever_takes_an_item_out_ends_its_start() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 1] = ready_items(&mut store, &board);
+        store.queue_starts(board.id, &keys, CLAUDE).unwrap();
+        let turn = entry(&store, &board, "S-1").expect("queued").id;
+        let ready = item(&store, &board, "S-1");
+        assert!(store.is_start_turn(&ready, turn).unwrap());
+        // By hand, nobody gets in between.
+        let by_hand = store.start_item_link(board.id, "S-1", "w1", "w1:p1", None, "a");
+        assert!(matches!(by_hand, Err(StoreError::BeingStarted(_))));
+
+        assert!(store.unqueue_start(turn, None).unwrap());
+        assert!(!store.unqueue_start(turn, None).unwrap(), "it is over");
+        assert_eq!(last_event(&store, &board, "S-1").0, "start_unqueued");
+        assert!(!is_your_turn(&store, &board, "S-1"));
+        assert!(!store.is_start_turn(&ready, turn).unwrap());
+        assert!(!store.fail_queued_start(turn, "too late").unwrap());
+
+        // Also if it is queued anew: that is another start.
+        let over = store.queued_start_by_id(turn).unwrap().expect("known");
+        assert_eq!(over.state, StartState::Cancelled);
+        store.queue_starts(board.id, &keys, CLAUDE).unwrap();
+        let late = store.start_queued_item(board.id, "S-1", AGENT, turn);
+        assert!(matches!(late, Err(StoreError::LeftStartQueue(_))));
+        assert_eq!(item(&store, &board, "S-1").status, Status::Ready);
+        start(&mut store, &board, "S-1").expect("the new one");
+        assert_eq!(item(&store, &board, "S-1").status, Status::InProgress);
+        assert_eq!(queue(&store, &board), [""; 0]);
+    }
+
+    /// The human is told once, whichever way the item has left the queue.
+    #[test]
+    fn a_failed_start_is_the_humans_turn_until_they_act() {
+        type Acts = fn(&mut Store, &Board);
+        let acts: [(&str, Acts); 5] = [
+            ("queued again", |store, board| {
+                store
+                    .queue_starts(board.id, &["S-1".into()], limit(0))
+                    .unwrap();
+            }),
+            ("its turn at once", |store, board| {
+                store
+                    .queue_starts(board.id, &["S-1".into()], CLAUDE)
+                    .unwrap();
+            }),
+            ("taken out again while it starts", |store, board| {
+                let keys = ["S-1".into()];
+                let queued = store.queue_starts(board.id, &keys, CLAUDE).unwrap();
+                assert!(store.unqueue_start(queued[0].1.id, None).unwrap());
+            }),
+            ("started", |store, board| {
+                store
+                    .start_item_link(board.id, "S-1", "w9", "w9:p1", None, "agent")
+                    .unwrap();
+                store.move_item(board.id, "S-1", Status::Ready).unwrap();
+            }),
+            ("moved away and back", |store, board| {
+                store.move_item(board.id, "S-1", Status::Backlog).unwrap();
+                store.move_item(board.id, "S-1", Status::Ready).unwrap();
+            }),
+        ];
+        for (what, act) in acts {
+            let mut store = store();
+            let board = board(&mut store);
+            let keys: [String; 1] = ready_items(&mut store, &board);
+            let queued = store.queue_starts(board.id, &keys, CLAUDE).unwrap();
+            assert!(!is_your_turn(&store, &board, "S-1"), "it is being started");
+            assert!(store.fail_queued_start(queued[0].1.id, "no space").unwrap());
+
+            assert!(is_your_turn(&store, &board, "S-1"));
+            let by = Automation::default();
+            let [news] = &store.undecided_turns(board.id, by).unwrap()[..] else {
+                panic!("one event");
+            };
+            assert_eq!(news.kind, EventKind::QueuedStartFailed);
+            assert_eq!(
+                news.reason(by).as_deref(),
+                Some("it was not started · no space")
+            );
+            assert!(store.claim_announcement(news.id).unwrap());
+            assert!(is_your_turn(&store, &board, "S-1"), "they were only told");
+
+            act(&mut store, &board);
+            assert!(!is_your_turn(&store, &board, "S-1"), "{what}");
+            assert!(store.undecided_turns(board.id, by).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_item_does_not_wait_for_one_that_will_not_be_done() {
+        type Ends = fn(&mut Store, &Board);
+        let ends: [(&str, Ends); 3] = [
+            ("S-1, which it waited for, was cancelled", |store, board| {
+                store.move_item(board.id, "S-1", Status::Cancelled).unwrap();
+            }),
+            (
+                "S-1, which it waited for, was archived before it was Done",
+                |store, board| {
+                    store.archive_item(board.id, "S-1").unwrap();
+                },
+            ),
+            (
+                "S-1, which it waited for, was moved to another board before it was Done",
+                |store, board| {
+                    let other = store.get_or_create_board("other", "Other", None).unwrap();
+                    store
+                        .transfer_item(board.id, other.id, "S-1", false)
+                        .unwrap();
+                },
+            ),
+        ];
+        for (why, end) in ends {
+            let mut store = store();
+            let board = board(&mut store);
+            let keys: [String; 4] = ready_items(&mut store, &board);
+            for (blocked, blocker) in [("S-2", "S-1"), ("S-3", "S-1"), ("S-4", "S-3")] {
+                store.add_dependency(board.id, blocked, blocker).unwrap();
+            }
+            // S-3 is not in the queue, so nobody has to be told about it.
+            let queued = [keys[1].clone(), keys[3].clone()];
+            store.queue_starts(board.id, &queued, CLAUDE).unwrap();
+            end(&mut store, &board);
+            let failed = ("queued_start_failed".to_string(), Some(why.to_string()));
+            assert_eq!(last_event(&store, &board, "S-2"), failed);
+            assert!(EventKind::QueuedStartFailed.read_note(why).is_some());
+            assert_eq!(item(&store, &board, "S-2").status, Status::Ready);
+            assert!(is_your_turn(&store, &board, "S-2"));
+            assert!(!is_your_turn(&store, &board, "S-3"));
+            assert_eq!(
+                queue(&store, &board),
+                ["S-4 queued to start · waits for S-3"]
+            );
+        }
+
+        // What was settled before is no reason, however it is put away.
+        let mut store = store();
+        let board = board(&mut store);
+        let [done, queued]: [String; 2] = ready_items(&mut store, &board);
+        store.add_dependency(board.id, &queued, &done).unwrap();
+        for status in [Status::InProgress, Status::Review, Status::Done] {
+            store.move_item(board.id, &done, status).unwrap();
+        }
+        store.queue_starts(board.id, &[queued], limit(0)).unwrap();
+        store.archive_item(board.id, &done).unwrap();
+        assert_eq!(queue(&store, &board).len(), 1);
+    }
+
+    #[test]
+    fn a_tab_is_closed_once_the_start_is_over() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 1] = ready_items(&mut store, &board);
+        store.queue_starts(board.id, &keys, CLAUDE).unwrap();
+        let turn = entry(&store, &board, "S-1").expect("queued").id;
+        store
+            .set_queued_start_tab(turn, "w1", Some("w1:t2"))
+            .unwrap();
+        let unused = |store: &Store| store.unused_queued_start_tabs(board.id).unwrap();
+        assert_eq!(unused(&store), []);
+        start(&mut store, &board, "S-1").expect("start");
+        assert_eq!(
+            unused(&store),
+            [(turn, Some("w1".to_string()), "w1:t2".to_string())]
+        );
+        store.clear_queued_start_tab(turn).unwrap();
+        assert_eq!(unused(&store), []);
+    }
+
+    /// The agent that has merged an item may have been kept from Herdr. When it stops,
+    /// the event hook has to look at the board for those that wait for it.
+    #[test]
+    fn a_finalizer_that_is_done_still_belongs_to_a_board_with_a_queue() {
+        let mut store = store();
+        let board = board(&mut store);
+        let merged = item_in_review(&mut store, board.id, "work");
+        start_test_finalize(&mut store, board.id, &merged.key);
+        let token = "finalize-token";
+        store
+            .finish_finalize(board.id, &merged.key, token, None, None)
+            .expect("finish");
+        let boards = |store: &Store| store.boards_of_agent("w20:p1", None).unwrap().len();
+        assert_eq!(boards(&store), 0);
+        let key = ready_item(&mut store, board.id);
+        store.queue_starts(board.id, &[key], limit(0)).unwrap();
+        assert_eq!(boards(&store), 1);
+        let nobody: [AgentStateUpdate; 0] = [];
+        assert!(
+            store
+                .apply_agent_states(board.id, &nobody)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

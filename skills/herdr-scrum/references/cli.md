@@ -72,7 +72,8 @@ Consequences for agents:
 | `item focus <key> [--json]` | **Human-only**: jump in Herdr to the agent working on the item |
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
-| `item start <key>... [--agent KIND] [--dry-run] [--force] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel |
+| `item start <key>... [--agent KIND] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue) |
+| `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
 | `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
@@ -147,6 +148,39 @@ Afterwards the same command starts the item and closes that tab. `item review st
 item in Review. The history keeps the reason, here and when an agent does not start for
 another reason: as `start_failed` for `item start` and `item rework`, and as
 `review_cancelled` or `finalize_cancelled` otherwise.
+
+One worktree of a repository is created at a time. A start waits for the others, for ten
+minutes at most, and fails with `another worktree of ... is still being created` after that.
+
+#### Start queue
+
+`item start <key>... --queue` starts what can start now and queues the rest. A queued item
+starts by itself once all its dependencies are Done and fewer items are In Progress than
+`[wip_limits] in_progress`; without that limit only the dependencies count. The first in the
+queue starts first, but one that waits for a dependency lets later ones pass. Nothing starts
+that a human has not queued.
+
+- Every key has to be Ready and not queued already, or nothing happens. `--queue` and
+  `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start.
+- It prints `<key>: queued to start · waits for S-1` (or `· waits for room, 2 ahead`, `· next
+  once In Progress has room`) for what waits. With `--json`, an item that started has the
+  object of a plain start, and one that waits is `{"key", "queued_start"}`; several keys give
+  an array in the order of the command. The command waits for the starts that begin at once
+  and exits with an error if one of them fails.
+- `item show --json` → `queued_start` is `null` or has `agent`, `agent_args`, `herdr_socket`,
+  `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
+  that are not Done) and `ahead` (the items before it that could take the next place).
+- With `--dry-run` nothing is started or queued.
+- `item unqueue` leaves the item in Ready; `--json` prints `[{"key", "was_starting"}]`. The
+  item also leaves the queue when it leaves Ready, is archived, or is started without
+  `--queue`.
+- A start that fails is not tried again: the item stays in Ready, leaves the queue and waits
+  for the human. That is also so if an item it waits for is cancelled, archived or
+  transferred.
+- The history has `start_queued`, then `started`, `start_unqueued` or
+  `queued_start_failed` with the reason. A command that makes room prints `<key>: its turn to
+  be started; starting it from tab ...`, with `--json` on stderr. Do not wait for it and do
+  not start the item yourself.
 
 ### `item rework`
 
@@ -332,6 +366,7 @@ for S-1. It is separate from the runtime `Blocked` status.
 
 - `item move <key> in-progress` and `item start <key>` fail while any blocker is
   not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+  `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` returns Ready items whose blockers are all finished.
 - `item show --json` includes
@@ -675,7 +710,8 @@ bypassing the DoD, with `reason`), `unfinished`, `feedback`,
   `sprint current` and never blocks a move.
 - `[wip_limits] in_progress` and `[wip_limits] review` set soft limits.
   `item move` prints a warning on stderr when the target column exceeds its
-  limit; the move still succeeds. The TUI shows `WIP over: ...` in its status
+  limit; the move still succeeds. Only the [start queue](#start-queue) keeps to
+  `in_progress`. The TUI shows `WIP over: ...` in its status
   line. Archived items are not counted.
 
 ### `report` shapes

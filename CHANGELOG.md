@@ -257,9 +257,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `--with-backups` deletes the automatic backups of the board instead. While an item is
   linked to an agent, or is being checked, reviewed or merged, nothing is deleted. The
   repository with its branches and worktrees stays as it is.
+- Items can start by themselves. `item start S-1 S-2 S-3 --queue` starts what can start now
+  and puts the rest into a start queue. Each of them starts once everything it depends on is
+  Done and fewer items are In Progress than `[wip_limits] in_progress` allows; without that
+  limit only the dependencies count. The first in the queue starts first, but one that waits
+  for a dependency lets later ones pass. Items that nobody has queued never start by
+  themselves. The card, the details and `item show` (`queued_start` in `--json`) say what an
+  item waits for, and it is not your turn meanwhile. `s` and then `c`, or `item unqueue`,
+  takes it out of the queue. If its agent cannot be started, or an item it waits for is
+  cancelled, it stays Ready, leaves the queue and is your turn, and you are notified once with
+  the reason. The queue is in the database, which moves to schema v33, and needs no open
+  board. Without `--queue`, `item start` works as before, and its error names the option.
 
 ### Changed
 
+- `s` on the board queues marked items that cannot start yet instead of refusing all of them,
+  and says before you confirm which start now and what the others wait for. It keeps to
+  `[wip_limits] in_progress`, which used to be only a warning there; `item start` without
+  `--queue` still starts items past the limit.
 - A board merges one item at a time. Items that you accept with `d`, `item move KEY done` or
   `item finalize start`, or that `[review] auto_done` accepts, wait in a merge queue while
   another one is being merged, and follow by themselves in the order in which they were
@@ -471,6 +486,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Items that are started at the same time no longer fail now and then with `failed to read
+  .git/worktrees/.../commondir`. Git can stumble over a worktree that another start has only
+  half created, so one worktree of a repository is created at a time, also by different
+  processes. A start waits for the others, for ten minutes at most.
 - The end of a merge no longer closes the workspace of the board together with every tab in
   it. That happened if the Finalizer was the first to need that workspace, because the one of
   the item had been closed: Herdr then takes it for the workspace of the item's worktree.

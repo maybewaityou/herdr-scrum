@@ -68,6 +68,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let text = stopped_finalize_text(finalize);
             lines.extend(field("finalize", &text, warning));
         }
+        if let Some(text) = queued_start_text(view, item.id) {
+            lines.extend(field("start", &text, plain));
+        }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
         }
@@ -308,6 +311,10 @@ pub(super) fn draw_item_detail(
         let text = stopped_finalize_text(finalize);
         lines.extend(section_text(&text, yellow, text_width));
     }
+    if let Some(text) = queued_start_text(view, item.id) {
+        detail_section(&mut lines, "Start Queue");
+        lines.extend(section_text(&text, Style::default(), text_width));
+    }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
         lines.extend(section_text(description, Style::default(), text_width));
@@ -489,6 +496,16 @@ fn auto_review_text(review: &AutoReview) -> String {
 fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
     let detail = (ItemFinalize::STOPPED, finalize.agent.clone());
     with_detail(finalize.label(), Some(detail))
+}
+
+/// What an item in the Start Queue waits for, and the agent that it is for.
+fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
+    let queued = view.queued_starts.get(&item_id)?;
+    Some(format!(
+        "{} · {}",
+        translate(&queued.standing()),
+        queued.agent
+    ))
 }
 
 /// How the review of an item stands and who does it, and the Reviewer's note.
@@ -1055,6 +1072,33 @@ mod tests {
                 // It has no Finalizer yet.
                 let nobody = squeeze(&format!("{text} · "));
                 assert!(!squeeze(shown).contains(&nobody), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_queued_item_waits_for_is_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.queued_starts.insert(1, queued_start(1, &["S-2"], 0));
+        for (locale, text) in [
+            (Locale::En, "queued to start · waits for S-2 · codex"),
+            (Locale::Zh, "排队等待启动 · 等 S-2 · codex"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.item_detail = None;
+            let rows = panel(&view);
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            let squeeze = |text: &str| text.replace(' ', "");
+            // Why it does not start yet comes before a long description.
+            assert!(rows[2].starts_with(&panel_label("start")), "{rows:#?}");
+            for shown in [&rows[2], &overlay] {
+                assert!(squeeze(shown).contains(&squeeze(text)), "{shown}");
             }
         }
     }

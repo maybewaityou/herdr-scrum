@@ -8,6 +8,8 @@ use serde::Serialize;
 use super::boards::{BOARD_COLUMNS, map_board};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
+use super::rework::NewAgentLink;
+use super::start_queue::end_queued_start;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::turns::mark_own;
 use super::{Store, now_rfc3339};
@@ -216,6 +218,7 @@ impl Store {
         Ok(())
     }
 
+    /// Take down that a human has started an agent on a Ready item.
     pub fn start_item_link(
         &mut self,
         board_id: i64,
@@ -225,6 +228,41 @@ impl Store {
         tab_id: Option<&str>,
         agent_name: &str,
     ) -> Result<Item, StoreError> {
+        let agent = NewAgentLink {
+            workspace_id,
+            tab_id,
+            pane_id,
+            agent_name,
+        };
+        self.link_started(board_id, key, agent, None)
+    }
+
+    /// The same for an agent that was started because it was the turn of the item in the
+    /// Start Queue. `turn` is its entry there; if a human has taken the item out of the
+    /// queue, this fails with [`StoreError::LeftStartQueue`].
+    pub fn start_queued_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        agent: NewAgentLink<'_>,
+        turn: i64,
+    ) -> Result<Item, StoreError> {
+        self.link_started(board_id, key, agent, Some(turn))
+    }
+
+    fn link_started(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        agent: NewAgentLink<'_>,
+        turn: Option<i64>,
+    ) -> Result<Item, StoreError> {
+        let NewAgentLink {
+            workspace_id,
+            tab_id,
+            pane_id,
+            agent_name,
+        } = agent;
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
@@ -232,6 +270,7 @@ impl Store {
             return Err(StoreError::ItemNotReady(item.status));
         }
         ensure_transition(item.status, Status::InProgress)?;
+        end_queued_start(&tx, &item, turn)?;
 
         let now = now_rfc3339();
         tx.execute(
@@ -552,7 +591,9 @@ impl Store {
                WHERE (r.pane_id = ?1 OR r.agent = ?3)
                  AND (r.state = 'pending'
                       OR EXISTS (SELECT 1 FROM item_finalize f JOIN item q ON q.id = f.item_id
-                                 WHERE f.state = 'queued' AND q.board_id = i.board_id))
+                                 WHERE f.state = 'queued' AND q.board_id = i.board_id)
+                      OR EXISTS (SELECT 1 FROM queued_start s JOIN item q ON q.id = s.item_id
+                                 WHERE s.state = 'queued' AND q.board_id = i.board_id))
                  AND {round_here}
              )
              ORDER BY id"

@@ -1,10 +1,49 @@
+use std::ffi::OsStr;
+use std::fs::{File, TryLockError};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use super::dod::is_clean;
+use super::file_lock::FileLock;
+use super::finalize::git;
 use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
+
+/// How long to wait for the worktrees that others create. Several may be before this one,
+/// and in a large repository each takes a while.
+pub(super) const CREATION_LIMIT: Duration = Duration::from_secs(600);
+
+/// Keep everybody else, also other processes, from creating a worktree of the repository
+/// until the lock is dropped, or removing one. [`Refusal::WorktreesBusy`] if somebody still
+/// does after `limit`.
+///
+/// `git worktree add` looks into every worktree there is. It fails if another one is only
+/// half created, and whoever is started at that moment has done nothing wrong.
+///
+/// `None` if there is nothing to lock. What keeps Git from saying where the repository is
+/// also keeps Herdr from creating a worktree, and says it better.
+pub(super) fn hold_worktrees(repo: &Path, limit: Duration) -> Result<Option<FileLock>, Refusal> {
+    let Ok(output) = git(repo, &["rev-parse", "--git-common-dir"]) else {
+        return Ok(None);
+    };
+    // Relative to the directory that Git ran in.
+    let path = output.strip_suffix(b"\n").unwrap_or(&output);
+    let Ok(directory) = File::open(repo.join(OsStr::from_bytes(path))) else {
+        return Ok(None);
+    };
+    match FileLock::exclusive_within(directory, limit) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Err(Refusal::WorktreesBusy {
+            repo: repo.display().to_string(),
+        }),
+        // Not every file system has locks.
+        Err(TryLockError::Error(_)) => Ok(None),
+    }
+}
 
 /// Best-effort warning when an item enters Review with uncommitted changes in
 /// its worktree.
@@ -131,16 +170,16 @@ fn worktree_state(repo: &Path, branch: &str) -> Option<(PathBuf, bool)> {
 }
 
 fn worktree_listing(repo: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["worktree", "list", "--porcelain"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    let list = || {
+        let output = git(repo, &["worktree", "list", "--porcelain"]).ok()?;
+        Some(String::from_utf8_lossy(&output).into_owned())
+    };
+    list().or_else(|| {
+        // This also fails at a worktree that somebody is creating at the very moment,
+        // see `hold_worktrees`. It is not worth waiting until that is done.
+        thread::sleep(Duration::from_millis(50));
+        list()
+    })
 }
 
 /// Find the path of the linked worktree checked out on `branch`.
@@ -239,6 +278,36 @@ detached
 
 ";
         assert_eq!(find_worktree_path(listing, "scrum/demo/s-12"), None);
+    }
+
+    #[test]
+    fn all_checkouts_of_a_repository_share_one_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let [repo, other] = ["repo", "other"].map(|name| dir.path().join(name));
+        for repo in [&repo, &other] {
+            std::fs::create_dir(repo).expect("mkdir");
+            git(repo, &["init", "-q"]);
+            git(repo, &["config", "user.email", "test@example.com"]);
+            git(repo, &["config", "user.name", "Test"]);
+            git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        }
+        let worktree = dir.path().join("wt");
+        let path = worktree.display().to_string();
+        git(&repo, &["worktree", "add", "-q", "-b", "work", &path]);
+
+        let hold = |repo: &Path| hold_worktrees(repo, Duration::ZERO);
+        let held = hold(&repo).expect("free").expect("a lock");
+        for checkout in [&repo, &worktree] {
+            let busy = Refusal::WorktreesBusy {
+                repo: checkout.display().to_string(),
+            };
+            assert_eq!(hold(checkout).expect_err("taken"), busy);
+        }
+        assert!(hold(&other).expect("free").is_some(), "another repository");
+        drop(held);
+        assert!(hold(&worktree).expect("free").is_some());
+
+        assert!(hold(dir.path()).expect("no repository").is_none());
     }
 
     #[test]

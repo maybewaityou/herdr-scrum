@@ -16,6 +16,7 @@ const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("item_review", ON_AN_ITEM),
     ("item_finalize", ON_AN_ITEM),
     ("item_check", ON_AN_ITEM),
+    ("queued_start", ON_AN_ITEM),
     ("item_event", ON_AN_ITEM),
     ("follow_up", ON_AN_ITEM),
     (
@@ -52,6 +53,9 @@ fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
            UNION ALL
            SELECT item_id, 'being merged by ' || agent
            FROM item_finalize WHERE state = 'pending'
+           UNION ALL
+           SELECT item_id, 'its agent is being started'
+           FROM queued_start WHERE state = 'queued' AND opened_at IS NOT NULL
          ), in_use (item_id, what) AS (
            SELECT id, 'linked to ' || COALESCE(agent_name, pane_id, tab_id, workspace_id)
            FROM item
@@ -117,7 +121,7 @@ mod tests {
     use super::*;
     use crate::domain::Status;
     use crate::store::sqlite::test_support::*;
-    use crate::store::{FirstStep, NewReport};
+    use crate::store::{FirstStep, NewQueuedStart, NewReport};
 
     /// A board with at least one row in every table. The foreign keys show which rows
     /// belong to it, so the ids need not be told from those of other boards.
@@ -153,6 +157,8 @@ mod tests {
                    SELECT id, 'reviewer', '', '', 'approved' FROM new_item;
                  INSERT INTO auto_review (item_id, requested_at, step, review_id)
                    SELECT id, '', 'approved', last_insert_rowid() FROM new_item;
+                 INSERT INTO queued_start (item_id, agent_kind, herdr_socket, queued_at, state)
+                   SELECT id, 'claude', 'socket', '', 'started' FROM new_item;
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
@@ -247,6 +253,14 @@ mod tests {
         store
             .start_auto_review(automatic.id, None, FirstStep::Asking)
             .expect("start");
+        // The second one only waits, and nobody has begun with it.
+        let queued = [ready_item(&mut store, id), ready_item(&mut store, id)];
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: Some(1),
+        };
+        store.queue_starts(id, &queued, request).expect("queue");
         let before = contents(&store);
 
         let expected = [
@@ -255,6 +269,7 @@ mod tests {
             "S-5: its DoD checks are running",
             "S-6: being merged by finalize-s-1",
             "S-7: in Automatic Review",
+            "S-8: its agent is being started",
         ];
         for refused in [
             store.guard_board_unused(&board),
@@ -278,6 +293,9 @@ mod tests {
             store.unlink_item(id, key).expect("unlink");
             store.move_item(id, key, Status::InProgress).expect("move");
         }
+        store
+            .move_item(id, &queued[0], Status::Backlog)
+            .expect("move");
         assert!(delete(&mut store, &board).expect("delete"));
     }
 

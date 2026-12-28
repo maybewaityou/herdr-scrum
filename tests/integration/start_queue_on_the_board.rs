@@ -1,0 +1,90 @@
+//! `s` on the board: what starts now, what waits, and changing one's mind.
+
+use std::fs;
+
+use serde_json::Value;
+
+use crate::screen::{Screen, Switch};
+
+/// S-1 and S-2, which depends on it, are Ready and marked. S-3 is Ready as well.
+/// S-2 is selected.
+fn board() -> Screen {
+    let mut board = Screen::open("");
+    for title in ["second", "third"] {
+        board.scrum(&["item", "new", title, "--json"]);
+    }
+    for key in ["S-1", "S-2", "S-3"] {
+        board.scrum(&["item", "move", key, "ready", "--json"]);
+    }
+    board.scrum(&["item", "depend", "S-2", "--on", "S-1", "--json"]);
+    board.wait_to_see("Ready (3)");
+    board.send("l j ");
+    board
+}
+
+fn queued(board: &Screen, key: &str) -> Value {
+    board.scrum(&["item", "show", key, "--json"])["queued_start"].clone()
+}
+
+fn started(board: &Screen) -> usize {
+    let log = fs::read_to_string(board.herdr_log()).unwrap_or_default();
+    log.matches("agent start scrum-").count()
+}
+
+#[test]
+fn marked_items_start_or_wait_as_the_dialog_says() {
+    let mut board = board();
+    board.send("s");
+    board.wait_to_see("Start 2 marked item(s)");
+    board.wait_to_see("S-1  starts now");
+    board.wait_to_see("S-2  waits for S-1");
+    assert_eq!(queued(&board, "S-2"), Value::Null);
+    // The list of agents, the dry run and the button.
+    board.send("\t\t\r");
+    // A narrow card has it on several lines.
+    board.wait_to_see("start · waits");
+    board.wait_to_see("for S-1");
+    board.wait_until("started", |_| started(&board) == 1);
+    // Herdr knows of no agents here, so that of S-1 has stopped soon after.
+    board.wait_to_see("Review (1)");
+    assert_eq!(queued(&board, "S-2")["waits_for"][0], "S-1");
+
+    // Nobody touches the board. S-1 is accepted elsewhere, and S-2 follows.
+    board.scrum(&["item", "move", "S-1", "done", "--json"]);
+    board.wait_until("a tab", |_| {
+        let log = fs::read_to_string(board.herdr_log()).expect("log");
+        log.contains("item start-queued S-2")
+    });
+    assert_eq!(started(&board), 1, "that is what the tab is for");
+}
+
+#[test]
+fn an_item_is_taken_out_of_the_queue_while_its_agent_starts() {
+    let mut board = board();
+    let slow = Switch::on(&board, "agents_slow");
+    board.send("s");
+    board.wait_to_see("S-1  starts now");
+    board.send("\t\t\r");
+    board.wait_until("started", |_| started(&board) == 1);
+
+    // The keys of the board work meanwhile. S-2 is selected.
+    board.send("s");
+    board.wait_to_see("Waiting to be started");
+    board.wait_to_see("c Leave the queue");
+    board.send("cy");
+    board.wait_to_see("S-2: taken out of the queue; it stays Ready");
+    assert_eq!(queued(&board, "S-2"), Value::Null);
+
+    board.send("k");
+    board.send("s");
+    board.wait_to_see("Starting its agent");
+    board.wait_to_see("c Cancel the start");
+    board.send("cy");
+    board.wait_to_see("S-1: taken out of the queue; it stays Ready");
+    slow.off();
+    board.wait_until("over", |shown| !shown.contains("starting…"));
+    let item = board.scrum(&["item", "show", "S-1", "--json"]);
+    assert_eq!(item["item"]["status"], "ready");
+    let log = fs::read_to_string(board.herdr_log()).expect("log");
+    assert!(!log.contains("agent prompt"), "nobody works on it: {log}");
+}

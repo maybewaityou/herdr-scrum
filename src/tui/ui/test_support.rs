@@ -10,8 +10,8 @@ use ratatui::text::Span;
 use crate::domain::ItemKind;
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckRound, CheckState, EntryVerdict, FinalizeState,
-    FollowUp, FollowUpSource, FollowUpState, Item, ItemFinalize, ItemReview, NewItem, ReviewState,
-    Sprint, SprintProgress, SprintState, Status,
+    FollowUp, FollowUpSource, FollowUpState, Item, ItemFinalize, ItemReview, NewItem, QueuedStart,
+    ReviewState, Sprint, SprintProgress, SprintState, StartState, Status,
 };
 use crate::service::BoardOverview;
 use crate::service::retro::build_retro;
@@ -174,6 +174,31 @@ pub(super) fn queued_finalize(item_id: i64, ahead: u32) -> ItemFinalize {
         state: FinalizeState::Queued,
         ahead: Some(ahead),
         ..pending_finalize(item_id)
+    }
+}
+
+/// The place of an item in the Start Queue.
+pub(super) fn queued_start(item_id: i64, waits_for: &[&str], ahead: u32) -> QueuedStart {
+    QueuedStart {
+        id: 7,
+        item_id,
+        state: StartState::Queued,
+        agent: "codex".to_string(),
+        agent_args: None,
+        herdr_socket: String::new(),
+        queued_at: "2026-12-10T00:00:00Z".to_string(),
+        starting_since: None,
+        due_at: None,
+        waits_for: waits_for.iter().map(|key| key.to_string()).collect(),
+        ahead,
+    }
+}
+
+/// The same once its agent is being started.
+pub(super) fn starting(item_id: i64) -> QueuedStart {
+    QueuedStart {
+        starting_since: Some("2026-12-10T00:05:00Z".to_string()),
+        ..queued_start(item_id, &[], 0)
     }
 }
 

@@ -143,6 +143,11 @@ pub enum ItemCommand {
     Move(ItemMoveArgs),
     /// Start a Ready item as a Herdr tab/workspace + agent
     Start(ItemStartArgs),
+    /// Take items out of the start queue (`item start --queue`)
+    Unqueue(ItemUnqueueArgs),
+    /// Start an item whose turn it is in the start queue; run by the tab opened for it
+    #[command(hide = true)]
+    StartQueued(ItemStartQueuedArgs),
     /// Request, record or inspect an independent agent review
     Review(ItemReviewArgs),
     /// Run the Definition of Done checks of a Review item
@@ -407,8 +412,33 @@ pub struct ItemStartArgs {
     #[arg(long)]
     pub force: bool,
 
+    /// Start what can start now, and each of the others by itself once its
+    /// blockers are Done and In Progress has room (`[wip_limits] in_progress`)
+    #[arg(long, conflicts_with = "force")]
+    pub queue: bool,
+
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemUnqueueArgs {
+    /// Item keys, for example S-12 S-13
+    #[arg(required = true, value_name = "KEY")]
+    pub keys: Vec<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemStartQueuedArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// The entry in the start queue that the tab was opened for
+    #[arg(long)]
+    pub id: i64,
 }
 
 #[derive(Debug, Args)]

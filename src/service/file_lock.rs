@@ -1,7 +1,12 @@
-//! Locks on files that others only try to get, and give up on.
+//! Locks on files that others only try to get, and give up on at once or after a while.
 
 use std::fs::{File, TryLockError};
 use std::io;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How often to look whether another process has released a lock.
+const POLL: Duration = Duration::from_millis(50);
 
 /// A lock on a file, until this is dropped.
 ///
@@ -15,6 +20,19 @@ impl FileLock {
     pub(super) fn try_exclusive(file: File) -> Result<Self, TryLockError> {
         file.try_lock()?;
         Ok(Self(file))
+    }
+
+    /// Wait until nobody else has the lock, but no longer than `limit`: then it is still
+    /// taken, [`TryLockError::WouldBlock`].
+    pub(super) fn exclusive_within(file: File, limit: Duration) -> Result<Self, TryLockError> {
+        let deadline = Instant::now() + limit;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(POLL),
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Waits for an exclusive lock to end.
@@ -51,5 +69,22 @@ mod tests {
             drop(held);
             FileLock::try_exclusive(open()).expect("released");
         }
+    }
+
+    #[test]
+    fn a_lock_is_waited_for_but_not_forever() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let open = || File::open(temp.path()).expect("open");
+        let held = FileLock::try_exclusive(open()).expect("exclusive");
+        let refused = FileLock::exclusive_within(open(), Duration::from_millis(1));
+        assert!(matches!(refused, Err(TryLockError::WouldBlock)));
+
+        let waiting = open();
+        let waits = thread::spawn(|| FileLock::exclusive_within(waiting, Duration::from_secs(60)));
+        thread::sleep(Duration::from_millis(20));
+        drop(held);
+        let lock = waits.join().expect("no panic").expect("released");
+        assert!(FileLock::try_exclusive(open()).is_err());
+        drop(lock);
     }
 }

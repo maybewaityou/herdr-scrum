@@ -69,10 +69,11 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         }
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
         Modal::StartForm => {
-            let field = view.start_form.as_ref().map(|form| form.field);
-            let enter = field.map(|field| match field {
+            let form = view.start_form.as_ref();
+            let enter = form.map(|form| match form.field {
                 StartField::Agent => "Open list",
                 StartField::DryRun => "Change",
+                StartField::Start if form.only_queues() => "Put in the queue",
                 StartField::Start => "Start",
             });
             (form_keys(enter), CANCEL)
@@ -179,13 +180,15 @@ fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
         Round::Review(_) => "Cancel the review",
         Round::Merge(_) if is_queued => "Leave the queue",
         Round::Merge(_) => "Cancel the merge",
+        Round::Start(_) if is_queued => "Leave the queue",
+        Round::Start(_) => "Cancel the start",
     };
     if dialog.confirms {
         return (vec![("y", cancel)], ("n/Esc", "Back"));
     }
     let mut keys = vec![("c", cancel)];
-    // There is nobody to go to before its turn.
-    if !is_queued {
+    // There may be nobody to go to yet.
+    if dialog.round.has_agent() {
         keys.push(("f", "Focus"));
     }
     (keys, CLOSE)
@@ -504,6 +507,7 @@ pub(super) mod tests {
                     dry_run: false,
                     field: StartField::Agent,
                     mode: StartMode::Start,
+                    plan: Vec::new(),
                 });
                 "⏎ Open list  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
@@ -703,6 +707,13 @@ pub(super) mod tests {
             let change = |view: &mut BoardView| view.start_form.as_mut().unwrap().field = field;
             check(Modal::StartForm, &change, &format!("{enter}{fields}"));
         }
+        let only_waits = |view: &mut BoardView| {
+            let form = view.start_form.as_mut().unwrap();
+            form.field = StartField::Start;
+            form.plan = vec![("S-1".to_string(), queued_start(1, &["S-2"], 0))];
+        };
+        let queues = format!("⏎ Put in the queue  • {fields}");
+        check(Modal::StartForm, &only_waits, &queues);
         for (field, mode, enter) in [
             (SprintField::Mode, SprintMode::StartNow, "⏎/←/→ Change mode"),
             (SprintField::Start, SprintMode::StartNow, "⏎ Start sprint"),
@@ -806,6 +817,15 @@ pub(super) mod tests {
             ),
             (round(merge(), true), "y Cancel the merge  • n/Esc Back"),
             (round(review(ReviewState::Approved), false), "Esc Close"),
+            // There is no agent yet.
+            (
+                round(Round::Start(queued_start(1, &["S-2"], 0)), false),
+                "c Leave the queue  • Esc Close",
+            ),
+            (
+                round(Round::Start(starting(1)), false),
+                "c Cancel the start  • Esc Close",
+            ),
         ] {
             check(Modal::Round, &round, expected);
         }

@@ -22,8 +22,8 @@ use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::dod::Checks;
 use super::finalize::{FinalizeOptions, Merge, request_finalize};
-use super::merge_queue;
 use super::notify::{Undelivered, announce};
+use super::queue;
 use super::refusal::Refusal;
 use super::release::{LeftOpen, release_managed_tab};
 use super::start::StartOutcome;
@@ -167,14 +167,15 @@ pub fn request_merge(
     merge
 }
 
-/// The item may have been the one that the Merge Queue waited for.
+/// The item may have been the one that others waited for, in the Merge Queue or in the
+/// Start Queue.
 pub(super) fn merge_next(
     store: &mut Store,
     board: &Board,
     config: &Config,
     outcome: &mut MoveOutcome,
 ) {
-    let next = merge_queue::advance(store, &Herdr::new(), board, config);
+    let next = queue::advance(store, &Herdr::new(), board, config);
     outcome.review_notices.extend(next.notices);
     outcome.warnings.extend(next.warnings);
 }

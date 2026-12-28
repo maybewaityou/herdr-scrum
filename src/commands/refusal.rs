@@ -1,7 +1,33 @@
 //! What to do on the command line about something that was refused.
 
+use anyhow::anyhow;
+
 use crate::service::{NotStartable, Refusal, Unsaved};
 use crate::store::StoreError;
+
+/// [`with_advice`] for `item start`, which can also wait for the dependencies.
+pub fn with_start_advice(error: anyhow::Error) -> anyhow::Error {
+    let problems = match error.downcast_ref() {
+        Some(NotStartable(problems)) => problems,
+        None => std::slice::from_ref(&error),
+    };
+    let waits = |problem: &anyhow::Error| {
+        matches!(
+            problem.downcast_ref(),
+            Some(Refusal::OpenDependencies { .. })
+        )
+    };
+    let can_wait = problems.iter().any(waits);
+    let error = with_advice(error);
+    if can_wait {
+        anyhow!(
+            "{error:#}\n`item start --queue` starts an item with open dependencies by itself \
+             once they are Done"
+        )
+    } else {
+        error
+    }
+}
 
 /// Add the way out to a [`Refusal`] that does not say it itself, to an item that somebody
 /// is reviewing or merging, to a board with such items, or to an item that is [`Unsaved`].
@@ -39,10 +65,18 @@ fn explained(error: &anyhow::Error) -> Option<String> {
                 "{queued}; `item finalize cancel {key}` takes it out of the merge queue"
             ));
         }
+        Some(queued @ StoreError::WaitsToBeStarted { key, .. }) => {
+            return Some(format!(
+                "{queued}; `item unqueue {key}` takes it out of the queue"
+            ));
+        }
+        Some(starting @ StoreError::BeingStarted(key)) => {
+            return Some(format!("{starting}; `item unqueue {key}` cancels that"));
+        }
         Some(in_use @ StoreError::BoardInUse { .. }) => {
             return Some(format!(
                 "{in_use}\nwait until that is over, or end it first with `item unlink`, \
-                 `item review cancel` or `item finalize cancel`"
+                 `item review cancel`, `item finalize cancel` or `item unqueue`"
             ));
         }
         _ => {}
@@ -77,6 +111,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::NoFreeAgentName { .. }
         | Refusal::ReviewCancelled { .. }
         | Refusal::MergeCancelled { .. }
+        | Refusal::NotInStartQueue { .. }
+        | Refusal::StartCancelled { .. }
+        | Refusal::WorktreesBusy { .. }
         | Refusal::BeingPrepared { .. }
         | Refusal::NoRepository { .. }
         | Refusal::RepositoryGone { .. }

@@ -10,7 +10,8 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, FollowUp, Item, Rework, ReworkBy, Status, reworks_since_acceptance, short_commit,
+    EventKind, FollowUp, Item, Rework, ReworkBy, Status, event_note, reworks_since_acceptance,
+    short_commit,
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
@@ -30,7 +31,8 @@ use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
 use super::worktree::{
-    base_branch_for_start, item_worktree_path, local_branch_exists, started_base_branch,
+    CREATION_LIMIT, base_branch_for_start, hold_worktrees, item_worktree_path, local_branch_exists,
+    started_base_branch,
 };
 
 #[derive(Debug, Clone)]
@@ -81,9 +83,7 @@ impl StartOptions {
         board: &Board,
         agent_kind: Option<String>,
     ) -> anyhow::Result<Self> {
-        let agent_kind = agent_kind
-            .or_else(|| config.default_agent_kind.clone())
-            .unwrap_or_else(|| "claude".to_string());
+        let agent_kind = default_agent_kind(config, agent_kind);
         Ok(Self {
             agent_args: config.agent_args_for(&agent_kind),
             agent_kind,
@@ -99,6 +99,13 @@ impl StartOptions {
             force: false,
         })
     }
+}
+
+/// The kind of agent that somebody `chose`, or else the one that `config` names.
+pub(super) fn default_agent_kind(config: &Config, chosen: Option<String>) -> String {
+    chosen
+        .or_else(|| config.default_agent_kind.clone())
+        .unwrap_or_else(|| "claude".to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -134,7 +141,12 @@ pub struct StartOutcome {
 
 /// An agent may start on an item that is Ready and, unless `force`, waits for
 /// no other item.
-fn guard_start(store: &Store, board: &Board, item: &Item, force: bool) -> anyhow::Result<()> {
+pub(super) fn guard_start(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    force: bool,
+) -> anyhow::Result<()> {
     let key = item.key.clone();
     if item.archived_at.is_some() {
         return Err(Refusal::StartArchived { key }.into());
@@ -143,7 +155,22 @@ fn guard_start(store: &Store, board: &Board, item: &Item, force: bool) -> anyhow
         let status = item.status;
         return Err(Refusal::StartOutsideReady { key, status }.into());
     }
+    if store
+        .queued_start(item)?
+        .is_some_and(|queued| queued.is_starting())
+    {
+        return Err(StoreError::BeingStarted(key).into());
+    }
     guard_blockers(store, board, &item.key, Status::InProgress, force)
+}
+
+/// The same for an item in the Start Queue, whose `turn` it was when the start began.
+fn guard_turn(store: &Store, board: &Board, item: &Item, turn: i64) -> anyhow::Result<()> {
+    if !store.is_start_turn(item, turn)? {
+        let key = item.key.clone();
+        return Err(Refusal::StartCancelled { key }.into());
+    }
+    guard_blockers(store, board, &item.key, Status::InProgress, false)
 }
 
 /// Load the items for `keys`, provided that every one of them may start.
@@ -157,6 +184,18 @@ pub fn startable_items(
     keys: &[String],
     force: bool,
 ) -> anyhow::Result<Vec<Item>> {
+    load_items(store, board, keys, |item| {
+        guard_start(store, board, item, force)
+    })
+}
+
+/// Load the items for `keys`, provided that the `guard` lets all of them pass.
+pub(super) fn load_items(
+    store: &Store,
+    board: &Board,
+    keys: &[String],
+    guard: impl Fn(&Item) -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<Item>> {
     let mut items: Vec<Item> = Vec::with_capacity(keys.len());
     let mut problems = Vec::new();
     for (index, key) in keys.iter().enumerate() {
@@ -167,7 +206,7 @@ pub fn startable_items(
             problems.push(StoreError::ItemNotFound(key.clone()).into());
             continue;
         };
-        match guard_start(store, board, &item, force) {
+        match guard(&item) {
             Ok(()) => items.push(item),
             Err(problem) => problems.push(problem),
         }
@@ -186,31 +225,46 @@ pub enum StartUpdate {
     Finished(anyhow::Result<Box<StartOutcome>>),
 }
 
-/// Start an agent on each item, all at the same time.
-///
-/// Starting prepares the worktree and waits for the agent to boot, so every
-/// item gets its own thread and database connection. `report` runs on the
-/// calling thread, in the order in which things happen; one failure does not
-/// stop the others.
+/// Start an agent on each item, all at the same time. One failure does not stop the
+/// others.
 pub fn start_items(
     board: &Board,
     items: &[Item],
     options: &StartOptions,
+    report: impl FnMut(&str, StartUpdate),
+) {
+    let items: Vec<(&str, &Item)> = items.iter().map(|item| (&*item.key, item)).collect();
+    let start = |store: &mut Store, item: &Item, report: &mut dyn FnMut(PreparationStep)| {
+        start_item(store, board, item, options, report)
+    };
+    start_each(&items, start, report);
+}
+
+/// Run `start` for each of `items`, which come with their keys, all at the same time.
+///
+/// Starting prepares the worktree and waits for the agent to boot, so every
+/// item gets its own thread and database connection. `report` runs on the
+/// calling thread, in the order in which things happen.
+pub(super) fn start_each<T: Copy + Send>(
+    items: &[(&str, T)],
+    start: impl Fn(&mut Store, T, &mut dyn FnMut(PreparationStep)) -> anyhow::Result<StartOutcome>
+    + Sync,
     mut report: impl FnMut(&str, StartUpdate),
 ) {
     let (sender, results) = mpsc::channel();
+    let start = &start;
     std::thread::scope(|scope| {
-        for item in items {
+        for &(key, item) in items {
             let sender = sender.clone();
             scope.spawn(move || {
                 let send = |update| {
-                    let _ = sender.send((item.key.as_str(), update));
+                    let _ = sender.send((key, update));
                 };
                 let result =
                     Store::open_default()
                         .map_err(anyhow::Error::from)
                         .and_then(|mut store| {
-                            start_item(&mut store, board, item, options, &mut |step| {
+                            start(&mut store, item, &mut |step| {
                                 send(StartUpdate::Preparing(step));
                             })
                         });
@@ -232,7 +286,22 @@ pub fn start_item(
     options: &StartOptions,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
-    launch(store, board, item, None, options, report)
+    launch(store, board, item, Occasion::ByHand, options, report)
+}
+
+/// Start an agent on an item in the Start Queue. Its `turn` is the entry there, which the
+/// caller has claimed. What goes wrong is not in the history: the caller has to see to it
+/// that the item leaves the queue.
+pub(super) fn start_queued(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    turn: i64,
+    options: &StartOptions,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<StartOutcome> {
+    let occasion = Occasion::Turn(turn);
+    launch(store, board, item, occasion, options, report)
 }
 
 /// Return an item in Review for Rework by a new agent. In `worktree` mode the
@@ -245,7 +314,28 @@ pub(super) fn start_rework(
     options: &StartOptions,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
-    launch(store, board, item, Some(rework), options, report)
+    let occasion = Occasion::Rework(rework);
+    launch(store, board, item, occasion, options, report)
+}
+
+/// Why an agent is launched.
+#[derive(Clone, Copy)]
+enum Occasion<'a> {
+    /// Somebody starts a Ready item, and waits for the result.
+    ByHand,
+    /// It is the turn of a Ready item in the Start Queue.
+    Turn(i64),
+    /// An item in Review is returned.
+    Rework(NewRework<'a>),
+}
+
+impl<'a> Occasion<'a> {
+    fn rework(self) -> Option<NewRework<'a>> {
+        match self {
+            Self::Rework(rework) => Some(rework),
+            Self::ByHand | Self::Turn(_) => None,
+        }
+    }
 }
 
 /// Whether an agent may be launched on `item` as it is now.
@@ -253,30 +343,32 @@ fn guard_launch(
     store: &Store,
     board: &Board,
     item: &Item,
-    rework: Option<NewRework<'_>>,
+    occasion: Occasion<'_>,
     force: bool,
 ) -> anyhow::Result<()> {
-    match rework {
-        Some(rework) => {
+    match occasion {
+        Occasion::Rework(rework) => {
             if rework.by == ReworkBy::AutomaticReview {
                 store.guard_returning(item)?;
             }
             guard_rework(store, board, item, force)
         }
-        None => guard_start(store, board, item, force),
+        Occasion::ByHand => guard_start(store, board, item, force),
+        Occasion::Turn(turn) => guard_turn(store, board, item, turn),
     }
 }
 
-/// Start an agent on a Ready item or, with a `rework`, on one in Review.
+/// Start an agent on a Ready item or, for a Rework, on one in Review.
 fn launch(
     store: &mut Store,
     board: &Board,
     item: &Item,
-    rework: Option<NewRework<'_>>,
+    occasion: Occasion<'_>,
     options: &StartOptions,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
-    guard_launch(store, board, item, rework, options.force)?;
+    guard_launch(store, board, item, occasion, options.force)?;
+    let rework = occasion.rework();
 
     let Launch {
         repo_root,
@@ -329,9 +421,17 @@ fn launch(
         });
     }
 
+    // Otherwise its turn could come while this agent is being started.
+    if let Occasion::ByHand = occasion
+        && let Some(queued) = store.queued_start(item)?
+    {
+        store.unqueue_start(queued.id, Some(event_note::STARTED_BY_HUMAN))?;
+    }
+
     // A link only blocks a start while its agent is still alive. A workspace
     // that was closed (or an agent that exited) leaves a stale link behind;
     // clear it so the item can be restarted instead of dead-ending here.
+    let item_key = item.key.clone();
     let mut item = item.clone();
     let mut left_open = LeftOpen::default();
     if item.agent_name.is_some() || item.pane_id.is_some() || item.tab_id.is_some() {
@@ -378,6 +478,14 @@ fn launch(
         base_branch.as_deref(),
     )?;
 
+    // What goes wrong at the turn of an item gets into the history with that it has left
+    // the Start Queue.
+    let record_failure = |store: &mut Store, kind, note: String| {
+        if !matches!(occasion, Occasion::Turn(_)) {
+            let _ = store.record_item_event(board.id, &item_key, kind, Some(&note));
+        }
+    };
+
     // Dropped at the very end: until the item is linked, another start of it
     // could still get this far.
     let mut prepared = Prepared::default();
@@ -388,15 +496,13 @@ fn launch(
                 close_start_target(&herdr, &target);
                 // The TUI shows an error for a few seconds and on one line. The
                 // history keeps all of it for a human who was not watching.
-                let note = format!("{error:#}");
-                let kind = EventKind::PreparationFailed;
-                let _ = store.record_item_event(board.id, &item.key, kind, Some(&note));
+                record_failure(store, EventKind::PreparationFailed, format!("{error:#}"));
                 return Err(error);
             }
         };
         // That may have taken minutes, in which the item could be edited or
         // moved. The agent gets the brief, and the chance to start, as of now.
-        item = match reload_startable(store, board, &item, rework, options.force) {
+        item = match reload_startable(store, board, &item, occasion, options.force) {
             Ok(item) => item,
             Err(error) => {
                 close_start_target(&herdr, &target);
@@ -445,33 +551,39 @@ fn launch(
         name: &agent_name,
         target: &target,
     };
-    let briefed = boot.start().and_then(|()| match boot.brief(&prompt) {
-        // An agent on a Ready item can be briefed by hand. A Rework is nothing but
-        // its reasons, so without them the item stays where it was.
-        Err(error) if rework.is_none() && !is_waiting(&error) => Ok(Some(error.to_string())),
+    // A human may have taken it out of the queue while the agent booted.
+    let in_turn = || match occasion {
+        Occasion::Turn(turn) => guard_turn(store, board, &item, turn),
+        Occasion::ByHand | Occasion::Rework(_) => Ok(()),
+    };
+    let booted = boot.start().and_then(|()| in_turn());
+    let briefed = booted.and_then(|()| match boot.brief(&prompt) {
+        // An agent on a Ready item can be briefed by hand, if somebody is there. A Rework
+        // is nothing but its reasons, so without them the item stays where it was.
+        Err(error) if matches!(occasion, Occasion::ByHand) && !is_waiting(&error) => {
+            Ok(Some(error.to_string()))
+        }
         briefed => briefed.map(|()| None),
     });
     let prompt_error = match briefed {
         Ok(prompt_error) => prompt_error,
         Err(error) => {
             boot.give_up(&error);
-            let (kind, note) = (EventKind::StartFailed, error.to_string());
-            let _ = store.record_item_event(board.id, &item.key, kind, Some(&note));
+            record_failure(store, EventKind::StartFailed, error.to_string());
             return Err(error);
         }
     };
 
-    let linked = match rework {
-        Some(rework) => {
-            let agent = NewAgentLink {
-                workspace_id: &target.workspace_id,
-                tab_id: target.tab_id.as_deref(),
-                pane_id: &target.pane_id,
-                agent_name: &agent_name,
-            };
-            store.rework_item(board.id, &item.key, rework, Some(agent))
-        }
-        None => store.start_item_link(
+    let agent = NewAgentLink {
+        workspace_id: &target.workspace_id,
+        tab_id: target.tab_id.as_deref(),
+        pane_id: &target.pane_id,
+        agent_name: &agent_name,
+    };
+    let linked = match occasion {
+        Occasion::Rework(rework) => store.rework_item(board.id, &item.key, rework, Some(agent)),
+        Occasion::Turn(turn) => store.start_queued_item(board.id, &item.key, agent, turn),
+        Occasion::ByHand => store.start_item_link(
             board.id,
             &item.key,
             &target.workspace_id,
@@ -484,7 +596,10 @@ fn launch(
         Ok(item) => item,
         Err(error) => {
             close_start_target(&herdr, &target);
-            return Err(error.into());
+            return Err(match error {
+                StoreError::LeftStartQueue(key) => Refusal::StartCancelled { key }.into(),
+                error => error.into(),
+            });
         }
     };
     refresh_item_badges_in_mode(&herdr, &linked, effective_mode);
@@ -537,13 +652,13 @@ fn reload_startable(
     store: &Store,
     board: &Board,
     item: &Item,
-    rework: Option<NewRework<'_>>,
+    occasion: Occasion<'_>,
     force: bool,
 ) -> anyhow::Result<Item> {
     let item = store
         .get_item(board.id, &item.key)?
         .ok_or_else(|| StoreError::ItemNotFound(item.key.clone()))?;
-    guard_launch(store, board, &item, rework, force)?;
+    guard_launch(store, board, &item, occasion, force)?;
     Ok(item)
 }
 
@@ -1767,7 +1882,8 @@ fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
     anyhow::Error::new(error).context("list herdr worktrees")
 }
 
-/// Create, reopen or reuse the worktree workspace for an item.
+/// Create, reopen or reuse the worktree workspace for an item. One at a time gets to do
+/// that in a repository.
 fn worktree_target(
     herdr: &Herdr,
     item: &Item,
@@ -1776,6 +1892,7 @@ fn worktree_target(
     base_branch: Option<&str>,
     label: &str,
 ) -> anyhow::Result<StartTarget> {
+    let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
     let listed = match herdr.worktree_list(repo) {
         Ok(listed) => listed,
         Err(error) => {

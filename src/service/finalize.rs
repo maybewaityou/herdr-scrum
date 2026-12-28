@@ -22,8 +22,11 @@ use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
 };
-use crate::service::worktree::started_base_branch;
+use crate::service::worktree::{hold_worktrees, started_base_branch};
 use crate::store::{NewFinalize, NewMerge, Store, StoreError};
+
+/// How long the worktree of a merged item waits for those that others create.
+const REMOVAL_LIMIT: Duration = Duration::from_secs(30);
 
 /// Options for starting a finalizer agent.
 #[derive(Debug, Clone)]
@@ -881,6 +884,9 @@ fn remove_worktree(
     let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
         return Ok(None);
     };
+    // Others may be starting at the moment, and could stumble over what is half removed.
+    // The merge is done, so it is not worth failing if they take long.
+    let _alone = hold_worktrees(&repo, REMOVAL_LIMIT).ok();
     let listed = match herdr.worktree_list(&repo) {
         Ok(listed) => Some(listed),
         Err(error) => {

@@ -7,12 +7,13 @@ use std::time::Instant;
 use super::forms::{Dropdown, DropdownTarget, PromptForm, StartField, StartForm, StartMode};
 use super::view::PromptPreview;
 use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
-use crate::domain::{Item, Status};
+use crate::domain::{Item, QueuedStart, Status};
 use crate::herdr::Herdr;
 use crate::service::{
     LeftOpen, MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome,
-    ReviewOptions, StartOptions, StartOutcome, StartUpdate, move_one, prompt_item,
-    refresh_item_badges, request_review, start_item, start_items, startable_items,
+    QueuedAgent, ReviewOptions, StartOptions, StartOutcome, StartUpdate, is_cancelled_start,
+    move_one, preview_starts, prompt_item, queue_starts, refresh_item_badges, request_review,
+    start_claimed, start_item,
 };
 use crate::store::{Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -81,10 +82,15 @@ pub(super) fn shortened(error: &str) -> String {
     }
 }
 
-/// `startable_items` puts each item it refuses on its own line; the status bar
+/// [`queue_starts`] puts each item it refuses on its own line; the status bar
 /// has only one.
 fn one_line(error: &str) -> String {
     error.replace('\n', " · ")
+}
+
+fn keyed(plan: Vec<(Item, QueuedStart)>) -> Vec<(String, QueuedStart)> {
+    let plan = plan.into_iter();
+    plan.map(|(item, queued)| (item.key, queued)).collect()
 }
 
 /// What the worker that accepted an item has to say.
@@ -271,6 +277,10 @@ impl App {
 
         let report = std::mem::take(&mut self.start_report);
         let failed = !report.errors.is_empty();
+        // They were cancelled, which the status line says already.
+        if !failed && report.started.is_empty() {
+            return;
+        }
         if let [(key, _)] = report.started.as_slice() {
             self.pending_select = Some(key.clone());
         }
@@ -282,32 +292,68 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
-        keys.sort();
+        let mut keys = self.marked_in_order();
         if keys.is_empty() {
-            let Some(item) = self.view.selected_item() else {
+            let Some(item) = self.view.selected_item().cloned() else {
                 self.view.error(status_text!("no item selected"));
                 return;
             };
-            keys.push(item.key.clone());
+            if self.show_start(&item) {
+                return;
+            }
+            keys.push(item.key);
         }
-        if let Err(error) = startable_items(&self.store, &self.board, &keys, false) {
-            let why = one_line(&self.explain(&error));
-            self.view.error(StatusText::verbatim(why));
-            return;
-        }
-
-        let config = self.config.clone();
-        let agent_kind = config
-            .default_agent_kind
-            .unwrap_or_else(|| "claude".to_string());
+        let agent = QueuedAgent::from_config(&self.config, None);
+        let plan = match self.start_plan(&keys, &agent) {
+            Ok(plan) => plan,
+            Err(error) => {
+                let why = one_line(&self.explain(&error));
+                self.view.error(StatusText::verbatim(why));
+                return;
+            }
+        };
         self.view.start_form = Some(StartForm {
             item_keys: keys,
-            agent_kind,
+            agent_kind: agent.kind,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,
+            plan: keyed(plan),
         });
+    }
+
+    /// The marked items as they stand on the board from top to bottom: that is the order
+    /// in which they get into the Start Queue.
+    fn marked_in_order(&self) -> Vec<String> {
+        let marked = &self.view.marked;
+        let place = |key: &String| self.view.items.iter().position(|item| item.key == **key);
+        let mut keys: Vec<String> = marked.iter().cloned().collect();
+        keys.sort_by_cached_key(|key| (place(key).unwrap_or(usize::MAX), key.clone()));
+        keys
+    }
+
+    /// Which of these items would start now, and what the others would wait for.
+    fn start_plan(
+        &mut self,
+        keys: &[String],
+        agent: &QueuedAgent,
+    ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
+        preview_starts(&mut self.store, &self.board, &self.config, keys, agent)
+    }
+
+    /// What the form says about its items may have changed while it is open. If one may not
+    /// be started any more, confirming says so.
+    pub(super) fn refresh_start_form(&mut self) {
+        let form = self.view.start_form.as_ref();
+        let Some(form) = form.filter(|form| form.mode == StartMode::Start) else {
+            return;
+        };
+        let keys = form.item_keys.clone();
+        let agent = QueuedAgent::from_config(&self.config, Some(form.agent_kind.clone()));
+        if let (Ok(plan), Some(form)) = (self.start_plan(&keys, &agent), &mut self.view.start_form)
+        {
+            form.plan = keyed(plan);
+        }
     }
 
     /// Open the same agent form for an independent review. The item must be in
@@ -346,6 +392,7 @@ impl App {
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Review,
+            plan: Vec::new(),
         });
     }
 
@@ -363,61 +410,141 @@ impl App {
         });
     }
 
+    /// Do what the open form asks for.
     pub(super) fn run_start(&mut self) {
         let Some(form) = self.view.start_form.clone() else {
             return;
         };
-        let reviewing = form.mode == StartMode::Review;
-        let failed = |why: &str| {
-            if reviewing {
-                status_text!("review: {}", why)
-            } else {
-                status_text!("start: {}", why)
-            }
-        };
-        let agent_kind = form.agent_kind.trim().to_string();
-        if agent_kind.is_empty() {
-            self.view.error(if reviewing {
-                status_text!("review: agent kind is required")
-            } else {
-                status_text!("start: agent kind is required")
-            });
+        match form.mode {
+            StartMode::Start => self.run_queued_start(&form),
+            StartMode::Review => self.run_review(&form),
+        }
+    }
+
+    /// Start the agents of the items that can start now, and have the others wait.
+    fn run_queued_start(&mut self, form: &StartForm) {
+        let kind = form.agent_kind.trim().to_string();
+        if kind.is_empty() {
+            self.view
+                .error(status_text!("start: agent kind is required"));
             return;
         }
+        if form.item_keys.iter().any(|key| self.guard_busy(key)) {
+            return;
+        }
+        let agent = QueuedAgent { kind, args: None };
+        if form.dry_run {
+            match self.preview_start_prompts(form, &agent) {
+                Ok((prompts, warning)) => {
+                    self.view.start_form = None;
+                    self.show_prompts(&prompts, warning);
+                }
+                Err(error) => self.start_failed(&error),
+            }
+            return;
+        }
+
         // Something may have changed the items while the form was open.
-        let loaded = if reviewing {
-            self.review_target(&form.item_keys)
-        } else {
-            startable_items(&self.store, &self.board, &form.item_keys, false)
-        };
-        let items = match loaded {
-            Ok(items) => items,
+        let (store, board, config) = (&mut self.store, &self.board, &self.config);
+        let queued = match queue_starts(store, board, config, &form.item_keys, &agent) {
+            Ok(queued) => queued,
             Err(error) => {
-                let why = one_line(&self.explain(&error));
-                self.view.error(failed(&why));
+                self.start_failed(&error);
                 return;
             }
         };
+        self.view.start_form = None;
+        // The cards say what the others wait for once they are read again.
+        self.reload_requested = true;
+        let mut starting = Vec::new();
+        let mut waiting = Vec::new();
+        for (item, queued) in &queued {
+            self.view.marked.remove(&item.key);
+            if queued.is_starting() {
+                starting.push(item.key.as_str());
+            } else {
+                waiting.push(item.key.as_str());
+            }
+        }
+        let mut parts = Vec::new();
+        if !starting.is_empty() {
+            parts.push(status_text!(
+                "starting {} as {} (waiting for agent)…",
+                starting.join(", "),
+                agent.kind
+            ));
+        }
+        if !waiting.is_empty() {
+            let waiting = waiting.join(", ");
+            parts.push(status_text!("queued to start by itself: {}", waiting));
+        }
+        self.view.info(StatusText::joined(&parts, " · "));
+        if starting.is_empty() {
+            return;
+        }
 
-        let config = self.config.clone();
-        let start_options = if reviewing {
-            StartOptions::default()
-        } else {
-            match StartOptions::from_config(&config, &self.board, Some(agent_kind.clone())) {
-                Ok(options) => StartOptions {
-                    dry_run: form.dry_run,
-                    ..options
-                },
-                Err(error) => {
-                    self.view
-                        .error(status_text!("start: {}", one_line(&format!("{error:#}"))));
-                    return;
-                }
+        self.mark_starting(&starting, SpawnKind::Start);
+        let (board, config) = (self.board.clone(), self.config.clone());
+        let report = self.worker_report(SpawnKind::Start);
+        std::thread::spawn(move || start_claimed(&board, &config, &queued, report));
+    }
+
+    fn start_failed(&mut self, error: &anyhow::Error) {
+        let why = one_line(&self.explain(error));
+        self.view.error(status_text!("start: {}", why));
+    }
+
+    /// The briefs of the items that would start now, and what the others would wait for.
+    fn preview_start_prompts(
+        &mut self,
+        form: &StartForm,
+        agent: &QueuedAgent,
+    ) -> anyhow::Result<(Vec<String>, Option<String>)> {
+        let plan = self.start_plan(&form.item_keys, agent)?;
+        let kind = Some(agent.kind.clone());
+        let options = StartOptions {
+            dry_run: true,
+            ..StartOptions::from_config(&self.config, &self.board, kind)?
+        };
+        let mut prompts = Vec::with_capacity(plan.len());
+        let mut warning = None;
+        for (item, queued) in &plan {
+            if !queued.is_starting() {
+                let outlook = ui::translate(&queued.outlook());
+                prompts.push(format!("{}: {outlook}", item.key));
+                continue;
+            }
+            // A dry run prepares nothing.
+            let report = &mut |_| {};
+            let outcome = start_item(&mut self.store, &self.board, item, &options, report)?;
+            prompts.push(outcome.prompt);
+            warning = warning.or(outcome.warning);
+        }
+        Ok((prompts, warning))
+    }
+
+    fn run_review(&mut self, form: &StartForm) {
+        let agent_kind = form.agent_kind.trim().to_string();
+        if agent_kind.is_empty() {
+            self.view
+                .error(status_text!("review: agent kind is required"));
+            return;
+        }
+        let failed = |app: &mut Self, error: &anyhow::Error| {
+            let why = one_line(&app.explain(error));
+            app.view.error(status_text!("review: {}", why));
+        };
+        // Something may have changed the items while the form was open.
+        let items = match self.review_target(&form.item_keys) {
+            Ok(items) => items,
+            Err(error) => {
+                failed(self, &error);
+                return;
             }
         };
-        let review_options = ReviewOptions {
+        let options = ReviewOptions {
             dry_run: form.dry_run,
-            ..ReviewOptions::from_config(&config, &self.board, Some(agent_kind))
+            ..ReviewOptions::from_config(&self.config, &self.board, Some(agent_kind))
         };
 
         if form.dry_run {
@@ -425,107 +552,96 @@ impl App {
             let mut prompts = Vec::with_capacity(items.len());
             let mut warning = None;
             for item in &items {
-                let result = if reviewing {
-                    request_review(&mut self.store, &self.board, item, &review_options)
-                } else {
-                    // A dry run prepares nothing.
-                    let report = &mut |_| {};
-                    start_item(&mut self.store, &self.board, item, &start_options, report)
-                };
-                match result {
+                match request_review(&mut self.store, &self.board, item, &options) {
                     Ok(outcome) => {
                         prompts.push(outcome.prompt);
                         warning = warning.or(outcome.warning);
                     }
                     Err(error) => {
-                        let why = one_line(&self.explain(&error));
-                        self.view.error(failed(&why));
+                        failed(self, &error);
                         return;
                     }
                 }
             }
-            self.view.prompt_preview = Some(PromptPreview {
-                text: prompts.join("\n\n---\n\n"),
-                scroll: Default::default(),
-            });
-            let mut status = status_text!("dry run: prompt preview");
-            if let Some(warning) = warning {
-                status.push(StatusText::verbatim(warning));
-            }
-            self.view.info(status);
+            self.show_prompts(&prompts, warning);
             return;
         }
 
         if items.iter().any(|item| self.guard_busy(&item.key)) {
             return;
         }
-
-        // A real start prepares the worktree, which can take minutes, and waits
-        // for herdr to boot the agent (up to 30s). Close the form now and run it
-        // on a worker so the board stays responsive and a second Enter cannot
-        // start the same item twice. `pending` is set immediately so the card
-        // shows the operation before SQLite changes.
-        let kind = if reviewing {
-            SpawnKind::Review
-        } else {
-            SpawnKind::Start
-        };
         self.view.start_form = None;
-        for item in &items {
-            self.starting.insert(item.key.clone(), kind);
-            self.view.pending.insert(item.key.clone(), kind.into());
-            self.view.marked.remove(&item.key);
-        }
         let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
-        let keys = keys.join(", ");
-        self.view.info(if reviewing {
-            status_text!(
-                "starting review for {} as {} (waiting for agent)…",
-                keys,
-                review_options.agent_kind
-            )
-        } else {
-            status_text!(
-                "starting {} as {} (waiting for agent)…",
-                keys,
-                start_options.agent_kind
-            )
-        });
+        for key in &keys {
+            self.view.marked.remove(*key);
+        }
+        self.view.info(status_text!(
+            "starting review for {} as {} (waiting for agent)…",
+            keys.join(", "),
+            options.agent_kind
+        ));
 
-        let tx = self.start_tx.clone();
+        self.mark_starting(&keys, SpawnKind::Review);
         let board = self.board.clone();
-        let keymap = self.view.keymap.clone();
+        let mut report = self.worker_report(SpawnKind::Review);
         std::thread::spawn(move || {
-            let report = |key: &str, update: StartUpdate| {
-                let key = key.to_string();
-                let _ = tx.send(match update {
-                    StartUpdate::Preparing(step) => WorkerUpdate::Preparing { key, step },
-                    StartUpdate::Finished(result) => {
-                        WorkerUpdate::Finished(Box::new(StartResult {
-                            key,
-                            kind,
-                            outcome: result
-                                .map(|outcome| Some(*outcome))
-                                .map_err(|error| ui::explain(&error, &keymap)),
-                            warnings: Vec::new(),
-                        }))
-                    }
-                });
-            };
-            if !reviewing {
-                start_items(&board, &items, &start_options, report);
-                return;
-            }
             for item in &items {
+                let store = Store::open_default().map_err(anyhow::Error::from);
                 let result =
-                    Store::open_default()
-                        .map_err(anyhow::Error::from)
-                        .and_then(|mut store| {
-                            request_review(&mut store, &board, item, &review_options)
-                        });
+                    store.and_then(|mut store| request_review(&mut store, &board, item, &options));
                 report(&item.key, StartUpdate::Finished(result.map(Box::new)));
             }
         });
+    }
+
+    fn show_prompts(&mut self, prompts: &[String], warning: Option<String>) {
+        self.view.prompt_preview = Some(PromptPreview {
+            text: prompts.join("\n\n---\n\n"),
+            scroll: Default::default(),
+        });
+        let mut status = status_text!("dry run: prompt preview");
+        if let Some(warning) = warning {
+            status.push(StatusText::verbatim(warning));
+        }
+        self.view.info(status);
+    }
+
+    /// Show at once, before SQLite changes, that a worker starts agents for these items.
+    ///
+    /// That prepares the worktree, which can take minutes, and waits for herdr to boot the
+    /// agent (up to 30s). On a worker, the board stays usable meanwhile, and a second Enter
+    /// cannot start the same item twice.
+    fn mark_starting(&mut self, keys: &[&str], kind: SpawnKind) {
+        for key in keys {
+            self.starting.insert(key.to_string(), kind);
+            self.view.pending.insert(key.to_string(), kind.into());
+        }
+    }
+
+    /// How such a worker tells the board how far it is.
+    fn worker_report(&self, kind: SpawnKind) -> impl FnMut(&str, StartUpdate) + Send + 'static {
+        let tx = self.start_tx.clone();
+        let keymap = self.view.keymap.clone();
+        move |key: &str, update: StartUpdate| {
+            let key = key.to_string();
+            let _ = tx.send(match update {
+                StartUpdate::Preparing(step) => WorkerUpdate::Preparing { key, step },
+                StartUpdate::Finished(result) => {
+                    let outcome = match result {
+                        Ok(outcome) => Ok(Some(*outcome)),
+                        // Whoever cancelled it knows.
+                        Err(error) if is_cancelled_start(&error) => Ok(None),
+                        Err(error) => Err(ui::explain(&error, &keymap)),
+                    };
+                    WorkerUpdate::Finished(Box::new(StartResult {
+                        key,
+                        kind,
+                        outcome,
+                        warnings: Vec::new(),
+                    }))
+                }
+            });
+        }
     }
 
     fn review_target(&self, keys: &[String]) -> anyhow::Result<Vec<Item>> {
@@ -693,10 +809,13 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::shortened;
+    use super::{shortened, status_text};
     use crate::config::Config;
     use crate::domain::{EventKind, Status};
-    use crate::service::{PreparationStep, PromptOutcome, prompt_item};
+    use crate::service::{
+        PreparationStep, PromptOutcome, QueuedAgent, Refusal, StartUpdate, prompt_item,
+        queue_starts,
+    };
     use crate::store::Store;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
@@ -791,19 +910,170 @@ mod tests {
     fn start_refuses_a_batch_and_names_each_item_in_the_way() {
         let mut app = app_with_ready_items();
         app.store
-            .add_dependency(app.board.id, "S-2", "S-1")
-            .expect("dependency");
-        mark(&mut app, &["S-1", "S-2", "S-3"]);
+            .create_item(app.board.id, &sample_new_item("fourth"), None)
+            .expect("item");
+        mark(&mut app, &["S-1", "S-3", "S-4"]);
 
         app.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
 
         assert!(app.view.start_form.is_none());
         assert!(app.view.status_is_error);
         let status = &app.view.status;
-        assert!(status.contains("S-2 is blocked by S-1"), "{status}");
         assert!(status.contains("S-3 is Backlog"), "{status}");
+        assert!(status.contains("S-4 is Backlog"), "{status}");
         assert!(!status.contains('\n'), "{status}");
         assert_eq!(app.view.marked.len(), 3, "the marks stay for another try");
+    }
+
+    /// S-2 depends on S-1, and both are marked.
+    #[test]
+    fn the_start_form_says_which_items_have_to_wait() {
+        let mut app = app_with_ready_items();
+        app.store
+            .add_dependency(app.board.id, "S-2", "S-1")
+            .expect("dependency");
+        load_all_items(&mut app);
+        mark(&mut app, &["S-2", "S-1"]);
+        let plan = |app: &App| {
+            let form = app.view.start_form.as_ref().expect("start form");
+            let plan = form.plan.iter();
+            plan.map(|(key, queued)| format!("{key} {}", queued.outlook()))
+                .collect::<Vec<_>>()
+        };
+
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(plan(&app), ["S-1 starts now", "S-2 waits for S-1"]);
+        let queue = app.store.start_queue(app.board.id).expect("queue");
+        assert!(queue.is_empty(), "nothing happens before it is confirmed");
+
+        // It keeps up with the board while it is open.
+        for status in [Status::InProgress, Status::Review, Status::Done] {
+            app.store
+                .move_item(app.board.id, "S-1", status)
+                .expect("move");
+        }
+        app.refresh_start_form();
+        assert_eq!(plan(&app), ["S-1 starts now", "S-2 waits for S-1"]);
+        app.view.start_form.as_mut().expect("form").item_keys = vec!["S-2".to_string()];
+        app.refresh_start_form();
+        assert_eq!(plan(&app), ["S-2 starts now"]);
+
+        // A dry run shows the briefs of those that start, and why the others do not.
+        app.config = toml::from_str("[wip_limits]\nin_progress = 0\n").expect("config");
+        app.view.start_form.as_mut().expect("form").dry_run = true;
+        app.run_start();
+        let preview = app.view.prompt_preview.take().expect("preview");
+        assert_eq!(preview.text, "S-2: waits until In Progress has room");
+        let queue = app.store.start_queue(app.board.id).expect("queue");
+        assert!(queue.is_empty(), "a dry run queues nothing");
+    }
+
+    #[test]
+    fn an_item_that_has_to_wait_is_queued_and_can_leave_the_queue_again() {
+        let mut app = app_with_ready_items();
+        app.store
+            .add_dependency(app.board.id, "S-2", "S-1")
+            .expect("dependency");
+        load_all_items(&mut app);
+        app.select_item("S-2");
+
+        press(&mut app, KeyCode::Char('s'));
+        let form = app.view.start_form.as_mut().expect("start form");
+        assert!(form.only_queues());
+        form.agent_kind = "codex".to_string();
+        form.field = StartField::Start;
+        press(&mut app, KeyCode::Enter);
+
+        assert!(app.view.start_form.is_none(), "{}", app.view.status);
+        assert_eq!(app.view.status, "queued to start by itself: S-2");
+        assert!(!app.view.status_is_error && app.reload_requested);
+        assert!(app.starting.is_empty(), "no worker starts it");
+        let queue = app.store.start_queue(app.board.id).expect("queue");
+        assert_eq!(queue[0].0, "S-2");
+        assert_eq!(queue[0].1.agent, "codex");
+
+        // The same key shows what it waits for.
+        press(&mut app, KeyCode::Char('s'));
+        assert!(app.view.start_form.is_none());
+        let screen = screen(&app);
+        for shown in [
+            "Waiting to be started",
+            "queued to start · waits for S-1",
+            "codex",
+            "stays Ready",
+        ] {
+            assert!(screen.contains(shown), "{shown}: {screen}");
+        }
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.status, "S-2: it stays in the queue");
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(
+            app.view.status,
+            "S-2: taken out of the queue; it stays Ready"
+        );
+        let queue = app.store.start_queue(app.board.id).expect("queue");
+        assert!(queue.is_empty());
+        let item = app.store.get_item(app.board.id, "S-2").unwrap().unwrap();
+        assert_eq!(item.status, Status::Ready);
+    }
+
+    #[test]
+    fn a_question_about_the_queue_ends_when_the_item_starts() {
+        let mut app = app_with_ready_items();
+        app.store
+            .add_dependency(app.board.id, "S-2", "S-1")
+            .expect("dependency");
+        let keys = ["S-2".to_string()];
+        let agent = QueuedAgent::from_config(&app.config, None);
+        let (store, board) = (&mut app.store, &app.board);
+        let queued = queue_starts(store, board, &app.config, &keys, &agent).expect("queue");
+        let id = queued[0].1.id;
+        load_all_items(&mut app);
+        app.select_item("S-2");
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('c'));
+        assert!(app.view.round_dialog.as_ref().expect("dialog").confirms);
+
+        app.store
+            .remove_dependency(app.board.id, "S-2", "S-1")
+            .expect("dependency");
+        assert!(app.store.claim_start(app.board.id, id, None, 0).unwrap());
+        app.refresh_round_dialog();
+        let dialog = app.view.round_dialog.as_ref().expect("dialog");
+        assert!(!dialog.confirms && dialog.round.is_open());
+        assert!(screen(&app).contains("Starting its agent"));
+
+        // The start fails, and the dialog says so.
+        assert!(app.store.fail_queued_start(id, "no such file").unwrap());
+        app.refresh_round_dialog();
+        let screen = screen(&app);
+        assert!(screen.contains("its agent was not started"), "{screen}");
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.view.round_dialog.is_none() && !app.should_quit);
+    }
+
+    /// Whoever cancelled it has been told so already.
+    #[test]
+    fn a_cancelled_start_is_not_reported_as_a_failure() {
+        let mut app = test_app();
+        app.starting.insert("S-1".to_string(), SpawnKind::Start);
+        let mut report = app.worker_report(SpawnKind::Start);
+        app.view.info(status_text!(
+            "{}: taken out of the queue; it stays Ready",
+            "S-1"
+        ));
+        let key = "S-1".to_string();
+        let cancelled = Refusal::StartCancelled { key }.into();
+        report("S-1", StartUpdate::Finished(Err(cancelled)));
+        app.poll_start_results();
+        assert!(app.starting.is_empty() && app.reload_requested);
+        let status = &app.view.status;
+        assert_eq!(*status, "S-1: taken out of the queue; it stays Ready");
+        assert!(!app.view.status_is_error);
     }
 
     #[test]
@@ -1195,6 +1465,7 @@ mod tests {
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,
+            plan: Vec::new(),
         });
 
         // Enter on the Agent field opens the picker at the current kind.

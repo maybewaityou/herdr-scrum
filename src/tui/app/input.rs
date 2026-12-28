@@ -498,6 +498,7 @@ mod tests {
                     dry_run: false,
                     field: StartField::Start,
                     mode: StartMode::Start,
+                    plan: Vec::new(),
                 });
             }),
             ("the kind of an item", |app| {
