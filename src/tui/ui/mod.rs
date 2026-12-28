@@ -331,8 +331,9 @@ fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// `text` with blanks behind it up to `width` terminal columns.
-fn padded(text: &str, width: usize) -> String {
+/// `text` with blanks behind it up to `width` terminal columns. `{:<width$}` counts
+/// characters, and a Chinese one takes two columns.
+pub fn padded(text: &str, width: usize) -> String {
     let blanks = width.saturating_sub(Span::raw(text).width());
     format!("{text}{}", " ".repeat(blanks))
 }

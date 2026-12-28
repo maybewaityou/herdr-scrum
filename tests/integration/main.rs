@@ -46,6 +46,7 @@ mod start;
 mod step_time;
 mod stopped_finalizer;
 mod sync;
+mod tables;
 mod theme;
 mod unmerged;
 mod unsaved;

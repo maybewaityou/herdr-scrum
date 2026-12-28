@@ -9,6 +9,7 @@ use crate::commands::context::{Ctx, look_up_board};
 use crate::domain::{CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status};
 use crate::service::flow;
 use crate::store::{ItemFilter, ItemTiming, SprintFilter, Store};
+use crate::tui::ui::padded;
 
 pub fn run(args: ReportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
@@ -332,7 +333,8 @@ fn render_velocity(sprints: &[Sprint]) -> String {
         let done = sprint.velocity_points.unwrap_or(0);
         let width = usize::try_from(u64::from(done) * 40 / u64::from(max)).unwrap_or(40);
         let bar = format!("{}{}", "#".repeat(width), "-".repeat(40 - width));
-        out.push_str(&format!("{:<24} {:>3}  {}\n", sprint.name, done, bar));
+        let name = padded(&sprint.name, 24);
+        out.push_str(&format!("{name} {done:>3}  {bar}\n"));
     }
 
     if let Some(average) = done_total.checked_div(counted) {

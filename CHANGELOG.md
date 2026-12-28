@@ -732,6 +732,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The swimlanes (`W` in the TUI) only show the items that match the filter, as the board
   does. They showed all of them. The title names the filter, and if nothing matches, the
   overlay says so.
+- The columns of `boards`, `requirements list`, `report velocity` and `retro actions` are
+  aligned next to Chinese names. A Chinese character takes two columns but was counted as
+  one. Longer names are still shown in full.
 
 ## [0.3.0] - 2026-12-26
 
