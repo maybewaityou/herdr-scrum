@@ -92,12 +92,7 @@ impl App {
             KeyAction::RankUp => self.rank_selected(false),
             KeyAction::RankDown => self.rank_selected(true),
             KeyAction::Mark => self.toggle_mark(),
-            KeyAction::Filter => {
-                self.view.edit_filter(String::clear);
-                self.view.filter_mode = true;
-                self.view.selected_row = 0;
-                self.view.clamp_details_scroll();
-            }
+            KeyAction::Filter => self.view.start_filter(),
             KeyAction::ClearFilter => self.view.clear_filter(),
             KeyAction::YourTurn => self.select_next_turn(),
             KeyAction::Reload => self.reload_requested = true,
@@ -557,7 +552,7 @@ mod tests {
     use crate::tui::app::App;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
-    use crate::tui::app::view::Modal;
+    use crate::tui::app::view::{Modal, NoCards};
 
     #[test]
     fn question_mark_toggles_the_help_overlay() {
@@ -807,5 +802,193 @@ mod tests {
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(!app.should_quit);
         assert_eq!(selected_key(&app), Some("S-1"));
+    }
+
+    fn press(app: &mut App, keys: &[KeyCode]) {
+        for key in keys {
+            app.handle_key(*key, KeyModifiers::NONE);
+        }
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for character in text.chars() {
+            press(app, &[KeyCode::Char(character)]);
+        }
+    }
+
+    fn paste_text(app: &mut App, text: &str) {
+        app.handle_paste(text);
+    }
+
+    type Enter = fn(&mut App, &str);
+
+    /// The two ways to enter a filter, which have to come to the same.
+    const WAYS: [(&str, Enter); 2] = [("typed", type_text), ("pasted", paste_text)];
+
+    /// S-1 to S-3 in the Backlog, S-4 in Ready, S-5 and S-6 in Review.
+    fn fruits() -> App {
+        let mut app = test_app();
+        let review = [Status::Ready, Status::InProgress, Status::Review];
+        for (title, moves) in [
+            ("apple", &review[..0]),
+            ("apple pie", &review[..0]),
+            ("melon", &review[..0]),
+            ("plum", &review[..1]),
+            ("plum jam", &review[..]),
+            ("cherry", &review[..]),
+        ] {
+            let item = app
+                .store
+                .create_item(app.board.id, &sample_new_item(title), None)
+                .expect("item");
+            for status in moves {
+                app.store
+                    .move_item(app.board.id, &item.key, *status)
+                    .expect("move");
+            }
+        }
+        app.reload();
+        app
+    }
+
+    #[test]
+    fn a_filter_selects_an_item_that_it_finds() {
+        for (selected, filter, found) in [
+            // It still matches.
+            ("S-2", "apple", Some("S-2")),
+            ("S-6", "s-", Some("S-6")),
+            // The first in its column, whatever is in the columns before.
+            ("S-3", "apple", Some("S-1")),
+            ("S-3", "pie", Some("S-2")),
+            ("S-6", "plum", Some("S-5")),
+            // The first of the first column that has any, on either side.
+            ("S-3", "plum", Some("S-4")),
+            ("S-3", "cherry", Some("S-6")),
+            ("S-6", "apple", Some("S-1")),
+            ("S-4", "s-6", Some("S-6")),
+            ("S-4", "nomatch", None),
+        ] {
+            for (way, enter) in WAYS {
+                let case = format!("{selected}, {filter} {way}");
+                let mut app = fruits();
+                app.select_item(selected);
+                press(&mut app, &[KeyCode::Char('/')]);
+                enter(&mut app, filter);
+                assert_eq!(selected_key(&app), found, "{case}");
+
+                // Enter ends the input, and the next one opens the details.
+                press(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+                let detail = app.view.item_detail.as_ref();
+                let opened = detail.map(|detail| detail.item.key.as_str());
+                assert_eq!(opened, found, "{case}");
+                if found.is_none() {
+                    assert_eq!(app.view.status, "no item selected", "{case}");
+                    assert_eq!(app.view.no_cards(), Some(NoCards::Filtered), "{case}");
+                    continue;
+                }
+
+                press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+                assert_eq!(app.view.filter, "", "{case}");
+                assert_eq!(selected_key(&app), found, "{case}, cleared");
+            }
+        }
+    }
+
+    #[test]
+    fn a_filter_without_text_leaves_the_selection_alone() {
+        for end in [KeyCode::Esc, KeyCode::Enter] {
+            let mut app = fruits();
+            app.select_item("S-3");
+            press(&mut app, &[KeyCode::Char('/'), end]);
+            assert_eq!(selected_key(&app), Some("S-3"), "{end:?}");
+
+            // The next filter begins without the text of the one before.
+            press(&mut app, &[KeyCode::Char('/')]);
+            type_text(&mut app, "pie");
+            press(&mut app, &[KeyCode::Enter, KeyCode::Char('/'), end]);
+            assert_eq!(app.view.filter, "", "{end:?}");
+            assert_eq!(selected_key(&app), Some("S-2"), "{end:?}");
+        }
+    }
+
+    #[test]
+    fn deleting_the_filter_keeps_what_it_found() {
+        let mut app = fruits();
+        app.select_item("S-3");
+        press(&mut app, &[KeyCode::Char('/')]);
+        type_text(&mut app, "jam");
+        press(&mut app, &[KeyCode::Backspace; 3]);
+        assert_eq!(app.view.filter, "");
+        assert_eq!(selected_key(&app), Some("S-5"));
+
+        type_text(&mut app, "jam");
+        app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(app.view.filter, "");
+        assert_eq!(selected_key(&app), Some("S-5"));
+    }
+
+    #[test]
+    fn a_filter_that_finds_nothing_does_not_lose_the_selected_item() {
+        for (way, enter) in WAYS {
+            // Typing it finds S-5 in another column on the way.
+            for filter in ["jamx", "applex", "nomatch"] {
+                let case = format!("{filter} {way}");
+                let mut app = fruits();
+                app.select_item("S-3");
+                press(&mut app, &[KeyCode::Char('/')]);
+                enter(&mut app, filter);
+                assert_eq!(selected_key(&app), None, "{case}");
+                press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+                assert_eq!(app.view.filter, "", "{case}");
+                assert_eq!(selected_key(&app), Some("S-3"), "{case}");
+            }
+
+            // Correcting a typing error comes to what the right text finds.
+            let mut app = fruits();
+            app.select_item("S-3");
+            press(&mut app, &[KeyCode::Char('/')]);
+            enter(&mut app, "melonx");
+            assert_eq!(selected_key(&app), None, "{way}");
+            press(&mut app, &[KeyCode::Backspace]);
+            assert_eq!(selected_key(&app), Some("S-3"), "{way}");
+        }
+    }
+
+    #[test]
+    fn a_column_remembers_what_the_human_selected_and_not_the_filter() {
+        for (way, enter) in WAYS {
+            let mut app = fruits();
+            app.select_item("S-3");
+            press(&mut app, &[KeyCode::Char('/')]);
+            // On the way it finds S-1, which is in this column.
+            enter(&mut app, "p");
+            enter(&mut app, "lum j");
+            press(&mut app, &[KeyCode::Enter, KeyCode::Esc]);
+            assert_eq!(selected_key(&app), Some("S-5"), "{way}");
+            press(&mut app, &[KeyCode::Left; 4]);
+            assert_eq!(selected_key(&app), Some("S-3"), "{way}");
+
+            // Going through the columns while nothing matches does not forget it.
+            press(&mut app, &[KeyCode::Char('/')]);
+            enter(&mut app, "nomatch");
+            press(&mut app, &[KeyCode::Enter, KeyCode::Right, KeyCode::Left]);
+            press(&mut app, &[KeyCode::Esc]);
+            assert_eq!(selected_key(&app), Some("S-3"), "{way}");
+        }
+    }
+
+    #[test]
+    fn a_click_while_typing_a_filter_is_a_choice_of_the_human() {
+        let mut app = fruits();
+        app.select_item("S-3");
+        press(&mut app, &[KeyCode::Char('/')]);
+        type_text(&mut app, "s");
+        // As a click does.
+        app.view.select(4, 1);
+        assert_eq!(selected_key(&app), Some("S-6"));
+        type_text(&mut app, "-x");
+        assert_eq!(selected_key(&app), None);
+        press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+        assert_eq!(selected_key(&app), Some("S-6"));
     }
 }

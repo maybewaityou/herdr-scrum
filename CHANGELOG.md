@@ -494,6 +494,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   it. That happened if the Finalizer was the first to need that workspace, because the one of
   the item had been closed: Herdr then takes it for the workspace of the item's worktree.
 - Long lines of the help are no longer cut off, such as the one for `d`.
+- A filter (`/`) selects what it finds, also in another column, so that Enter opens it. The
+  selection used to stay in its column, where nothing was selected if nothing matched. An
+  item that still matches stays selected; `/` jumped to the first one in the column, even
+  if you typed nothing.
 - While you type a filter, the footer shows how to clear it and how to end the input. It
   showed the keys of the board, which were typed into the filter.
 - The Product Backlog item for feedback of several lines from a Sprint Review has the
