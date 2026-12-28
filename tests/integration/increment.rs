@@ -374,13 +374,7 @@ fn a_drafted_retro_is_written_only_after_the_human_edited_it() {
         r#"Here it is: {"went_well": ["S-1 shipped"], "to_improve": ["Slow reviews"],
             "actions": ["Smaller items", "Review daily"]}"#,
     );
-    write_config(
-        &config,
-        &format!(
-            "[sprint_planner]\ncommand = \"{}\"\nargs = [\"--fake\"]\n",
-            planner.display()
-        ),
-    );
+    write_config(&config, &planner);
     let run = |args: &[&str]| scrum(&state, &config, &project, args);
     let json = |args: &[&str]| scrum_json(&state, &config, &project, args);
     let document = project.join("docs/retro/s1.md");

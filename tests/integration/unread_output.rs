@@ -160,15 +160,12 @@ fn a_watcher_without_a_reader_ends_after_its_round() {
 #[test]
 fn nothing_is_asked_without_a_reader() {
     let board = Board::new("");
-    let planner = fake_planner(board.temp.path(), r#"{"points": 5}"#);
-    board.configure(&format!(
-        "[sprint_planner]\nbackend = \"custom\"\ncommand = \"{}\"\n",
-        planner.display()
-    ));
+    board.configure(&fake_planner(board.temp.path(), r#"{"points": 5}"#));
     let (_user, terminal) = open_terminal();
     let mut refine = in_terminal(board.command(&["item", "refine", "S-1"]), &terminal);
     refine.stdout(nobody()).stderr(Stdio::piped());
     let output = refine.output().expect("run");
     assert!(output.status.success(), "{output:?}");
+    assert_eq!(stderr(&output), "asking the planner to refine S-1…\n");
     assert!(board.show()["item"]["points"].is_null());
 }

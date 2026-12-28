@@ -205,13 +205,7 @@ fn a_retrospective_is_edited_further_without_another_draft() {
     let desk = Desk::new();
     let reply = r#"{"went_well":["S-1 shipped"],"to_improve":[],"actions":[]}"#;
     let planner = fake_planner(desk.root.path(), reply);
-    write_config(
-        &desk.path("config"),
-        &format!(
-            "[sprint_planner]\ncommand = \"{}\"\nargs = []\n",
-            planner.display()
-        ),
-    );
+    write_config(&desk.path("config"), &planner);
     desk.json(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
     let document = desk.path("retro.md");
     let args = [
@@ -233,7 +227,7 @@ fn a_retrospective_is_edited_further_without_another_draft() {
     assert!(output.contains(&kept.display().to_string()), "{output}");
 
     // The planner is not needed any more. A no keeps the notes as well.
-    fs::remove_file(&planner).expect("remove the planner");
+    fs::remove_file(desk.path("fake-planner")).expect("remove the planner");
     let (status, output) = write(&sed("s/early/on time/"), "n\n");
     assert!(status.success(), "{output}");
     assert!(desk.seen().contains("- S-1 shipped early\n"));

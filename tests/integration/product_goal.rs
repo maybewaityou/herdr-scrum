@@ -125,8 +125,7 @@ fn definition_of_ready_gates_backlog_to_ready_and_refine_fixes_it() {
         &config,
         &format!(
             "[dor]\nrequire_acceptance = true\nrequire_points = true\nenforce = \"block\"\n\
-             [sprint_planner]\ncommand = \"{}\"\nargs = [\"--fake\"]\n",
-            planner.display()
+             {planner}"
         ),
     );
     scrum_json(
@@ -234,13 +233,7 @@ fn item_estimate_collects_independent_estimates() {
     let project = temp.path().join("demo-project");
     fs::create_dir_all(&project).expect("project dir");
     let planner = fake_planner(temp.path(), r#"{"points":5,"rationale":"medium"}"#);
-    write_config(
-        &config,
-        &format!(
-            "[sprint_planner]\ncommand = \"{}\"\nargs = [\"--fake\"]\n",
-            planner.display()
-        ),
-    );
+    write_config(&config, &planner);
     scrum_json(
         &state,
         &config,

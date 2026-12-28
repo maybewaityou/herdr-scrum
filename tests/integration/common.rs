@@ -760,8 +760,9 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// A planner backend that ignores its input and prints `reply`.
-pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
+/// The configuration of a planner that ignores its input and prints `reply`. Do not write one
+/// by hand: if it is invalid, the plugin falls back to its defaults and runs the real `pi`.
+pub fn fake_planner(dir: &Path, reply: &str) -> String {
     let script = dir.join("fake-planner");
     let reply_file = dir.join("fake-planner-reply.json");
     fs::write(&reply_file, reply).expect("reply");
@@ -769,7 +770,10 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
         &script,
         format!("#!/bin/sh\ncat '{}'\n", reply_file.display()),
     );
-    script
+    format!(
+        "[sprint_planner]\ncommand = \"{}\"\nargs = []\n",
+        script.display()
+    )
 }
 
 /// How long a test waits for something that has to happen. On a busy machine it can take
