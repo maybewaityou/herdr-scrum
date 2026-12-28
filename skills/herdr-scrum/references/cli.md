@@ -355,6 +355,26 @@ managed tabs/badges and clears the Herdr link. `item show`, `backup` and
 when resolving a board from the current repository; reach it explicitly with
 `--board <slug>` or run `boards unarchive <slug>`.
 
+### Deleting a board
+
+`boards delete <SLUG|ID>` deletes a board and all its data. Only the user decides
+that; archiving is the way to merely hide a board.
+
+- The board has to be named: neither the current repository nor `--board` selects it.
+- It shows the board on stderr and asks for the slug. Without a terminal it fails unless
+  you pass `--yes`.
+- If `[backup] dir` is set, a last backup is written there first. The output has its path
+  and the `restore` command for it. Otherwise the board cannot be restored: tell the user
+  before you run it.
+- `--with-backups` writes no backup and deletes the automatic backups of the board too.
+- It fails while an item is linked to an agent, or is being checked, reviewed or merged,
+  and names the items. Report them; do not unlink items or cancel rounds to get past it.
+- It fails if `config.toml` cannot be read.
+- The repository with its branches and worktrees stays. The next command there that needs
+  a board creates a new one.
+- `--json` returns `board`, `items` and `sprints` (how many there were), `backup` (its
+  path or `null`) and `deleted_backups` (paths).
+
 ### `item list` filters
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
@@ -566,6 +586,7 @@ in one SQLite transaction.
 | `boards rename <name> [--json]` | Rename a board's display name |
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
+| `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
 | `doctor` | Print Herdr/plugin diagnostics (read-only); the first line is that of `--version` |
 | `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
@@ -1054,5 +1075,5 @@ TUI.
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
-| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive the board. |
+| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

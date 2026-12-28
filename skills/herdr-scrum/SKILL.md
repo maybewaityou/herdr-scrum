@@ -125,6 +125,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 13. **Archiving is a human decision.** Do not run `item archive`,
     `item unarchive`, `boards archive`, or `boards unarchive` unless the user
     asks. Archiving hides work, releases managed tabs, and clears the link.
+    The same goes for `boards delete`, which deletes a board with all its data:
+    run it only when the user asks for that board to be deleted, and pass
+    `--with-backups` only when they want the backups gone too.
 14. **Holding a Sprint Review or Retrospective is up to the human.** Run
     `retro write` or `sprint review` without `--print` only when the user asks.
     You may print a draft with `retro write --draft --json`, but the user edits

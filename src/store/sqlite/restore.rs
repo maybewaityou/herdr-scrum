@@ -43,9 +43,6 @@ impl Store {
     /// `restore` runs this for `--dry-run` and again before opening its
     /// transaction, so an invalid file never leaves a partial board behind.
     pub fn validate_restore(&self, payload: &RestorePayload) -> Result<(), StoreError> {
-        if payload.items.is_empty() {
-            return Err(StoreError::EmptyBackup);
-        }
         if self.board_by_slug(&payload.board_slug)?.is_some() {
             return Err(StoreError::BoardSlugExists(payload.board_slug.clone()));
         }
