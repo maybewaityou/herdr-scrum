@@ -225,8 +225,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `a` in the TUI chooses what the selected item depends on, which used to need `item
   depend` and `item undepend`. It lists the other items of the board with key, status and
   title. Type to filter them, also in Chinese, and press `Space` to add or remove a
-  dependency; it is saved at once. One that would close a cycle is refused with the
-  reason. The key can be changed as `depend` under `[keys]`.
+  dependency; it is saved at once. The key of an item, such as `S-3`, puts the cursor on
+  that item, even if others that match, such as S-30, are further up. A dependency that
+  would close a cycle is refused with the reason. The key can be changed as `depend` under
+  `[keys]`.
 - `P` in the TUI moves all marked items into the active sprint, or back to the backlog if
   they are all in it. It says how many were moved, and how many were skipped and why. As
   before archiving, items that already entered the flow only leave the sprint after a

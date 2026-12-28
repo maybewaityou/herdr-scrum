@@ -135,6 +135,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
     use super::*;
 
     use crate::store::ItemDependency;
@@ -292,6 +295,165 @@ mod tests {
         assert!(app.view.dependency_picker.is_none());
         assert_eq!(app.view.filter, "");
         assert_eq!(app.view.status, "dependencies closed");
+    }
+
+    type Enter = fn(&mut App, &str);
+
+    /// The ways to enter a filter, which have to come to the same.
+    const WAYS: [(&str, Enter); 3] = [
+        ("typed", write),
+        ("pasted", App::handle_paste),
+        ("corrected", |app, text| {
+            write(app, text);
+            press(app, KeyCode::Char('0'));
+            press(app, KeyCode::Backspace);
+        }),
+    ];
+
+    fn finish(app: &mut App, key: &str) {
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store.move_item(app.board.id, key, status).unwrap();
+        }
+    }
+
+    /// The key of the item that `Space` changes.
+    fn chosen(app: &App) -> Option<&str> {
+        shown(app).get(picker(app).selected).copied()
+    }
+
+    /// Enter `S-3` in the list of S-20, on a board with S-1 to S-31 that `prepare`
+    /// changes, and press `Space`. `listed` is what the list shows then, and `after` what
+    /// S-20 depends on.
+    fn assert_s_3_is_changed(prepare: fn(&mut App), listed: &[&str], after: &[&str]) {
+        for text in ["S-3", "s-3"] {
+            for (way, enter) in WAYS {
+                let mut app = board(&["work"; 31]);
+                prepare(&mut app);
+                app.select_item("S-20");
+                press(&mut app, KeyCode::Char('a'));
+                // Where the cursor was does not count.
+                press(&mut app, KeyCode::Down);
+                enter(&mut app, text);
+                assert_eq!(shown(&app), listed, "{text} {way}");
+                assert_eq!(chosen(&app), Some("S-3"), "{text} {way}");
+
+                press(&mut app, KeyCode::Char(' '));
+                let mut blockers: Vec<String> = Vec::new();
+                for (blocked, blocker) in dependencies(&app) {
+                    assert_eq!(blocked, "S-20", "{text} {way}");
+                    blockers.push(blocker);
+                }
+                blockers.sort();
+                assert_eq!(blockers, after, "{text} {way}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_chooses_its_item_and_not_a_dependency_above_it() {
+        let depend_on_30 = |app: &mut App| {
+            let board = app.board.id;
+            app.store.add_dependency(board, "S-20", "S-30").unwrap();
+        };
+        assert_s_3_is_changed(depend_on_30, &["S-30", "S-3", "S-31"], &["S-3", "S-30"]);
+    }
+
+    #[test]
+    fn a_key_chooses_its_item_even_if_that_is_done() {
+        let finish_3 = |app: &mut App| finish(app, "S-3");
+        assert_s_3_is_changed(finish_3, &["S-30", "S-31", "S-3"], &["S-3"]);
+    }
+
+    #[test]
+    fn a_key_removes_the_dependency_on_its_item() {
+        let depend_on_both = |app: &mut App| {
+            for blocker in ["S-3", "S-30"] {
+                let board = app.board.id;
+                app.store.add_dependency(board, "S-20", blocker).unwrap();
+            }
+            finish(app, "S-3");
+        };
+        assert_s_3_is_changed(depend_on_both, &["S-30", "S-3", "S-31"], &["S-30"]);
+    }
+
+    #[test]
+    fn the_cursor_goes_to_a_key_only_while_it_is_the_filter() {
+        let mut app = board(&["work"; 31]);
+        finish(&mut app, "S-3");
+        app.select_item("S-20");
+        press(&mut app, KeyCode::Char('a'));
+
+        // `Space` is a choice, so blanks only come from pasted text.
+        app.handle_paste(" s-3\n");
+        assert_eq!(picker(&app).filter, " s-3 ");
+        assert_eq!(chosen(&app), Some("S-3"));
+
+        // With one character more or less it is the first row, unless that is a key too.
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(chosen(&app), Some("S-3"));
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(chosen(&app), Some("S-31"));
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(chosen(&app), Some("S-3"));
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!((picker(&app).selected, chosen(&app)), (0, Some("S-1")));
+        press(&mut app, KeyCode::Char('3'));
+        assert_eq!(chosen(&app), Some("S-3"));
+        app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!((picker(&app).selected, chosen(&app)), (0, Some("S-1")));
+    }
+
+    #[test]
+    fn a_key_that_is_not_in_the_list_leaves_the_cursor_in_the_first_row() {
+        // S-1 is the item itself, and S-9 is archived.
+        let mut titles = vec!["work", "after S-9", "before S-9"];
+        titles.resize(12, "work");
+        for (way, enter) in WAYS {
+            let mut app = board(&titles);
+            app.store.archive_item(app.board.id, "S-9").unwrap();
+            press(&mut app, KeyCode::Char('a'));
+            for (text, listed) in [
+                ("S-1", ["S-10", "S-11", "S-12"].as_slice()),
+                ("S-9", ["S-2", "S-3"].as_slice()),
+            ] {
+                enter(&mut app, text);
+                assert_eq!(shown(&app), listed, "{text} {way}");
+                assert_eq!(picker(&app).selected, 0, "{text} {way}");
+                app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+            }
+        }
+    }
+
+    #[test]
+    fn the_item_whose_key_is_the_filter_is_on_the_screen() {
+        for (way, enter) in WAYS {
+            // All others match as well and come first.
+            let mut app = board(&["see S-3"; 60]);
+            finish(&mut app, "S-3");
+            let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            let mut screen = |app: &App| -> String {
+                terminal.draw(|frame| ui::draw(frame, &app.view)).unwrap();
+                terminal.backend().to_string()
+            };
+            press(&mut app, KeyCode::Char('a'));
+            let before = screen(&app);
+            assert!(before.contains("▸ [ ] S-2 "), "{way}:\n{before}");
+            assert!(!before.contains("] S-3 "), "{way}:\n{before}");
+
+            enter(&mut app, "S-3");
+            assert_eq!(picker(&app).selected, 58, "{way}");
+            let found = screen(&app);
+            assert!(found.contains("▸ [ ] S-3 "), "{way}:\n{found}");
+
+            app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+            let cleared = screen(&app);
+            assert!(cleared.contains("▸ [ ] S-2 "), "{way}:\n{cleared}");
+        }
     }
 
     #[test]
