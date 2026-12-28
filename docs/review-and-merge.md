@@ -429,6 +429,9 @@ in Review in your own terminal, also with `auto` off, and exits with an error if
 - If the agent reports while the command still runs, Automatic Review waits for that run
   instead of starting another one. Should it be stopped before the end, the checks run
   again in a tab. A report of another commit gets a run of its own, after the current one.
+- If the item is moved away while the command runs, or reported on another commit, there is
+  no result. The command then exits with an error as well, even if every check has passed,
+  and says why and what to do next.
 - In Review nothing follows from the result, unless Automatic Review was still waiting for
   the checks: then it goes on with yours.
 

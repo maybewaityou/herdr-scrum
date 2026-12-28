@@ -181,7 +181,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   wrapped by display width and aligned with their text, in Chinese too.
 - `item check KEY` runs the Definition of Done checks of an item that is In Progress or in
   Review by hand, whether or not Automatic Review is on. Before the report it says so if the
-  results will not count, because the checkout has uncommitted changes.
+  results will not count, because the checkout has uncommitted changes. It exits with an
+  error if a check fails, or if there is no result because the item was moved away or
+  reported on another commit meanwhile.
 - `item show --json` has the state of the checks in `check_round`, the commit they
   ran on in `dod.checked_commit`, and for each failed entry `check_failure` with
   the command, its exit code and the end of its output.
