@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::common::{
     fake_herdr, git, git_init, git_run, is_running, scrum, scrum_json, scrum_json_with_fake,
-    scrum_with_fake, wait_until, write_config,
+    scrum_with_fake, wait_until, write_config, write_script,
 };
 
 #[test]
@@ -906,6 +906,48 @@ fn one_start_gives_each_item_its_own_worktree_and_agent() {
     assert_eq!(item_status(&state, &config, &project, "S-1"), "in_progress");
     assert_eq!(item_status(&state, &config, &project, "S-2"), "ready");
     assert_eq!(item_status(&state, &config, &project, "S-3"), "in_progress");
+}
+
+/// The agent of S-1 is not ready before that of S-2.
+#[test]
+fn a_slow_agent_does_not_hold_up_the_others() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 2);
+    let (herdr, log) = fake_herdr(temp.path());
+    let slow_herdr = temp.path().join("slow-herdr");
+    let script = format!(
+        r#"#!/bin/sh
+other='{other}'
+if [ "$1 $2 $3" = "agent start scrum-demo-project-s-1" ]; then
+  tries=0
+  until [ -e "$other" ]; do
+    tries=$((tries + 1))
+    [ $tries -lt 600 ] || {{ echo "S-2 waits for S-1" >&2; exit 1; }}
+    sleep 0.1
+  done
+fi
+'{herdr}' "$@" || exit
+if [ "$1 $2 $3" = "agent start scrum-demo-project-s-2" ]; then touch "$other"; fi
+"#,
+        other = temp.path().join("s-2-is-ready").display(),
+        herdr = herdr.display(),
+    );
+    write_script(&slow_herdr, script);
+
+    let started = scrum_with_fake(
+        &state,
+        &config,
+        &project,
+        &slow_herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "S-2", "--json"],
+    );
+
+    assert!(started.status.success(), "{started:?}");
+    for key in ["S-1", "S-2"] {
+        assert_eq!(item_status(&state, &config, &project, key), "in_progress");
+    }
 }
 
 #[test]

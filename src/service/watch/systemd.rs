@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use super::{Job, call};
 use crate::config;
+use crate::process;
 
 const DESCRIPTION: &str = "herdr-scrum: sync all boards and run the Facilitator";
 
@@ -73,12 +74,13 @@ pub(super) fn reload() -> anyhow::Result<()> {
 }
 
 pub(super) fn is_loaded(name: &str) -> bool {
-    Command::new("systemctl")
-        .args(["--user", "is-active", "--quiet", &format!("{name}.timer")])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    process::status(
+        Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", &format!("{name}.timer")])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|status| status.success())
 }
 
 fn systemctl(args: &[&str]) -> anyhow::Result<()> {

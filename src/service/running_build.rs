@@ -67,6 +67,10 @@ impl RunningBuild {
 pub(super) mod test_support {
     use super::*;
 
+    use std::process::Command;
+
+    use crate::process;
+
     /// Put `program` into `checkout`, which is created.
     pub fn build(checkout: &Path, program: &str) -> PathBuf {
         let exe = checkout.join(program);
@@ -86,14 +90,15 @@ pub(super) mod test_support {
             &["add", "content"],
             &["commit", "-q", "--no-gpg-sign", "-m", "version"],
         ] {
-            let done = std::process::Command::new("git")
-                .arg("-C")
-                .arg(checkout)
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-                .args(args)
-                .env("GIT_AUTHOR_DATE", same)
-                .env("GIT_COMMITTER_DATE", same)
-                .status();
+            let done = process::status(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(checkout)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                    .args(args)
+                    .env("GIT_AUTHOR_DATE", same)
+                    .env("GIT_COMMITTER_DATE", same),
+            );
             assert!(done.expect("git").success(), "git {args:?}");
         }
         let plugin = serde_json::from_value(serde_json::json!({ "source": {

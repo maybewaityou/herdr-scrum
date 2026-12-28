@@ -12,6 +12,7 @@ use super::finalize::git;
 use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
+use crate::process;
 
 /// How long to wait for the worktrees that others create. Several may be before this one,
 /// and in a large repository each takes a while.
@@ -149,13 +150,14 @@ fn configured_or_current_branch(repo: &Path, configured: Option<&str>) -> anyhow
 }
 
 pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("refs/heads/{branch}^{{commit}}"))
-        .output()
-        .is_ok_and(|output| output.status.success())
+    process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("refs/heads/{branch}^{{commit}}")),
+    )
+    .is_ok_and(|output| output.status.success())
 }
 
 /// The path and dirtiness of the linked worktree checked out on `branch`.
@@ -442,12 +444,8 @@ branch refs/heads/scrum/demo/s-12
     }
 
     fn git(repo: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .status()
-            .expect("run git");
+        let status =
+            process::status(Command::new("git").arg("-C").arg(repo).args(args)).expect("run git");
         assert!(status.success(), "git {args:?} failed");
     }
 }

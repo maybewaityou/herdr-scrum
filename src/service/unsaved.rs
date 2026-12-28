@@ -17,6 +17,7 @@ use super::file_lock::FileLock;
 use super::sprint_events::file_stem;
 use crate::config;
 use crate::domain::{Board, Item};
+use crate::process;
 
 /// Starts each line that herdr-scrum writes above the text. No line needs another one,
 /// so whatever the human does to them, nothing of the text is taken for a notice.
@@ -321,13 +322,14 @@ fn editor_from(variable: impl Fn(&str) -> Option<String>) -> String {
 
 /// Open `path` in the editor and wait until the human is done.
 pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("sh")
-        .arg(path)
-        .status()
-        .with_context(|| format!("run editor: {editor}"))?;
+    let status = process::status(
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!("{editor} \"$1\""))
+            .arg("sh")
+            .arg(path),
+    )
+    .with_context(|| format!("run editor: {editor}"))?;
     if status.success() {
         Ok(())
     } else {

@@ -8,6 +8,7 @@ use crate::cli::{
 };
 use crate::commands::context::{Ctx, open_board};
 use crate::domain::{Board, ItemKind, NewItem};
+use crate::process;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
 pub fn run(args: ImportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -53,7 +54,7 @@ fn github(args: ImportGithubArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(label) = &args.label {
         command.args(["--label", label]);
     }
-    let output = command.output().map_err(|error| {
+    let output = process::output(&mut command).map_err(|error| {
         anyhow!("run gh: {error}\nInstall the GitHub CLI and run `gh auth login`")
     })?;
     if !output.status.success() {

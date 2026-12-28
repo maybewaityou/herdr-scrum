@@ -15,6 +15,7 @@ use crate::domain::{
 };
 use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
+use crate::process;
 use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError};
 
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
@@ -1861,15 +1862,16 @@ fn branch_component(value: &str) -> String {
 /// True when `repo` is inside a Git working tree (a bare repository has no
 /// working tree, so worktrees cannot be checked out from it).
 fn is_git_worktree(repo: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .map(|output| {
-            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
-        })
-        .unwrap_or(false)
+    process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["rev-parse", "--is-inside-work-tree"]),
+    )
+    .map(|output| {
+        output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
+    })
+    .unwrap_or(false)
 }
 
 /// Turn Herdr's `not_git_worktree` failure into an actionable message. A board
