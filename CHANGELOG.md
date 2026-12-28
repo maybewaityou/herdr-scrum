@@ -270,6 +270,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cancelled, it stays Ready, leaves the queue and is your turn, and you are notified once with
   the reason. The queue is in the database, which moves to schema v33, and needs no open
   board. Without `--queue`, `item start` works as before, and its error names the option.
+- The mouse selects everywhere, not only cards, and a double click does what Enter does
+  there. A click on the title of a column or below its cards returns to the card you had
+  selected in it. In an overlay, it selects an entry or a field. A double click opens the
+  details of a card, moves the item, switches to the board, or opens the options or the
+  editor of a field; in the list of dependencies it adds or removes one, like `Space`. A
+  click outside an overlay, or on a question, a chart or a text, changes nothing. The help
+  (`?`) lists it, unless `[ui] mouse = false`.
 
 ### Changed
 
@@ -491,6 +498,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   lacked: those of the lists of boards and sprints, the swimlanes, the questions, a running
   review or merge, and the refresh in the full details. The key that you bind to `help`
   closes it as well, in place of `?`.
+- A list in an overlay stays where it is while the selected entry is on the screen. Before, one
+  that is longer than the overlay moved with every step below its first page.
 
 ### Removed
 

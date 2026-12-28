@@ -1,4 +1,4 @@
-//! The board itself: header, columns, cards and mouse hit-testing.
+//! The board itself: header, columns and cards.
 
 use std::collections::HashMap;
 
@@ -22,6 +22,7 @@ use crate::domain::{
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
+    Target,
 };
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
@@ -622,8 +623,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
     states
 }
 
-/// The cards of a column and which of them are on the screen, for drawing and for
-/// the mouse alike.
+/// The cards of a column and which of them are on the screen.
 struct ColumnCards {
     cards: Vec<Vec<Line<'static>>>,
     /// Lines that each card takes.
@@ -668,15 +668,17 @@ impl ColumnCards {
         .take_while(|(_, line)| *line < self.scroll.size.height)
     }
 
-    /// The part of `inner`, the area inside the frame, that the card at `row` takes.
-    fn area(&self, row: usize, inner: Rect) -> Option<Rect> {
-        let (_, line) = self.on_screen().find(|(shown, _)| *shown == row)?;
-        let card = Rect {
-            y: inner.y.saturating_add(line),
-            height: self.heights[row],
-            ..inner
-        };
-        Some(card.intersection(inner))
+    /// The rows on the screen, each with the part of `inner`, the area inside the frame, that
+    /// its card takes.
+    fn areas(&self, inner: Rect) -> impl Iterator<Item = (usize, Rect)> {
+        self.on_screen().map(move |(row, line)| {
+            let card = Rect {
+                y: inner.y.saturating_add(line),
+                height: self.heights[row],
+                ..inner
+            };
+            (row, card.intersection(inner))
+        })
     }
 
     /// How many cards are out of sight above and below the screen.
@@ -711,7 +713,7 @@ fn scrolled(
 
 /// The first row from which on all cards fit into `room` lines. The last card is
 /// there even if it does not fit.
-fn first_to_fit(heights: &[u16], room: u16) -> usize {
+pub(super) fn first_to_fit(heights: &[u16], room: u16) -> usize {
     let mut lines = 0;
     let fits = |height: &&u16| {
         lines += usize::from(**height);
@@ -787,9 +789,16 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
             block = block.title_bottom(label.right_aligned());
         }
 
-        let selected_card = cards
-            .area(view.selected_row, inner)
-            .filter(|_| selected_column);
+        let mut selected_card = None;
+        let mut targets = view.targets.borrow_mut();
+        for (row, area) in cards.areas(inner) {
+            targets.add(area, Target::Card(index, row));
+            if selected_column && row == view.selected_row {
+                selected_card = Some(area);
+            }
+        }
+        targets.add(*column_area, Target::Column(index));
+        drop(targets);
         let mut lines: Vec<Line<'static>> = Vec::new();
         if cards.cards.is_empty() {
             let empty = Line::from(Span::styled(
@@ -836,25 +845,6 @@ pub fn part_at(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<BoardPart
     Some(BoardPart::Column(column))
 }
 
-/// Map a terminal cell to a (column, card row), or `None` outside the cards.
-pub fn hit_test(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
-    let areas = board_layout(view, area).columns;
-    let index = areas.iter().position(|rect| contains(*rect, x, y))?;
-    let inner = Block::bordered().inner(areas[index]);
-    if !contains(inner, x, y) {
-        return None;
-    }
-
-    let cards = ColumnCards::new(view, index, view.columns()[index], inner);
-    let clicked = y - inner.y;
-    let (row, line) = cards
-        .on_screen()
-        .take_while(|(_, line)| *line <= clicked)
-        .last()?;
-    // Below the last card there is nothing to select.
-    (clicked - line < cards.heights[row]).then_some((index, row))
-}
-
 pub(super) fn contains(rect: Rect, x: u16, y: u16) -> bool {
     rect.contains(Position { x, y })
 }
@@ -893,6 +883,15 @@ pub(super) mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    /// The column and the row of the card that a click on this cell of the last frame
+    /// selects.
+    fn card_at(view: &BoardView, x: u16, y: u16) -> Option<(usize, usize)> {
+        match view.targets.borrow().at(x, y) {
+            Some(Target::Card(column, row)) => Some((column, row)),
+            _ => None,
+        }
     }
 
     /// The first two rows of the board: its title and the status line.
@@ -2089,9 +2088,9 @@ pub(super) mod tests {
 
     /// The cells of the rows in which a click selects the card that is selected already.
     /// `inner` is the area inside the frame of its column.
-    fn selected_card(view: &BoardView, screen: Rect, inner: Rect) -> Vec<Position> {
+    fn selected_card(view: &BoardView, inner: Rect) -> Vec<Position> {
         let selected = Some((view.selected_col, view.selected_row));
-        let is_selected = |row: &Rect| hit_test(view, screen, row.x, row.y) == selected;
+        let is_selected = |row: &Rect| card_at(view, row.x, row.y) == selected;
         let rows = inner.rows().filter(is_selected);
         rows.flat_map(Rect::positions).collect()
     }
@@ -2113,7 +2112,7 @@ pub(super) mod tests {
                         let cells = highlighted(&view, screen);
                         let case = format!("{theme}, {width} wide, card {row}");
                         assert_eq!(cells.len(), height * usize::from(inner.width), "{case}");
-                        assert_eq!(cells, selected_card(&view, screen, inner), "{case}");
+                        assert_eq!(cells, selected_card(&view, inner), "{case}");
                     }
                 }
             }
@@ -2202,13 +2201,13 @@ pub(super) mod tests {
                         card = Some(card.map_or(0, |card: usize| card + 1));
                     }
                     for x in [inner.x, inner.right() - 1] {
-                        let hit = hit_test(&view, area, x, y);
+                        let hit = card_at(&view, x, y);
                         assert_eq!(hit, card.map(|card| (column, card)), "{width}: {row}");
                     }
                 }
                 assert_eq!(card, Some(1), "{rows:#?}");
                 let below = inner.y + rows.len() as u16;
-                assert_eq!(hit_test(&view, area, inner.x, below), None);
+                assert_eq!(card_at(&view, inner.x, below), None);
             }
         }
     }
@@ -2550,7 +2549,7 @@ pub(super) mod tests {
                 let end = usize::from(area.bottom()) - 1;
                 let next = cards.get(index + 1).map_or(end, |(_, y)| *y);
                 for y in *y..next {
-                    let hit = hit_test(&view, SCREEN, area.x + 1, y as u16);
+                    let hit = card_at(&view, area.x + 1, y as u16);
                     let (column, row) = hit.expect("a card");
                     assert_eq!(column, READY);
                     assert_eq!(view.items_in_column(READY)[row].key, *key, "row {y}");
@@ -2562,7 +2561,7 @@ pub(super) mod tests {
         let (before, _) = cards_on_screen(&view, READY);
         let area = board_layout(&view, SCREEN).columns[READY];
         let (key, y) = &before[1];
-        let (column, row) = hit_test(&view, SCREEN, area.x + 1, *y as u16).expect("a card");
+        let (column, row) = card_at(&view, area.x + 1, *y as u16).expect("a card");
         view.select(column, row);
         assert_eq!(view.selected_item().expect("selected").key, *key);
         assert_eq!(cards_on_screen(&view, READY).0, before);
@@ -2606,7 +2605,7 @@ pub(super) mod tests {
                 // The Ready column inside its frame.
                 let text = row[21..39].concat();
                 let key = text.split_whitespace().find(|word| word.starts_with("S-"));
-                let hit = hit_test(&view, area, 25, y as u16);
+                let hit = card_at(&view, 25, y as u16);
                 if y >= columns_end {
                     assert_eq!(hit, None, "row {y}");
                 } else if let Some(key) = key {
@@ -2873,12 +2872,27 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn hit_test_maps_a_click_to_a_card() {
-        let view = sample_view();
-        let area = Rect::new(0, 0, 120, 40);
-        assert_eq!(hit_test(&view, area, 25, 4), Some((1, 0)));
-        assert_eq!(hit_test(&view, area, 5, 4), None, "Backlog is empty");
-        assert_eq!(hit_test(&view, area, 25, 39), None, "footer is outside");
+    fn a_click_hits_a_card_or_else_the_column_around_it() {
+        let mut view = sample_view();
+        let hits = |view: &BoardView, cells: &[(u16, u16)]| -> Vec<_> {
+            drawn(view, Rect::new(0, 0, 120, 40));
+            let targets = view.targets.borrow();
+            cells.iter().map(|(x, y)| targets.at(*x, *y)).collect()
+        };
+        for (x, y) in [(21, 4), (38, 4), (25, 5)] {
+            assert_eq!(hits(&view, &[(x, y)]), [Some(Target::Card(1, 0))]);
+        }
+        // The title, the frame on each side and below, and the blank space.
+        let around = [(25, 3), (20, 4), (39, 4), (25, 20), (25, 38)];
+        assert_eq!(hits(&view, &around), [Some(Target::Column(1)); 5]);
+        // A column without any card, and the last one.
+        assert_eq!(hits(&view, &[(5, 3), (5, 4)]), [Some(Target::Column(0)); 2]);
+        assert_eq!(hits(&view, &[(119, 38)]), [Some(Target::Column(5))]);
+        // The header, the footer and the Details panel.
+        assert_eq!(hits(&view, &[(25, 0), (25, 2), (25, 39)]), [None; 3]);
+        view.show_details = true;
+        let expected = [Some(Target::Column(1)), None, None];
+        assert_eq!(hits(&view, &[(25, 29), (25, 30), (25, 38)]), expected);
     }
 
     #[test]

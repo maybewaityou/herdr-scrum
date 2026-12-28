@@ -1,18 +1,23 @@
-//! The mouse: a click selects a card, and the wheel scrolls what is under the pointer.
+//! The mouse: a click selects what is under the pointer, a double click does what Enter does
+//! there, and the wheel scrolls what is under the pointer.
 //!
-//! The wheel is not a key. It leaves the result of the last action on the screen, and so
-//! it does the question whether to discard what was entered.
+//! Neither the wheel nor a single click is a key. They leave the result of the last action on
+//! the screen, and the wheel also leaves the question whether to discard what was entered.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
 use super::App;
-use super::view::{BoardColumn, BoardList, Modal, scroll_by};
+use super::targets::{FormField, Target, Targets};
+use super::view::{BoardColumn, BoardList, BoardView, Modal, SprintView, scroll_by};
 use crate::tui::input::Came;
 use crate::tui::ui::{self, BoardPart};
+
+/// Two clicks at the same place are a double click if they are no further apart than this.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// Events of the wheel that are closer together than this are one scroll. A trackpad goes
 /// on sending them after the fingers have left it.
@@ -43,6 +48,50 @@ enum Place {
     Overlay(Modal),
 }
 
+/// A click that selected something. The next one may make it a double click.
+#[derive(Debug)]
+pub(super) struct Click {
+    x: u16,
+    y: u16,
+    at: Instant,
+    target: Target,
+    /// What was where when the human clicked. Selecting a card that is cut off at the bottom
+    /// scrolls its column, and the second click still means the card that was there before.
+    targets: Targets,
+    selected: Selected,
+}
+
+impl Click {
+    /// Whether a click at this place, which did not come before `after`, makes it a double
+    /// click. The hand may move by a cell between them, but not to another card or entry.
+    fn is_repeated(&self, x: u16, y: u16, after: Instant) -> bool {
+        let is_near = self.x.abs_diff(x) <= 1 && self.y.abs_diff(y) <= 1;
+        let is_soon = after.saturating_duration_since(self.at) <= DOUBLE_CLICK;
+        let is_same = match (self.target, self.targets.at(x, y)) {
+            // Just past its edge, where nothing else can be meant.
+            (_, None) | (Target::Card(..), Some(Target::Column(_))) => true,
+            (target, there) => there == Some(target),
+        };
+        is_near && is_soon && is_same
+    }
+}
+
+/// What Enter is for: a card, an entry or a field, and the overlay that it is in. A reload
+/// can change the place of an entry, so whatever has an id goes by that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Selected(Option<Modal>, Option<Selection>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Selection {
+    /// The column, and the item in it if it has any.
+    Card(usize, Option<i64>),
+    Row(usize),
+    /// A board, an item or a Follow-up.
+    Id(i64),
+    SprintView(SprintView),
+    Field(FormField),
+}
+
 impl App {
     /// `screen` is the area that the board was drawn in. Returns whether there is anything
     /// new to draw.
@@ -54,9 +103,7 @@ impl App {
             // Fingers on a trackpad never move quite straight, so these come in between.
             // They are part of the scroll, but there is nothing to scroll sideways.
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => 0,
-            MouseEventKind::Down(MouseButton::Left) if !self.has_modal() => {
-                return self.click(x, y, screen);
-            }
+            MouseEventKind::Down(MouseButton::Left) => return self.click(x, y, came),
             _ => return false,
         };
 
@@ -82,13 +129,50 @@ impl App {
         }
     }
 
-    fn click(&mut self, x: u16, y: u16, screen: Rect) -> bool {
-        let Some((column, row)) = ui::hit_test(&self.view, screen, x, y) else {
+    /// The left button is pressed. The second press of a double click acts on what the first
+    /// one selected, and a third one is a new click.
+    fn click(&mut self, x: u16, y: u16, came: Came) -> bool {
+        let last = self.last_click.take();
+        if let Some(last) = last
+            && last.is_repeated(x, y, came.after)
+            && last.selected == self.view.selected()
+        {
+            return self.double_click(last.target);
+        }
+        let targets = self.view.targets.borrow().clone();
+        let Some(target) = targets.at(x, y) else {
             return false;
         };
-        let before = (self.view.selected_col, self.view.selected_row);
-        self.view.select(column, row);
-        before != (self.view.selected_col, self.view.selected_row)
+        let changed = self.view.select_target(target);
+        self.last_click = Some(Click {
+            x,
+            y,
+            at: came.read,
+            target,
+            targets,
+            selected: self.view.selected(),
+        });
+        changed
+    }
+
+    /// Do what Enter does for `target`, which is selected already.
+    fn double_click(&mut self, target: Target) -> bool {
+        let key = match (target, self.view.active_modal()) {
+            // Not for the card that is selected there: the pointer is somewhere else.
+            (Target::Column(_), _) => return false,
+            (Target::Card(..), _) => {
+                // While a filter is typed, the first Enter only ends that.
+                self.view.filter_mode = false;
+                KeyCode::Enter
+            }
+            // Enter closes this list, and Space chooses in it.
+            (Target::Entry(_), Some(Modal::Dependencies)) => KeyCode::Char(' '),
+            (Target::Entry(_), Some(Modal::FollowUps)) => return false,
+            (Target::Field(field), _) if field.is_typed_into() => return false,
+            (Target::Entry(_) | Target::Field(_), _) => KeyCode::Enter,
+        };
+        self.handle_key(key, KeyModifiers::NONE);
+        true
     }
 
     fn place_at(&self, x: u16, y: u16, screen: Rect) -> Option<Place> {
@@ -172,53 +256,150 @@ impl App {
         Some((offset, step))
     }
 
-    /// Select the row `step` rows down in the list of an overlay. `None` if it has no list,
-    /// or if that is past its end: only the keys go on at the other one.
+    /// Select the entry `step` rows down in the list of an overlay. `None` if it has no
+    /// list, or if that is past its end: only the keys go on at the other one.
     fn step_in_list(&mut self, overlay: Modal, step: isize) -> Option<()> {
-        let next = |row: usize, rows: usize| {
-            let next = row.checked_add_signed(step);
-            next.filter(|next| *next < rows)
-        };
-        let view = &mut self.view;
-        match overlay {
+        let (row, rows) = self.view.list_in(overlay)?;
+        let next = row.checked_add_signed(step)?;
+        (next < rows).then(|| self.view.select_entry(overlay, next))?
+    }
+}
+
+impl BoardView {
+    /// The selected row of the list in an overlay, and how many it has. `None` if the
+    /// overlay has no list, or nothing in it.
+    fn list_in(&self, overlay: Modal) -> Option<(usize, usize)> {
+        Some(match overlay {
             Modal::MovePicker => {
-                let picker = view.move_picker.as_mut()?;
-                picker.selected = next(picker.selected, picker.options.len())?;
+                let picker = self.move_picker.as_ref()?;
+                (picker.selected, picker.options.len())
             }
             Modal::BatchMove => {
-                let picker = view.batch_move.as_mut()?;
-                picker.selected = next(picker.selected, picker.options.len())?;
+                let picker = self.batch_move.as_ref()?;
+                (picker.selected, picker.options.len())
             }
             Modal::Dropdown => {
-                let dropdown = view.dropdown.as_mut()?;
-                dropdown.selected = next(dropdown.selected, dropdown.options.len())?;
+                let dropdown = self.dropdown.as_ref()?;
+                (dropdown.selected, dropdown.options.len())
             }
             Modal::Dependencies => {
-                let picker = view.dependency_picker.as_mut()?;
-                picker.selected = next(picker.selected, picker.shown().len())?;
+                let picker = self.dependency_picker.as_ref()?;
+                (picker.selected, picker.shown().len())
             }
             Modal::SprintHistory => {
-                let views = view.sprint_views();
-                let history = view.sprint_history.as_mut()?;
-                let row = views.iter().position(|view| *view == history.selected);
-                history.selected = views[next(row.unwrap_or(0), views.len())?];
+                let selected = self.sprint_history.as_ref()?.selected;
+                let views = self.sprint_views();
+                let row = views.iter().position(|view| *view == selected);
+                (row.unwrap_or(0), views.len())
             }
             Modal::Boards => {
-                let selected = view.selected_board()?.id();
-                let row = view
-                    .boards
-                    .iter()
-                    .position(|board| board.id() == selected)?;
-                let selected = view.boards[next(row, view.boards.len())?].id();
-                view.board_list = Some(BoardList { selected });
+                let selected = self.selected_board()?.id();
+                let mut boards = self.boards.iter();
+                let row = boards.position(|board| board.id() == selected)?;
+                (row, self.boards.len())
+            }
+            Modal::FollowUps => (self.selected_follow_up()?, self.listed_follow_ups().len()),
+            _ => return None,
+        })
+    }
+
+    /// Select the entry in this row of the list in an overlay. `None` if there is none.
+    fn select_entry(&mut self, overlay: Modal, row: usize) -> Option<()> {
+        let (_, rows) = self.list_in(overlay)?;
+        if row >= rows {
+            return None;
+        }
+        match overlay {
+            Modal::MovePicker => self.move_picker.as_mut()?.selected = row,
+            Modal::BatchMove => self.batch_move.as_mut()?.selected = row,
+            Modal::Dropdown => self.dropdown.as_mut()?.selected = row,
+            Modal::Dependencies => self.dependency_picker.as_mut()?.selected = row,
+            Modal::SprintHistory => {
+                let selected = self.sprint_views()[row];
+                self.sprint_history.as_mut()?.selected = selected;
+            }
+            Modal::Boards => {
+                let selected = self.boards[row].id();
+                self.board_list = Some(BoardList { selected });
             }
             Modal::FollowUps => {
-                next(view.selected_follow_up()?, view.listed_follow_ups().len())?;
-                self.select_follow_up(step);
+                let id = self.listed_follow_ups()[row].id;
+                self.show_follow_up(id);
             }
             _ => return None,
         }
         Some(())
+    }
+
+    /// Select what the human clicks on. Returns whether there is anything new to draw.
+    fn select_target(&mut self, target: Target) -> bool {
+        let before = self.selected();
+        let mut changed = false;
+        match target {
+            Target::Card(column, row) => self.select(column, row),
+            Target::Column(column) => self.choose_column(column),
+            Target::Entry(row) => {
+                let overlay = self.active_modal();
+                overlay.and_then(|overlay| self.select_entry(overlay, row));
+                // Even the selected one comes into view as a whole.
+                changed = overlay == Some(Modal::FollowUps);
+            }
+            Target::Field(field) => {
+                self.focus(field);
+                // As with a key, the human goes on with the form.
+                changed = std::mem::take(&mut self.asks_to_discard);
+            }
+        }
+        changed || self.selected() != before
+    }
+
+    fn focus(&mut self, field: FormField) -> Option<()> {
+        match field {
+            FormField::Start(field) => self.start_form.as_mut()?.field = field,
+            FormField::Link(field) => self.link_form.as_mut()?.field = field,
+            FormField::Rework(field) => self.rework_form.as_mut()?.field = field,
+            FormField::NewItem(field) => self.new_item.as_mut()?.field = field,
+            FormField::Sprint(field) => self.sprint_form.as_mut()?.field = field,
+            FormField::SprintEdit(field) => self.sprint_edit_form.as_mut()?.field = field,
+        }
+        Some(())
+    }
+
+    fn selected(&self) -> Selected {
+        let modal = self.active_modal();
+        let selection = match modal {
+            None => {
+                let item = self.selected_item().map(|item| item.id);
+                Some(Selection::Card(self.selected_col, item))
+            }
+            Some(modal) => self.selected_in(modal),
+        };
+        Selected(modal, selection)
+    }
+
+    fn selected_in(&self, overlay: Modal) -> Option<Selection> {
+        let field = match overlay {
+            Modal::StartForm => FormField::Start(self.start_form.as_ref()?.field),
+            Modal::LinkForm => FormField::Link(self.link_form.as_ref()?.field),
+            Modal::ReworkForm => FormField::Rework(self.rework_form.as_ref()?.field),
+            Modal::NewItem => FormField::NewItem(self.new_item.as_ref()?.field),
+            Modal::SprintForm => FormField::Sprint(self.sprint_form.as_ref()?.field),
+            Modal::SprintEditForm => FormField::SprintEdit(self.sprint_edit_form.as_ref()?.field),
+            _ => {
+                let (row, _) = self.list_in(overlay)?;
+                return Some(match overlay {
+                    Modal::Boards => Selection::Id(self.boards[row].id()),
+                    Modal::FollowUps => Selection::Id(self.listed_follow_ups()[row].id),
+                    Modal::Dependencies => {
+                        let shown = self.dependency_picker.as_ref()?.shown();
+                        Selection::Id(shown.get(row)?.id)
+                    }
+                    Modal::SprintHistory => Selection::SprintView(self.sprint_views()[row]),
+                    _ => Selection::Row(row),
+                });
+            }
+        };
+        Some(Selection::Field(field))
     }
 }
 
@@ -237,15 +418,13 @@ fn scroll_line(offset: &Cell<u16>, lines: i16, last_line: &mut Option<(u16, i16)
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::MouseEventKind::{
-        Down, Drag, Moved, ScrollDown, ScrollLeft, ScrollRight, ScrollUp, Up,
-    };
-    use crossterm::event::{KeyCode, KeyModifiers};
-
     use super::*;
     use crate::domain::Status;
     use crate::tui::app::test_support::*;
     use crate::tui::ui::status_text;
+    use crossterm::event::MouseEventKind::{
+        Down, Drag, Moved, ScrollDown, ScrollLeft, ScrollRight, ScrollUp, Up,
+    };
 
     const BACKLOG: usize = 0;
     const READY: usize = 1;
@@ -297,6 +476,27 @@ mod tests {
         fn mouse(&mut self, kind: MouseEventKind, at: (u16, u16), time: u64) -> bool {
             let time = self.start + Duration::from_millis(time);
             turn_wheel(&mut self.app, kind, at, time)
+        }
+
+        fn click(&mut self, at: (u16, u16), time: u64) -> bool {
+            let time = self.start + Duration::from_millis(time);
+            click_on(&mut self.app, SCREEN, at, time)
+        }
+
+        /// The cells of a card on the screen, one in each of its lines.
+        fn card(&self, column: usize, row: usize) -> Vec<(u16, u16)> {
+            cells_of(&self.app, Target::Card(column, row), over(column).0)
+        }
+
+        /// The key of the item whose details are open, which is the only overlay then.
+        fn opened(&self) -> Option<&str> {
+            let detail = self.app.view.item_detail.as_ref();
+            assert_eq!(self.app.view.open_modals().len(), detail.iter().count());
+            detail.map(|detail| detail.item.key.as_str())
+        }
+
+        fn selected_key(&self) -> &str {
+            &self.app.view.selected_item().expect("a card").key
         }
 
         fn press(&mut self, code: KeyCode) {
@@ -571,16 +771,344 @@ mod tests {
             (ScrollLeft, over(DONE)),
             (ScrollRight, over(DONE)),
             (ScrollUp, over(BACKLOG)),
-            // Between the cards and the frame.
-            (Down(left), (over(DONE).0, 37)),
+            // It has no card for the selection that is there already.
+            (Down(left), over(BACKLOG)),
+            (Down(left), HEADER),
+            (Down(left), FOOTER),
         ];
+        // Drawn, so that a click could hit something.
+        desk.card(BACKLOG, 0);
         for (second, (kind, at)) in (0..).zip(events) {
             assert!(!desk.mouse(kind, at, second * 1000), "{kind:?}");
             assert_eq!(desk.selected(), (BACKLOG, 0));
         }
         let first_card = (over(DONE).0, 4);
-        assert!(desk.mouse(Down(left), first_card, 0));
+        assert!(desk.click(first_card, 0));
         assert_eq!(desk.selected(), (DONE, 0));
-        assert!(!desk.mouse(Down(left), first_card, 0), "it is selected");
+        assert!(!desk.click(first_card, 1000), "it is selected");
+    }
+
+    /// The title of a column.
+    fn title(column: usize) -> (u16, u16) {
+        (over(column).0, 3)
+    }
+
+    /// Below the last card of a column with a few of them.
+    fn blank(column: usize) -> (u16, u16) {
+        (over(column).0, 30)
+    }
+
+    #[test]
+    fn a_click_beside_the_cards_returns_to_the_one_selected_there_last() {
+        for place in [title, blank] {
+            let mut desk = Desk::new(3);
+            desk.app.view.select(DONE, 2);
+            desk.app.view.select(REVIEW, 1);
+            desk.app.view.select(BACKLOG, 1);
+            let mut time = 0;
+            for selected in [(DONE, 2), (REVIEW, 1), (BACKLOG, 1), (DONE, 2)] {
+                time += 1000;
+                assert!(desk.click(place(selected.0), time));
+                assert_eq!(desk.selected(), selected);
+                // It is there already.
+                time += 1000;
+                assert!(!desk.click(place(selected.0), time));
+                assert_eq!(desk.selected(), selected);
+            }
+
+            // One without a card gets the focus as well, and the way back is the same.
+            assert!(desk.click(place(READY), 10_000));
+            assert_eq!(desk.app.view.selected_col, READY);
+            assert!(desk.app.view.selected_item().is_none());
+            assert!(desk.click(place(READY + 1), 10_100), "next to it");
+            assert_eq!(desk.app.view.selected_col, READY + 1);
+            assert!(desk.click(place(DONE), 11_000));
+            assert_eq!(desk.selected(), (DONE, 2));
+        }
+    }
+
+    #[test]
+    fn two_clicks_beside_the_cards_open_nothing() {
+        let mut desk = Desk::new(3);
+        for (place, start) in [(title(DONE), 0), (blank(DONE), 1000), (title(READY), 2000)] {
+            for time in [0, 100, 200, 300] {
+                desk.click(place, start + time);
+                assert_eq!(desk.app.view.active_modal(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn two_clicks_on_a_card_open_its_details() {
+        let place = |(x, y): (u16, u16), right: i16, down: i16| {
+            (
+                x.saturating_add_signed(right),
+                y.saturating_add_signed(down),
+            )
+        };
+        for (right, down, apart, opens) in [
+            (0, 0, 0, true),
+            (0, 0, 400, true),
+            (0, 0, 401, false),
+            // The hand is not quite still.
+            (1, 0, 100, true),
+            (-1, 1, 100, true),
+            (2, 0, 100, false),
+        ] {
+            let case = format!("{right} right, {down} down, {apart} ms");
+            let mut desk = Desk::new(3);
+            let at = desk.card(DONE, 1)[0];
+            assert!(desk.click(at, 1000));
+            assert_eq!((desk.selected(), desk.opened()), ((DONE, 1), None));
+            let key = desk.selected_key().to_string();
+            assert_eq!(
+                desk.click(place(at, right, down), 1000 + apart),
+                opens,
+                "{case}"
+            );
+            assert_eq!(desk.selected(), (DONE, 1), "{case}");
+            assert_eq!(desk.opened(), opens.then_some(key.as_str()), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_card_that_is_selected_already_opens_with_two_clicks_as_well() {
+        let mut desk = Desk::new(3);
+        let at = desk.card(BACKLOG, 0)[0];
+        assert!(!desk.click(at, 0));
+        assert!(desk.click(at, 100));
+        assert_eq!(desk.opened(), Some("S-1"));
+    }
+
+    #[test]
+    fn further_clicks_do_not_close_what_the_second_one_opened() {
+        let mut desk = Desk::new(3);
+        let at = desk.card(BACKLOG, 1)[0];
+        for (time, opened) in [
+            (0, None),
+            (100, Some("S-2")),
+            (200, Some("S-2")),
+            (300, Some("S-2")),
+            (400, Some("S-2")),
+        ] {
+            desk.click(at, time);
+            assert_eq!(desk.opened(), opened, "{time}");
+        }
+
+        // Once it is closed, the first click is a first click again.
+        desk.press(KeyCode::Esc);
+        desk.click(at, 500);
+        assert_eq!(desk.opened(), None);
+        desk.click(at, 600);
+        assert_eq!(desk.opened(), Some("S-2"));
+    }
+
+    #[test]
+    fn two_clicks_on_two_cards_only_select() {
+        let mut desk = Desk::new(3);
+        let (first, second) = (desk.card(BACKLOG, 1), desk.card(BACKLOG, 2));
+        // The last line of one is right above the first line of the other.
+        let border = [first[first.len() - 1], second[0]];
+        assert_eq!(border[0].1 + 1, border[1].1);
+        for (start, clicks) in [(0, border), (1000, [first[0], desk.card(DONE, 0)[0]])] {
+            desk.click(clicks[0], start);
+            assert_eq!(desk.selected(), (BACKLOG, 1));
+            desk.click(clicks[1], start + 50);
+            assert_ne!(desk.selected(), (BACKLOG, 1));
+            assert_eq!(desk.opened(), None);
+        }
+        // The second one counts as the first of the next two.
+        desk.click(border[1], 2000);
+        desk.click(border[0], 2050);
+        desk.click(border[0], 2100);
+        assert_eq!(desk.opened(), Some("S-2"));
+    }
+
+    /// The first click brings all of the card into view, so another one is at that place
+    /// when the second click comes.
+    #[test]
+    fn two_clicks_on_a_card_that_is_cut_off_open_that_one() {
+        for down in [0, 1] {
+            let mut desk = Desk::new(0);
+            for _ in 0..30 {
+                let item = sample_new_item("a title that is too long for one line of its card");
+                let item = desk.app.store.create_item(desk.app.board.id, &item, None);
+                item.expect("item");
+            }
+            desk.app.reload();
+            let whole = desk.card(BACKLOG, 0).len();
+            let rows = (0..30).filter(|row| !desk.card(BACKLOG, *row).is_empty());
+            let last = rows.last().expect("a card");
+            let cut = desk.card(BACKLOG, last);
+            assert!(cut.len() < whole, "{cut:?} of {whole} lines");
+            let (x, y) = cut[cut.len() - 1];
+
+            assert!(desk.click((x, y), 0));
+            assert_eq!(desk.selected(), (BACKLOG, last));
+            let key = desk.selected_key().to_string();
+            assert_eq!(desk.card(BACKLOG, last).len(), whole, "it has scrolled in");
+            desk.click((x, y + down), 100);
+            assert_eq!(desk.opened(), Some(key.as_str()), "{down} down");
+        }
+    }
+
+    #[test]
+    fn two_clicks_in_a_list_change_the_item_as_its_key_does() {
+        let entry = |desk: &Desk, row: usize| cells_of(&desk.app, Target::Entry(row), 80)[0];
+        let mut desk = Desk::new(3);
+        desk.press(KeyCode::Char('m'));
+        let options = &desk
+            .app
+            .view
+            .move_picker
+            .as_ref()
+            .expect("the list")
+            .options;
+        let ready = options.iter().position(|status| *status == Status::Ready);
+        let at = entry(&desk, ready.expect("the option"));
+        desk.click(at, 0);
+        assert_eq!(desk.app.view.active_modal(), Some(Modal::MovePicker));
+        desk.click(at, 100);
+        assert_eq!(desk.app.view.active_modal(), None);
+        let item = |desk: &Desk, key: &str| {
+            let item = desk.app.store.get_item(desk.app.board.id, key);
+            item.expect("read").expect("the item")
+        };
+        assert_eq!(item(&desk, "S-1").status, Status::Ready);
+        desk.app.reload();
+
+        // The dependencies stay open, and two more clicks take it away again.
+        desk.app.view.select(BACKLOG, 0);
+        let selected = desk.app.view.selected_item().expect("a card").id;
+        desk.press(KeyCode::Char('a'));
+        let at = entry(&desk, 1);
+        let picker = desk.app.view.dependency_picker.as_ref().expect("the list");
+        let other = picker.shown()[1].id;
+        for (time, expected) in [(1000, vec![other]), (2000, vec![])] {
+            desk.click(at, time);
+            desk.click(at, time + 100);
+            assert_eq!(desk.app.view.active_modal(), Some(Modal::Dependencies));
+            let dependencies = desk.app.view.dependencies.get(&selected);
+            assert_eq!(dependencies.cloned().unwrap_or_default(), expected);
+        }
+    }
+
+    #[test]
+    fn a_double_click_is_for_the_item_and_not_for_its_place() {
+        let mut desk = Desk::new(3);
+        let at = desk.card(BACKLOG, 1)[0];
+        desk.click(at, 0);
+        // Something more important comes in above it.
+        let mut item = sample_new_item("urgent");
+        item.priority = 1;
+        let board = desk.app.board.id;
+        desk.app
+            .store
+            .create_item(board, &item, None)
+            .expect("item");
+        desk.app.reload();
+        assert_eq!(desk.selected(), (BACKLOG, 2));
+        desk.click(at, 100);
+        assert_eq!(desk.opened(), Some("S-2"));
+        desk.press(KeyCode::Esc);
+
+        // Now it goes away itself.
+        let at = desk.card(BACKLOG, 2)[0];
+        desk.click(at, 1000);
+        let moved = desk.app.store.move_item(board, "S-2", Status::Ready);
+        moved.expect("move");
+        desk.app.reload();
+        desk.click(at, 1100);
+        assert_eq!((desk.selected_key(), desk.opened()), ("S-3", None));
+    }
+
+    #[test]
+    fn a_key_or_the_wheel_between_two_clicks_makes_them_two() {
+        let mut desk = Desk::new(3);
+        let at = desk.card(DONE, 0)[0];
+        desk.click(at, 0);
+        desk.press(KeyCode::Char('i'));
+        desk.click(at, 100);
+        assert_eq!(desk.opened(), None);
+
+        desk.click(at, 1000);
+        assert!(desk.mouse(ScrollDown, over(DONE), 1050));
+        assert_eq!(desk.selected(), (DONE, 1));
+        desk.click(at, 1100);
+        assert_eq!((desk.selected(), desk.opened()), ((DONE, 0), None));
+
+        // The other events of a mouse belong to clicking.
+        desk.click(at, 2000);
+        for kind in [Up(MouseButton::Left), Moved, Drag(MouseButton::Left)] {
+            assert!(!desk.mouse(kind, at, 2050));
+        }
+        desk.click(at, 2100);
+        assert!(desk.opened().is_some());
+    }
+
+    #[test]
+    fn a_double_click_counts_also_if_the_board_was_busy_in_between() {
+        for (after, opens) in [(400, true), (401, false)] {
+            let mut desk = Desk::new(3);
+            let at = desk.card(BACKLOG, 0)[0];
+            desk.click(at, 0);
+            let click = MouseEvent {
+                kind: Down(MouseButton::Left),
+                column: at.0,
+                row: at.1,
+                modifiers: KeyModifiers::NONE,
+            };
+            // It may have come at any time in between.
+            let came = Came {
+                after: desk.start + Duration::from_millis(after),
+                read: desk.start + Duration::from_secs(3),
+            };
+            desk.app.handle_mouse(click, came, SCREEN);
+            assert_eq!(desk.opened().is_some(), opens, "{after}");
+        }
+    }
+
+    #[test]
+    fn clicks_while_a_filter_is_typed_choose_and_open_a_card() {
+        let mut desk = Desk::new(3);
+        for key in "/s-".chars() {
+            desk.press(KeyCode::Char(key));
+        }
+        let at = desk.card(REVIEW, 1)[0];
+        desk.click(at, 0);
+        assert_eq!(desk.selected(), (REVIEW, 1));
+        assert!(desk.app.view.filter_mode);
+        assert_eq!(desk.app.view.filter, "s-");
+        // What is typed next goes on, and a filter without a match returns to that card.
+        desk.press(KeyCode::Char('x'));
+        assert!(desk.app.view.selected_item().is_none());
+        desk.press(KeyCode::Backspace);
+        assert_eq!(desk.selected(), (REVIEW, 1));
+
+        // So does one beside the cards.
+        desk.click(title(BACKLOG), 1000);
+        assert_eq!(desk.selected(), (BACKLOG, 0));
+        assert!(desk.app.view.filter_mode);
+        desk.press(KeyCode::Char('x'));
+        desk.press(KeyCode::Backspace);
+        assert_eq!(desk.selected(), (BACKLOG, 0));
+
+        // Two do what Enter does twice: end the input and open the card.
+        desk.click(at, 2000);
+        desk.click(at, 2100);
+        assert!(desk.opened().is_some() && !desk.app.view.filter_mode);
+        assert_eq!(desk.app.view.filter, "s-");
+    }
+
+    #[test]
+    fn a_click_leaves_the_result_of_the_last_action_and_a_double_click_does_not() {
+        let mut desk = Desk::new(3);
+        desk.app.view.error(status_text!("no item selected"));
+        let at = desk.card(DONE, 0)[0];
+        desk.click(at, 0);
+        assert_eq!(desk.app.view.status, "no item selected");
+        assert!(desk.app.view.status_is_error);
+        desk.click(at, 100);
+        assert_eq!(desk.app.view.status, "");
     }
 }

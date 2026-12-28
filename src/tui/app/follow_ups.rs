@@ -43,6 +43,14 @@ impl BoardView {
         let next = listed.iter().position(|it| it.id >= selected);
         next.or(listed.len().checked_sub(1))
     }
+
+    /// Select one, and bring it into view.
+    pub(super) fn show_follow_up(&mut self, id: i64) {
+        if let Some(list) = &mut self.follow_up_list {
+            list.selected = id;
+            list.show_selected.set(true);
+        }
+    }
 }
 
 impl App {
@@ -88,21 +96,14 @@ impl App {
         }
     }
 
-    pub(super) fn select_follow_up(&mut self, step: isize) {
+    fn select_follow_up(&mut self, step: isize) {
         let Some(selected) = self.view.selected_follow_up() else {
             return;
         };
         let listed = self.view.listed_follow_ups();
         let next = selected.saturating_add_signed(step).min(listed.len() - 1);
         let id = listed[next].id;
-        self.show_follow_up(id);
-    }
-
-    fn show_follow_up(&mut self, id: i64) {
-        if let Some(list) = &mut self.view.follow_up_list {
-            list.selected = id;
-            list.show_selected.set(true);
-        }
+        self.view.show_follow_up(id);
     }
 
     fn file_selected_follow_up(&mut self) {
@@ -137,7 +138,7 @@ impl App {
         };
         self.say_in_follow_ups(message);
         self.reload_follow_ups();
-        self.show_follow_up(id);
+        self.view.show_follow_up(id);
     }
 }
 

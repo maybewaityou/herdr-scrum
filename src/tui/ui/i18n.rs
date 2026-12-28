@@ -585,6 +585,11 @@ translations! {
         "end the input, keep the filter" => "结束输入，保留过滤",
         // More of the help
         "no key" => "未绑定",
+        "Mouse" => "鼠标",
+        "Wheel" => "滚轮",
+        "Click" => "单击",
+        "Double-click" => "双击",
+        "open / select" => "打开 / 确定",
         "Overlays" => "浮层",
         "All of them" => "所有浮层",
         "Review, merge" => "审核、合并",

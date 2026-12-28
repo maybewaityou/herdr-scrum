@@ -139,6 +139,8 @@ impl App {
     }
 
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        // A click before this key and one after it are not a double click.
+        self.last_click = None;
         let before = self.view.active_modal();
         self.dispatch_key(code, modifiers);
         if self.view.active_modal() != before {

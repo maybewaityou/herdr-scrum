@@ -14,7 +14,7 @@ use super::theme::{muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{keep_in_range, max_scroll};
 use crate::domain::{FollowUp, FollowUpState};
-use crate::tui::app::{BoardView, FollowUpsView};
+use crate::tui::app::{BoardView, FollowUpsView, Target};
 
 /// What became of it.
 fn state_text(follow_up: &FollowUp) -> String {
@@ -45,8 +45,8 @@ pub(super) fn item_origin(view: &BoardView, key: &str) -> Option<String> {
     Some(fill("follow-up #{} of {}", &values))
 }
 
-/// The list in lines of at most `width` columns, and which of them have the selected one.
-fn list_lines(view: &BoardView, width: usize) -> (Vec<Line<'static>>, Option<Range<usize>>) {
+/// The list in lines of at most `width` columns, and which of them each entry has.
+fn list_lines(view: &BoardView, width: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
     let listed = view.listed_follow_ups();
     let muted = Style::default().fg(muted_text());
     if listed.is_empty() {
@@ -56,11 +56,11 @@ fn list_lines(view: &BoardView, width: usize) -> (Vec<Line<'static>>, Option<Ran
             tr("No follow-up is open.")
         };
         let lines = wrapped([Line::from(Span::styled(text, muted))], width);
-        return (lines, None);
+        return (lines, Vec::new());
     }
 
     let selected = view.selected_follow_up();
-    let mut rows = None;
+    let mut entries = Vec::with_capacity(listed.len());
     let mut lines = Vec::new();
     for (index, follow_up) in listed.into_iter().enumerate() {
         let is_selected = Some(index) == selected;
@@ -81,14 +81,12 @@ fn list_lines(view: &BoardView, width: usize) -> (Vec<Line<'static>>, Option<Ran
             follow_up.item_title
         );
         lines.extend(hanging(blank.clone(), blank, &about, muted, width));
-        if is_selected {
-            rows = Some(first..lines.len());
-        }
+        entries.push(first..lines.len());
         lines.push(Line::from(""));
     }
     // The blank line is between them.
     lines.pop();
-    (lines, rows)
+    (lines, entries)
 }
 
 pub(super) fn draw_follow_ups(
@@ -102,8 +100,9 @@ pub(super) fn draw_follow_ups(
     let title = format!(" {} · {open} ", tr("Follow-ups"));
     let [content, footer] = report_popup(frame, title, false, area);
 
-    let (lines, selected) = list_lines(view, usize::from(content.width));
-    if let Some(selected) = &selected
+    let (lines, entries) = list_lines(view, usize::from(content.width));
+    let selected = view.selected_follow_up().and_then(|row| entries.get(row));
+    if let Some(selected) = selected
         && list.show_selected.take()
     {
         show_rows(&list.scroll, &lines, selected, content.height);
@@ -111,9 +110,17 @@ pub(super) fn draw_follow_ups(
     let max_scroll = max_scroll(&lines, content.height);
     let offset = keep_in_range(&list.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), content);
-    if let Some(selected) = &selected {
+    if let Some(selected) = selected {
         highlight_rows(frame, selected, offset, content);
     }
+    let mut targets = view.targets.borrow_mut();
+    for (line, row) in (usize::from(offset)..).zip(content.rows()) {
+        // Between two entries there is none.
+        if let Some(entry) = entries.iter().position(|lines| lines.contains(&line)) {
+            targets.add(row, Target::Entry(entry));
+        }
+    }
+    drop(targets);
 
     let message = list.message.as_deref().unwrap_or_default();
     let message = Span::styled(message.to_string(), Style::default().fg(yellow()));

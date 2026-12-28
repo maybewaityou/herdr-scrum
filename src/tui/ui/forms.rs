@@ -1,27 +1,33 @@
 //! Modal forms and the dropdown picker. `asks` stands for `BoardView::asks_to_discard`.
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, List, ListItem, ListState, Padding, Paragraph, Row, Table,
+    Block, BorderType, Borders, Cell, ListItem, Padding, Paragraph, Row, Table,
 };
 
 use super::i18n::{fill, tr, translate};
 use super::theme::{cyan, gray, green, muted_text};
 use super::wrap::wrapped;
 use super::{
-    active_style, active_text, centered_rect_fixed, clear_popup, discard_question, fit_line,
-    keep_in_range, max_scroll, padded, selection_style,
+    active_style, active_text, centered_rect_fixed, clear_popup, discard_question, draw_popup_list,
+    fit_line, keep_in_range, max_scroll, padded,
 };
 use crate::tui::app::{
-    Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
-    RenameForm, ReworkField, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
-    SprintMode, StartField, StartForm, StartMode,
+    BoardView, Dropdown, FormField, LinkField, LinkForm, Modal, NewItemField, NewItemForm,
+    NoteAction, NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField,
+    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode, Target,
 };
 
-pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, asks: bool, area: Rect) {
+pub(super) fn draw_new_item_modal(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &NewItemForm,
+    asks: bool,
+    area: Rect,
+) {
     let width = area.width.saturating_sub(8).min(100);
     let height = area.height.saturating_sub(4).min(13);
     let popup = centered_rect_fixed(width, height, area);
@@ -82,27 +88,34 @@ pub(super) fn draw_new_item_modal(frame: &mut Frame, form: &NewItemForm, asks: b
         ),
     ];
 
-    let table = Table::new(rows, [Constraint::Length(13), Constraint::Min(0)])
-        .header(form_header())
-        .column_spacing(2);
-    frame.render_widget(table, chunks[0]);
+    let fields = [
+        NewItemField::Title,
+        NewItemField::Kind,
+        NewItemField::Priority,
+        NewItemField::Sprint,
+        NewItemField::Points,
+        NewItemField::Labels,
+        NewItemField::Description,
+        NewItemField::Acceptance,
+    ]
+    .map(FormField::NewItem);
+    draw_fields(frame, view, &fields, rows, 13, chunks[0]);
 
     let create_style = if form.field == NewItemField::Create {
         active_style()
     } else {
         Style::default().fg(gray())
     };
-    let button = Paragraph::new(Line::from(Span::styled(
-        tr("[ Create item ]"),
-        create_style,
-    )))
-    .alignment(Alignment::Center)
-    .block(
-        Block::default()
-            .borders(Borders::TOP)
-            .border_type(BorderType::Rounded),
-    );
-    frame.render_widget(button, chunks[1]);
+    let line = Block::default()
+        .borders(Borders::TOP)
+        .border_type(BorderType::Rounded);
+    let button = Button {
+        field: FormField::NewItem(NewItemField::Create),
+        label: tr("[ Create item ]"),
+        style: create_style,
+    };
+    draw_button(frame, view, button, line.inner(chunks[1]));
+    frame.render_widget(line, chunks[1]);
 }
 
 fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
@@ -144,13 +157,12 @@ fn long_preview(text: &str) -> String {
     preview
 }
 
-pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) {
+pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Dropdown, area: Rect) {
     if dropdown.options.is_empty() {
         return;
     }
 
-    // The agent list is long; cap the popup and let ratatui scroll the list
-    // so the selected row stays visible.
+    // The agent list is long: the popup is no higher than the screen, and the list scrolls.
     let widest = dropdown
         .options
         .iter()
@@ -191,14 +203,11 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr(dropdown.title)));
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(selection_style());
-    let mut state = ListState::default().with_selected(Some(dropdown.selected));
-    frame.render_stateful_widget(list, popup, &mut state);
+    let (modal, selected) = (Modal::Dropdown, Some(dropdown.selected));
+    draw_popup_list(frame, view, modal, block, items, selected, popup);
 }
 
-pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
+pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartForm, area: Rect) {
     const FIELDS: u16 = 4;
     // What the items wait for needs more room than the fields.
     let margin = if form.plan.len() > 1 || form.only_queues() {
@@ -262,10 +271,8 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
             form.field == StartField::DryRun,
         ),
     ];
-    let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(form_header())
-        .column_spacing(2);
-    frame.render_widget(table, chunks[2]);
+    let fields = [StartField::Agent, StartField::DryRun].map(FormField::Start);
+    draw_fields(frame, view, &fields, rows, 10, chunks[2]);
 
     let button_style = if form.field == StartField::Start {
         active_style()
@@ -277,7 +284,12 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     } else {
         "[ Start ]"
     };
-    draw_button(frame, tr(button), button_style, chunks[3]);
+    let button = Button {
+        field: FormField::Start(StartField::Start),
+        label: tr(button),
+        style: button_style,
+    };
+    draw_button(frame, view, button, chunks[3]);
 }
 
 /// Which items start now and what the others wait for, in at most `room` lines. A single
@@ -310,7 +322,13 @@ fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'st
     lines
 }
 
-pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, asks: bool, area: Rect) {
+pub(super) fn draw_link_form(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &LinkForm,
+    asks: bool,
+    area: Rect,
+) {
     let width = area.width.saturating_sub(30).min(76);
     let popup = centered_rect_fixed(width, 9, area);
     let block = Block::default()
@@ -349,17 +367,26 @@ pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, asks: bool, are
             form.field == LinkField::Agent,
         ),
     ];
-    let table = Table::new(rows, [Constraint::Length(12), Constraint::Min(0)])
-        .header(form_header())
-        .column_spacing(2);
-    frame.render_widget(table, chunks[0]);
+    let fields = [
+        LinkField::Workspace,
+        LinkField::Tab,
+        LinkField::Pane,
+        LinkField::Agent,
+    ]
+    .map(FormField::Link);
+    draw_fields(frame, view, &fields, rows, 12, chunks[0]);
 
     let button_style = if form.field == LinkField::Link {
         active_style()
     } else {
         Style::default().fg(gray())
     };
-    draw_button(frame, tr("[ Link ]"), button_style, chunks[1]);
+    let button = Button {
+        field: FormField::Link(LinkField::Link),
+        label: tr("[ Link ]"),
+        style: button_style,
+    };
+    draw_button(frame, view, button, chunks[1]);
 }
 
 pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, asks: bool, area: Rect) {
@@ -417,10 +444,46 @@ fn draw_text_form(
     frame.render_widget(Paragraph::new(text).scroll((above, 0)), chunks[1]);
 }
 
+/// The rows of a form below its header, each of which a click selects. The labels take
+/// `label_width` columns.
+fn draw_fields(
+    frame: &mut Frame,
+    view: &BoardView,
+    fields: &[FormField],
+    rows: Vec<Row<'static>>,
+    label_width: u16,
+    area: Rect,
+) {
+    let mut targets = view.targets.borrow_mut();
+    for (field, row) in fields.iter().zip(area.rows().skip(1)) {
+        targets.add(row, Target::Field(*field));
+    }
+    let table = Table::new(rows, [Constraint::Length(label_width), Constraint::Min(0)])
+        .header(form_header())
+        .column_spacing(2);
+    frame.render_widget(table, area);
+}
+
 /// What submits a form, below its fields.
-fn draw_button(frame: &mut Frame, label: &'static str, style: Style, area: Rect) {
-    let button = Line::from(Span::styled(label, style));
-    frame.render_widget(Paragraph::new(button).alignment(Alignment::Center), area);
+struct Button {
+    field: FormField,
+    label: &'static str,
+    style: Style,
+}
+
+/// The label is in the middle of `area`. Only that can be clicked, and not what is next to it.
+fn draw_button(frame: &mut Frame, view: &BoardView, button: Button, area: Rect) {
+    let label = Line::from(Span::styled(button.label, button.style));
+    let width = u16::try_from(label.width()).unwrap_or(u16::MAX);
+    let left = (area.width / 2).saturating_sub(width / 2);
+    let place = Rect {
+        x: area.x + left,
+        width: width.min(area.width - left),
+        ..area
+    };
+    frame.render_widget(label, place);
+    let mut targets = view.targets.borrow_mut();
+    targets.add(place, Target::Field(button.field));
 }
 
 /// The text of an input that takes several lines, in lines of at most `width` columns.
@@ -437,6 +500,7 @@ fn line_count(lines: &[Line<'_>]) -> u16 {
 /// needs and scrolls beyond that.
 pub(super) fn draw_rework_form(
     frame: &mut Frame,
+    view: &BoardView,
     form: &ReworkForm,
     asks: bool,
     area: Rect,
@@ -488,13 +552,22 @@ pub(super) fn draw_rework_form(
     let last = max_scroll(&reason, chunks[1].height);
     let offset = keep_in_range(&form.scroll, last);
     frame.render_widget(Paragraph::new(reason).scroll((offset, 0)), chunks[1]);
+    // From border to border, like the fields of the other forms.
+    let place = chunks[1].outer(Margin::new(1, 0));
+    let field = Target::Field(FormField::Rework(ReworkField::Reason));
+    view.targets.borrow_mut().add(place, field);
 
     let button_style = if writing {
         Style::default().fg(gray())
     } else {
         active_style()
     };
-    draw_button(frame, tr("[ Return for rework ]"), button_style, chunks[3]);
+    let button = Button {
+        field: FormField::Rework(ReworkField::Send),
+        label: tr("[ Return for rework ]"),
+        style: button_style,
+    };
+    draw_button(frame, view, button, chunks[3]);
     last > 0
 }
 
@@ -521,7 +594,13 @@ pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, asks: bool,
     frame.render_widget(text, popup);
 }
 
-pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, asks: bool, area: Rect) {
+pub(super) fn draw_sprint_form(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &SprintForm,
+    asks: bool,
+    area: Rect,
+) {
     let (title, button) = match form.mode {
         SprintMode::StartNow => (tr("Start sprint"), tr("[ Start sprint ]")),
         SprintMode::PlanOnly => (tr("Plan sprint"), tr("[ Schedule sprint ]")),
@@ -558,21 +637,25 @@ pub(super) fn draw_sprint_form(frame: &mut Frame, form: &SprintForm, asks: bool,
         ),
         form_row("Mode", mode.to_string(), form.field == SprintField::Mode),
     ];
-    let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(form_header())
-        .column_spacing(2);
-    frame.render_widget(table, chunks[0]);
+    let fields = [SprintField::Days, SprintField::Goal, SprintField::Mode].map(FormField::Sprint);
+    draw_fields(frame, view, &fields, rows, 10, chunks[0]);
 
     let button_style = if form.field == SprintField::Start {
         active_style()
     } else {
         Style::default().fg(gray())
     };
-    draw_button(frame, button, button_style, chunks[1]);
+    let button = Button {
+        field: FormField::Sprint(SprintField::Start),
+        label: button,
+        style: button_style,
+    };
+    draw_button(frame, view, button, chunks[1]);
 }
 
 pub(super) fn draw_sprint_edit_form(
     frame: &mut Frame,
+    view: &BoardView,
     form: &SprintEditForm,
     asks: bool,
     area: Rect,
@@ -609,17 +692,25 @@ pub(super) fn draw_sprint_edit_form(
             form.field == SprintEditField::Goal,
         ),
     ];
-    let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
-        .header(form_header())
-        .column_spacing(2);
-    frame.render_widget(table, chunks[0]);
+    let fields = [
+        SprintEditField::Name,
+        SprintEditField::Days,
+        SprintEditField::Goal,
+    ]
+    .map(FormField::SprintEdit);
+    draw_fields(frame, view, &fields, rows, 10, chunks[0]);
 
     let button_style = if form.field == SprintEditField::Save {
         active_style()
     } else {
         Style::default().fg(gray())
     };
-    draw_button(frame, tr("[ Save sprint ]"), button_style, chunks[1]);
+    let button = Button {
+        field: FormField::SprintEdit(SprintEditField::Save),
+        label: tr("[ Save sprint ]"),
+        style: button_style,
+    };
+    draw_button(frame, view, button, chunks[1]);
 }
 
 #[cfg(test)]

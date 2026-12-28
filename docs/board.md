@@ -259,9 +259,30 @@ one at a time, and only quits when there is neither.
 
 ### Mouse, undo and refresh
 
-Mouse capture is enabled by default: a left click selects the card under the pointer, and
-the wheel or a trackpad scrolls what is under it. Set `[ui] mouse = false` to restore
-terminal text selection.
+Mouse capture is enabled by default. Set `[ui] mouse = false` to restore terminal text
+selection.
+
+A left click selects what is under the pointer, and a double click does what Enter does
+there:
+
+| Place | Click | Double click |
+|---|---|---|
+| A card | selects it | opens its full details |
+| The title of a column, or where it has no card | goes to the column, to the card you had selected there | nothing more |
+| A list in an overlay | selects the entry | moves the item, switches to the board, shows the sprint or takes the option |
+| The list of dependencies | selects the item | adds or removes it, like `Space` |
+| The list of follow-ups | selects the follow-up | nothing more |
+| A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
+| A button of a form | goes to it | submits the form |
+
+Clicks anywhere else change nothing: outside an overlay, on a question, a chart or a text.
+So a stray click never closes an overlay or loses what you have entered. For the second click
+of a double click you have 0.4 seconds, and it belongs to what the first one selected, even if
+that has scrolled away from under the pointer. A third click is a new one. While you type a
+filter, a click selects a card and you can go on typing; a double click ends the input and
+opens the card.
+
+The wheel or a trackpad scrolls what is under the pointer:
 
 - **A column**: the selection goes to it, to the card you had selected there, and up or down
   from there. It stops at the ends of the column and never goes on to another one. Over the

@@ -1,0 +1,483 @@
+//! Clicks in every overlay: one selects an entry or a field, two do what Enter does there,
+//! and nothing else on the screen reacts.
+
+use std::time::{Duration, Instant};
+
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Margin, Position, Rect};
+
+use super::modal_hints::tests::{MODALS, open, opened};
+use super::selection_tests::{drawn, entry, inside_frame, selection_lists};
+use super::test_support::*;
+use super::wheel_tests::{Content, content};
+use super::{draw, status_text};
+use crate::tui::app::test_support::{SCREEN, click_on, test_app, turn_wheel};
+use crate::tui::app::{App, BoardView, Modal};
+
+/// Not high enough for all entries of the longer lists.
+const LOW: Rect = Rect::new(0, 0, 80, 8);
+
+/// The board below an overlay, and a hand on the mouse.
+struct Desk {
+    app: App,
+    modal: Modal,
+    screen: Rect,
+    now: Instant,
+}
+
+impl Desk {
+    fn new(modal: Modal, view: BoardView, screen: Rect) -> Self {
+        let mut app = test_app();
+        app.view = view;
+        let now = Instant::now();
+        Self {
+            app,
+            modal,
+            screen,
+            now,
+        }
+    }
+
+    /// The first of two clicks, or one that has nothing to do with those before it.
+    fn click(&mut self, at: Position) -> bool {
+        self.now += Duration::from_secs(1);
+        click_on(&mut self.app, self.screen, at.into(), self.now)
+    }
+
+    /// The second one of a double click.
+    fn click_again(&mut self, at: Position) -> bool {
+        self.now += Duration::from_millis(200);
+        click_on(&mut self.app, self.screen, at.into(), self.now)
+    }
+
+    fn press(&mut self, code: KeyCode) {
+        self.app.handle_key(code, KeyModifiers::NONE);
+    }
+
+    /// The overlay as it is on the screen, whose last line is the footer.
+    fn overlay(&self) -> Buffer {
+        let height = self.screen.height - 1;
+        let area = Rect {
+            height,
+            ..self.screen
+        };
+        drawn(&self.app.view, self.modal, area)
+    }
+
+    /// The selected entry of the list.
+    fn selected(&self) -> usize {
+        match content(&self.app.view, self.modal) {
+            Content::List(row, _) => row,
+            other => panic!("{:?} has {other:?}", self.modal),
+        }
+    }
+
+    /// Everything that a key or a click can bring about here: the screen, what is open,
+    /// and what the board has to do before it draws again.
+    fn outcome(&mut self) -> String {
+        let Rect { width, height, .. } = self.screen;
+        let cells = screen_cells(width, height, |frame| draw(frame, &self.app.view));
+        let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+        format!(
+            "{}\n{:?} {:?} {:?} {} {}",
+            rows.join("\n"),
+            self.app.view.open_modals(),
+            self.app.take_long_text_request(),
+            self.app.take_edit_request(),
+            self.app.reload_requested,
+            self.app.should_quit,
+        )
+    }
+}
+
+/// The lists that the keys choose an entry in for something. That of the Retrospective is
+/// part of a text.
+fn lists(screen: Rect, start: impl Fn(usize) -> usize) -> Vec<(Desk, Vec<String>)> {
+    let lists = selection_lists().into_iter();
+    let lists = lists.filter(|list| list.modal != Modal::Retro);
+    let desks = lists.map(|mut list| {
+        list.select(start(list.texts.len()));
+        (Desk::new(list.modal, list.view, screen), list.texts)
+    });
+    desks.collect()
+}
+
+/// Every place in a list, with its first entry selected and its last one, so that it is
+/// scrolled down as far as it goes.
+#[test]
+fn a_click_selects_the_entry_under_the_pointer_wherever_that_is() {
+    let first: fn(usize) -> usize = |_| 0;
+    let last: fn(usize) -> usize = |entries| entries - 1;
+    for screen in [SCREEN, LOW] {
+        let mut scrolled = 0;
+        for start in [first, last] {
+            for (mut desk, texts) in lists(screen, start) {
+                let mut clicked = vec![0; texts.len()];
+                let inside = inside_frame(&desk.overlay());
+                for row in inside.rows() {
+                    for x in [row.left(), row.left() + row.width / 2, row.right() - 1] {
+                        let at = Position::new(x, row.y);
+                        // This one may have scrolled it.
+                        let before = desk.overlay();
+                        let rows_of = |text: &String| entry(&before, text);
+                        let under = texts.iter().position(|text| rows_of(text).contains(&row));
+                        let selected = desk.selected();
+                        let changed = desk.click(at);
+                        let case = format!("{:?}, {screen}, {at}", desk.modal);
+                        assert_eq!(desk.selected(), under.unwrap_or(selected), "{case}");
+                        assert_eq!(desk.app.view.active_modal(), Some(desk.modal), "{case}");
+                        let Some(under) = under else {
+                            assert!(!changed, "{case}");
+                            continue;
+                        };
+                        clicked[under] += 1;
+                        // It stays under the pointer. Only one that is cut off moves.
+                        if desk.modal != Modal::FollowUps {
+                            assert_eq!(changed, under != selected, "{case}");
+                            let now = entry(&desk.overlay(), &texts[under]);
+                            assert_eq!(now, rows_of(&texts[under]), "{case}");
+                        }
+                    }
+                }
+                let case = format!("{:?}, {screen}: {clicked:?}", desk.modal);
+                assert!(clicked.iter().any(|clicks| *clicks > 0), "{case}");
+                let lines = match desk.modal {
+                    Modal::Boards => 2,
+                    Modal::FollowUps => 3,
+                    _ => 1,
+                };
+                assert!(clicked.iter().any(|clicks| *clicks >= 3 * lines), "{case}");
+                if screen == SCREEN && desk.modal != Modal::FollowUps {
+                    assert!(!clicked.contains(&0), "{case}");
+                }
+                if start(texts.len()) > 0 && clicked[0] == 0 {
+                    scrolled += 1;
+                }
+            }
+        }
+        if screen == LOW {
+            assert!(scrolled >= 3, "{scrolled} lists were scrolled");
+        }
+    }
+}
+
+#[test]
+fn an_entry_that_is_cut_off_comes_into_view_as_a_whole() {
+    let mut lists = lists(Rect::new(0, 0, 80, 24), |_| 0).into_iter();
+    let list = lists.find(|(desk, _)| desk.modal == Modal::FollowUps);
+    let (mut desk, texts) = list.expect("the list of Follow-ups");
+    let whole = entry(&desk.overlay(), &texts[0]).len();
+    let cut = entry(&desk.overlay(), &texts[1]);
+    assert!((1..whole).contains(&cut.len()), "{cut:?} of {whole}");
+    assert!(desk.click(cut[0].as_position()));
+    assert_eq!(desk.selected(), 1);
+    assert_eq!(entry(&desk.overlay(), &texts[1]).len(), whole);
+
+    // The wheel or a key can leave it cut off, and then it is selected already.
+    let list = desk.app.view.follow_up_list.as_ref().expect("the list");
+    list.scroll.set(0);
+    let cut = entry(&desk.overlay(), &texts[1]);
+    assert!((1..whole).contains(&cut.len()), "{cut:?} of {whole}");
+    assert!(desk.click(cut[0].as_position()));
+    assert_eq!(entry(&desk.overlay(), &texts[1]).len(), whole);
+}
+
+#[test]
+fn a_list_that_opens_again_starts_at_its_top() {
+    let list = |screen| {
+        let mut lists = lists(screen, |entries| entries - 1).into_iter();
+        let list = lists.find(|(desk, _)| desk.modal == Modal::SprintHistory);
+        list.expect("the list of sprints")
+    };
+    let (mut desk, texts) = list(LOW);
+    desk.outcome();
+    assert!(entry(&desk.overlay(), &texts[0]).is_empty(), "scrolled");
+    desk.press(KeyCode::Esc);
+    desk.outcome();
+    open(&mut desk.app.view, Modal::SprintHistory);
+    desk.outcome();
+    assert!(!entry(&desk.overlay(), &texts[0]).is_empty());
+
+    // With more room it shows all that fits.
+    let (mut desk, texts) = list(LOW);
+    desk.outcome();
+    desk.screen = SCREEN;
+    desk.outcome();
+    assert!(!entry(&desk.overlay(), &texts[0]).is_empty());
+}
+
+#[test]
+fn two_clicks_on_an_entry_do_what_its_key_does() {
+    // Nothing is selected in it, and the last one is.
+    for start in [0, 1] {
+        let by_mouse = lists(SCREEN, |_| start).into_iter();
+        for ((mut mouse, texts), (mut keys, _)) in by_mouse.zip(lists(SCREEN, |_| 1)) {
+            let modal = mouse.modal;
+            let rows = entry(&mouse.overlay(), &texts[1]);
+            let (first, last) = (rows[0], rows[rows.len() - 1]);
+            assert_eq!(
+                mouse.click(first.as_position()),
+                start != 1 || modal == Modal::FollowUps
+            );
+            let selected = mouse.outcome();
+            assert_eq!(selected, keys.outcome(), "{modal:?}");
+
+            // On another line of the same entry, if it is right below.
+            let again = Position::new(first.x + 1, last.y.min(first.y + 1));
+            let does_something = modal != Modal::FollowUps;
+            assert_eq!(mouse.click_again(again), does_something, "{modal:?}");
+            match modal {
+                Modal::Dependencies => keys.press(KeyCode::Char(' ')),
+                Modal::FollowUps => {}
+                _ => keys.press(KeyCode::Enter),
+            }
+            let result = mouse.outcome();
+            assert_eq!(result, keys.outcome(), "{modal:?}");
+            assert_eq!(result != selected, does_something, "{modal:?}");
+            let stays = matches!(modal, Modal::Dependencies | Modal::FollowUps);
+            assert_eq!(mouse.app.view.open_modals().contains(&modal), stays);
+        }
+    }
+}
+
+#[test]
+fn two_clicks_on_two_entries_only_select() {
+    for (mut desk, texts) in lists(SCREEN, |_| 3) {
+        let overlay = desk.overlay();
+        let place = |index: usize| entry(&overlay, &texts[index])[0].as_position();
+        let modal = desk.modal;
+        desk.click(place(0));
+        desk.click_again(place(1));
+        assert_eq!(desk.selected(), 1, "{modal:?}");
+        assert_eq!(desk.app.view.active_modal(), Some(modal));
+        desk.click_again(place(0));
+        assert_eq!(desk.selected(), 0, "{modal:?}");
+        assert_eq!(desk.app.view.active_modal(), Some(modal));
+    }
+}
+
+/// What two clicks on a field do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Twice {
+    /// The same as Enter there.
+    Enter,
+    /// No more than one: text is typed right into it.
+    Nothing,
+}
+
+use Twice::{Enter, Nothing};
+
+/// Every form with its fields as they are on the screen, in the order of Tab.
+const FORMS: [(Modal, &[(&str, Twice)]); 6] = [
+    (
+        Modal::NewItem,
+        &[
+            ("Title", Nothing),
+            ("Kind", Enter),
+            ("Priority", Enter),
+            ("Sprint", Enter),
+            ("Points", Nothing),
+            ("Labels", Nothing),
+            ("Description", Enter),
+            ("Acceptance", Enter),
+            ("[ Create item ]", Enter),
+        ],
+    ),
+    (
+        Modal::StartForm,
+        &[("Agent", Enter), ("Dry run", Enter), ("[ Start ]", Enter)],
+    ),
+    (
+        Modal::LinkForm,
+        &[
+            ("Workspace", Nothing),
+            ("Tab", Nothing),
+            ("Pane", Nothing),
+            ("Agent", Nothing),
+            ("[ Link ]", Enter),
+        ],
+    ),
+    (
+        Modal::ReworkForm,
+        &[("type the reason", Enter), ("[ Return for rework ]", Enter)],
+    ),
+    (
+        Modal::SprintForm,
+        &[
+            ("Days", Nothing),
+            ("Goal", Nothing),
+            ("Mode", Enter),
+            ("[ Start sprint ]", Enter),
+        ],
+    ),
+    (
+        Modal::SprintEditForm,
+        &[
+            ("Name", Nothing),
+            ("Days", Nothing),
+            ("Goal", Nothing),
+            ("[ Save sprint ]", Enter),
+        ],
+    ),
+];
+
+/// The cells of a form that belong to the field called `name`: the whole row, or only the
+/// label of a button.
+fn field(buffer: &Buffer, name: &str) -> Vec<Position> {
+    let is_its_row = |row: &Rect| {
+        let symbols = row.positions().map(|at| buffer[at].symbol());
+        symbols.collect::<String>().contains(name)
+    };
+    let mut rows = inside_frame(buffer).rows().filter(is_its_row);
+    let row = rows.next().unwrap_or_else(|| panic!("no {name}"));
+    assert_eq!(rows.next(), None, "{name}");
+    let cells = row.positions();
+    if !name.starts_with('[') {
+        return cells.collect();
+    }
+    let is_blank = |at: &Position| buffer[*at].symbol() == " ";
+    let label = cells.skip_while(is_blank).take(name.len());
+    label.collect()
+}
+
+fn form(modal: Modal) -> Desk {
+    let mut desk = Desk::new(modal, opened(modal), SCREEN);
+    // Keys clear what the last action has left, and clicks do not.
+    desk.app.view.status = Default::default();
+    if modal == Modal::NewItem {
+        desk.app.handle_paste("重试上传");
+    }
+    desk
+}
+
+#[test]
+fn a_click_on_a_field_goes_there_and_a_second_one_does_what_enter_does() {
+    for (modal, fields) in FORMS {
+        for (index, (name, twice)) in fields.iter().enumerate() {
+            let cells = field(&form(modal).overlay(), name);
+            let places = [cells[0], cells[cells.len() / 2], cells[cells.len() - 1]];
+            // From the first field and from the last one.
+            for (at, back) in places.into_iter().flat_map(|at| [(at, false), (at, true)]) {
+                let case = format!("{modal:?}, {name}, {at}");
+                let (mut mouse, mut keys) = (form(modal), form(modal));
+                if back {
+                    mouse.press(KeyCode::BackTab);
+                }
+                (0..index).for_each(|_| keys.press(KeyCode::Tab));
+
+                let is_there = index == if back { fields.len() - 1 } else { 0 };
+                assert_eq!(mouse.click(at), !is_there, "{case}");
+                let focused = mouse.outcome();
+                assert_eq!(focused, keys.outcome(), "{case}");
+
+                assert_eq!(mouse.click_again(at), *twice == Enter, "{case}");
+                if *twice == Enter {
+                    keys.press(KeyCode::Enter);
+                }
+                let result = mouse.outcome();
+                assert_eq!(result, keys.outcome(), "{case}");
+                assert_eq!(result != focused, *twice == Enter, "{case}");
+            }
+        }
+    }
+}
+
+/// The rows without a field, and what is next to a button.
+#[test]
+fn a_click_beside_the_fields_leaves_the_form_as_it_is() {
+    for (modal, fields) in FORMS {
+        let mut desk = form(modal);
+        desk.press(KeyCode::Tab);
+        let buffer = desk.overlay();
+        let names = fields.iter().map(|(name, _)| *name);
+        // While it is empty, the reason has all lines above the button.
+        let mut fields: Vec<_> = names.flat_map(|name| field(&buffer, name)).collect();
+        let inside = inside_frame(&buffer);
+        if modal == Modal::ReworkForm {
+            let reason = Rect {
+                y: fields[0].y,
+                height: inside.height - 3,
+                ..inside
+            };
+            fields.extend(reason.positions());
+        }
+        let before = desk.outcome();
+        let beside = inside.outer(Margin::new(1, 1)).positions();
+        let mut places = 0;
+        for at in beside.filter(|at| !fields.contains(at)) {
+            assert!(!desk.click(at), "{modal:?} {at}");
+            assert!(!desk.click_again(at), "{modal:?} {at}");
+            places += 1;
+        }
+        assert!(places > 100, "{modal:?}: {places}");
+        assert_eq!(desk.outcome(), before, "{modal:?}");
+    }
+}
+
+#[test]
+fn a_third_click_does_not_choose_in_the_list_that_the_second_one_opened() {
+    let mut desk = form(Modal::NewItem);
+    // Its list covers the field.
+    let at = field(&desk.overlay(), "Sprint")[0];
+    let value = |desk: &Desk| format!("{:?}", desk.app.view.new_item);
+    desk.click(at);
+    let before = value(&desk);
+    desk.click_again(at);
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::Dropdown));
+    desk.click_again(at);
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::Dropdown));
+    assert_eq!(value(&desk), before);
+}
+
+/// The first Esc only asks whether to give up what was typed.
+#[test]
+fn a_click_on_a_field_goes_on_with_a_form_that_asks_to_discard_it() {
+    let mut desk = form(Modal::NewItem);
+    let at = field(&desk.overlay(), "Title")[0];
+    desk.press(KeyCode::Esc);
+    assert!(desk.app.view.asks_to_discard);
+    // It is in this field already.
+    assert!(desk.click(at));
+    assert!(!desk.app.view.asks_to_discard);
+    desk.press(KeyCode::Esc);
+    let form = desk.app.view.new_item.as_ref().expect("asked again");
+    assert_eq!(form.title, "重试上传");
+}
+
+/// An overlay in which a click has to hit something for anything to happen.
+fn reacts(modal: Modal) -> bool {
+    FORMS.iter().any(|(form, _)| *form == modal)
+        || (selection_lists().iter()).any(|list| list.modal == modal && modal != Modal::Retro)
+}
+
+#[test]
+fn clicks_on_nothing_change_nothing() {
+    let mut views: Vec<_> = MODALS.map(|modal| (modal, opened(modal))).into();
+    // The first one has no actions.
+    let retro = selection_lists().into_iter();
+    let retro = retro.filter(|list| list.modal == Modal::Retro);
+    views.extend(retro.map(|list| (list.modal, list.view)));
+    let left = MouseEventKind::Down(MouseButton::Left);
+    for (modal, view) in views {
+        let mut desk = Desk::new(modal, view, SCREEN);
+        // What the human has typed, and is asked about.
+        desk.app.handle_paste("7");
+        desk.app.view.info(status_text!("no item selected"));
+        desk.app.view.asks_to_discard = true;
+        desk.outcome();
+        let overlay = reacts(modal).then(|| inside_frame(&desk.overlay()).outer(Margin::new(1, 1)));
+        let before = format!("{:?}", desk.app.view);
+        for at in SCREEN.positions() {
+            if overlay.is_some_and(|overlay| overlay.contains(at)) {
+                continue;
+            }
+            desk.now += Duration::from_secs(1);
+            for _ in 0..2 {
+                let changed = turn_wheel(&mut desk.app, left, at.into(), desk.now);
+                assert!(!changed, "{modal:?} {at}");
+            }
+        }
+        assert_eq!(format!("{:?}", desk.app.view), before, "{modal:?}");
+    }
+}

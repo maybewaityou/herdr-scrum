@@ -15,6 +15,7 @@ use super::forms::{
     RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
+use super::targets::Targets;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, QueuedStart,
@@ -478,6 +479,14 @@ pub struct BoardView {
     /// The item id selected last in each column that the selection has left.
     pub last_selected: HashMap<BoardColumn, i64>,
     pub column_scroll: RefCell<HashMap<BoardColumn, ColumnScroll>>,
+    /// The first entry on the screen in the list of each open overlay. Drawing keeps the
+    /// selected one in view. Two lists that scroll in their own way have it elsewhere:
+    /// [`DependencyPicker::top`] and [`FollowUpsView::scroll`].
+    pub list_tops: RefCell<HashMap<Modal, usize>>,
+    /// What a click can hit in the last frame.
+    pub targets: RefCell<Targets>,
+    /// The terminal reports the mouse, so the help explains it.
+    pub mouse: bool,
     pub pending_done: Option<String>,
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
@@ -564,7 +573,7 @@ pub struct BoardView {
 }
 
 /// An overlay that takes over the keyboard while open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
     PlannerPreview,
     Planner,
@@ -1215,6 +1224,17 @@ impl BoardView {
         if column != self.selected_col && column < self.columns().len() {
             self.select(column, self.last_selected_row(column));
         }
+    }
+
+    /// The human points at a column: go to the item that was selected there last. In the
+    /// column that is selected already, that is the selected one.
+    pub fn choose_column(&mut self, column: usize) {
+        let row = if column == self.selected_col {
+            self.selected_row
+        } else {
+            self.last_selected_row(column)
+        };
+        self.select(column, row);
     }
 
     /// Go `step` cards down in a column, from the one that is or was selected there, and

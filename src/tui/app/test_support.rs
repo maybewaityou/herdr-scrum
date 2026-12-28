@@ -4,10 +4,13 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
-use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 
 use super::App;
+use super::targets::Target;
 use super::view::{BoardColumn, BoardView};
 use crate::config::{Config, TEST_HERDR_BIN};
 use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
@@ -16,6 +19,7 @@ use crate::service::{EditedText, StartOutcome};
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::test_script::write_script;
 use crate::tui::input::Came;
+use crate::tui::ui;
 
 pub(super) fn status_columns(statuses: &[Status]) -> Vec<BoardColumn> {
     statuses.iter().copied().map(BoardColumn::Status).collect()
@@ -51,6 +55,28 @@ pub(in crate::tui) fn turn_wheel(
         read: at,
     };
     app.handle_mouse(mouse, came, SCREEN)
+}
+
+/// The board draws before it waits for the next event.
+fn draw(app: &App, screen: Rect) {
+    let backend = TestBackend::new(screen.width, screen.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let frame = terminal.draw(|frame| ui::draw(frame, &app.view));
+    frame.expect("draw");
+}
+
+/// Where a click hits `target` on [`SCREEN`]: the cells in this column, from top to bottom.
+pub(super) fn cells_of(app: &App, target: Target, column: u16) -> Vec<(u16, u16)> {
+    draw(app, SCREEN);
+    let targets = app.view.targets.borrow();
+    let rows = (0..SCREEN.height).filter(|row| targets.at(column, *row) == Some(target));
+    rows.map(|row| (column, row)).collect()
+}
+
+/// Press the left button on what the board shows on a screen of this size.
+pub(in crate::tui) fn click_on(app: &mut App, screen: Rect, at: (u16, u16), time: Instant) -> bool {
+    draw(app, screen);
+    turn_wheel(app, MouseEventKind::Down(MouseButton::Left), at, time)
 }
 
 /// A Herdr whose only agent, in `pane`, has this status. The current thread uses

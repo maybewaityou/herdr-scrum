@@ -73,7 +73,7 @@ impl SelectionList {
     }
 }
 
-fn drawn(view: &BoardView, modal: Modal, screen: Rect) -> Buffer {
+pub(super) fn drawn(view: &BoardView, modal: Modal, screen: Rect) -> Buffer {
     frame_buffer(screen, |frame| {
         draw_modal(frame, view, modal, screen);
     })
@@ -174,7 +174,7 @@ pub(super) fn selection_lists() -> Vec<SelectionList> {
 }
 
 /// The area inside the frame of the only overlay.
-fn inside_frame(buffer: &Buffer) -> Rect {
+pub(super) fn inside_frame(buffer: &Buffer) -> Rect {
     let corner = |symbol: &str| {
         let mut positions = buffer.area.positions();
         let at = positions.find(|at| buffer[*at].symbol() == symbol);
@@ -186,7 +186,7 @@ fn inside_frame(buffer: &Buffer) -> Rect {
 }
 
 /// The rows of the entry with `text`, from one border of the frame to the other.
-fn entry(buffer: &Buffer, text: &str) -> Vec<Rect> {
+pub(super) fn entry(buffer: &Buffer, text: &str) -> Vec<Rect> {
     let has_text = |row: &Rect| {
         let symbols = row.positions().map(|at| buffer[at].symbol());
         symbols.collect::<String>().contains(text)
