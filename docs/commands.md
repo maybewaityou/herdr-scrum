@@ -26,6 +26,11 @@ without `--board` use that board instead, wherever you are.
 
 Run `herdr-scrum --help` for the full command list.
 
+A command finishes its work even if nobody reads all of its output, as with
+`herdr-scrum doctor | head -1`, and its exit status only tells whether the work was done.
+If the output cannot be written for another reason, such as a full disk, the command also
+finishes its work, but then reports an error.
+
 ```bash
 # Board (press ? for the full key binding reference · q quit · hjkl nav ·
 #        y your turn · o all boards · n new · s start · f focus · v review ·
@@ -73,7 +78,7 @@ herdr-scrum item move S-1 done --force  # skip merge/cleanup and accept immediat
 # Dependencies: S-2 waits for S-1
 herdr-scrum item depend S-2 --on S-1
 herdr-scrum item undepend S-2 --on S-1
-herdr-scrum item list --ready            # Ready items with no open blockers
+herdr-scrum item list --ready            # Ready items that are free to be worked on
 herdr-scrum item move S-2 in-progress --force   # override the guard
 
 # Bulk move (one transaction) and manual order within a priority group
@@ -251,6 +256,13 @@ same, except in Done, which the board sorts by completion time.
 `--priority`, `--text` (key, title, description, acceptance, external ref, labels) and
 `--limit`.
 
+`item list --ready` shows the Ready items that are free to be worked on: their
+[blockers](#dependencies) are all finished, and they are not in the [start
+queue](working-with-agents.md#items-that-start-by-themselves). `--status ready` shows all of
+them. The column `START` says `queued` for an item in the start queue and `starting` while
+its agent is being started; with `--json`, every item has the same `queued_start` as in
+`item show --json`, which is `null` outside the queue.
+
 ### Dependencies
 
 `item depend` records a static blocker relationship between two items. Moving an item to
@@ -258,13 +270,12 @@ In Progress or starting it is refused while any blocker is not Done or Cancelled
 `--force` overrides the guard in the CLI, and a [queued
 start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done. You
 can still accept such an item;
-[Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you. `item
-list --ready` shows Ready items whose blockers are all finished. Self-dependencies,
-duplicate edges and cycles are rejected. This is separate from the runtime `Blocked`
-status: a dependency is a planning relationship, not an agent or human block. `item show`
-reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
-directions in the details panel, and refuses the `m` move to In Progress while a blocker
-is open.
+[Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you.
+Self-dependencies, duplicate edges and cycles are rejected. This is separate from the runtime
+`Blocked` status: a dependency is a planning relationship, not an agent or human block.
+`item show` reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists
+both directions in the details panel, and refuses the `m` move to In Progress while a
+blocker is open.
 
 In the TUI, `a` does the same for the selected item. It lists the other items of the
 board with key, status and title: first what the item depends on already, then the

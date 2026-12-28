@@ -1,3 +1,8 @@
+// First, because the macros that it defines replace those of the standard library only in
+// what comes after it.
+#[macro_use]
+mod output;
+
 mod cli;
 mod commands;
 mod config;
@@ -13,7 +18,10 @@ mod tui;
 use clap::Parser;
 
 fn main() -> anyhow::Result<()> {
-    let cli = cli::Cli::parse();
+    output::finish(run(cli::Cli::parse()))
+}
+
+fn run(cli: cli::Cli) -> anyhow::Result<()> {
     // Load the plugin config once per operation and hand it down. Restore
     // needs none. Doctor and watch load it themselves, to report parse errors
     // instead of going on with the defaults.

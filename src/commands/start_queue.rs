@@ -12,6 +12,7 @@ use super::sync::print_notices;
 use crate::cli::{ItemStartArgs, ItemStartQueuedArgs, ItemUnqueueArgs};
 use crate::config::Config;
 use crate::domain::{Board, Item, QueuedStart};
+use crate::output;
 use crate::service::auto_review::Progress;
 use crate::service::{
     QueuedAgent, StartOptions, StartOutcome, StartUpdate, cancel_start, preview_starts, queue,
@@ -174,7 +175,7 @@ pub fn unqueue(args: ItemUnqueueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 pub fn start_queued(args: ItemStartQueuedArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let out = &mut std::io::stdout();
+    let out = &mut output::stdout();
     start_queue::run_turn(&mut store, &board, ctx.config, &args.key, args.id, out)
 }
 

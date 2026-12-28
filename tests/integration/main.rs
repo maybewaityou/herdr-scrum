@@ -53,6 +53,7 @@ mod sync;
 mod tables;
 mod theme;
 mod unmerged;
+mod unread_output;
 mod unsaved;
 mod version;
 mod waiting_at_start;

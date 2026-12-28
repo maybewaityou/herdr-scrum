@@ -271,6 +271,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `item list` says which items are in the start queue: the new column `START` has `queued`, or
+  `starting` while the agent is being started, and every item in `--json` has the
+  `queued_start` of `item show --json`. `item list --ready` leaves these items out, because an
+  agent that looks for work could claim one, which took it out of the queue. `--status ready`
+  still lists them. The columns stay aligned next to an item of the kind `improvement`.
 - `s` on the board queues marked items that cannot start yet instead of refusing all of them,
   and says before you confirm which start now and what the others wait for. It keeps to
   `[wip_limits] in_progress`, which used to be only a warning there; `item start` without
@@ -486,6 +491,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command whose output is cut off, as with `herdr-scrum doctor | head -1`, no longer crashes
+  with `failed printing to stdout: Broken pipe` and exit status 101. It prints nothing more,
+  but finishes its work, and its exit status only tells whether that was done. Before, an
+  `item finalize finish` that nobody read merged the item, but left its workspace open and did
+  not start the next merge. `sync --watch` ends after the poll in which it notices. If the
+  output cannot be written for another reason, such as a full disk, the command also finishes
+  its work first, and then reports an error and fails.
 - Items that are started at the same time no longer fail now and then with `failed to read
   .git/worktrees/.../commondir`. Git can stumble over a worktree that another start has only
   half created, so one worktree of a repository is created at a time, also by different
@@ -493,6 +505,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The end of a merge no longer closes the workspace of the board together with every tab in
   it. That happened if the Finalizer was the first to need that workspace, because the one of
   the item had been closed: Herdr then takes it for the workspace of the item's worktree.
+- `item review cancel` on an item that you accepted and that waits in the merge queue says
+  so, and that `item finalize cancel` takes it out of the queue. It said `has no pending
+  review`, which did not help. The item keeps its place, as before. For an item that
+  `auto_done` accepted the command still works.
 - Long lines of the help are no longer cut off, such as the one for `d`.
 - A filter (`/`) selects what it finds, also in another column, so that Enter opens it. The
   selection used to stay in its column, where nothing was selected if nothing matched. An

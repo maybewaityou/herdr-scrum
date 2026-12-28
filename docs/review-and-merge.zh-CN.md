@@ -172,7 +172,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 - 卡片、详情、`item show` 和 `item finalize show` 显示「排队等待合并 · 前面 2 项」或「排队等待合并 · 下一项」(命令行里是 `queued to be merged · 2 ahead` 和 `· next`)。`--json` 里这一轮的 `state` 是 `queued`,`ahead` 是前面还有几项。工作项留在 Review,但不算[轮到你](board.zh-CN.md#轮到你),也不发通知。
 - 前一项合并完成、失败或被取消后,轮到下一项。正在合并的一项停下来等你时也让出位置:收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)、停在审批上,或者已经不在。它之后仍然可以继续,`finish` 会照常检查基础分支有没有新提交。
-- 要取消排队,在工作项上按 `d`,再按 `c` 和 `y`,或者运行 `item finalize cancel`。它留在 Review,正在进行的合并不受影响。工作项被退回、移走、归档、重新请人审核,或者它的 Agent 再次报告完工时,也会离开队列。
+- 要取消排队,在工作项上按 `d`,再按 `c` 和 `y`,或者运行 `item finalize cancel`。它留在 Review,正在进行的合并不受影响。由 `auto_done` 接受的工作项也可以用 `item review cancel` 取消排队;你自己接受的,这个命令不会撤销,只会报错并提示改用 `item finalize cancel`。工作项被退回、移走、归档、重新请人审核,或者它的 Agent 再次报告完工时,也会离开队列。
 - 你接受的工作项,轮到时是什么样就合并什么。`auto_done` 接受的会先[再检查一次](#自动接受automatic-acceptance)。
 - 收尾 Agent 启动失败时,工作项留在 Review,历史里写明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),后面的一项接着开始。
 - 不需要打开看板;关掉 Herdr 或重启电脑也不会改变队列。结束一次合并的命令会接着启动下一项,在工作项旁边的 Herdr 标签页里进行,做完自动关闭。收尾 Agent 的沙箱让这个命令访问不到 Herdr 时,由下一次同步来做。
@@ -240,7 +240,7 @@ auto_done = false
 - 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
 - <a id="unmerged"></a>不改工作项的代码就无法合并时,它会自动退回给原来的 Agent [返工](#返工rework),原因就是收尾 Agent 的备注。这包括两种情况:和基础分支合在一起后测试不通过,或者冲突的解决方式不明确。Agent 先把基础分支合入工作项的分支,再解决问题;报告完工后照常校验、审核、自动接受和合并。这需要 `auto = true`,并且和审核驳回共用 `max_rework` 的次数。
 - 不能接受、因为其他原因(例如没有权限)合并失败,或收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)时,工作项留在 Review,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
-- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review,排队等待合并时也一样。收尾 Agent 启动之后,这个命令会报错,要用 `item finalize cancel` 阻止合并。合并失败后,在工作项退回给 Agent 之前,你同样可以这样做。`auto` 开启时,再次报告完工会重新审核。
+- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。由 `auto_done` 接受的工作项排队等待合并时也一样;你自己接受的,要[用 `item finalize cancel`](#一次只合并一项)。在看板上都是按 `d` 再按 `c`。收尾 Agent 启动之后,`item review cancel` 会报错,要用 `item finalize cancel` 阻止合并。合并失败后,在工作项退回给 Agent 之前,你同样可以这样做。`auto` 开启时,再次报告完工会重新审核。
 - 开启 `auto_done` 之前就已通过的工作项,仍由你接受。
 - `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
 - 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。

@@ -293,7 +293,8 @@ pub struct ItemListArgs {
     #[arg(long, value_enum, default_value_t = SprintFilterArg::All)]
     pub sprint: SprintFilterArg,
 
-    /// Only Ready items whose blockers are all Done or Cancelled
+    /// Only Ready items that are free to be worked on: their blockers are all Done or
+    /// Cancelled, and they are not in the start queue
     #[arg(long)]
     pub ready: bool,
 
