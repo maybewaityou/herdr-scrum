@@ -46,7 +46,8 @@ herdr-scrum item show S-12 --json
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
-  "last_sprint": ... }`. `sprint` is `null` when no sprint is active.
+  "last_sprint": ... }`, with the items as in `item list --json`. `sprint` is `null` when no
+  sprint is active.
 
 ## Choose the board
 
@@ -86,8 +87,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    keys to one `item start S-1 S-2`; the agents start in parallel. `--queue` has those that
    cannot start yet start by themselves later. It is as much the user's decision: never queue
    an item, or take one out with `item unqueue`, on your own. An item whose `queued_start` in
-   `item list --json` or `item show --json` is not `null` is spoken for, so do not claim it;
-   `item list --ready` leaves such items out. If a command
+   `item list --json`, `sprint current --json` or `item show --json` is not `null` is spoken
+   for, so do not claim it; `item list --ready` leaves such items out. If a command
    says that the new agent is Waiting for Approval, tell the user and wait: only they
    may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:

@@ -17,8 +17,8 @@ use crate::commands::refusal::{with_advice, with_start_advice};
 use crate::commands::start_queue;
 use crate::commands::sync::print_notices;
 use crate::domain::{
-    Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemFinalize, ItemKind, Message,
-    NewItem, QueuedStart, ReviewState, ReworkBy, Status, automatic_acceptance, hanging,
+    Acceptance, AcceptancePart, Board, Completion, Item, ItemEvent, ItemFinalize, ItemKind,
+    Message, NewItem, QueuedStart, ReviewState, ReworkBy, Status, automatic_acceptance, hanging,
     short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
@@ -167,12 +167,12 @@ fn confirm(question: &str, refinement: &refine::Refinement, item: &Item) -> anyh
         println!("  notes:       {notes}");
     }
     use std::io::{BufRead, IsTerminal, Write};
-    // Without a reader the human would never see what they are asked.
-    if !std::io::stdin().is_terminal() || output::stdout().is_lost() {
+    // The question is on stderr, where the human sees it even if stdout goes to `head` or `tee`.
+    if !std::io::stdin().is_terminal() || !output::stderr().is_terminal() {
         return Ok(false);
     }
-    print!("{question}");
-    output::stdout().flush()?;
+    eprint!("{question}");
+    output::stderr().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
@@ -317,16 +317,24 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// One item in the output of `item list --json`.
+/// One item in the output of `item list --json` and `sprint current --json`.
 #[derive(Serialize)]
-struct Listed<'a> {
+pub(super) struct Listed<'a> {
     #[serde(flatten)]
     item: &'a Item,
     /// Its place in the Start Queue, as in `item show --json`.
     queued_start: Option<&'a QueuedStart>,
 }
 
-impl Listed<'_> {
+impl<'a> Listed<'a> {
+    pub(super) fn all(items: &'a [Item], queue: &'a StartQueue) -> Vec<Self> {
+        let listed = items.iter().map(|item| Self {
+            item,
+            queued_start: queue.get(&item.id),
+        });
+        listed.collect()
+    }
+
     /// What the column START says.
     fn start(&self) -> &'static str {
         match self.queued_start {
@@ -335,6 +343,14 @@ impl Listed<'_> {
             None => "",
         }
     }
+}
+
+/// The Start Queue of a board, by the id of the item.
+pub(super) type StartQueue = HashMap<i64, QueuedStart>;
+
+pub(super) fn start_queue_of(store: &Store, board: &Board) -> anyhow::Result<StartQueue> {
+    let queue = store.start_queue(board.id)?.into_iter();
+    Ok(queue.map(|(_, queued)| (queued.item_id, queued)).collect())
 }
 
 fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -349,10 +365,7 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         };
         store.list_items(board.id, filter)?
     };
-    let queue = store.start_queue(board.id)?.into_iter();
-    let queue: HashMap<i64, QueuedStart> =
-        queue.map(|(_, queued)| (queued.item_id, queued)).collect();
-
+    let queue = start_queue_of(&store, &board)?;
     if args.ready {
         // A human has already decided who works on those in the queue.
         items.retain(|item| !queue.contains_key(&item.id));
@@ -413,11 +426,7 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         items.truncate(limit);
     }
 
-    let listed = items.iter().map(|item| Listed {
-        item,
-        queued_start: queue.get(&item.id),
-    });
-    let listed: Vec<Listed<'_>> = listed.collect();
+    let listed = Listed::all(&items, &queue);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&listed)?);
         return Ok(());

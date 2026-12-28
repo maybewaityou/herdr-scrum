@@ -10,9 +10,13 @@
 
 use std::fmt;
 use std::io::{self, ErrorKind, IsTerminal, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 // These have the names of the standard library's macros, and are used instead of those in
 // every module that comes after this one in `main.rs`.
@@ -62,6 +66,16 @@ impl Stream {
     /// Whether something could not be written, so that nobody sees what is printed now.
     pub fn is_lost(self) -> bool {
         self.loss().get().is_some()
+    }
+
+    /// Wait for `time`, or until nobody reads this any more. Returns whether somebody does.
+    ///
+    /// Unlike [`is_lost`](Self::is_lost), it notices that without anything to print.
+    pub fn wait_while_read(self, time: Duration) -> bool {
+        match self {
+            Self::Stdout => wait_while_read(io::stdout().as_fd(), time),
+            Self::Stderr => wait_while_read(io::stderr().as_fd(), time),
+        }
     }
 
     /// For the macros, which have no result to ignore.
@@ -122,6 +136,33 @@ impl Write for Stream {
     }
 }
 
+fn wait_while_read(out: BorrowedFd<'_>, time: Duration) -> bool {
+    // When the reader of a pipe is gone, Linux reports `ERR` and macOS `HUP`.
+    let gone = PollFlags::ERR | PollFlags::HUP;
+    let reported = |asked: PollFlags, limit: Duration| {
+        let mut fds = [PollFd::from_borrowed_fd(out, asked)];
+        // Without a limit it could wait forever.
+        let limit = Timespec::try_from(limit).unwrap_or_default();
+        match poll(&mut fds, Some(&limit)) {
+            Ok(_) => fds[0].revents(),
+            // Such as a signal. The next call finds out what this one has missed.
+            Err(_) => PollFlags::empty(),
+        }
+    };
+    let start = Instant::now();
+    // macOS reports only what it is asked for. Asking for `OUT` would not wait, because there is
+    // usually room to write. It only makes sure: macOS also reports `HUP` for a socket whose
+    // other end no longer writes but still reads, unless it is asked for `OUT`.
+    if reported(PollFlags::HUP, time).intersects(gone)
+        && reported(PollFlags::OUT, Duration::ZERO).intersects(gone)
+    {
+        return false;
+    }
+    // `poll` can return early, on macOS always for `/dev/null`.
+    thread::sleep(time.saturating_sub(start.elapsed()));
+    true
+}
+
 /// The result of a command, which also fails if its output could not be written.
 pub fn finish(done: anyhow::Result<()>) -> anyhow::Result<()> {
     let Err(unwritten) = stdout().finish().and(stderr().finish()) else {
@@ -134,5 +175,73 @@ pub fn finish(done: anyhow::Result<()>) -> anyhow::Result<()> {
             eprintln!("warning: the output is incomplete: {unwritten:#}");
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::net::Shutdown;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    use super::*;
+
+    /// A test only waits for this long if it fails.
+    const LONG: Duration = Duration::from_secs(60);
+
+    fn waits(out: impl AsFd, time: Duration) -> (bool, Duration) {
+        let start = Instant::now();
+        let is_read = wait_while_read(out.as_fd(), time);
+        (is_read, start.elapsed())
+    }
+
+    #[test]
+    fn it_waits_in_full_while_the_output_goes_somewhere() {
+        let (_reader, pipe) = io::pipe().expect("a pipe");
+        let (_other, socket) = UnixStream::pair().expect("a socket");
+        let (only_reads, half_open) = UnixStream::pair().expect("a socket");
+        only_reads.shutdown(Shutdown::Write).expect("shut down");
+        let file = tempfile::tempfile().expect("a file");
+        let null = File::options().write(true).open("/dev/null");
+        let outputs: [(&str, OwnedFd); 5] = [
+            ("pipe", pipe.into()),
+            ("socket", socket.into()),
+            ("half open socket", half_open.into()),
+            ("file", file.into()),
+            ("/dev/null", null.expect("/dev/null").into()),
+        ];
+        let time = Duration::from_millis(50);
+        for (name, out) in outputs {
+            let (is_read, waited) = waits(out, time);
+            assert!(is_read, "{name}");
+            assert!(waited >= time, "{name}: {waited:?}");
+        }
+    }
+
+    #[test]
+    fn it_does_not_wait_without_a_reader() {
+        let (reader, pipe) = io::pipe().expect("a pipe");
+        let (other, socket) = UnixStream::pair().expect("a socket");
+        drop((reader, other));
+        let outputs: [(&str, OwnedFd); 2] = [("pipe", pipe.into()), ("socket", socket.into())];
+        for (name, out) in outputs {
+            let (is_read, waited) = waits(out, LONG);
+            assert!(!is_read, "{name}");
+            assert!(waited < LONG, "{name}: {waited:?}");
+        }
+    }
+
+    #[test]
+    fn it_stops_waiting_when_the_reader_leaves() {
+        let (reader, pipe) = io::pipe().expect("a pipe");
+        let leaving = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(reader);
+        });
+        let (is_read, waited) = waits(pipe, LONG);
+        assert!(!is_read);
+        assert!(waited < LONG, "{waited:?}");
+        leaving.join().expect("the reader");
     }
 }

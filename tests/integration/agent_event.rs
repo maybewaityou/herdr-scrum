@@ -1,7 +1,7 @@
 //! The plugin's event hook: an agent's status reaches the board while neither
 //! the TUI nor `sync --watch` runs.
 
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -182,6 +182,26 @@ impl Board {
         command
     }
 
+    /// Start the hook while a paused command keeps the others from reading the agents, and
+    /// return when it waits for that command.
+    fn start_too_early(&self) -> Child {
+        let lock = self.state.join("scrum.sync.lock");
+        let lock = lock.canonicalize().expect("the lock of the paused command");
+        let held = File::open(&lock).expect("open the lock").try_lock();
+        assert!(
+            matches!(held, Err(TryLockError::WouldBlock)),
+            "the paused command does not hold the lock: {held:?}"
+        );
+
+        let mut hook = self.hook(PANE).spawn().expect("start the hook");
+        wait_until("the hook opens the lock", || {
+            let ended = hook.try_wait().expect("ask for its end");
+            assert!(ended.is_none(), "the hook did not wait for the lock");
+            has_open(hook.id(), &lock)
+        });
+        hook
+    }
+
     /// Let the agent of S-1 change to `status`, and wait for the hook.
     fn agent_changes_to(&self, status: &str) -> String {
         list_agent(&self.log, AGENT, PANE, status);
@@ -254,12 +274,22 @@ impl PausedCommand {
     }
 }
 
-/// Start `hook` while a paused command keeps the others from reading the agents. It must
-/// not get past that, and has the time to do so if nothing stops it.
-fn start_too_early(mut hook: Command) -> Child {
-    let hook = hook.spawn().expect("start the hook");
-    std::thread::sleep(Duration::from_millis(500));
-    hook
+/// Whether the process has opened `file`, whose path must not contain links.
+fn has_open(pid: u32, file: &Path) -> bool {
+    if cfg!(target_os = "linux") {
+        // There are none if the process has ended.
+        let files = fs::read_dir(format!("/proc/{pid}/fd"));
+        let mut files = files.into_iter().flatten().flatten();
+        return files.any(|open| fs::read_link(open.path()).is_ok_and(|path| path == file));
+    }
+    let lsof = Command::new("/usr/sbin/lsof")
+        .args(["-w", "-Fn", "-p", &pid.to_string()])
+        .output()
+        .expect("run lsof");
+    let name = format!("n{}", file.display());
+    String::from_utf8_lossy(&lsof.stdout)
+        .lines()
+        .any(|line| line == name)
 }
 
 /// The arguments of the hook in the plugin manifest.
@@ -462,7 +492,7 @@ fn a_slow_hook_does_not_bring_back_an_outdated_status() {
     list_agent(&board.log, AGENT, PANE, "blocked");
     let first = board.pause_at("agent list", &mut board.hook(PANE));
     list_agent(&board.log, AGENT, PANE, "working");
-    let second = start_too_early(board.hook(PANE));
+    let second = board.start_too_early();
     first.finish();
     stdout(second.wait_with_output().expect("wait for the second hook"));
 
@@ -636,7 +666,7 @@ fn an_agent_that_stops_while_its_item_is_handed_back_is_not_missed() {
     let hand_back = ["item", "move", "S-1", "in-progress"].map(String::from);
     let hand_back = board.pause_at("agent list", &mut board.command(&hand_back));
     list_agent(&board.log, AGENT, PANE, "done");
-    let hook = start_too_early(board.hook(PANE));
+    let hook = board.start_too_early();
     hand_back.finish();
     stdout(hook.wait_with_output().expect("wait for the hook"));
 

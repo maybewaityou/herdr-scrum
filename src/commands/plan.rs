@@ -202,7 +202,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     );
     for item in &created {
         println!(
-            "  {:<6} {:<8} {:<4} {:<5} {}",
+            "  {:<6} {:<11} {:<4} {:<5} {}",
             item.key,
             item.kind.as_str(),
             item.priority_label(),
@@ -307,7 +307,7 @@ fn print_preview(
         plan.items.len(),
         plan.total_points()
     );
-    println!("{:<3} {:<8} {:<4} {:<5} TITLE", "#", "KIND", "PRI", "PTS");
+    println!("{:<3} {:<11} {:<4} {:<5} TITLE", "#", "KIND", "PRI", "PTS");
     for (index, item) in plan.items.iter().enumerate() {
         let reuse = item
             .existing_key
@@ -315,7 +315,7 @@ fn print_preview(
             .map(|key| format!("  (reuse {key})"))
             .unwrap_or_default();
         println!(
-            "{:<3} {:<8} {:<4} {:<5} {}{}",
+            "{:<3} {:<11} {:<4} {:<5} {}{}",
             index + 1,
             item.kind.as_str(),
             item.priority,

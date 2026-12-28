@@ -236,7 +236,7 @@ herdr-scrum doctor
 
 `item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
-`item list --ready` 列出可以着手做的 Ready 项:[阻塞项](#依赖)都已完成,而且不在[启动队列](working-with-agents.zh-CN.md#排队启动)里。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。
+`item list --ready` 列出可以着手做的 Ready 项:[阻塞项](#依赖)都已完成,而且不在[启动队列](working-with-agents.zh-CN.md#排队启动)里。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。`sprint current --json` 的每一项也有。
 
 ### 依赖
 
