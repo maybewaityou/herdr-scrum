@@ -806,9 +806,14 @@ mod tests {
         (open(store, &api), other, api)
     }
 
-    /// A new board with the id of `deleted`, and with an item that has the same key.
-    fn board_in_place_of(other: &mut Store, deleted: &Board) -> Board {
-        let new = other.get_or_create_board("notes", "notes", None);
+    /// The name and the slug of the boards that take the place of `api`: that of another
+    /// repository, and a new one for the same repository.
+    const NEW_BOARDS: [(&str, &str); 2] = [("notes", "notes"), ("api", "api-2")];
+
+    /// A new board with the id of `deleted`, and with an item that has the same key. It is
+    /// made right after that one was deleted, which mostly is the same second.
+    fn board_in_place_of(other: &mut Store, deleted: &Board, (name, slug): (&str, &str)) -> Board {
+        let new = other.get_or_create_board(slug, name, None);
         let new = new.expect("board");
         assert_eq!(new.id, deleted.id);
         assert_eq!(add_item(other, new.id, "a new one", Status::Ready), "S-1");
@@ -823,7 +828,8 @@ mod tests {
     #[test]
     fn a_window_stops_with_a_board_that_is_deleted_whoever_gets_its_id() {
         // The loop finds out by itself, unless a key comes first.
-        for key_first in [false, true] {
+        let ways = |place| [(place, false), (place, true)];
+        for (place, key_first) in NEW_BOARDS.into_iter().flat_map(ways) {
             let dir = tempfile::tempdir().expect("tempdir");
             let (mut app, mut other, api) = two_boards(dir.path());
             app.view.show_details = true;
@@ -834,7 +840,7 @@ mod tests {
             assert_eq!(app.view.marked.len(), 1);
 
             delete(&mut other, &api);
-            let new = board_in_place_of(&mut other, &api);
+            let new = board_in_place_of(&mut other, &api, place);
             let asked = dir.path().join("asked");
             herdr_running(dir.path(), &format!("touch '{}'", asked.display()));
             let version = other.data_version().expect("version");
@@ -860,11 +866,11 @@ mod tests {
 
             // The new one is a board like any other, and nothing of the old one is on it.
             press(&mut app, "o");
-            assert_eq!(labels(&app), ["web", "notes"]);
+            assert_eq!(labels(&app), ["web", place.0]);
             assert!(app.view.boards.iter().all(|board| !board.is_open));
             press(&mut app, "\x1b");
             assert_eq!(app.view.active_modal(), Some(Modal::Deleted));
-            go_to(&mut app, "notes");
+            go_to(&mut app, place.0);
             assert!(app.board.is_same(&new) && app.take_arrival());
             assert_eq!(titles(&app), ["a new one"]);
             assert!(app.left.is_empty() && app.view.marked.is_empty());
@@ -905,44 +911,49 @@ mod tests {
 
     #[test]
     fn a_board_that_was_left_and_is_deleted_does_not_come_back_as_another_one() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let (mut app, mut other, api) = two_boards(dir.path());
-        app.view.filter = "first".to_string();
-        app.prompt_drafts.insert("S-1".into(), "hello".into());
-        let finish = begin_start(&mut app, "S-1");
-        go_to(&mut app, "web");
-        assert_eq!(app.left.len(), 1);
+        for place in NEW_BOARDS {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (mut app, mut other, api) = two_boards(dir.path());
+            app.view.filter = "first".to_string();
+            app.prompt_drafts.insert("S-1".into(), "hello".into());
+            let finish = begin_start(&mut app, "S-1");
+            go_to(&mut app, "web");
+            assert_eq!(app.left.len(), 1);
 
-        delete(&mut other, &api);
-        let new = board_in_place_of(&mut other, &api);
-        // What the worker came to is for the board that is gone.
-        finish(Err("no space left"));
-        tick(&mut app);
+            delete(&mut other, &api);
+            let new = board_in_place_of(&mut other, &api, place);
+            // What the worker came to is for the board that is gone.
+            finish(Err("no space left"));
+            tick(&mut app);
 
-        assert!(!app.view.is_deleted && app.left.is_empty());
-        let listed = app.view.boards.iter().find(|board| board.label == "notes");
-        let listed = listed.expect("the new board");
-        assert!(listed.pending.is_empty() && !listed.has_report);
-        go_to(&mut app, "notes");
-        tick(&mut app);
-        assert_eq!(app.view.status, "switched to notes");
-        assert!(app.board.is_same(&new) && app.view.filter.is_empty());
-        assert!(app.prompt_drafts.is_empty() && app.view.pending.is_empty());
-        assert_eq!(titles(&app), ["a new one"]);
+            assert!(!app.view.is_deleted && app.left.is_empty(), "{place:?}");
+            let mut listed = app.view.boards.iter();
+            let listed = listed.find(|board| board.label == place.0);
+            let listed = listed.expect("the new board");
+            assert!(listed.pending.is_empty() && !listed.has_report);
+            go_to(&mut app, place.0);
+            tick(&mut app);
+            assert_eq!(app.view.status, &*format!("switched to {}", place.0));
+            assert!(app.board.is_same(&new) && app.view.filter.is_empty());
+            assert!(app.prompt_drafts.is_empty() && app.view.pending.is_empty());
+            assert_eq!(titles(&app), ["a new one"]);
+        }
     }
 
     #[test]
     fn a_board_that_changes_hands_while_the_list_is_open_is_not_opened() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let (store, boards) = store_with(dir.path(), &["web", "api"]);
-        let mut other = Store::open(&dir.path().join("scrum.db")).expect("database");
-        let mut app = open(store, &boards[0]);
-        press(&mut app, "oj");
-        delete(&mut other, &boards[1]);
-        board_in_place_of(&mut other, &boards[1]);
-        press(&mut app, "\n");
-        assert_eq!(app.board.name, "web");
-        assert_eq!(app.view.status, "switch to api: the board no longer exists");
+        for place in NEW_BOARDS {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (store, boards) = store_with(dir.path(), &["web", "api"]);
+            let mut other = Store::open(&dir.path().join("scrum.db")).expect("database");
+            let mut app = open(store, &boards[0]);
+            press(&mut app, "oj");
+            delete(&mut other, &boards[1]);
+            board_in_place_of(&mut other, &boards[1], place);
+            press(&mut app, "\n");
+            assert_eq!(app.board.name, "web", "{place:?}");
+            assert_eq!(app.view.status, "switch to api: the board no longer exists");
+        }
     }
 
     #[test]

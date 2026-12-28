@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::params;
 
+use super::boards::creation_time;
 use super::error::StoreError;
 use super::relations::ItemDependency;
 use super::{Store, now_rfc3339};
@@ -166,7 +167,7 @@ impl Store {
                 payload.board_slug,
                 payload.board_name,
                 payload.board_repo_root,
-                now
+                creation_time()
             ],
         )?;
         let board_id = tx.last_insert_rowid();

@@ -266,7 +266,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   The repository with its branches and worktrees stays as it is.
 - A window whose board is deleted says so. From there, `o` goes to another board and `q`
   quits. Without this it would look like an empty board, and later show and change the
-  items of a new board that has got the same number in the database.
+  items of a new board that has got the same number in the database. To tell the two apart,
+  `created_at` of a new board has microseconds, also in `boards --json`.
 - Items can start by themselves. `item start S-1 S-2 S-3 --queue` starts what can start now
   and puts the rest into a start queue. Each of them starts once everything it depends on is
   Done and fewer items are In Progress than `[wip_limits] in_progress` allows; without that

@@ -293,6 +293,8 @@ fn a_deleted_board_can_be_restored_from_its_last_backup() {
     .expect("make it older");
     desk.json_in("demo", &["item", "archive", "S-2", "--json"]);
     let before = desk.contents("demo");
+    let created_at = || desk.json_in("demo", &["boards", "--json"])[1]["created_at"].clone();
+    let created_before = created_at();
 
     let (stdout, stderr) = desk.done(&["boards", "delete", "demo", "--yes"]);
 
@@ -307,8 +309,10 @@ fn a_deleted_board_can_be_restored_from_its_last_backup() {
     assert_eq!(desk.boards(), ["demo-2"]);
 
     desk.done(&["restore", "--from", path, "--as-slug", "demo"]);
-    // It was the last board, so even the ids are the same as before.
+    // It was the last board, so even the ids are the same as before. Only this tells an
+    // open window that it is another one.
     assert_eq!(desk.contents("demo"), before);
+    assert_ne!(created_at(), created_before);
 }
 
 #[test]

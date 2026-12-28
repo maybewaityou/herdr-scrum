@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use jiff::Timestamp;
 use rusqlite::types::Null;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -27,6 +28,16 @@ pub(super) fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
         created_at: row.get("created_at")?,
         archived_at: row.get("archived_at")?,
     })
+}
+
+/// The time for `created_at` of a board that is made in this transaction. It tells the
+/// board from a deleted one with the same id and slug, which can be from the same second:
+/// the next command in the repository makes a new one. In a microsecond, nobody can make a
+/// board, delete it and make another. No other time in the database is compared with it.
+pub(super) fn creation_time() -> String {
+    Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%S%.6fZ")
+        .to_string()
 }
 
 /// Whether the board has not been deleted. This finds what [`Board::is_same`] accepts.
@@ -58,7 +69,6 @@ impl Store {
         name: &str,
         repo_root: Option<&Path>,
     ) -> Result<Board, StoreError> {
-        let now = now_rfc3339();
         let repo_root = repo_root.map(|path| path.to_string_lossy().to_string());
         // In one transaction: two commands may do this at the same time, for one
         // repository or for two with the same name.
@@ -82,7 +92,7 @@ impl Store {
         tx.execute(
             "INSERT INTO board (slug, name, repo_root, created_at)
              VALUES (?1, ?2, ?3, ?4)",
-            params![slug, name, repo_root, now],
+            params![slug, name, repo_root, creation_time()],
         )?;
         tx.commit()?;
 

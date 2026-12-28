@@ -370,15 +370,20 @@ mod tests {
 
         assert!(delete(&mut store, &board).expect("delete"));
         assert!(!store.has_board(&board).expect("look up"));
-        // The repository gets a new board, with the same id and slug.
-        let new = store
-            .get_or_create_board("demo", "Demo", None)
-            .expect("new");
-        let later = "UPDATE board SET created_at = '2099-01-01T00:00:00Z'";
-        store.conn.execute(later, []).expect("not in this second");
-        let new = store.board_by_id(new.id).expect("look up").expect("new");
-        assert_eq!((new.id, &new.slug), (board.id, &board.slug));
-        assert!(!store.has_board(&board).expect("look up") && !new.is_same(&board));
-        assert!(delete(&mut store, &board).is_err());
+        // The repository gets a new board at once, with the same id and slug, again and
+        // again. Most of them are from the same second.
+        let mut gone = vec![board];
+        for _ in 0..20 {
+            let new = store.get_or_create_board("demo", "Demo", None);
+            let new = new.expect("new");
+            for old in &gone {
+                assert_eq!((new.id, &new.slug), (old.id, &old.slug));
+                assert!(!store.has_board(old).expect("look up") && !new.is_same(old));
+                assert!(delete(&mut store, old).is_err());
+            }
+            assert!(store.has_board(&new).expect("look up"));
+            assert!(delete(&mut store, &new).expect("delete"));
+            gone.push(new);
+        }
     }
 }

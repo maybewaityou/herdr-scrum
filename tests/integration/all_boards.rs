@@ -152,6 +152,28 @@ fn a_window_says_that_its_board_is_deleted_and_goes_on_with_another() {
     board.wait_for_the_end();
 }
 
+/// The next command in the repository makes a new board, with the same id and slug and
+/// mostly in the same second.
+#[test]
+fn a_new_board_of_the_same_repository_is_not_taken_for_the_deleted_one() {
+    let mut board = Screen::open("");
+    board.wait_to_see("first");
+    let identity = |board: &Screen| {
+        let boards = board.scrum(&["boards", "--json"]);
+        json!([boards[0]["id"], boards[0]["slug"]])
+    };
+    let before = identity(&board);
+    board.scrum(&["boards", "delete", "project", "--yes", "--json"]);
+    board.scrum(&["item", "new", "a second one", "--json"]);
+    assert_eq!(identity(&board), before);
+
+    board.wait_to_see("project has been deleted");
+    let shown = board.shown();
+    assert!(!shown.contains("a second one"), "{shown}");
+    switch(&mut board, "project");
+    board.wait_to_see("a second one");
+}
+
 #[test]
 fn boards_prints_how_every_board_stands() {
     let temp = tempfile::tempdir().expect("tempdir");
