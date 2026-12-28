@@ -17,8 +17,8 @@ use crate::service::flow::{TimeboxOutcome, enforce_timebox, timebox_reminder_due
 use crate::service::notify::{Undelivered, announce, notification_title, notify};
 use crate::service::watch::hold_watcher;
 use crate::service::{
-    AgentChanges, AgentSync, agent_status_by_pane, auto_backup, cleanup_finished_rounds, queue,
-    refresh_board_badges, release_items, sync_agents, truncate_output, uncommitted_review_warning,
+    AgentChanges, AgentSync, auto_backup, cleanup_finished_rounds, queue, refresh_board_badges,
+    release_items, sync_agents, truncate_output, uncommitted_review_warning,
 };
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
@@ -419,7 +419,7 @@ fn run_facilitator(
         config.sprint.auto_close,
         Timestamp::now(),
         &TimeZone::system(),
-        &agent_status_by_pane(agents),
+        agents,
     )
     .context("facilitator")?;
     for notice in &notices {

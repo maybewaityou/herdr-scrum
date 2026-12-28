@@ -13,7 +13,7 @@ use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
-use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
+use crate::store::{AgentStateUpdate, AgentSyncChange, Store, StoreError};
 
 /// Herdr's agents at one moment, and what that changed on each board.
 pub struct AgentSync {
@@ -250,9 +250,22 @@ pub fn refresh_changed_badges(
     }
 }
 
-pub fn agent_status_by_pane(agents: &[Agent]) -> HashMap<String, String> {
-    agents
+/// How the agent of each item of a board is doing, by the id of the item. `agents` are
+/// those of this Herdr session.
+///
+/// An item whose agent is in another session has no status here, just like one whose agent
+/// is gone: the agent with the same pane id is somebody else's.
+pub fn agent_statuses(
+    store: &Store,
+    board: &Board,
+    agents: &[Agent],
+) -> Result<HashMap<i64, String>, StoreError> {
+    let by_pane: HashMap<&str, &str> = agents
         .iter()
-        .filter_map(|agent| Some((agent.pane_id.clone()?, agent.agent_status.clone()?)))
-        .collect()
+        .filter_map(|agent| Some((agent.pane_id.as_deref()?, agent.agent_status.as_deref()?)))
+        .collect();
+    let panes = store.panes_in_this_session(board.id)?.into_iter();
+    Ok(panes
+        .filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())))
+        .collect())
 }

@@ -9,8 +9,8 @@ use std::process::Stdio;
 use serde_json::{Value, json};
 
 use crate::another_session::{
-    Board, FINALIZE, PLAY, SHARED, Session, WORK, WORKTREE, database, has_no_hint, status,
-    two_sessions,
+    Board, FINALIZE, PLAY, SHARED, Session, WORK, WORKTREE, agent_states, database, has_no_hint,
+    status, two_sessions,
 };
 use crate::auto_accept::ACCEPT;
 use crate::auto_review::{AUTO, succeeded};
@@ -576,6 +576,7 @@ fn an_item_that_was_looked_after_here_still_belongs_to_its_session() {
         let (agent, pane) = (agent.as_str().expect("a name"), pane(&board));
         let agents = [(agent, &*pane, "idle"), ("other", &*pane, "working")];
         list_agents(&play.log, &agents);
+        assert_eq!(agent_states(&play), [Value::Null, json!("working")]);
         play.forget_calls();
 
         let prompt = ["item", "prompt", "S-1", "go on"];

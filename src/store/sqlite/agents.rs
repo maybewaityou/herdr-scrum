@@ -1,5 +1,7 @@
 //! Agent links, blocks and syncing item state from live agent panes.
 
+use std::collections::HashMap;
+
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
@@ -246,6 +248,20 @@ impl Store {
     fn other_session(&self, query: &str, id: i64) -> Result<Option<String>, StoreError> {
         let session: Option<String> = self.conn.query_row(query, [id], |row| row.get(0))?;
         Ok(session.filter(|session| *session != this_server()))
+    }
+
+    /// The panes of the agents of a board that can be in this Herdr session, by the id
+    /// of their item. The pane of any other item is somebody else's here.
+    pub fn panes_in_this_session(&self, board_id: i64) -> Result<HashMap<i64, String>, StoreError> {
+        let here = on_this_server();
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT i.id, i.pane_id FROM item i
+             WHERE i.board_id = ?1 AND i.pane_id IS NOT NULL AND {here}"
+        ))?;
+        let rows = stmt.query_map(params![board_id, this_server()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Record the branch an item's worktree is cut from and merged back into.
@@ -914,12 +930,32 @@ mod tests {
                 store.is_in_this_session(item.id).unwrap(),
                 expected.is_none()
             );
+            let panes = store.panes_in_this_session(board.id).unwrap();
+            let pane = expected.is_none().then(|| "w9:p1".to_string());
+            assert_eq!(panes.get(&item.id), pane.as_ref(), "{link:?}");
             assert_eq!(
                 store.other_session_of_review(review.id).unwrap(),
                 other(round.clone().or(link.clone())),
                 "{link:?} {round:?}"
             );
         }
+    }
+
+    #[test]
+    fn lists_the_panes_of_one_board_in_this_session() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other_board = store.get_or_create_board("other", "Other", None);
+        let other_board = other_board.expect("board");
+        // All of them have the same pane id.
+        let here = item_in_review(&mut store, board.id, "here");
+        let elsewhere = item_in_review(&mut store, board.id, "elsewhere");
+        link_in_session(&store, elsewhere.id, ELSEWHERE);
+        item_in_review(&mut store, other_board.id, "on another board");
+        ready_item(&mut store, board.id);
+
+        let panes = store.panes_in_this_session(board.id).unwrap();
+        assert_eq!(panes, HashMap::from([(here.id, "w9:p1".to_string())]));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
-    agent_status_by_pane, announce, cleanup_finished_rounds, refresh_changed_badges,
+    agent_statuses, announce, cleanup_finished_rounds, refresh_changed_badges,
     refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
@@ -450,9 +450,8 @@ impl App {
         if let Some(Ok(replaced)) = replaced {
             self.view.new_version = replaced;
         }
-        match synced {
+        let agents = match synced {
             Ok(sync) => {
-                self.view.agent_status = agent_status_by_pane(&sync.agents);
                 for changes in sync.boards {
                     match changes {
                         Ok(changes) => {
@@ -484,12 +483,13 @@ impl App {
                 let notices = progress.notices.iter().filter(|it| it.is_problem());
                 problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
                 problems.extend(progress.warnings.into_iter().map(StatusText::verbatim));
+                sync.agents
             }
             Err(error) => {
-                self.view.agent_status.clear();
                 problems.push(status_text!("agents: {}", format_args!("{error:#}")));
+                Vec::new()
             }
-        }
+        };
         let undelivered = announce(&self.store, &self.board, &self.config, Undelivered::Drop);
         problems.extend(undelivered.into_iter().map(StatusText::verbatim));
 
@@ -537,6 +537,11 @@ impl App {
 
         if let Err(error) = self.load_items() {
             problems.push(status_text!("items: {}", error));
+        }
+        // Not before: what is done above can bring an item another agent.
+        match agent_statuses(&self.store, &self.board, &agents) {
+            Ok(statuses) => self.view.agent_status = statuses,
+            Err(error) => problems.push(status_text!("agents: {}", error)),
         }
         match self.store.status_since(self.board.id) {
             Ok(since) => self.view.status_since = since,

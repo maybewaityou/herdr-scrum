@@ -779,8 +779,11 @@ event to completion.
 
 `yesterday` = items that reached Review or Done inside the window; `today` =
 items currently In Progress; `blockers` = every Blocked item, with a note
-saying whether a human or an agent owns the block. `--since` accepts `24h`,
-`7d`, `90m`, or an RFC3339 timestamp.
+saying whether a human or an agent owns the block. `agent_status` is what the
+item's agent is doing now, such as `working` or `blocked`. It is `null`, and the
+Markdown has only the agent's name, if Herdr does not list that agent or the item
+belongs to another Herdr session. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
+timestamp.
 
 ### Automatic Review
 

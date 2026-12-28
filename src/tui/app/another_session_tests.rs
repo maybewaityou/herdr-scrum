@@ -301,3 +301,113 @@ fn the_link_form_does_not_offer_the_ids_of_another_session() {
         assert!(app.view.link_form.is_none(), "{socket:?}");
     }
 }
+
+/// How the agent of an item is doing, as its card, its details and the standup say it.
+fn agent_states(app: &mut App, agent: &str) -> [Option<String>; 3] {
+    let after = |app: &App, label: &str| {
+        let shown = shown(app);
+        let (_, rest) = shown.split_once(label)?;
+        rest.split(' ').next().map(String::from)
+    };
+    let card = after(app, "● ");
+    app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+    let details = after(app, &format!("pane=w7:p3 agent={agent} "));
+    app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+    app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+    let standup = after(app, &format!(" · {agent}"));
+    app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+    [card, details, standup]
+}
+
+const WAITING: [Option<&str>; 3] = [Some("blocked"), Some("(blocked)"), Some(":blocked")];
+/// As if nobody knew of the agent.
+const UNKNOWN: [Option<&str>; 3] = [None, Some("(-)"), Some("")];
+
+/// An agent of this session waits for approval in a pane with the number of the one that
+/// S-1 has.
+#[test]
+fn only_an_item_of_this_session_shows_how_its_agent_is_doing() {
+    for (session, states) in [
+        (Session::This, WAITING),
+        (Session::Work, UNKNOWN),
+        (Session::WorkUntilItEnded, UNKNOWN),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let (socket, _listener) = session.open(dir.path());
+        herdr_listing(dir.path(), "w7:p3", "blocked");
+        let mut app = board(socket.as_deref());
+        app.reload();
+        app.select_item("S-1");
+        let shown = agent_states(&mut app, "dev");
+        assert_eq!(
+            shown.each_ref().map(Option::as_deref),
+            states,
+            "{session:?}"
+        );
+    }
+}
+
+/// An older version did not record the session.
+#[test]
+fn an_item_without_a_session_shows_how_the_agent_in_its_pane_is_doing() {
+    let dir = tempfile::tempdir().expect("dir");
+    herdr_listing(dir.path(), "w7:p3", "blocked");
+    let mut app = board(None);
+    let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+    link_in_session(&app.store, item.id, None);
+    app.reload();
+    app.select_item("S-1");
+    let shown = agent_states(&mut app, "dev");
+    assert_eq!(shown.each_ref().map(Option::as_deref), WAITING);
+}
+
+#[test]
+fn an_item_that_came_to_review_with_the_end_of_its_session_shows_no_agent() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (socket, _) = Session::WorkUntilItEnded.open(dir.path());
+    let socket = socket.expect("a socket");
+    herdr_listing(dir.path(), "w7:p3", "blocked");
+    let mut app = board(Some(&socket));
+    let board = app.board.id;
+    app.store
+        .backdate_item(board, "S-1", "2026-01-01T00:00:00Z")
+        .expect("backdate");
+    let moved = app.store.apply_gone_session(board, &socket).expect("sync");
+    assert_eq!(moved[0].to, Status::Review);
+
+    app.reload();
+
+    app.select_item("S-1");
+    assert!(shown(&app).contains("no report"), "{}", shown(&app));
+    let shown = agent_states(&mut app, "dev");
+    assert_eq!(shown.each_ref().map(Option::as_deref), UNKNOWN);
+}
+
+#[test]
+fn of_two_items_with_the_same_pane_only_the_one_of_this_session_shows_its_agent() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (socket, _listener) = Session::Work.open(dir.path());
+    herdr_listing(dir.path(), "w7:p3", "blocked");
+    let mut app = board(socket.as_deref());
+    let board = app.board.id;
+    let item = app.store.create_item(board, &sample_new_item("mine"), None);
+    let key = item.expect("item").key;
+    app.store
+        .move_item(board, &key, Status::Ready)
+        .expect("move");
+    app.store
+        .start_item_link(board, &key, "w7", "w7:p3", Some("w7:t3"), "mate")
+        .expect("start");
+    app.reload();
+
+    assert_eq!(shown(&app).matches("● ").count(), 1, "{}", shown(&app));
+    for (key, agent, states) in [("S-1", "dev", UNKNOWN), (&*key, "mate", WAITING)] {
+        app.select_item(key);
+        let [_, details, standup] = agent_states(&mut app, agent);
+        assert_eq!(
+            [details.as_deref(), standup.as_deref()],
+            states[1..],
+            "{key}"
+        );
+    }
+}

@@ -150,12 +150,7 @@ impl Store {
     /// Test helper: backdate `updated_at` so the settle grace has elapsed
     /// without sleeping in tests.
     #[cfg(test)]
-    pub(super) fn backdate_item(
-        &mut self,
-        board_id: i64,
-        key: &str,
-        at: &str,
-    ) -> Result<(), StoreError> {
+    pub fn backdate_item(&mut self, board_id: i64, key: &str, at: &str) -> Result<(), StoreError> {
         self.conn.execute(
             "UPDATE item SET updated_at = ?1 WHERE board_id = ?2 AND key = ?3",
             params![at, board_id, key],

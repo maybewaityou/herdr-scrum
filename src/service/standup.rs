@@ -96,7 +96,7 @@ pub fn attach_sprint_goal(
     report: &mut StandupReport,
     sprint: Option<&Sprint>,
     items: &[Item],
-    agent_status: &HashMap<String, String>,
+    agent_status: &HashMap<i64, String>,
 ) {
     let Some(sprint) = sprint else {
         return;
@@ -141,11 +141,12 @@ pub fn attach_sprint_goal(
 ///
 /// `yesterday` holds items that reached Review or Done inside the window,
 /// `today` the items currently In Progress, and `blockers` every Blocked item
-/// together with who owns the block.
+/// together with who owns the block. `agent_status` is what
+/// [`agent_statuses`](super::agent_statuses) returns.
 pub fn build_standup_report(
     items: &[Item],
     events: &HashMap<i64, Vec<ItemEvent>>,
-    agent_status: &HashMap<String, String>,
+    agent_status: &HashMap<i64, String>,
     now: Timestamp,
     cutoff: Timestamp,
 ) -> StandupReport {
@@ -294,7 +295,7 @@ fn in_window(at: &str, cutoff: Timestamp) -> bool {
 
 fn standup_item(
     item: &Item,
-    agent_status: &HashMap<String, String>,
+    agent_status: &HashMap<i64, String>,
     note: Option<Block>,
 ) -> StandupItem {
     StandupItem {
@@ -303,11 +304,7 @@ fn standup_item(
         status: item.status,
         points: item.points,
         agent: item.agent_name.clone(),
-        agent_status: item
-            .pane_id
-            .as_ref()
-            .and_then(|pane_id| agent_status.get(pane_id))
-            .cloned(),
+        agent_status: agent_status.get(&item.id).cloned(),
         note,
     }
 }
