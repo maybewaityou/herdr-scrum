@@ -521,8 +521,9 @@ impl Store {
     }
 
     /// The boards that an agent of this Herdr session works for, as the Developer
-    /// Agent of an item, in a pending review or finalize round, or as the Reviewer
-    /// whose verdict Automatic Review has to act on.
+    /// Agent of an item, in a pending review or finalize round, as the Reviewer whose
+    /// verdict Automatic Review has to act on, or as a Finalizer whose result lets the
+    /// next item be merged.
     ///
     /// An agent of another session can have the same pane id. A link made by an
     /// older version may not say which session it is about, and then belongs to any.
@@ -548,7 +549,10 @@ impl Store {
                  AND {round_here}
                UNION
                SELECT i.board_id FROM item_finalize r JOIN item i ON i.id = r.item_id
-               WHERE r.state = 'pending' AND (r.pane_id = ?1 OR r.agent = ?3)
+               WHERE (r.pane_id = ?1 OR r.agent = ?3)
+                 AND (r.state = 'pending'
+                      OR EXISTS (SELECT 1 FROM item_finalize f JOIN item q ON q.id = f.item_id
+                                 WHERE f.state = 'queued' AND q.board_id = i.board_id))
                  AND {round_here}
              )
              ORDER BY id"

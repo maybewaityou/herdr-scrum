@@ -6,6 +6,13 @@ When an item is approved, its checks have run, an independent agent has judged e
 
 The Finalizer leaves that test out in one case, which the human agreed to on the same day: every check of the Definition of Done has passed on the item's commit, and merging the Base Branch into it brings in nothing new. What enters the Base Branch then is the very commit that was checked, so another run could only repeat a known result. For the same reason the Reviewer of that commit does not run the checks again. Without a result, with a failed check or uncommitted changes, outside of `worktree` mode, and as soon as the merge brings in a commit, they test as before.
 
+A Board merges one item at a time, however the items were accepted. The others wait in the **Merge Queue**, in the order in which they were accepted. This, too, the human has agreed to. The first of several merges moves the Base Branch, so the others have to merge and test again: in one Sprint that happened to 7 of 28 merges, and test suites that ran side by side slowed each other down. As long as merges do not overlap, each item is tested at most once, on top of everything that was merged before it. These rules belong to it:
+
+- **A merge that waits for a human gives up its place.** That is so when its Finalizer has stopped without a result, is **Waiting for Approval** or has exited. A question that nobody answers during the night must not hold up the rest. If the Finalizer goes on later, two merges can overlap. That does no harm, because `finish` checks for new commits in the Base Branch.
+- **An automatic acceptance is checked again when its turn comes**: whether the checkout is still at the reviewed commit without other changes, and whether the dependencies are Done. An item may wait for a long time, and nobody looks at it in the meantime. What a human accepted is merged as it is then, as it would have been without the queue.
+- **An item that changes its status leaves the queue**, and so does one that is reported again or archived. Its acceptance was for what it was before.
+- **The queue is in the database, and no process watches over it.** Whoever ends a merge starts the next one, in a Herdr tab of its own. If a sandbox keeps that process from Herdr, the next sync does it.
+
 The price is that work enters the Base Branch before anyone has looked at it. A criterion that is wrong or missing, and a Reviewer that errs, are only noticed afterwards. So is a bad resolution of a merge conflict: the Finalizer makes it after the review. These rules limit the damage:
 
 - **Only reviewed work is accepted.** The checkout has to be at the commit that the Reviewer was given, without uncommitted changes, and the Finalizer may only add merges with the Base Branch. New files count as changes even if the user has Git hide them, and a repository without a commit is not taken for a board without Git.
@@ -24,6 +31,10 @@ Both settings are off by default, and a board can turn either off for itself.
 - **Accept in the process that records the verdict**, as `auto_done` used to: rejected. That process belongs to the Reviewer, whose sandbox may keep it from reaching Herdr, and then no Finalizer starts. The acceptance is a recorded step of the Automatic Review instead. Any process that reaches Herdr can take it, normally the next sync, and only one of them does.
 - **Merge without the Finalizer**, as a Reviewer has already judged the item: rejected. The Reviewer sees the item's branch, not what it becomes together with the Base Branch.
 - **Test after every merge**, also when it brings in nothing new, as the Finalizer did at first: rejected. In one Sprint that was so for 6 of 18 merges. Each run took more than a minute and slowed down the agents that worked at the same time, and it tested a commit that had already passed.
+- **Merge several items at once**, as at first: rejected for the 7 of 28 merges that had to be done again, although the first item of a batch now starts no sooner and the last one waits for all others.
+- **Test the queued items together**, as merge trains do: rejected. If the tests fail it takes more runs to find out which item is at fault, and a personal board rarely has more than a few items in the queue.
+- **Keep the place of a merge that waits for a human**: rejected. The order would be kept, but one open question would stop every other item of the board.
+- **Let one process work off the queue**: rejected, as for Automatic Review. It would have to survive closed tabs, restarts and updates of the plugin.
 - **Leave every failed merge to the human**: rejected. Several agents work at the same time, so an item often passes its review and then fails together with what was merged in the meantime. The human could only pass the Finalizer's note on to the agent, which takes no judgement.
 - **Return an item after every failed merge**: rejected. No change to the item helps against a missing permission or a Base Branch whose own tests fail, and a round of Rework would hide that from the human.
 - **Let the Finalizer change the code**: rejected. That change would enter the Base Branch without a review.
@@ -35,4 +46,7 @@ Both settings are off by default, and a board can turn either off for itself.
 - The Reviewer is the last one to look, so its brief says that an approval merges the item.
 - `auto_done` without `auto`, for reviews that a human starts, follows the same rules: it no longer accepts work that changed after the review.
 - Outside of `worktree` mode items share a checkout, and uncommitted changes of another item stop the acceptance. Boards that want to run unattended should use `worktree` mode.
+- An item can wait in the queue for as long as all merges before it take. It is accepted during that time, does not count as **Your Turn** and can be taken out of the queue at any moment.
+- Items without a branch to merge, in `shared` and `per-item` mode, do not queue: nothing they do moves a Base Branch.
+- An item is started from the Herdr session that it belongs to. While that session exists but does not sync, the items behind it wait for two minutes and then go first.
 - The Sprint Review and `D` on a Done item are where a human sees the work for the first time.

@@ -81,6 +81,8 @@ pub enum EventKind {
     ReworkRequested,
     /// The same, by Automatic Review.
     AutoReworkRequested,
+    /// The item was accepted and waits in the Merge Queue until it is merged.
+    FinalizeQueued,
     FinalizeRequested,
     /// The Finalizer ended its turn without a result; the note names it.
     FinalizeStopped,
@@ -145,6 +147,7 @@ impl EventKind {
         EventKind::AutoDoneFailed,
         EventKind::ReworkRequested,
         EventKind::AutoReworkRequested,
+        EventKind::FinalizeQueued,
         EventKind::FinalizeRequested,
         EventKind::FinalizeStopped,
         EventKind::FinalizeCancelled,
@@ -199,6 +202,7 @@ impl EventKind {
             EventKind::AutoDoneFailed => "auto_done_failed",
             EventKind::ReworkRequested => "rework_requested",
             EventKind::AutoReworkRequested => "auto_rework_requested",
+            EventKind::FinalizeQueued => "finalize_queued",
             EventKind::FinalizeRequested => "finalize_requested",
             EventKind::FinalizeStopped => "finalize_stopped",
             EventKind::FinalizeCancelled => "finalize_cancelled",

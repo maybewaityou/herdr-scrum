@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::agents::{clear_link, link_payload};
 use super::error::StoreError;
+use super::merge_queue::archive_queued;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
 use super::sprints::SprintFilter;
@@ -580,6 +581,7 @@ impl Store {
                     format!("moved to board {}", target_board.slug)
                 ],
             )?;
+            archive_queued(&tx, source.id)?;
         }
         tx.commit()?;
 
@@ -709,6 +711,7 @@ impl Store {
             "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'archived', ?3)",
             params![item.id, now, format!("from {}", item.status.as_str())],
         )?;
+        archive_queued(&tx, item.id)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))

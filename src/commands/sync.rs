@@ -17,7 +17,8 @@ use crate::service::notify::{Undelivered, announce, notification_title, notify};
 use crate::service::watch::hold_watcher;
 use crate::service::{
     AgentChanges, AgentSync, agent_status_by_pane, auto_backup, cleanup_finished_rounds,
-    refresh_board_badges, release_items, sync_agents, truncate_output, uncommitted_review_warning,
+    merge_queue, refresh_board_badges, release_items, sync_agents, truncate_output,
+    uncommitted_review_warning,
 };
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
@@ -145,7 +146,7 @@ fn prefix(label: Option<&str>) -> String {
 struct SyncOutcome {
     changes: AgentChanges,
     badged: usize,
-    /// What Automatic Review did on the board.
+    /// What Automatic Review and the Merge Queue did on the board.
     review_notices: Vec<Notice>,
     /// Non-fatal notices, for example uncommitted worktree changes entering Review.
     warnings: Vec<String>,
@@ -169,7 +170,8 @@ fn finish_sync(
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
         warnings.push(format!("round cleanup: {error:#}"));
     }
-    let progress = auto_review::advance(store, &herdr, board, config, agents)?;
+    let mut progress = auto_review::advance(store, &herdr, board, config, agents)?;
+    progress.append(merge_queue::advance(store, &herdr, board, config));
     warnings.extend(progress.warnings);
     warnings.extend(announce(store, board, config, Undelivered::Drop));
     // Best effort: a snapshot failure must not break agent syncing. Taken

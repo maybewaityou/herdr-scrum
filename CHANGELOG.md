@@ -254,6 +254,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A board merges one item at a time. Items that you accept with `d`, `item move KEY done` or
+  `item finalize start`, or that `[review] auto_done` accepts, wait in a merge queue while
+  another one is being merged, and follow by themselves in the order in which they were
+  accepted. They used to be merged at the same time: the first one to finish moved the Base
+  Branch, and the others had to merge and test again. The card, the details, `item show` and
+  `item finalize show` say `queued to be merged` and how many items are ahead (`ahead` in
+  `--json`); it is not your turn meanwhile. `d` and then `c`, or `item finalize cancel`, takes
+  an item out of the queue. A merge that waits for you lets the next one begin. What was
+  accepted automatically is checked again when its turn comes, and stays in Review if it has
+  changed since the review. Boards do not wait for each other. The queue is in the database,
+  which moves to schema v32, and needs no open board. Merges that are under way during the
+  update end as usual.
 - The README has only the essentials: what the board is, how to install it, the first steps
   and the most used keys and commands. Everything else is in ten pages under `docs/`, in
   English and Chinese, to which the README links. New there is a table of all settings, and
@@ -449,6 +461,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The end of a merge no longer closes the workspace of the board together with every tab in
+  it. That happened if the Finalizer was the first to need that workspace, because the one of
+  the item had been closed: Herdr then takes it for the workspace of the item's worktree.
 - Long lines of the help are no longer cut off, such as the one for `d`.
 - While you type a filter, the footer shows how to clear it and how to end the input. It
   showed the keys of the board, which were typed into the filter.

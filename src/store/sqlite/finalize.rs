@@ -7,28 +7,47 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
 use super::agents::{AgentStateUpdate, clear_link, round_on_this_server, this_server};
-use super::auto_review::{Unmerged, accepted_by, end_for_human, return_next};
+use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
 use super::events::events_of;
 use super::items::query_item;
+use super::merge_queue::{drop_from_queue, guard_not_queued, leave_queue, queued_finalize};
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    AgentStatus, AutoReview, EventKind, FinalizeState, Item, ItemFinalize, Status,
-    automatic_acceptance,
+    AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemFinalize, Status,
+    automatic_acceptance, event_note,
 };
 
-const FINALIZE_COLUMNS: &str = "id, item_id, agent, pane_id, workspace_id, tab_id, token, \
-                                base_ref, head_ref, worktree_path, source_checkout, requested_at, \
-                                state, note, finished_at, reviewed_commit, merge_commit, \
-                                briefed_at, stopped_at";
+/// SQL condition: nothing else on the board of the round `m` is merged at the moment
+/// because of it.
+///
+/// Only one that merges a branch counts. One whose Finalizer needs the human does not
+/// keep the others waiting: it has stopped or is Waiting for Approval. It may go on at
+/// any time, because the merge checks whether the Base Branch has moved.
+macro_rules! merges {
+    () => {
+        "m.head_ref IS NOT NULL
+         AND ((m.state = 'pending' AND m.stopped_at IS NULL AND m.waiting_since IS NULL)
+              OR (m.state = 'queued' AND m.opened_at IS NOT NULL))"
+    };
+}
+pub(super) const MERGES: &str = merges!();
 
-const FINALIZE_COLUMNS_QUALIFIED: &str = "f.id, f.item_id, f.agent, f.pane_id, f.workspace_id, \
-                                          f.tab_id, f.token, f.base_ref, f.head_ref, \
-                                          f.worktree_path, f.source_checkout, f.requested_at, \
-                                          f.state, f.note, f.finished_at, f.reviewed_commit, \
-                                          f.merge_commit, f.briefed_at, f.stopped_at";
+pub(super) const FINALIZE_COLUMNS: &str = concat!(
+    "f.id, f.item_id, f.agent, f.pane_id, f.workspace_id, f.tab_id, f.token, f.base_ref, \
+     f.head_ref, f.worktree_path, f.source_checkout, f.requested_at, f.state, f.note, \
+     f.finished_at, f.reviewed_commit, f.merge_commit, f.briefed_at, f.stopped_at, \
+     f.opened_at, f.due_at, f.agent_kind, f.agent_args, \
+     CASE WHEN f.state <> 'queued' THEN NULL WHEN f.opened_at IS NOT NULL THEN 0 ELSE (
+       SELECT COUNT(*) FROM item_finalize m JOIN item other ON other.id = m.item_id
+       WHERE other.board_id = (SELECT board_id FROM item WHERE id = f.item_id)
+         AND m.id <> f.id
+         AND ((m.state = 'queued' AND m.id < f.id) OR (",
+    merges!(),
+    "))) END AS ahead"
+);
 
 /// How long it may take until a Finalizer has its brief. Herdr waits for the shell
 /// of its tab, the agent and the prompt, more than three minutes at the very most.
@@ -39,6 +58,8 @@ const BRIEFING_LIMIT_SECS: i64 = 300;
 pub struct NewFinalize<'a> {
     pub board_id: i64,
     pub key: &'a str,
+    /// The queued round whose turn it is; `None` for one that never was in the queue.
+    pub queued: Option<i64>,
     pub agent: &'a str,
     pub pane_id: Option<&'a str>,
     pub workspace_id: Option<&'a str>,
@@ -66,13 +87,55 @@ pub(super) fn pending_finalize(
     Ok(conn
         .query_row(
             &format!(
-                "SELECT {FINALIZE_COLUMNS} FROM item_finalize
-                 WHERE item_id = ?1 AND state = 'pending'"
+                "SELECT {FINALIZE_COLUMNS} FROM item_finalize f
+                 WHERE f.item_id = ?1 AND f.state = 'pending'"
             ),
             [item_id],
             map_finalize,
         )
         .optional()?)
+}
+
+/// The item to accept, unless somebody is reviewing or merging it.
+pub(super) fn acceptable_item(
+    tx: &Transaction<'_>,
+    board_id: i64,
+    key: &str,
+) -> Result<Item, StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    if item.status != Status::Review {
+        return Err(StoreError::ItemNotInReview(item.status));
+    }
+    if item.archived_at.is_some() {
+        return Err(StoreError::ItemArchived(item.key.clone()));
+    }
+    if pending_review(tx, item.id)?.is_some() {
+        return Err(StoreError::PendingReviewBlocksFinalize(item.key.clone()));
+    }
+    if pending_finalize(tx, item.id)?.is_some() {
+        return Err(StoreError::FinalizeAlreadyPending(item.key.clone()));
+    }
+    Ok(item)
+}
+
+/// Accept an item for the Automatic Review `auto_review`, or for a human. Returns the
+/// reviewed commit and the grounds for the history, both only for the former.
+pub(super) fn accept(
+    tx: &Transaction<'_>,
+    item: &Item,
+    auto_review: Option<i64>,
+) -> Result<(Option<String>, Option<String>), StoreError> {
+    match auto_review {
+        Some(id) => {
+            let (commit, grounds) = accepted_by(tx, item, id)?;
+            Ok((commit, Some(grounds)))
+        }
+        None => {
+            end_for_human(tx, item.id)?;
+            Ok((None, None))
+        }
+    }
 }
 
 /// The pending round that keeps a human from returning, accepting or reviewing the
@@ -128,13 +191,18 @@ fn record_failure(
     Ok(finalize.id)
 }
 
-/// Cancel the round `id`: `false` if it was over already.
-fn cancel_round(tx: &Transaction<'_>, id: i64, note: Option<&str>) -> Result<bool, StoreError> {
+/// Cancel the round `id`, or take it out of the Merge Queue: `false` if it was over
+/// already.
+pub(super) fn cancel_round(
+    tx: &Transaction<'_>,
+    id: i64,
+    note: Option<&str>,
+) -> Result<bool, StoreError> {
     let now = now_rfc3339();
     let note = clean_text(note);
     let cancelled = tx.execute(
         "UPDATE item_finalize SET state = 'cancelled', note = ?1, finished_at = ?2
-         WHERE id = ?3 AND state = 'pending'",
+         WHERE id = ?3 AND state IN ('queued', 'pending')",
         params![note, now, id],
     )?;
     if cancelled == 0 {
@@ -149,15 +217,23 @@ fn cancel_round(tx: &Transaction<'_>, id: i64, note: Option<&str>) -> Result<boo
     Ok(true)
 }
 
+pub(super) fn finalize_by_id(
+    conn: &Connection,
+    id: i64,
+) -> Result<Option<ItemFinalize>, StoreError> {
+    let query = format!("SELECT {FINALIZE_COLUMNS} FROM item_finalize f WHERE f.id = ?1");
+    Ok(conn.query_row(&query, [id], map_finalize).optional()?)
+}
+
 fn latest_finalize(conn: &Connection, item_id: i64) -> Result<Option<ItemFinalize>, StoreError> {
     Ok(conn
         .query_row(
             &format!(
-                "SELECT {FINALIZE_COLUMNS} FROM item_finalize
-                 WHERE item_id = ?1
+                "SELECT {FINALIZE_COLUMNS} FROM item_finalize f
+                 WHERE f.item_id = ?1
                    AND ((SELECT status FROM item WHERE id = ?1) <> 'review'
-                        OR superseded_at IS NULL)
-                 ORDER BY id DESC LIMIT 1"
+                        OR f.superseded_at IS NULL)
+                 ORDER BY f.id DESC LIMIT 1"
             ),
             [item_id],
             map_finalize,
@@ -165,8 +241,11 @@ fn latest_finalize(conn: &Connection, item_id: i64) -> Result<Option<ItemFinaliz
         .optional()?)
 }
 
-fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
+pub(super) fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
     let state: String = row.get("state")?;
+    let kind: Option<String> = row.get("agent_kind")?;
+    let args: Option<String> = row.get("agent_args")?;
+    let args = args.and_then(|args| serde_json::from_str(&args).ok());
     Ok(ItemFinalize {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -182,6 +261,13 @@ fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
         requested_at: row.get("requested_at")?,
         briefed_at: row.get("briefed_at")?,
         state: FinalizeState::parse(&state).unwrap_or(FinalizeState::Cancelled),
+        ahead: row.get("ahead")?,
+        opened_at: row.get("opened_at")?,
+        due_at: row.get("due_at")?,
+        chosen_agent: kind.map(|kind| ChosenAgent {
+            kind,
+            args: args.unwrap_or_default(),
+        }),
         stopped_at: row.get("stopped_at")?,
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
@@ -199,41 +285,39 @@ impl Store {
     /// has begun to deal with it.
     pub fn start_finalize(&mut self, request: NewFinalize<'_>) -> Result<ItemFinalize, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, request.board_id, request.key)?
-            .ok_or_else(|| StoreError::ItemNotFound(request.key.to_string()))?;
-        if item.status != Status::Review {
-            return Err(StoreError::ItemNotInReview(item.status));
-        }
-        if item.archived_at.is_some() {
-            return Err(StoreError::ItemArchived(item.key.clone()));
-        }
-        if pending_review(&tx, item.id)?.is_some() {
-            return Err(StoreError::PendingReviewBlocksFinalize(item.key.clone()));
-        }
-        if pending_finalize(&tx, item.id)?.is_some() {
-            return Err(StoreError::FinalizeAlreadyPending(item.key.clone()));
-        }
-
-        let (reviewed_commit, grounds) = match request.auto_review {
-            Some(id) => {
-                let (commit, grounds) = accepted_by(&tx, &item, id)?;
-                (commit, Some(grounds))
+        let item = acceptable_item(&tx, request.board_id, request.key)?;
+        let queued = queued_finalize(&tx, item.id)?;
+        match request.queued {
+            // Somebody has taken it out of the queue, or in again.
+            Some(id) if !queued.is_some_and(|it| it.id == id && it.is_starting()) => {
+                return Err(StoreError::LeftMergeQueue(item.key.clone()));
             }
-            None => {
-                end_for_human(&tx, item.id)?;
-                (None, None)
-            }
-        };
+            Some(_) => {}
+            None => guard_not_queued(&tx, &item)?,
+        }
+        let (reviewed_commit, grounds) = accept(&tx, &item, request.auto_review)?;
 
         let now = now_rfc3339();
+        let finalize_id = match request.queued {
+            Some(id) => id,
+            None => {
+                tx.execute(
+                    "INSERT INTO item_finalize (item_id, agent, token, requested_at)
+                     VALUES (?1, '', '', ?2)",
+                    params![item.id, now],
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
         tx.execute(
-            "INSERT INTO item_finalize
-               (item_id, agent, pane_id, workspace_id, tab_id, token, base_ref,
-                head_ref, worktree_path, source_checkout, requested_at, state,
-                reviewed_commit, herdr_socket)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12, ?13)",
+            "UPDATE item_finalize
+             SET state = 'pending', agent = ?2, pane_id = ?3, workspace_id = ?4, tab_id = ?5,
+                 token = ?6, base_ref = ?7, head_ref = ?8, worktree_path = ?9,
+                 source_checkout = ?10, requested_at = ?11, reviewed_commit = ?12,
+                 herdr_socket = ?13
+             WHERE id = ?1",
             params![
-                item.id,
+                finalize_id,
                 request.agent,
                 request.pane_id,
                 request.workspace_id,
@@ -248,7 +332,6 @@ impl Store {
                 this_server()
             ],
         )?;
-        let finalize_id = tx.last_insert_rowid();
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'finalize_requested', 'review', 'review', ?3)",
@@ -376,7 +459,8 @@ impl Store {
         Ok((finalize, next))
     }
 
-    /// Cancel a pending finalize round; the item stays in Review.
+    /// Cancel a pending finalize round, or take the item out of the Merge Queue; it stays
+    /// in Review.
     pub fn cancel_finalize(
         &mut self,
         board_id: i64,
@@ -387,7 +471,11 @@ impl Store {
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let not_found = || StoreError::FinalizeNotFound(key.to_string());
-        let finalize = pending_finalize(&self.conn, item.id)?.ok_or_else(not_found)?;
+        let open = match pending_finalize(&self.conn, item.id)? {
+            Some(pending) => Some(pending),
+            None => queued_finalize(&self.conn, item.id)?,
+        };
+        let finalize = open.ok_or_else(not_found)?;
         if !self.cancel_finalize_round(finalize.id, note)? {
             return Err(not_found());
         }
@@ -405,14 +493,11 @@ impl Store {
         note: Option<&str>,
     ) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
+        let queued = finalize_by_id(&tx, id)?.is_some_and(|round| round.is_queued());
+        let note = note.or(queued.then_some(event_note::UNQUEUED));
         let cancelled = cancel_round(&tx, id, note)?;
-        if cancelled {
-            tx.execute(
-                "UPDATE auto_review SET superseded_at = ?1
-                 WHERE item_id = (SELECT item_id FROM item_finalize WHERE id = ?2)
-                   AND step = 'accepting' AND superseded_at IS NULL",
-                params![now_rfc3339(), id],
-            )?;
+        if cancelled && let Some(round) = finalize_by_id(&tx, id)? {
+            forget_acceptance(&tx, round.item_id)?;
         }
         tx.commit()?;
         Ok(cancelled)
@@ -420,9 +505,14 @@ impl Store {
 
     /// Take back a round whose Finalizer did not start, unless it is over already. An
     /// Automatic Review that accepted the item still has to say so.
+    ///
+    /// The history knows of the round once the Finalizer has had its tab.
     pub fn abandon_finalize(&mut self, id: i64, note: &str) -> Result<(), StoreError> {
         let tx = self.write_tx()?;
-        cancel_round(&tx, id, Some(note))?;
+        match finalize_by_id(&tx, id)?.filter(ItemFinalize::is_queued) {
+            Some(queued) => drop_from_queue(&tx, queued.item_id, Some(note))?,
+            None => cancel_round(&tx, id, Some(note))?,
+        };
         tx.commit()?;
         Ok(())
     }
@@ -443,10 +533,12 @@ impl Store {
 
     /// A human goes on with an item without whoever has stopped before saying what
     /// became of it, be it a Reviewer (see [`Store::take_over_review`]) or a
-    /// Finalizer. What either of them says from now on comes too late.
+    /// Finalizer. What either of them says from now on comes too late. An item in the
+    /// Merge Queue leaves it, whoever has accepted it.
     pub fn take_over_item(&mut self, item_id: i64) -> Result<(), StoreError> {
         self.take_over_review(item_id)?;
         let tx = self.write_tx()?;
+        leave_queue(&tx, item_id, event_note::UNQUEUED_BY_HUMAN)?;
         let now = now_rfc3339();
         let note = "a human went on without its result";
         let cancelled = tx.execute(
@@ -468,8 +560,8 @@ impl Store {
     /// Every finalize round for an item, oldest first.
     pub fn finalizes_for_item(&self, item_id: i64) -> Result<Vec<ItemFinalize>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {FINALIZE_COLUMNS} FROM item_finalize
-             WHERE item_id = ?1 ORDER BY id ASC"
+            "SELECT {FINALIZE_COLUMNS} FROM item_finalize f
+             WHERE f.item_id = ?1 ORDER BY f.id ASC"
         ))?;
         let rows = stmt.query_map([item_id], map_finalize)?;
         let mut finalizes = Vec::new();
@@ -488,7 +580,7 @@ impl Store {
         board_id: i64,
     ) -> Result<HashMap<i64, ItemFinalize>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
+            "SELECT {FINALIZE_COLUMNS} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1
                AND (i.status <> 'review' OR f.superseded_at IS NULL)
@@ -513,10 +605,10 @@ impl Store {
     pub fn finalizes_with_open_tabs(&self, board_id: i64) -> Result<Vec<ItemFinalize>, StoreError> {
         let here = round_on_this_server("f.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
+            "SELECT {FINALIZE_COLUMNS} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1
-               AND f.state <> 'pending'
+               AND f.state NOT IN ('queued', 'pending')
                AND f.tab_id IS NOT NULL
                AND {here}
              ORDER BY f.id ASC"
@@ -546,7 +638,7 @@ impl Store {
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let here = round_on_this_server("f.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT i.key, {FINALIZE_COLUMNS_QUALIFIED} FROM item_finalize f
+            "SELECT i.key, {FINALIZE_COLUMNS} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1 AND f.state = 'pending' AND {here}"
         ))?;
@@ -640,8 +732,10 @@ impl Store {
         Ok(stopped)
     }
 
-    /// `false` when it has recorded a result, or another process was faster.
-    fn finalizer_stops(&mut self, finalize: &ItemFinalize) -> Result<bool, StoreError> {
+    /// Leave a merge to the human: its Finalizer has ended its turn, or the Herdr session
+    /// that it was in has. `false` when it has recorded a result, or another process was
+    /// faster.
+    pub fn finalizer_stops(&mut self, finalize: &ItemFinalize) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
         let changed = tx.execute(
@@ -703,14 +797,7 @@ impl Store {
     }
 
     pub fn finalize_by_id(&self, id: i64) -> Result<Option<ItemFinalize>, StoreError> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!("SELECT {FINALIZE_COLUMNS} FROM item_finalize WHERE id = ?1"),
-                [id],
-                map_finalize,
-            )
-            .optional()?)
+        finalize_by_id(&self.conn, id)
     }
 }
 
@@ -872,6 +959,7 @@ mod tests {
 
         let error = store
             .start_finalize(NewFinalize {
+                queued: None,
                 board_id: board.id,
                 key: &item.key,
                 agent: "finalize-s-1",

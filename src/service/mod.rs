@@ -17,6 +17,7 @@ pub mod flow;
 pub mod focus;
 mod follow_up;
 pub mod increment;
+pub mod merge_queue;
 pub mod moves;
 pub mod notify;
 mod overview;
@@ -52,10 +53,12 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use diff::show_diff;
 pub use edit::edit_item_interactive;
-pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
+pub use finalize::{FinalizeOptions, Merge, finish_finalize};
 pub use focus::{FocusError, focus_item};
 pub use follow_up::file_follow_up;
-pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion, unblock_item};
+pub use moves::{
+    MoveOptions, MoveOutcome, move_many, move_one, report_completion, request_merge, unblock_item,
+};
 pub use notify::{Undelivered, announce, your_turns};
 pub use overview::{BoardOverview, board_overview};
 pub use planner::{

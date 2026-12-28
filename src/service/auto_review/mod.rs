@@ -26,9 +26,10 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::boot::is_waiting;
 use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
+use super::merge_queue;
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
-use super::refusal::Refusal;
+use super::refusal::{Refusal, is_cancelled_merge};
 use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
@@ -45,7 +46,7 @@ use crate::store::{
 };
 
 mod checks;
-mod tab;
+pub(super) mod tab;
 
 use self::tab::Alive;
 
@@ -67,6 +68,8 @@ pub enum Notice {
     Returning { key: String, tab: String },
     /// The item is being accepted, by a tab.
     Accepting { key: String, tab: String },
+    /// Its turn in the Merge Queue has come, and a tab starts its Finalizer.
+    Merging { key: String, tab: String },
     /// No tab could be opened. The next sync tries again.
     Waiting {
         key: String,
@@ -118,6 +121,12 @@ impl fmt::Display for Notice {
                 write!(f, "{key}: returning it for Rework from tab {tab}")
             }
             Notice::Accepting { key, tab } => write!(f, "{key}: accepting it from tab {tab}"),
+            Notice::Merging { key, tab } => {
+                write!(
+                    f,
+                    "{key}: its turn to be merged; starting a Finalizer from tab {tab}"
+                )
+            }
             Notice::Waiting { key, what, reason } => {
                 write!(f, "{key}: the next sync {what} ({reason})")
             }
@@ -126,8 +135,8 @@ impl fmt::Display for Notice {
     }
 }
 
-/// What a sync, a move or a verdict did for the Automatic Reviews of a board.
-/// None of them fails because of one.
+/// What a sync, a move or a verdict did for the Automatic Reviews and the Merge Queue of
+/// a board. None of them fails because of that.
 #[derive(Debug, Default)]
 pub struct Progress {
     pub notices: Vec<Notice>,
@@ -135,6 +144,11 @@ pub struct Progress {
 }
 
 impl Progress {
+    pub fn append(&mut self, other: Progress) {
+        self.notices.extend(other.notices);
+        self.warnings.extend(other.warnings);
+    }
+
     fn add(&mut self, key: &str, notice: anyhow::Result<Option<Notice>>) {
         match notice {
             Ok(notice) => self.notices.extend(notice),
@@ -243,6 +257,47 @@ pub(super) fn request(
     Ok(stopped.then(|| Notice::stopped(&item.key, &review)))
 }
 
+/// Whether the merge of an item that was accepted without a human, by `review`, may
+/// start now that it is its turn. If not, the item leaves the Merge Queue, and the
+/// history says why.
+pub(super) fn may_merge(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    review: &AutoReview,
+) -> anyhow::Result<bool> {
+    let mut conductor = Conductor::new(store, board, config);
+    if !conductor.goes_on(review)? {
+        return Ok(false);
+    }
+    let Some(why) = obstacle(conductor.store, board, config, item, review)? else {
+        return Ok(true);
+    };
+    conductor.stop(review, StopCause::NotAccepted, Some(&why))?;
+    Ok(false)
+}
+
+/// Leave an item to the human whose Finalizer did not start although it was accepted by
+/// `review`. This changes nothing if somebody else has begun to deal with it.
+pub(super) fn merge_did_not_start(
+    store: &mut Store,
+    review: &AutoReview,
+    why: &str,
+) -> anyhow::Result<()> {
+    let (cause, note) = (StopCause::NotAccepted, Some(why));
+    let next = NextStep::Stopped { cause, note };
+    store.step_auto_review(review, next, false)?;
+    Ok(())
+}
+
+/// The Automatic Review that has accepted an item without a human, while the item is not
+/// merged yet.
+pub(super) fn accepted_by(store: &Store, item: &Item) -> anyhow::Result<Option<AutoReview>> {
+    let current = store.current_auto_review(item.id)?;
+    Ok(current.filter(|review| review.step == AutoReviewStep::Accepting))
+}
+
 /// The state of an item's checkout.
 struct Checkout {
     dir: PathBuf,
@@ -340,7 +395,7 @@ fn waits_for_checks(store: &Store, item_id: i64) -> anyhow::Result<bool> {
 }
 
 /// Name of the lock that shows that some process does a step.
-fn lock_name(review: i64) -> String {
+pub(super) fn lock_name(review: i64) -> String {
     format!("auto-{review}")
 }
 
@@ -445,12 +500,31 @@ pub struct FailedMerge {
     pub progress: Progress,
 }
 
-/// Record that the Finalizer with the `token` could not merge an item.
+/// Record that the Finalizer with the `token` could not merge an item. The next one in
+/// the Merge Queue gets its turn.
 ///
 /// With `needs_rework` that takes a change to the item, and its agent gets the `note`
 /// as the reason, provided that Automatic Review is on and has accepted it.
 #[allow(clippy::too_many_arguments)]
 pub fn fail_merge(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    token: &str,
+    note: Option<&str>,
+    needs_rework: bool,
+) -> anyhow::Result<FailedMerge> {
+    let failed = record_failed_merge(store, herdr, board, config, item, token, note, needs_rework);
+    let mut failed = failed?;
+    let next = merge_queue::advance(store, herdr, board, config);
+    failed.progress.append(next);
+    Ok(failed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_failed_merge(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
@@ -655,10 +729,17 @@ impl<'a> Conductor<'a> {
         Ok(is_wanted(&settings, review))
     }
 
-    /// Whether checks that a human runs have to end first: the Done gate would
-    /// refuse, and what they leave in the checkout may be gone in a moment.
+    /// Whether an accepted item is in the Merge Queue, which takes it from here (see
+    /// [`merge_queue`]), or checks that a human runs have to end first: the Done gate
+    /// would refuse, and what they leave in the checkout may be gone in a moment.
     fn has_to_wait(&self, item: &Item, review: &AutoReview) -> anyhow::Result<bool> {
-        if review.step != AutoReviewStep::Accepting || !review.is_waiting() {
+        if review.step != AutoReviewStep::Accepting {
+            return Ok(false);
+        }
+        if self.store.queued_finalize(item.id)?.is_some() {
+            return Ok(true);
+        }
+        if !review.is_waiting() {
             return Ok(false);
         }
         let round = self.store.current_check(item.id)?;
@@ -913,7 +994,7 @@ impl<'a> Conductor<'a> {
             let Some((item, review)) = current else {
                 return Ok(());
             };
-            if !self.goes_on(&review)? {
+            if !self.goes_on(&review)? || self.store.queued_finalize(item.id)?.is_some() {
                 return Ok(());
             }
             if self.leave_step(&item, &review, Caller::Worker)? {
@@ -1057,6 +1138,10 @@ impl<'a> Conductor<'a> {
         let (store, board, config) = (&mut *self.store, self.board, self.config);
         let outcome = match move_one(store, board, config, key, Status::Done, options) {
             Ok(outcome) => outcome,
+            Err(error) if is_cancelled_merge(&error) => {
+                let _ = writeln!(out, "{error:#}");
+                return Ok(false);
+            }
             // This changes nothing if somebody else has begun to deal with it.
             Err(error) => {
                 let why = refused_because(&error);
@@ -1066,14 +1151,19 @@ impl<'a> Conductor<'a> {
         for warning in &outcome.warnings {
             let _ = writeln!(out, "warning: {warning}");
         }
-        let _ = match &outcome.finalize_started {
-            Some(finalizer) => {
+        let _ = match (&outcome.finalize_started, &outcome.merge_queued) {
+            (Some(finalizer), _) => {
                 // The Finalizer goes on from here.
                 self.store.end_auto_review(review.id)?;
                 writeln!(out, "{} merges {key}", finalizer.agent_name)
             }
-            None => writeln!(out, "{key} is Done"),
+            // The Merge Queue does, and needs to know what was approved.
+            (None, Some(queued)) => writeln!(out, "{key} is {}", queued.standing()),
+            (None, None) => writeln!(out, "{key} is Done"),
         };
+        for notice in &outcome.review_notices {
+            let _ = writeln!(out, "{notice}");
+        }
         self.say_left_open(key, &outcome.left_open, out)?;
         Ok(false)
     }

@@ -33,6 +33,11 @@ fn explained(error: &anyhow::Error) -> Option<String> {
                 "{busy}; wait for the result, or run `item finalize cancel {key}` first"
             ));
         }
+        Some(queued @ StoreError::WaitsToBeMerged { key, .. }) => {
+            return Some(format!(
+                "{queued}; `item finalize cancel {key}` takes it out of the merge queue"
+            ));
+        }
         _ => {}
     }
     let refusal: &Refusal = error.downcast_ref()?;

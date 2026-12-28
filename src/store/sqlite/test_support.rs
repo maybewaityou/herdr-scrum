@@ -158,6 +158,7 @@ pub(super) fn start_test_review_for(
 pub(super) fn start_test_finalize(store: &mut Store, board_id: i64, key: &str) -> ItemFinalize {
     store
         .start_finalize(NewFinalize {
+            queued: None,
             board_id,
             key,
             agent: "finalize-s-1",

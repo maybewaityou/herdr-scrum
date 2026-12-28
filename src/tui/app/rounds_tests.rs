@@ -8,7 +8,7 @@ use crate::domain::{
     AutoReview, FinalizeState, ItemFinalize, ItemReview, ReviewState, ReviewVerdict, Status,
 };
 use crate::service::{Round, cancel_review};
-use crate::store::{EntryVerdicts, FirstStep, NewFinalize, NewReview};
+use crate::store::{EntryVerdicts, FirstStep, NewFinalize, NewMerge, NewReview};
 use crate::tui::ui;
 
 const REVIEWER: &str = "review-demo-s-1";
@@ -52,6 +52,7 @@ fn start_review(app: &mut App, auto_review: Option<i64>) -> ItemReview {
 fn start_merge(app: &mut App) -> ItemFinalize {
     app.store
         .start_finalize(NewFinalize {
+            queued: None,
             board_id: app.board.id,
             key: "S-1",
             agent: FINALIZER,
@@ -193,7 +194,7 @@ fn a_round_that_ends_while_its_dialog_is_open_is_left_alone() {
         if reloads {
             app.reload();
             let dialog = app.view.round_dialog.as_ref().expect("it stays open");
-            assert!(!dialog.confirms && !dialog.round.is_pending());
+            assert!(!dialog.confirms && !dialog.round.is_open());
             // It has no more keys than the one that closes it.
             press(&mut app, "cfy⏎");
             assert!(app.view.round_dialog.is_some());
@@ -234,6 +235,119 @@ fn a_merge_that_ends_while_its_dialog_is_open_is_left_alone() {
     assert_eq!(status(&app), Status::Done);
 }
 
+/// S-1 is accepted while S-2 is being merged. Returns the merges of both.
+fn in_the_queue(app: &mut App) -> (i64, i64) {
+    let board = app.board.id;
+    app.store
+        .create_item(board, &sample_new_item("before it"), None)
+        .expect("item");
+    for status in [Status::Ready, Status::InProgress, Status::Review] {
+        app.store.move_item(board, "S-2", status).expect("move");
+    }
+    let mut accept = |key: &str| {
+        let request = NewMerge {
+            board_id: board,
+            key,
+            base_ref: Some("main"),
+            head_ref: Some("scrum/demo/item"),
+            worktree_path: None,
+            source_checkout: None,
+            auto_review: None,
+            chosen_agent: None,
+        };
+        app.store.queue_finalize(request).expect("accept").id
+    };
+    let (merging, queued) = (accept("S-2"), accept("S-1"));
+    app.store
+        .start_finalize(NewFinalize {
+            queued: Some(merging),
+            board_id: board,
+            key: "S-2",
+            agent: "finalize-demo-s-2",
+            pane_id: Some("w9:p8"),
+            workspace_id: None,
+            tab_id: None,
+            token: "t",
+            base_ref: Some("main"),
+            head_ref: Some("scrum/demo/item"),
+            worktree_path: None,
+            source_checkout: None,
+            auto_review: None,
+        })
+        .expect("start finalize");
+    load_all_items(app);
+    app.select_item("S-1");
+    (merging, queued)
+}
+
+#[test]
+fn a_queued_item_is_taken_out_of_the_queue_after_a_question() {
+    let mut app = board();
+    let (merging, queued) = in_the_queue(&mut app);
+
+    press(&mut app, "d");
+    let dialog = app.view.round_dialog.as_ref().expect("dialog");
+    assert!(app.view.pending_done.is_none() && dialog.round.is_queued());
+    // There is nobody to go to, and nothing is cancelled without the question.
+    press(&mut app, "fy⎋");
+    assert!(app.view.round_dialog.is_none() && !app.should_quit);
+    assert_eq!(app.view.status, "S-1: it is still accepted");
+    assert_eq!(merge(&app, queued), FinalizeState::Queued);
+
+    press(&mut app, "dcy");
+    assert!(app.view.round_dialog.is_none());
+    assert_eq!(
+        app.view.status,
+        "S-1: taken out of the queue; it stays in Review"
+    );
+    assert!(!app.view.status_is_error && app.reload_requested);
+    assert_eq!(merge(&app, queued), FinalizeState::Cancelled);
+    assert_eq!(status(&app), Status::Review);
+    assert_eq!(merge(&app, merging), FinalizeState::Pending);
+    let finalizing = ["finalize_queued", "finalize_cancelled"];
+    let mut events = events(&app);
+    events.retain(|kind| kind.starts_with("finalize_"));
+    assert_eq!(events, finalizing);
+}
+
+/// The question was about the queue, and now there is a merge.
+#[test]
+fn a_question_about_the_queue_ends_when_it_is_the_items_turn() {
+    let mut app = board();
+    let (merging, queued) = in_the_queue(&mut app);
+    press(&mut app, "dc");
+    app.store
+        .cancel_finalize_round(merging, None)
+        .expect("cancel S-2");
+    assert!(app.store.claim_merge(queued).expect("claim"));
+    app.refresh_round_dialog();
+    let dialog = app.view.round_dialog.as_ref().expect("dialog");
+    assert!(dialog.confirms, "it only gets its Finalizer now");
+    app.store
+        .start_finalize(NewFinalize {
+            queued: Some(queued),
+            board_id: app.board.id,
+            key: "S-1",
+            agent: FINALIZER,
+            pane_id: Some("w9:p9"),
+            workspace_id: None,
+            tab_id: None,
+            token: "t",
+            base_ref: None,
+            head_ref: Some("scrum/demo/item"),
+            worktree_path: None,
+            source_checkout: None,
+            auto_review: None,
+        })
+        .expect("start finalize");
+    app.refresh_round_dialog();
+    let dialog = app.view.round_dialog.as_ref().expect("dialog");
+    assert!(!dialog.confirms && dialog.round.is_open());
+    assert_eq!(dialog.round.agent(), FINALIZER);
+    press(&mut app, "y");
+    assert_eq!(merge(&app, queued), FinalizeState::Pending);
+}
+
 /// The Developer Agent has the item again once its Reviewer is done.
 #[test]
 fn only_a_round_that_goes_on_leads_to_its_agent() {
@@ -253,7 +367,7 @@ fn only_a_round_that_goes_on_leads_to_its_agent() {
     approve(&mut app);
     press(&mut app, "f");
     let dialog = app.view.round_dialog.as_ref().expect("it stays open");
-    assert!(!dialog.round.is_pending() && !focused());
+    assert!(!dialog.round.is_open() && !focused());
     press(&mut app, "⎋");
 
     let round = start_review(&mut app, None);

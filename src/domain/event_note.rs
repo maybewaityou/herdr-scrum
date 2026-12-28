@@ -19,6 +19,10 @@ pub const CHECKED: &str = "{}/{} DoD checks passed";
 pub const CHECKED_WITH_FAILURES: &str = "{}/{} DoD checks passed; failed: {}";
 pub const CHECKED_COMMIT: &str = "{}/{} DoD checks passed on {}";
 pub const CHECKED_COMMIT_WITH_FAILURES: &str = "{}/{} DoD checks passed on {}; failed: {}";
+pub const QUEUED: &str = "{} ahead";
+pub const UNQUEUED: &str = "taken out of the Merge Queue";
+pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
+pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any more";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -43,7 +47,18 @@ impl EventKind {
                 let causes = causes.into_iter().filter(|template| *template != "{}");
                 causes.chain(AutoReview::NOTES.iter().copied()).collect()
             }
+            Self::FinalizeQueued => vec![QUEUED],
             Self::FinalizeStopped => vec![ItemFinalize::STOPPED],
+            Self::FinalizeCancelled => vec![
+                Assignment::Finalize.waiting(),
+                UNQUEUED,
+                UNQUEUED_BY_HUMAN,
+                UNQUEUED_BY_SETTINGS,
+                REPORTED_AGAIN,
+            ],
+            Self::FinalizeFailed => {
+                vec![Assignment::Finalize.waiting(), ItemFinalize::NOT_STARTED]
+            }
             Self::DodChecked => vec![
                 CHECKED_COMMIT_WITH_FAILURES,
                 CHECKED_COMMIT,

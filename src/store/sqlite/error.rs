@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::domain::{
-    AutoReview, DomainError, MAX_SPRINT_DAYS, SprintState, Status, TransitionError,
+    AutoReview, DomainError, MAX_SPRINT_DAYS, Message, SprintState, Status, TransitionError,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +137,13 @@ pub enum StoreError {
     /// Likewise.
     #[error("{key} is being merged by {agent}")]
     BeingMerged { key: String, agent: String },
+
+    /// Likewise.
+    #[error("{key} is already accepted and waits to be merged ({standing})")]
+    WaitsToBeMerged { key: String, standing: Message },
+
+    #[error("item {0} is not in the merge queue any more")]
+    LeftMergeQueue(String),
 
     #[error("follow-up not found: #{0}")]
     FollowUpNotFound(i64),

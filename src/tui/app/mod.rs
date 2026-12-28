@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 use jiff::ZonedDateTime;
 
 use crate::config::{Config, WorkspaceMode, unsaved_dir};
-use crate::domain::{Board, Status};
+use crate::domain::{Board, Message, Status};
 use crate::herdr::Herdr;
-use crate::service::auto_review;
+use crate::service::auto_review::{self, Progress};
+use crate::service::merge_queue;
 use crate::service::moves;
 use crate::service::retro::RetroDraft;
 use crate::service::{
@@ -125,6 +126,13 @@ enum WorkerUpdate {
         step: PreparationStep,
     },
     Finished(Box<StartResult>),
+    /// An item was accepted while another one is being merged, and waits for its turn.
+    Queued {
+        key: String,
+        /// Its place in the Merge Queue.
+        standing: Message,
+        warnings: Vec<String>,
+    },
     Reworked {
         key: String,
         result: Result<Box<ReworkOutcome>, String>,
@@ -440,24 +448,20 @@ impl App {
                         }
                     }
                 }
-                match auto_review::advance(
-                    &mut self.store,
-                    &herdr,
-                    &self.board,
-                    &self.config,
-                    &sync.updates,
-                ) {
-                    Ok(progress) => {
-                        // The cards show what goes well.
-                        let notices = progress.notices.iter().filter(|it| it.is_problem());
-                        problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
-                        problems.extend(progress.warnings.into_iter().map(StatusText::verbatim));
-                    }
+                let (store, board, config) = (&mut self.store, &self.board, &self.config);
+                let mut progress = Progress::default();
+                match auto_review::advance(store, &herdr, board, config, &sync.updates) {
+                    Ok(reviews) => progress = reviews,
                     Err(error) => problems.push(status_text!(
                         "Automatic Review: {}",
                         format_args!("{error:#}")
                     )),
                 }
+                progress.append(merge_queue::advance(store, &herdr, board, config));
+                // The cards show what goes well.
+                let notices = progress.notices.iter().filter(|it| it.is_problem());
+                problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
+                problems.extend(progress.warnings.into_iter().map(StatusText::verbatim));
             }
             Err(error) => {
                 self.view.agent_status.clear();

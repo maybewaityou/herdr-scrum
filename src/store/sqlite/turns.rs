@@ -22,11 +22,14 @@ const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 /// SQL condition: nobody but the human is at work on the item `i`, or about to be.
 /// `?3` is whether Automatic Review is on.
 ///
-/// A Reviewer or Finalizer that has stopped without a result is not at work.
+/// A Reviewer or Finalizer that has stopped without a result is not at work. An item in
+/// the Merge Queue is merged by itself once it is its turn.
 fn nobody_at_work() -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM item_finalize f
-                     WHERE f.item_id = i.id AND f.state = 'pending' AND f.stopped_at IS NULL)
+                     WHERE f.item_id = i.id
+                       AND (f.state = 'queued'
+                            OR (f.state = 'pending' AND f.stopped_at IS NULL)))
          AND NOT EXISTS (SELECT 1 FROM item_review r
                          WHERE r.item_id = i.id AND r.state = 'pending'
                            AND NOT EXISTS (SELECT 1 FROM auto_review a

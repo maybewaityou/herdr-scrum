@@ -171,17 +171,24 @@ fn form_keys(enter: Option<&'static str>) -> Vec<Key<'static>> {
 
 fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     let dialog = view.round_dialog.as_ref();
-    let Some(dialog) = dialog.filter(|dialog| dialog.round.is_pending()) else {
+    let Some(dialog) = dialog.filter(|dialog| dialog.round.is_open()) else {
         return (Vec::new(), CLOSE);
     };
+    let is_queued = dialog.round.is_queued();
     let cancel = match dialog.round {
         Round::Review(_) => "Cancel the review",
+        Round::Merge(_) if is_queued => "Leave the queue",
         Round::Merge(_) => "Cancel the merge",
     };
     if dialog.confirms {
         return (vec![("y", cancel)], ("n/Esc", "Back"));
     }
-    (vec![("c", cancel), ("f", "Focus")], CLOSE)
+    let mut keys = vec![("c", cancel)];
+    // There is nobody to go to before its turn.
+    if !is_queued {
+        keys.push(("f", "Focus"));
+    }
+    (keys, CLOSE)
 }
 
 /// While the human decides about a document that exists already.

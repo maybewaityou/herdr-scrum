@@ -27,7 +27,7 @@ const START_GRACE_SECS: i64 = 120;
 const HAND_OVER: Duration = Duration::from_secs(10);
 
 /// Have the shell of a new tab run herdr-scrum with `args`.
-pub(super) fn run(
+pub(in crate::service) fn run(
     herdr: &Herdr,
     board: &Board,
     target: &StartTarget,
@@ -66,7 +66,7 @@ fn command(slug: &str, args: &str) -> String {
 }
 
 /// Whether a tab opened at that time should have run its command by now.
-pub(super) fn is_overdue(opened_at: Option<&str>) -> bool {
+pub(in crate::service) fn is_overdue(opened_at: Option<&str>) -> bool {
     match opened_at.map(str::parse::<Timestamp>) {
         Some(Ok(opened)) => Timestamp::now().duration_since(opened).as_secs() >= START_GRACE_SECS,
         _ => true,
@@ -87,7 +87,7 @@ impl Alive {
     }
 
     /// `None` when another process does it.
-    pub(super) fn hold(store: &Store, name: &str) -> io::Result<Option<Self>> {
+    pub(in crate::service) fn hold(store: &Store, name: &str) -> io::Result<Option<Self>> {
         let Some(path) = Self::path(store, name) else {
             return Ok(Some(Self { lock: None }));
         };
@@ -103,7 +103,7 @@ impl Alive {
     }
 
     /// The same, but let a process that is about to end do so.
-    pub(super) fn hold_in_turn(store: &Store, name: &str) -> io::Result<Option<Self>> {
+    pub(in crate::service) fn hold_in_turn(store: &Store, name: &str) -> io::Result<Option<Self>> {
         let deadline = Instant::now() + HAND_OVER;
         loop {
             let alive = Self::hold(store, name)?;
@@ -114,7 +114,7 @@ impl Alive {
         }
     }
 
-    pub(super) fn is_held(store: &Store, name: &str) -> bool {
+    pub(in crate::service) fn is_held(store: &Store, name: &str) -> bool {
         let Some(path) = Self::path(store, name) else {
             return true;
         };
@@ -125,13 +125,13 @@ impl Alive {
     }
 
     /// Whether a process that did `name` was killed.
-    pub(super) fn was_killed(store: &Store, name: &str) -> bool {
+    pub(in crate::service) fn was_killed(store: &Store, name: &str) -> bool {
         // The file is removed when a process ends by itself.
         Self::path(store, name).is_some_and(|path| path.exists()) && !Self::is_held(store, name)
     }
 
     /// Remove what a killed process leaves behind.
-    pub(super) fn forget(store: &Store, name: &str) {
+    pub(in crate::service) fn forget(store: &Store, name: &str) {
         if let Some(path) = Self::path(store, name) {
             let _ = fs::remove_file(path);
         }

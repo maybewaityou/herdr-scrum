@@ -12,14 +12,17 @@ use std::slice;
 use anyhow::anyhow;
 
 use crate::config::{Config, WorkspaceMode};
-use crate::domain::{AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, Message, Status};
+use crate::domain::{
+    AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, ItemFinalize, Message, Status,
+};
 use crate::herdr::Herdr;
 use crate::store::{NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::dod::Checks;
-use super::finalize::{FinalizeOptions, request_finalize};
+use super::finalize::{FinalizeOptions, Merge, request_finalize};
+use super::merge_queue;
 use super::notify::{Undelivered, announce};
 use super::refusal::Refusal;
 use super::release::{LeftOpen, release_managed_tab};
@@ -44,7 +47,7 @@ pub struct MoveOptions {
 /// What a move did, for a front end to render.
 #[derive(Debug, Default)]
 pub struct MoveOutcome {
-    /// Items after the move. Empty when a finalizer took over.
+    /// Items after the move. Empty when a finalizer takes over, now or later.
     pub items: Vec<Item>,
     /// Non-fatal notices: WIP limits, uncommitted work, DoD failures in
     /// `warn` mode, a forced bypass.
@@ -52,9 +55,13 @@ pub struct MoveOutcome {
     /// Set when Review -> Done started a finalizer instead of moving. The
     /// one-time token has already been stripped from its prompt.
     pub finalize_started: Option<StartOutcome>,
+    /// Set when the item waits in the Merge Queue instead, because another one is being
+    /// merged.
+    pub merge_queued: Option<ItemFinalize>,
     /// DoD check runs performed by the gate, keyed by item.
     pub dod_checks: Vec<(String, Vec<DodCheckResult>)>,
-    /// What Automatic Review did about items that entered Review.
+    /// What Automatic Review did about items that entered Review, and whose turn it is to
+    /// be merged.
     pub review_notices: Vec<Notice>,
     /// What the items had in another Herdr session.
     pub left_open: LeftOpen,
@@ -81,6 +88,9 @@ pub fn move_one(
     }
     if accepts_done(&before, target) {
         if options.accepting.is_none() {
+            if !options.force {
+                store.guard_not_queued(&before)?;
+            }
             // The checks may take minutes, in which a verdict must not return it, and
             // a Finalizer that had stopped must not merge it.
             store.take_over_item(before.id)?;
@@ -90,32 +100,27 @@ pub fn move_one(
             auto_review::confirm(store, board, config, &before, id)?;
         }
 
-        let finalize = config.finalize_for(&board.slug);
         if !options.force
-            && let Some(agent_kind) = finalize.agent.clone()
+            && let Some(finalizer) = FinalizeOptions::from_config(config, board, None)
         {
-            let started = request_finalize(
-                store,
-                board,
-                &before,
-                &finalize,
-                &FinalizeOptions {
-                    agent_args: config.agent_args_for(&agent_kind),
-                    agent_kind,
-                    dry_run: false,
-                    language: config.agent_language(),
-                    auto_review: options.accepting,
-                    returns_unmerged: auto_review::is_on(config, board),
-                    dod: config.dod_for(&board.slug).items.clone(),
-                },
-            )?;
-            if let Some(mut started) = started {
-                // Never hand the finalizer's token back to a front end.
-                started.prompt.clear();
-                // The human hears it now, and not only the Finalizer after the merge.
-                outcome.left_open.append(started.left_open.clone());
-                outcome.finalize_started = Some(started);
-                return Ok(outcome);
+            let finalizer = FinalizeOptions {
+                auto_review: options.accepting,
+                ..finalizer
+            };
+            match request_merge(store, board, config, &before, &finalizer, &mut outcome)? {
+                Some(Merge::Started(mut started)) => {
+                    // Never hand the finalizer's token back to a front end.
+                    started.prompt.clear();
+                    // The human hears it now, and not only the Finalizer after the merge.
+                    outcome.left_open.append(started.left_open.clone());
+                    outcome.finalize_started = Some(*started);
+                    return Ok(outcome);
+                }
+                Some(Merge::Queued(queued)) => {
+                    outcome.merge_queued = Some(*queued);
+                    return Ok(outcome);
+                }
+                None => {}
             }
         }
     }
@@ -135,8 +140,43 @@ pub fn move_one(
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
     start_auto_review(store, board, config, options, &mut outcome);
+    if !options.skip_herdr {
+        merge_next(store, board, config, &mut outcome);
+    }
     announce_news(store, board, config, &mut outcome);
     Ok(outcome)
+}
+
+/// Have `item` merged, or wait for its turn: [`request_finalize`], and what follows from
+/// it for the others in the Merge Queue.
+pub fn request_merge(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    options: &FinalizeOptions,
+    outcome: &mut MoveOutcome,
+) -> anyhow::Result<Option<Merge>> {
+    let settings = config.finalize_for(&board.slug);
+    let merge = request_finalize(store, board, item, &settings, options);
+    // If its Finalizer did not start, whoever was accepted meanwhile has waited for
+    // nothing. It may also have found nobody at work, but others before it.
+    if !options.dry_run && matches!(merge, Err(_) | Ok(Some(Merge::Queued(_)))) {
+        merge_next(store, board, config, outcome);
+    }
+    merge
+}
+
+/// The item may have been the one that the Merge Queue waited for.
+pub(super) fn merge_next(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    outcome: &mut MoveOutcome,
+) {
+    let next = merge_queue::advance(store, &Herdr::new(), board, config);
+    outcome.review_notices.extend(next.notices);
+    outcome.warnings.extend(next.warnings);
 }
 
 /// Automatic Review may have stopped at once. An agent usually runs this, and its
@@ -213,6 +253,9 @@ pub fn report_completion(
     request_auto_review(store, board, config, &after, &mut outcome);
     settle_move(store, board, config, before, after, options, &mut outcome);
     start_auto_review(store, board, config, options, &mut outcome);
+    if !options.skip_herdr {
+        merge_next(store, board, config, &mut outcome);
+    }
     announce_news(store, board, config, &mut outcome);
     Ok(outcome)
 }
@@ -320,6 +363,9 @@ pub fn move_many(
             dor_gate(store, board, config, item, options.force, &mut outcome)?;
         }
         if accepts_done(item, target) {
+            if !options.force {
+                store.guard_not_queued(item)?;
+            }
             store.take_over_item(item.id)?;
             dod_gate(store, board, config, item, options, &mut outcome)?;
         }
@@ -348,6 +394,9 @@ pub fn move_many(
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
     start_auto_review(store, board, config, options, &mut outcome);
+    if !options.skip_herdr {
+        merge_next(store, board, config, &mut outcome);
+    }
     announce_news(store, board, config, &mut outcome);
     Ok(outcome)
 }

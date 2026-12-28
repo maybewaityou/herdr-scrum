@@ -775,19 +775,21 @@ impl BoardView {
     }
 
     /// The Automatic Review of an item, while it says more than the checks and
-    /// the review that belong to it. It does not need a human who is at it.
+    /// the review that belong to it, or the place of an accepted item in the Merge Queue.
+    /// It does not need a human who is at it.
     pub fn auto_review(&self, item: &Item) -> Option<&AutoReview> {
+        let is_queued = self.finalize(item.id).is_some_and(ItemFinalize::is_queued);
         self.auto_reviews.get(&item.id).filter(|review| {
-            review.needs_process()
+            review.needs_process() && !is_queued
                 || review.step == AutoReviewStep::Stopped && !self.pending.contains_key(&item.key)
         })
     }
 
-    /// Since when the current step of an item goes on: the merge, the review or the
-    /// checks that are under way, or else its status.
+    /// Since when the current step of an item goes on: the merge or the wait for it, the
+    /// review or the checks that are under way, or else its status.
     fn step_since(&self, item_id: i64) -> Option<Timestamp> {
         let status_since = *self.status_since.get(&item_id)?;
-        let finalize = self.finalize(item_id).filter(|round| round.is_pending());
+        let finalize = self.finalize(item_id).filter(|round| round.is_open());
         let review = self.review(item_id);
         let review = review.filter(|round| round.state == ReviewState::Pending);
         let checks = self.checks.get(&item_id);

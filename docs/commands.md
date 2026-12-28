@@ -65,7 +65,9 @@ herdr-scrum follow-up dismiss 4
 
 # Review -> Done finalization (when [finalize] is configured)
 herdr-scrum item move S-1 done          # starts the finalizer agent, item stays Review
-herdr-scrum item finalize show S-1
+herdr-scrum item move S-2 done          # waits in the merge queue while S-1 is merged
+herdr-scrum item finalize show S-2      # how many items are ahead
+herdr-scrum item finalize cancel S-2    # out of the queue, or stop the merge
 herdr-scrum item move S-1 done --force  # skip merge/cleanup and accept immediately
 
 # Dependencies: S-2 waits for S-1
