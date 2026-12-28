@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{Value, json};
 
@@ -206,7 +206,7 @@ fn boards_from_before_are_found_as_before() {
     let notes = home.path("work/notes");
     fs::create_dir(&notes).expect("a plain directory");
     home.add(&notes, "note");
-    let list = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let list = herdr_scrum()
         .args(["item", "list", "--json"])
         .current_dir(home.root.path())
         .env("HERDR_PLUGIN_STATE_DIR", &home.state)
@@ -392,7 +392,7 @@ fn the_board_says_that_it_followed_its_repository() {
     assert_eq!(stderr(&opened), "");
     assert_eq!(home.boards()[0]["repo_root"], was.to_str().unwrap());
 
-    let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+    let mut board = herdr_scrum();
     board
         .arg("board")
         .current_dir(&repo)

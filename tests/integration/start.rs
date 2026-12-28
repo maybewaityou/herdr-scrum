@@ -2,13 +2,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git, git_init, git_run, is_running, scrum, scrum_json, scrum_json_with_fake,
-    scrum_with_fake, wait_until, write_config, write_script,
+    fake_herdr, git, git_init, git_run, herdr_scrum, is_running, scrum, scrum_json,
+    scrum_json_with_fake, scrum_with_fake, wait_until, write_config, write_script,
 };
 
 #[test]
@@ -994,7 +993,7 @@ fn a_start_that_fails_leaves_the_rest_of_the_batch_running() {
     let (state, config, project) = ready_worktree_board(temp.path(), 2);
     let (herdr, log) = fake_herdr(temp.path());
 
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let output = herdr_scrum()
         .args(["item", "start", "S-1", "S-2", "--json"])
         .current_dir(&project)
         .env("HERDR_PLUGIN_STATE_DIR", &state)
@@ -1306,7 +1305,7 @@ fn a_setup_that_takes_too_long_is_stopped() {
 #[test]
 fn a_setup_does_not_outlive_the_start() {
     let board = PreparedBoard::new(&format!("[worktree]\nsetup = \"{TWO_PROCESSES}\"\n"));
-    let mut start = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let mut start = herdr_scrum()
         .args(["item", "start", "S-1"])
         .current_dir(&board.project)
         .env("HERDR_PLUGIN_STATE_DIR", &board.state)

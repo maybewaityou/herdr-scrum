@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, list_agent, list_agents, scrum_json, scrum_json_with_fake, wait_until,
+    fake_herdr, herdr_scrum, list_agent, list_agents, scrum_json, scrum_json_with_fake, wait_until,
     write_config, write_script,
 };
 
@@ -113,7 +113,7 @@ impl Board {
     }
 
     fn command(&self, args: &[String]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut command = herdr_scrum();
         command
             .args(args)
             .current_dir(&self.project)

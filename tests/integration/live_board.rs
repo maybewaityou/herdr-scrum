@@ -1,14 +1,16 @@
 //! Which builds may open the live board, the database in the default place.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
+
+use crate::common::herdr_scrum;
 
 const DEFAULT_DATABASE: &str = ".local/state/herdr/plugins/maybewaityou.scrum/scrum.db";
 
 /// Run without `HERDR_PLUGIN_STATE_DIR`. `home` stands in for the user's home
 /// directory, so not even a missing guard reaches the real board.
 fn scrum_without_state_dir(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    herdr_scrum()
         .args(args)
         .current_dir(home)
         .env("HOME", home)

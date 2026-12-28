@@ -5,6 +5,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::common::with_git;
+
 /// `scripts/refresh-cli-link.sh` as it lies in one installation of the plugin.
 fn install(root: &Path, number: &str) -> PathBuf {
     let checkout = root
@@ -22,7 +24,7 @@ fn install(root: &Path, number: &str) -> PathBuf {
 
 /// Run it the way Herdr runs a build step of the installation in `checkout`.
 fn build(checkout: &Path, home: &Path) {
-    let output = Command::new("sh")
+    let output = with_git("sh")
         .arg("scripts/refresh-cli-link.sh")
         .current_dir(checkout)
         .env("HOME", home)

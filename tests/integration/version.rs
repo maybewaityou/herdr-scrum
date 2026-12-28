@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::common::{git, git_init, scrum};
+use crate::common::{git, git_init, scrum, with_git};
 
 #[test]
 fn version_and_doctor_show_the_same_build() {
@@ -51,7 +51,7 @@ fn package(dir: &Path) {
 
 /// Build the package. Returns the version, and whether Cargo compiled anything.
 fn build(dir: &Path, profile: &str) -> (String, bool) {
-    let output = Command::new(env!("CARGO"))
+    let output = with_git(env!("CARGO"))
         .args(["build", "--offline", "--profile", profile])
         .arg("--target-dir")
         .arg(dir.join("target"))

@@ -44,7 +44,7 @@ impl Desk {
             self.path("editor"),
             format!("#!/bin/sh\ncp \"$1\" '{}'\n{editor}\n", seen.display()),
         );
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut command = herdr_scrum();
         command
             .args(args)
             .current_dir(self.path("project"))

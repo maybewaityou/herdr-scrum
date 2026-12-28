@@ -2,11 +2,10 @@
 //! archiving, ranking, due dates and transfers.
 
 use std::fs;
-use std::process::Command;
 
 use serde_json::Value;
 
-use crate::common::{scrum, scrum_json, write_script};
+use crate::common::{herdr_scrum, scrum, scrum_json, write_script};
 
 #[test]
 fn boards_rename_updates_only_the_display_name() {
@@ -181,7 +180,7 @@ EOF
 "#,
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let output = herdr_scrum()
         .args(["item", "edit", "S-1", "--json"])
         .current_dir(&project)
         .env("HERDR_PLUGIN_STATE_DIR", &state)
