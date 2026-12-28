@@ -416,9 +416,8 @@ fn card_lines(
 ) -> Vec<Line<'static>> {
     let selected = column == view.selected_col && row == view.selected_row;
     let style = if selected {
-        Style::default()
-            .bg(selection_bg())
-            .add_modifier(Modifier::BOLD)
+        // Its background is up to `draw_columns`, because the lines end with their text.
+        Style::default().add_modifier(Modifier::BOLD)
     } else if view.columns()[column].is_dim() {
         dimmed()
     } else {
@@ -671,6 +670,17 @@ impl ColumnCards {
         .take_while(|(_, line)| *line < self.scroll.size.height)
     }
 
+    /// The part of `inner`, the area inside the frame, that the card at `row` takes.
+    fn area(&self, row: usize, inner: Rect) -> Option<Rect> {
+        let (_, line) = self.on_screen().find(|(shown, _)| *shown == row)?;
+        let card = Rect {
+            y: inner.y.saturating_add(line),
+            height: self.heights[row],
+            ..inner
+        };
+        Some(card.intersection(inner))
+    }
+
     /// How many cards are out of sight above and below the screen.
     fn out_of_sight(&self) -> (usize, usize) {
         let above = self.scroll.top;
@@ -779,6 +789,9 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
             block = block.title_bottom(label.right_aligned());
         }
 
+        let selected_card = cards
+            .area(view.selected_row, inner)
+            .filter(|_| selected_column);
         let mut lines: Vec<Line<'static>> = Vec::new();
         if cards.cards.is_empty() {
             let empty = Line::from(Span::styled(
@@ -792,6 +805,10 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
         }
 
         frame.render_widget(Paragraph::new(lines).block(block), *column_area);
+        if let Some(area) = selected_card {
+            let background = Style::default().bg(selection_bg());
+            frame.buffer_mut().set_style(area, background);
+        }
     }
 }
 
@@ -832,6 +849,7 @@ pub(super) mod tests {
 
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
 
     use ratatui::layout::Rect;
 
@@ -847,6 +865,7 @@ pub(super) mod tests {
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::theme::in_every_theme;
     use crate::tui::ui::{StatusText, draw};
 
     #[test]
@@ -2040,6 +2059,119 @@ pub(super) mod tests {
             assert!(second[4].starts_with("▸ S-45"), "{second:#?}");
             let bare = |rows: Vec<String>| rows.join("\n").replace('▸', " ");
             assert_eq!(bare(first), bare(second), "{width}");
+        }
+    }
+
+    /// All that the board draws, with the second halves of wide characters, which the
+    /// backend does not get.
+    fn drawn(view: &BoardView, screen: Rect) -> Buffer {
+        let backend = TestBackend::new(screen.width, screen.height);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let frame = terminal.draw(|frame| draw(frame, view)).expect("draw");
+        frame.buffer.clone()
+    }
+
+    /// The cells of `screen` with the background of a selected card.
+    fn highlighted(view: &BoardView, screen: Rect) -> Vec<Position> {
+        let buffer = drawn(view, screen);
+        let is_highlighted = |at: &Position| buffer[*at].bg == selection_bg();
+        screen.positions().filter(is_highlighted).collect()
+    }
+
+    /// The cells of the rows in which a click selects the card that is selected already.
+    /// `inner` is the area inside the frame of its column.
+    fn selected_card(view: &BoardView, screen: Rect, inner: Rect) -> Vec<Position> {
+        let selected = Some((view.selected_col, view.selected_row));
+        let is_selected = |row: &Rect| hit_test(view, screen, row.x, row.y) == selected;
+        let rows = inner.rows().filter(is_selected);
+        rows.flat_map(Rect::positions).collect()
+    }
+
+    #[test]
+    fn the_selected_card_is_highlighted_from_border_to_border() {
+        in_every_theme(|theme| {
+            for (mut view, column) in [(two_cards(), 2), (uneven_column(), READY)] {
+                view.selected_col = column;
+                for (locale, width) in [(Locale::En, 80), (Locale::Zh, 120), (Locale::En, 200)] {
+                    TEST_LOCALE.set(Some(locale));
+                    let screen = Rect::new(0, 0, width, 30);
+                    let inner =
+                        Block::bordered().inner(board_layout(&view, screen).columns[column]);
+                    for row in 0..view.items_in_column(column).len() {
+                        view.selected_row = row;
+                        let item = view.items_in_column(column)[row];
+                        let height = card_lines(&view, column, row, item, inner.width).len();
+                        let cells = highlighted(&view, screen);
+                        let case = format!("{theme}, {width} wide, card {row}");
+                        assert_eq!(cells.len(), height * usize::from(inner.width), "{case}");
+                        assert_eq!(cells, selected_card(&view, screen, inner), "{case}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_highlight_of_a_card_that_is_cut_off_ends_above_the_border() {
+        let mut view = busy_card();
+        for id in [2, 3] {
+            let mut item = view.items[0].clone();
+            (item.id, item.key) = (id, format!("S-{id}"));
+            item.title = "a title that needs more than one line".to_string();
+            item.due_on = Some("2099-01-15".to_string());
+            view.items.push(item);
+        }
+        (view.selected_col, view.selected_row) = (4, 1);
+        let screen = Rect::new(0, 0, 120, 7);
+        let inner = Block::bordered().inner(board_layout(&view, screen).columns[4]);
+        let item = view.items_in_column(4)[1];
+        let height = card_lines(&view, 4, 1, item, inner.width).len();
+        assert!(height > usize::from(inner.height), "{height} in {inner}");
+
+        in_every_theme(|theme| {
+            let cells = highlighted(&view, screen);
+            assert_eq!(cells, inner.positions().collect::<Vec<_>>(), "{theme}");
+        });
+        let cells = screen_cells(screen.width, screen.height, |frame| draw(frame, &view));
+        let border = cells[usize::from(inner.bottom())].concat();
+        assert!(border.contains(" ↑ 1  ↓ 1 ┘"), "{border}");
+    }
+
+    #[test]
+    fn the_highlight_changes_nothing_but_the_background() {
+        in_every_theme(|theme| {
+            let mut view = two_cards();
+            view.selected_col = 2;
+            for width in [80, 120, 200] {
+                let [first, second] = [0, 1].map(|row| {
+                    view.selected_row = row;
+                    drawn(&view, Rect::new(0, 0, width, 40))
+                });
+                for at in first.area.positions() {
+                    let (one, other) = (&first[at], &second[at]);
+                    let bare = |symbol: &str| symbol.replace('▸', " ");
+                    let case = format!("{theme}, {width} wide, {at}");
+                    assert_eq!(bare(one.symbol()), bare(other.symbol()), "{case}");
+                    assert_eq!(one.fg, other.fg, "{case}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn nothing_is_highlighted_without_a_selected_card() {
+        let screen = Rect::new(0, 0, 120, 30);
+        let empty_column = sample_view();
+        assert!(
+            empty_column
+                .items_in_column(empty_column.selected_col)
+                .is_empty()
+        );
+        let mut no_match = long_column();
+        assert!(!highlighted(&no_match, screen).is_empty());
+        no_match.edit_filter(|filter| filter.push_str("nowhere"));
+        for view in [empty_column, no_match, BoardView::default()] {
+            in_every_theme(|theme| assert_eq!(highlighted(&view, screen), [], "{theme}"));
         }
     }
 
