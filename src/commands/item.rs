@@ -3,6 +3,7 @@ use std::slice;
 
 use anyhow::{Context, anyhow};
 use jiff::ZonedDateTime;
+use serde::Serialize;
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
@@ -17,7 +18,8 @@ use crate::commands::start_queue;
 use crate::commands::sync::print_notices;
 use crate::domain::{
     Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemFinalize, ItemKind, Message,
-    NewItem, ReviewState, ReworkBy, Status, automatic_acceptance, hanging, short_commit,
+    NewItem, QueuedStart, ReviewState, ReworkBy, Status, automatic_acceptance, hanging,
+    short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
@@ -315,6 +317,26 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// One item in the output of `item list --json`.
+#[derive(Serialize)]
+struct Listed<'a> {
+    #[serde(flatten)]
+    item: &'a Item,
+    /// Its place in the Start Queue, as in `item show --json`.
+    queued_start: Option<&'a QueuedStart>,
+}
+
+impl Listed<'_> {
+    /// What the column START says.
+    fn start(&self) -> &'static str {
+        match self.queued_start {
+            Some(queued) if queued.is_starting() => "starting",
+            Some(_) => "queued",
+            None => "",
+        }
+    }
+}
+
 fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (store, board) = look_up_board(ctx)?;
     let mut items = if args.ready {
@@ -327,7 +349,14 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         };
         store.list_items(board.id, filter)?
     };
+    let queue = store.start_queue(board.id)?.into_iter();
+    let queue: HashMap<i64, QueuedStart> =
+        queue.map(|(_, queued)| (queued.item_id, queued)).collect();
 
+    if args.ready {
+        // A human has already decided who works on those in the queue.
+        items.retain(|item| !queue.contains_key(&item.id));
+    }
     if let Some(kind) = args.kind {
         let kind: ItemKind = kind.into();
         items.retain(|item| item.kind == kind);
@@ -384,28 +413,35 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         items.truncate(limit);
     }
 
+    let listed = items.iter().map(|item| Listed {
+        item,
+        queued_start: queue.get(&item.id),
+    });
+    let listed: Vec<Listed<'_>> = listed.collect();
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
+        println!("{}", serde_json::to_string_pretty(&listed)?);
         return Ok(());
     }
 
-    if items.is_empty() {
+    if listed.is_empty() {
         println!("no items");
         return Ok(());
     }
 
     println!(
-        "{:<6} {:<8} {:<12} {:<4} {:<6} TITLE",
-        "KEY", "KIND", "STATUS", "PRI", "PTS"
+        "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} TITLE",
+        "KEY", "KIND", "STATUS", "PRI", "PTS", "START"
     );
-    for item in items {
+    for line in &listed {
+        let item = line.item;
         println!(
-            "{:<6} {:<8} {:<12} {:<4} {:<6} {}",
+            "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} {}",
             item.key,
             item.kind.as_str(),
             item.status.label(),
             item.priority_label(),
             item.points_label(),
+            line.start(),
             item.title
         );
     }

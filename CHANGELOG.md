@@ -271,6 +271,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `item list` says which items are in the start queue: the new column `START` has `queued`, or
+  `starting` while the agent is being started, and every item in `--json` has the
+  `queued_start` of `item show --json`. `item list --ready` leaves these items out, because an
+  agent that looks for work could claim one, which took it out of the queue. `--status ready`
+  still lists them. The columns stay aligned next to an item of the kind `improvement`.
 - `s` on the board queues marked items that cannot start yet instead of refusing all of them,
   and says before you confirm which start now and what the others wait for. It keeps to
   `[wip_limits] in_progress`, which used to be only a warning there; `item start` without

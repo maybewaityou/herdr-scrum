@@ -167,9 +167,10 @@ that a human has not queued.
   object of a plain start, and one that waits is `{"key", "queued_start"}`; several keys give
   an array in the order of the command. The command waits for the starts that begin at once
   and exits with an error if one of them fails.
-- `item show --json` → `queued_start` is `null` or has `agent`, `agent_args`, `herdr_socket`,
-  `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
-  that are not Done) and `ahead` (the items before it that could take the next place).
+- `queued_start` in `item show --json`, and of every item in `item list --json`, is `null` or
+  has `agent`, `agent_args`, `herdr_socket`, `queued_at`, `starting_since` (`null` until its
+  agent is being started), `waits_for` (keys that are not Done) and `ahead` (the items before
+  it that could take the next place).
 - With `--dry-run` nothing is started or queued.
 - `item unqueue` leaves the item in Ready; `--json` prints `[{"key", "was_starting"}]`. The
   item also leaves the queue when it leaves Ready, is archived, or is started without
@@ -368,7 +369,7 @@ for S-1. It is separate from the runtime `Blocked` status.
   not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
-- `item list --ready` returns Ready items whose blockers are all finished.
+- `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
 - Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
@@ -414,7 +415,8 @@ that; archiving is the way to merely hide a board.
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
 - `--sprint all|current|backlog` (default `all`)
-- `--ready` only Ready items with no open blockers (overrides the other filters)
+- `--ready` only Ready items that are free to be claimed: no open blockers, and not in the
+  [start queue](#start-queue) (overrides `--status`, `--sprint` and `--include-archived`)
 - `--include-archived` include soft-archived items (hidden by default)
 - `--kind story|task|bug|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
@@ -423,7 +425,8 @@ that; archiving is the way to merely hide a board.
   labels
 - `--limit N`
 - `--overdue` only items whose due date is before today
-- `--json`
+- `--json` prints every item with its fields and [`queued_start`](#start-queue); in the table,
+  the column `START` says `queued` or `starting` for items in the start queue
 
 ## Status model
 

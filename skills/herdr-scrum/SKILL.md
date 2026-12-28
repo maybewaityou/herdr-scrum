@@ -42,7 +42,7 @@ herdr-scrum item show S-12 --json
 ```
 
 - `item list --json` returns every item with `key`, `title`, `status`,
-  `priority`, `points`, `sprint_id` and link fields.
+  `priority`, `points`, `sprint_id`, `queued_start` and link fields.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
@@ -86,7 +86,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    keys to one `item start S-1 S-2`; the agents start in parallel. `--queue` has those that
    cannot start yet start by themselves later. It is as much the user's decision: never queue
    an item, or take one out with `item unqueue`, on your own. An item whose `queued_start` in
-   `item show --json` is not `null` is spoken for, so do not claim it. If a command
+   `item list --json` or `item show --json` is not `null` is spoken for, so do not claim it;
+   `item list --ready` leaves such items out. If a command
    says that the new agent is Waiting for Approval, tell the user and wait: only they
    may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:
@@ -151,10 +152,11 @@ herdr-scrum sprint current --json
 herdr-scrum item list --ready --json
 ```
 
-`--ready` lists Ready items whose blockers are all finished. Narrow further
-with `--kind`, `--label`, `--priority`, `--text` and `--limit`. Use
-`--status in-progress` for work already claimed (possibly by another agent),
-and `--status blocked` for runtime blockers. When the user names a specific
+`--ready` lists the Ready items that you may claim: their blockers are all
+finished, and they are not in the start queue. `--status ready` lists the queued
+ones too. Narrow further with `--kind`, `--label`, `--priority`, `--text` and
+`--limit`. Use `--status in-progress` for work already claimed (possibly by
+another agent), and `--status blocked` for runtime blockers. When the user names a specific
 item, prefer its key (`S-12`) over the title.
 
 ### Claim an item
