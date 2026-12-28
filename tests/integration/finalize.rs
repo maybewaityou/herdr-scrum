@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::common::{
     add_pane, close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
-    item_in_review_with_fake, scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
-    write_script,
+    herdr_scrum, item_in_review_with_fake, path_with_git, scrum_json, scrum_json_with_fake,
+    scrum_with_fake, with_git, write_config, write_script,
 };
 
 #[test]
@@ -221,7 +221,7 @@ impl WorktreeItem {
         shell
             .args(["-c", command])
             .current_dir(&self.checkout)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", path_with_git("/usr/bin:/bin"))
             .env("HERDR_PLUGIN_STATE_DIR", &self.state)
             .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
             .env("HERDR_BIN_PATH", &self.herdr)
@@ -270,7 +270,7 @@ impl WorktreeItem {
     }
 
     fn worktree_exists(&self) -> bool {
-        let listed = Command::new("git")
+        let listed = with_git("git")
             .arg("-C")
             .arg(&self.project)
             .args(["worktree", "list", "--porcelain"])
@@ -893,10 +893,10 @@ fn the_brief_names_the_command_without_a_path_when_a_link_leads_to_this_build() 
     let link = home.join(".local/bin/herdr-scrum");
     fs::create_dir_all(link.parent().unwrap()).expect("bin dir");
     let finish_command = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        let output = herdr_scrum()
             .args(["item", "finalize", "start", "S-1", "--dry-run"])
             .current_dir(&item.project)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", path_with_git("/usr/bin:/bin"))
             .env("HOME", &home)
             .env("HERDR_PLUGIN_STATE_DIR", &item.state)
             .env("HERDR_PLUGIN_CONFIG_DIR", &item.config)

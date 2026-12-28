@@ -3,13 +3,13 @@
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::common::{
-    fake_herdr, git, git_init, git_run, item_in_review_with_fake, list_agent,
+    fake_herdr, git, git_init, git_run, herdr_scrum, item_in_review_with_fake, list_agent,
     review_token_from_log, scrum_with_fake, write_config,
 };
 
@@ -80,7 +80,7 @@ impl Demo {
     }
 
     fn rework_from_stdin(&self, reason: &str) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        let mut child = herdr_scrum()
             .args(["item", "rework", "S-1", "--from-file", "-"])
             .current_dir(&self.project)
             .env("HERDR_PLUGIN_STATE_DIR", &self.state)

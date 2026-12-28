@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::auto_review::{AUTO, Board, PANE, succeeded};
 use crate::auto_rework::in_session;
-use crate::common::{fake_herdr, list_agents};
+use crate::common::{fake_herdr, herdr_scrum, list_agents};
 use crate::notifications::finalizer;
 
 const WORK: &str = "/sessions/work/herdr.sock";
@@ -96,7 +96,7 @@ fn doctor_says_which_session_is_used_outside_herdr() {
         (None, "herdr/herdr.sock"),
         (Some("work"), "herdr/sessions/work/herdr.sock"),
     ] {
-        let mut doctor = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut doctor = herdr_scrum();
         doctor
             .arg("doctor")
             .env("HERDR_BIN_PATH", &herdr)

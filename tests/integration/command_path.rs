@@ -11,8 +11,8 @@ use rustix::process::setsid;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, in_terminal, is_running, open_terminal, scrum_json, wait_until,
-    walk_to_review, write_config, write_script,
+    fake_herdr, git_init, in_terminal, is_running, open_terminal, path_with_git, scrum_json,
+    wait_until, walk_to_review, write_config, write_script,
 };
 
 /// The setup and the check run `probe`, which only the user's shell finds.
@@ -24,6 +24,11 @@ setup = "probe setup"
 items = [{ text = "probed", check = "probe check" }]
 enforce = "block"
 "#;
+
+/// The `PATH` of a Herdr server that no terminal started.
+fn path_of_herdr() -> String {
+    path_with_git("/usr/bin:/bin")
+}
 
 /// A user whose shell is bash, and a board with S-1 in Ready and S-2 in Review.
 struct User {
@@ -105,7 +110,7 @@ impl User {
             .current_dir(&self.project)
             .env("HOME", self.home.path())
             .env("SHELL", "/bin/bash")
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", path_of_herdr())
             // A test that kills herdr-scrum leaves a file there.
             .env("TMPDIR", self.home.path())
             .env("HERDR_PLUGIN_STATE_DIR", self.path("state"))
@@ -217,7 +222,7 @@ fn a_hook_of_herdr_uses_the_path_of_the_shell_as_well() {
 #[test]
 fn a_command_in_a_terminal_keeps_its_path() {
     let user = User::new("");
-    let own = format!("{}:/usr/bin:/bin", user.path("tools").display());
+    let own = format!("{}:{}", user.path("tools").display(), path_of_herdr());
 
     // Not from Herdr at all.
     let mut check = user.scrum(&["item", "check", "S-2"]);
@@ -284,7 +289,10 @@ fn without_the_path_of_the_shell_a_failure_says_so() {
     // What needs nothing from the shell works all the same.
     write_config(
         &user.path("config"),
-        &SETTINGS.replace("probe check", "test \\\"$PATH\\\" = /usr/bin:/bin"),
+        &SETTINGS.replace(
+            "probe check",
+            &format!("test \\\"$PATH\\\" = '{}'", path_of_herdr()),
+        ),
     );
     let mut accept = user.scrum(&["item", "move", "S-2", "done"]);
     accept.env_remove("SHELL");

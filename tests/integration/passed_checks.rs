@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::auto_accept::{BOTH, FINALIZE, FINALIZER, REVIEWER, status};
 use crate::auto_review::{Board, succeeded};
-use crate::common::{git, write_config};
+use crate::common::{git, with_git, write_config};
 use crate::notifications::finalize;
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -110,7 +110,7 @@ items = [
             let line = line.trim_start();
             line.starts_with("git -C ").then_some(line)
         });
-        let mut shell = Command::new("sh");
+        let mut shell = with_git("sh");
         shell.args(["-c", command.expect("a merge command")]);
         for role in ["AUTHOR", "COMMITTER"] {
             shell.env(format!("GIT_{role}_NAME"), "t");

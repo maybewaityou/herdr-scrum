@@ -53,7 +53,7 @@ impl Desk {
     fn press_with(&self, project: &str, context: &Value) -> String {
         let cwd = self.root.path().join(project);
         fs::create_dir_all(&cwd).expect("project dir");
-        let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+        let output = herdr_scrum()
             .args(["board", "--overlay"])
             .current_dir(&cwd)
             .env("HERDR_PLUGIN_STATE_DIR", self.root.path().join("state"))
@@ -80,7 +80,7 @@ impl Desk {
     /// Run the board in its pane and press `keys`, of which the last one quits.
     /// Returns what it wrote to the terminal.
     fn run_board(&self, project: &str, opened_in: &str, keys: &str) -> String {
-        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut board = herdr_scrum();
         board
             .arg("board")
             .current_dir(self.root.path().join(project))

@@ -3,12 +3,12 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, list_agent, scrum, scrum_json, scrum_json_with_fake, scrum_with_stdin,
+    fake_herdr, list_agent, scrum, scrum_json, scrum_json_with_fake, scrum_with_stdin, with_git,
     write_config, write_script,
 };
 
@@ -107,7 +107,7 @@ impl Started {
             .find(|line| line.contains(needle))
             .unwrap_or_else(|| panic!("no `{needle}` in {}", self.brief))
             .replace("\"...\"", &format!("\"{text}\""));
-        let output = Command::new("sh")
+        let output = with_git("sh")
             .arg("-c")
             .arg(&line)
             // A worktree is not the board's repository: only --board helps.

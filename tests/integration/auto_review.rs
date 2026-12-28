@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{PATIENCE, fake_herdr, git, git_init, link_script, list_agent, write_config};
+use crate::common::{
+    PATIENCE, fake_herdr, git, git_init, herdr_scrum, link_script, list_agent, with_git,
+    write_config,
+};
 
 pub const AUTO: &str = "[review]\nauto = true\n";
 pub const PANE: &str = "w1:p1";
@@ -87,7 +90,7 @@ impl Board {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut command = herdr_scrum();
         command
             .args(args)
             .current_dir(&self.project)
@@ -215,7 +218,7 @@ impl Board {
     pub fn shell(&self, command: &str) -> Command {
         // `exec` lets a test kill the command without a shell around it.
         let command = format!("exec {command}");
-        let mut shell = Command::new("sh");
+        let mut shell = with_git("sh");
         shell
             .args(["-c", &command])
             .current_dir(&self.project)

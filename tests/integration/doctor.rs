@@ -1,9 +1,10 @@
 //! `doctor`: herdr detection and config validation.
 
 use std::fs;
-use std::process::Command;
 
-use crate::common::{fake_herdr, fixture, scrum_json, scrum_with_fake, write_config, write_script};
+use crate::common::{
+    fake_herdr, fixture, herdr_scrum, scrum_json, scrum_with_fake, write_config, write_script,
+};
 
 #[test]
 fn doctor_reads_herdr_state_through_a_fake_binary() {
@@ -29,7 +30,7 @@ fn doctor_reads_herdr_state_through_a_fake_binary() {
     let config_dir = temp.path().join("config");
     let state_dir = temp.path().join("state");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let output = herdr_scrum()
         .arg("doctor")
         .env("HERDR_BIN_PATH", &script)
         .env("HERDR_PLUGIN_CONFIG_DIR", &config_dir)
@@ -59,7 +60,7 @@ fn doctor_reports_a_broken_config_and_an_old_herdr() {
     fs::create_dir_all(&config_dir).expect("config dir");
     fs::write(config_dir.join("config.toml"), "not = [valid").expect("config");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let output = herdr_scrum()
         .arg("doctor")
         .env("HERDR_BIN_PATH", &script)
         .env("HERDR_PLUGIN_CONFIG_DIR", &config_dir)

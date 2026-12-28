@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -53,7 +53,7 @@ impl Screen {
 
         let (user, terminal) = open_terminal();
         let end = || terminal.try_clone().expect("clone the terminal");
-        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut board = herdr_scrum();
         board
             .arg("board")
             .current_dir(path("project"))
