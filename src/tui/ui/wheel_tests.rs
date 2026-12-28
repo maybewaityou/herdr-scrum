@@ -15,7 +15,7 @@ const EVERY_WAY: [MouseEventKind; 4] = [ScrollUp, ScrollDown, ScrollLeft, Scroll
 
 /// What an overlay has for the wheel.
 #[derive(Debug, PartialEq)]
-enum Content {
+pub(super) enum Content {
     /// It is scrolled down by so many lines.
     Text(u16),
     /// The selected row and the number of rows.
@@ -26,7 +26,7 @@ enum Content {
 
 use Content::{List, Nothing, Text};
 
-fn content(view: &BoardView, modal: Modal) -> Content {
+pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
     match modal {
         Modal::PlannerPreview => Text(view.planner_preview.as_ref().unwrap().scroll.get()),
         Modal::Planner => Text(view.planner.scroll_back.get()),

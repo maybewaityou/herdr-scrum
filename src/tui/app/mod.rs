@@ -52,6 +52,7 @@ mod rounds_tests;
 mod sprints;
 #[cfg(test)]
 mod status_tests;
+mod targets;
 mod view;
 
 #[cfg(test)]
@@ -68,6 +69,7 @@ pub use self::forms::{
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+pub use self::targets::{FormField, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
@@ -79,7 +81,7 @@ pub use self::view::{
 use self::agents::StartReport;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
-use self::mouse::Scroll;
+use self::mouse::{Click, Scroll};
 use self::rework::ReworkDraft;
 use self::view::RetroWork;
 
@@ -228,6 +230,8 @@ pub struct App {
     has_arrived: bool,
     /// The last scroll with the wheel, which may still go on.
     scroll: Option<Scroll>,
+    /// The last click, while a second one can still make it a double click.
+    last_click: Option<Click>,
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -288,6 +292,7 @@ impl App {
             is_left: false,
             has_arrived: false,
             scroll: None,
+            last_click: None,
         }
     }
 

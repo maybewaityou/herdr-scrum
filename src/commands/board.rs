@@ -56,6 +56,7 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut app = App::new(store, board, config.clone());
     app.view.columns = ui.columns();
     app.view.show_details = ui.details;
+    app.view.mouse = mouse;
     if let Some(from) = moved_from {
         app.view.info(status_text!(
             "this board has followed its repository here from {}",
@@ -176,60 +177,70 @@ fn run_loop(
             continue;
         }
 
-        let event = input.next(Duration::from_millis(250))?;
-        changed = event.is_some();
-        if let Some((event, came)) = event {
-            if let Event::Mouse(mouse) = event {
-                // The terminal reports every move of the pointer.
-                changed = app.handle_mouse(mouse, came, screen);
-                continue;
-            }
-            if let Event::Paste(text) = &event {
-                app.handle_paste(text);
-                continue;
-            }
-            if let Event::Key(key) = event {
-                if key.kind != KeyEventKind::Press {
-                    changed = false;
-                    continue;
-                }
+        let Some((event, came)) = input.next(Duration::from_millis(250))? else {
+            changed = false;
+            continue;
+        };
+        changed = match event {
+            // The terminal reports every move of the pointer.
+            Event::Mouse(event) => app.handle_mouse(event, came, screen),
+            Event::Key(key) if key.kind != KeyEventKind::Press => false,
+            Event::Key(key) => {
                 app.handle_key(key.code, key.modifiers);
-                if app.should_quit {
-                    break;
-                }
-                if app.take_arrival() {
-                    follow_board(app);
-                }
-                if let Some(item_key) = app.take_edit_request() {
-                    suspend_terminal(terminal, input)?;
-                    let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
-                    resume_terminal(terminal, mouse)?;
-                    match result {
-                        Ok(item) => app.view.info(status_text!("{} updated", item.key)),
-                        Err(error) => app.edit_failed(&error),
-                    }
-                    app.reload_requested = true;
-                }
-
-                if let Some(request) = app.take_long_text_request() {
-                    suspend_terminal(terminal, input)?;
-                    let result = edit_text_interactive(&request.initial);
-                    resume_terminal(terminal, mouse)?;
-                    match result {
-                        Ok(edited) => app.apply_long_text(request.target, edited),
-                        Err(error) => app
-                            .view
-                            .error(status_text!("text edit: {}", format_args!("{error:#}"))),
-                    }
-                }
-                if app.reload_requested {
-                    app.reload_requested = false;
-                    app.reload();
-                }
+                true
             }
+            Event::Paste(text) => {
+                app.handle_paste(&text);
+                true
+            }
+            _ => true,
+        };
+        if app.should_quit {
+            break;
         }
+        // A double click can ask for the same as a key.
+        do_what_was_asked_for(terminal, app, input, mouse)?;
     }
 
+    Ok(())
+}
+
+/// What a key or a click has asked for and the board cannot do by itself.
+fn do_what_was_asked_for(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    app: &mut App,
+    input: &mut Input,
+    mouse: bool,
+) -> anyhow::Result<()> {
+    if app.take_arrival() {
+        follow_board(app);
+    }
+    if let Some(item_key) = app.take_edit_request() {
+        suspend_terminal(terminal, input)?;
+        let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
+        resume_terminal(terminal, mouse)?;
+        match result {
+            Ok(item) => app.view.info(status_text!("{} updated", item.key)),
+            Err(error) => app.edit_failed(&error),
+        }
+        app.reload_requested = true;
+    }
+
+    if let Some(request) = app.take_long_text_request() {
+        suspend_terminal(terminal, input)?;
+        let result = edit_text_interactive(&request.initial);
+        resume_terminal(terminal, mouse)?;
+        match result {
+            Ok(edited) => app.apply_long_text(request.target, edited),
+            Err(error) => app
+                .view
+                .error(status_text!("text edit: {}", format_args!("{error:#}"))),
+        }
+    }
+    if app.reload_requested {
+        app.reload_requested = false;
+        app.reload();
+    }
     Ok(())
 }
 

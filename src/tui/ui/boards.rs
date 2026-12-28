@@ -5,14 +5,14 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState};
+use ratatui::widgets::{Block, BorderType, Borders, ListItem};
 
 use super::board::{operations, progress_label, sprint_days};
 use super::i18n::{fill, status_label, tr};
 use super::theme::{gray, yellow};
-use super::{centered_rect_fixed, clear_popup, fit_line, selection_style};
+use super::{centered_rect_fixed, clear_popup, draw_popup_list, fit_line};
 use crate::domain::Status;
-use crate::tui::app::{BoardView, ListedBoard};
+use crate::tui::app::{BoardView, ListedBoard, Modal};
 
 const DOT: &str = " · ";
 /// Before the numbers of a board, which are below its name.
@@ -38,12 +38,8 @@ pub(super) fn draw_boards(frame: &mut Frame, view: &BoardView, area: Rect) {
         let heading = heading(board, Some(index) == selected, width);
         ListItem::new(vec![heading, numbers(board, width)])
     });
-    // It keeps the selected board on the screen when there are more than fit.
-    let mut state = ListState::default().with_selected(selected);
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(selection_style());
-    frame.render_stateful_widget(list, popup, &mut state);
+    let items = items.collect();
+    draw_popup_list(frame, view, Modal::Boards, block, items, selected, popup);
 }
 
 /// The name of a board, and how many items wait for the human there. A long name is cut.

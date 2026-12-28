@@ -1,5 +1,7 @@
 //! The mouse on the board, in a real terminal.
 
+use std::fs;
+
 use crate::screen::{Screen, Switch};
 
 /// ratatui writes this once for each frame.
@@ -12,6 +14,16 @@ fn mouse(button: u8, end: char) -> String {
 
 fn wheel_down() -> String {
     mouse(65, 'M')
+}
+
+/// A click on the line that shows `text`, where that begins.
+fn click(board: &Screen, text: &str) -> String {
+    let shown = board.shown();
+    let mut lines = (1..).zip(shown.lines());
+    let place = lines.find_map(|(row, line)| Some((row, line.split_once(text)?.0)));
+    let (row, before) = place.unwrap_or_else(|| panic!("no {text:?}:\n{shown}"));
+    let column = before.chars().count() + 1;
+    format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m")
 }
 
 /// Drawn only for what the test does.
@@ -69,4 +81,80 @@ fn the_rest_of_a_scroll_does_not_go_to_the_next_board() {
     board.wait_to_see("another page");
     let shown = board.shown();
     assert!(shown.contains("▸ S-1"), "{shown}");
+}
+
+/// How the board looks for the cursor once the editor has given the terminal back.
+fn questions(board: &Screen) -> usize {
+    board.output().matches("\x1b[6n").count()
+}
+
+/// Let the board go on after the editor.
+fn answer(board: &mut Screen, before: usize) {
+    board.wait_until("asked", |_| questions(board) > before);
+    board.send("\x1b[1;1R");
+}
+
+/// The board leaves the terminal to the editor, as it does for Enter.
+#[test]
+fn two_clicks_on_a_long_text_open_the_editor_and_the_form_goes_on() {
+    let mut board = quiet_board();
+    board.send("nlogin");
+    board.wait_to_see("login_");
+    let (before, once) = (questions(&board), click(&board, "Description"));
+    board.send(&once.repeat(2));
+    answer(&mut board, before);
+    // Drawn again from top to bottom, down to its button.
+    board.wait_until("the form", |_| {
+        let output = board.output();
+        let since = output.rsplit("\x1b[6n").next();
+        since.is_some_and(|since| since.contains("Create item"))
+    });
+    assert!(board.edited.exists(), "the editor was opened");
+    assert!(board.shown().contains("login"), "{}", board.shown());
+
+    // The mouse still works there.
+    let title = click(&board, "Title");
+    board.send(&title);
+    board.wait_to_see("login_");
+    board.send(" page");
+    board.wait_to_see("login page_");
+}
+
+#[test]
+fn two_clicks_on_another_board_go_there() {
+    let mut board = quiet_board();
+    board.scrum_in("web", &["item", "new", "a new page", "--json"]);
+    board.send("o");
+    board.wait_to_see("▸ project");
+    let (web, project) = (click(&board, "  web"), click(&board, "▸ project"));
+    // One click only selects, however soon the next one comes on another board.
+    for (once, selected) in [(&web, "▸ web"), (&project, "▸ project")] {
+        board.send(once);
+        board.wait_to_see(selected);
+        assert!(!board.shown().contains("a new page"), "{selected}");
+    }
+    board.send(&web.repeat(2));
+    board.wait_to_see("a new page");
+
+    // The process has gone along, as it does with Enter.
+    board.wait_to_see("S-1");
+    let before = questions(&board);
+    board.send("e");
+    answer(&mut board, before);
+    board.wait_to_see("S-1 updated");
+    let place = fs::read_to_string(&board.edited).expect("its directory");
+    assert!(place.trim().ends_with("/web"), "{place}");
+}
+
+/// Then the terminal selects text with it, and the help says nothing about it.
+#[test]
+fn the_mouse_can_be_left_to_the_terminal() {
+    for (config, is_on) in [("", true), ("[ui]\nmouse = false\n", false)] {
+        let mut board = Screen::open(config);
+        board.wait_to_see("▸ S-1");
+        board.send("?");
+        board.wait_to_see("Overlays");
+        assert_eq!(board.shown().contains("Double-click"), is_on);
+        assert_eq!(board.output().contains("\x1b[?1000h"), is_on);
+    }
 }

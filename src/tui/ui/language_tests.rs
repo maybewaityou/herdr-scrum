@@ -188,6 +188,7 @@ fn board() -> BoardView {
         dependencies: [(1, vec![2]), (3, vec![1])].into(),
         selected_col: 1,
         herdr_version: "herdr 0.9.5".to_string(),
+        mouse: true,
         ..BoardView::default()
     }
 }

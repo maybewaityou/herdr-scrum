@@ -346,6 +346,17 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
     ]
 };
 
+/// What the mouse does, at the end of the section "General". It has one line because the
+/// whole help has to fit into a window of 160 by 45.
+const MOUSE_HELP: OverlayHelp = (
+    "Mouse",
+    &[
+        ("Wheel", &[], "scroll"),
+        ("Click", &[], "choose"),
+        ("Double-click", &[], "open / select"),
+    ],
+);
+
 /// What takes the keys while it is open, with its own keys behind the name. These are
 /// fixed, except for actions of the board that work there as well.
 const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
@@ -575,10 +586,17 @@ fn key_style() -> Style {
 }
 
 /// Each section in lines of at most `width` columns, below its title.
-fn help_sections(keymap: &Keymap, width: usize) -> Vec<Vec<Line<'static>>> {
+fn help_sections(view: &BoardView, width: usize) -> Vec<Vec<Line<'static>>> {
+    let keymap = &view.keymap;
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let title = |title: &'static str| Line::styled(tr(title), key_style());
     let first = |text: &str, style| Span::styled(format!("  {}  ", padded(text, KEY_WIDTH)), style);
+    let named = |(name, entries): OverlayHelp| {
+        let name = first(tr(name), bold);
+        let further = blanks(&name);
+        let entries = flowing(keymap, entries, width.saturating_sub(name.width()));
+        hanging_lines(name, further, entries, width)
+    };
     let board = BOARD_HELP.iter().map(|(name, entries)| {
         let mut lines = vec![title(name)];
         for entry in *entries {
@@ -586,17 +604,15 @@ fn help_sections(keymap: &Keymap, width: usize) -> Vec<Vec<Line<'static>>> {
             let further = blanks(&keys);
             lines.extend(hanging(keys, further, tr(entry.2), Style::default(), width));
         }
+        // Without the mouse, the terminal does something else with it.
+        if view.mouse && *name == "General" {
+            lines.extend(named(MOUSE_HELP));
+        }
         lines
     });
     let overlays = OVERLAY_HELP.iter().map(|(name, overlays)| {
-        let mut lines = vec![title(name)];
-        for (name, entries) in *overlays {
-            let name = first(tr(name), bold);
-            let further = blanks(&name);
-            let entries = flowing(keymap, entries, width.saturating_sub(name.width()));
-            lines.extend(hanging_lines(name, further, entries, width));
-        }
-        lines
+        let entries = overlays.iter().flat_map(|overlay| named(*overlay));
+        [title(name)].into_iter().chain(entries).collect()
     });
     board.chain(overlays).collect()
 }
@@ -628,7 +644,7 @@ pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool
         area.width.saturating_sub(borders)
     };
     let width = width.min(*COLUMN_WIDTHS.end());
-    let sections = help_sections(&view.keymap, usize::from(width));
+    let sections = help_sections(view, usize::from(width));
     let columns = if is_wide {
         in_two(&sections)
     } else {
@@ -970,7 +986,15 @@ mod tests {
         text.split_whitespace().collect()
     }
 
-    /// All that the help says, [`squeezed`], with the default keys.
+    /// With the mouse, which is on by default.
+    fn mouse_view() -> BoardView {
+        BoardView {
+            mouse: true,
+            ..sample_view()
+        }
+    }
+
+    /// All that the help of [`mouse_view`] says, [`squeezed`], with the default keys.
     fn help_texts() -> Vec<String> {
         let keymap = Keymap::default();
         let board = BOARD_HELP.iter().flat_map(|(title, entries)| {
@@ -978,18 +1002,20 @@ mod tests {
             let entries = entries.map(|entry| board_keys(&keymap, *entry) + tr(entry.2));
             [tr(title).to_string()].into_iter().chain(entries)
         });
+        let named = |(name, entries): &OverlayHelp| {
+            let entries = entries.iter();
+            let mut entries: Vec<String> = entries
+                .map(|entry| overlay_keys(&keymap, *entry) + tr(entry.2))
+                .collect();
+            entries[0].insert_str(0, tr(name));
+            entries
+        };
         let overlays = OVERLAY_HELP.iter().flat_map(|(title, overlays)| {
-            let overlays = overlays.iter().flat_map(|(name, entries)| {
-                let entries = entries.iter();
-                let mut entries: Vec<String> = entries
-                    .map(|entry| overlay_keys(&keymap, *entry) + tr(entry.2))
-                    .collect();
-                entries[0].insert_str(0, tr(name));
-                entries
-            });
+            let overlays = overlays.iter().flat_map(named);
             [tr(title).to_string()].into_iter().chain(overlays)
         });
-        board.chain(overlays).map(|text| squeezed(&text)).collect()
+        let all = board.chain(named(&MOUSE_HELP)).chain(overlays);
+        all.map(|text| squeezed(&text)).collect()
     }
 
     #[test]
@@ -1100,7 +1126,7 @@ mod tests {
             TEST_LOCALE.set(Some(locale));
             let view = BoardView {
                 help_open: true,
-                ..sample_view()
+                ..mouse_view()
             };
             let mut scrolls = true;
             screen_cells(160, 45, |frame| {
@@ -1133,12 +1159,36 @@ mod tests {
             TEST_LOCALE.set(Some(locale));
             let texts = help_texts();
             for width in 40..=200 {
-                let (columns, scrolls) = help(&sample_view(), width, 300);
+                let (columns, scrolls) = help(&mouse_view(), width, 300);
                 assert!(!scrolls, "{width}");
                 for text in &texts {
                     let shown = columns.iter().any(|column| column.contains(text));
                     assert!(shown, "{width}, {text}: {columns:#?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_help_has_the_mouse_only_while_the_board_uses_it() {
+        for (locale, texts) in [
+            (
+                Locale::En,
+                ["MouseWheelscroll", "Clickchoose", "Double-clickopen/select"],
+            ),
+            (Locale::Zh, ["鼠标滚轮滚动", "单击选择", "双击打开/确定"]),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let with = help(&mouse_view(), 160, 45).0.concat();
+            let without = help(&sample_view(), 160, 45).0.concat();
+            for text in texts {
+                assert!(with.contains(text), "{text}: {with}");
+                assert!(!without.contains(text), "{text}: {without}");
+            }
+            // Nothing else is missing then.
+            for text in help_texts() {
+                let is_mouse = texts.contains(&text.as_str());
+                assert_eq!(without.contains(&text), !is_mouse, "{text}: {without}");
             }
         }
     }

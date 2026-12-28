@@ -11,11 +11,11 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Clear;
+use ratatui::widgets::{Block, Clear, List, ListItem, ListState};
 
 use crate::domain::{CheckState, ReviewState};
 use crate::service::PreparationStep;
-use crate::tui::app::{BoardView, Modal, PendingOperation};
+use crate::tui::app::{BoardView, Modal, PendingOperation, Target};
 
 mod board;
 mod boards;
@@ -36,6 +36,8 @@ mod theme;
 mod wrap;
 
 #[cfg(test)]
+mod click_tests;
+#[cfg(test)]
 mod discard_tests;
 #[cfg(test)]
 mod frame_tests;
@@ -48,7 +50,7 @@ mod test_support;
 #[cfg(test)]
 mod wheel_tests;
 
-pub use self::board::{BoardPart, hit_test, part_at, sprint_view_label};
+pub use self::board::{BoardPart, part_at, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
@@ -57,7 +59,7 @@ pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
 pub use self::theme::set_theme;
 
-use self::board::{board_layout, draw_columns, draw_header};
+use self::board::{board_layout, draw_columns, draw_header, first_to_fit};
 use self::boards::draw_boards;
 use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
@@ -81,7 +83,13 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     // For all that is drawn without a colour of its own.
     let area = frame.area();
     frame.buffer_mut().set_style(area, text());
-    let top = view.active_modal();
+    let open = view.open_modals();
+    let top = open.first().copied();
+    view.targets.borrow_mut().clear();
+    // The next time that a list opens, it starts at its top.
+    let mut list_tops = view.list_tops.borrow_mut();
+    list_tops.retain(|modal, _| open.contains(modal));
+    drop(list_tops);
     // The planner takes the place of the board.
     if !view.planner_open {
         let layout = board_layout(view, frame.area());
@@ -105,7 +113,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
     let mut scrolls = false;
     // Paint bottom-up so the overlay that owns the keyboard is on top.
-    for modal in view.open_modals().into_iter().rev() {
+    for modal in open.into_iter().rev() {
+        // A click only hits what is in the overlay on top.
+        view.targets.borrow_mut().clear();
         scrolls = draw_modal(frame, view, modal, area);
     }
     draw_modal_footer(frame, view, top, scrolls, footer);
@@ -138,7 +148,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::MovePicker => {
             if let Some(picker) = &view.move_picker {
-                draw_move_picker(frame, picker, area);
+                draw_move_picker(frame, view, picker, area);
             }
         }
         Modal::Dependencies => {
@@ -148,17 +158,17 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::BatchMove => {
             if let Some(picker) = &view.batch_move {
-                draw_batch_move_picker(frame, picker, area);
+                draw_batch_move_picker(frame, view, picker, area);
             }
         }
         Modal::StartForm => {
             if let Some(form) = &view.start_form {
-                draw_start_form(frame, form, area);
+                draw_start_form(frame, view, form, area);
             }
         }
         Modal::LinkForm => {
             if let Some(form) = &view.link_form {
-                draw_link_form(frame, form, asks, area);
+                draw_link_form(frame, view, form, asks, area);
             }
         }
         Modal::NoteForm => {
@@ -168,7 +178,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::ReworkForm => {
             if let Some(form) = &view.rework_form {
-                return draw_rework_form(frame, form, asks, area);
+                return draw_rework_form(frame, view, form, asks, area);
             }
         }
         Modal::PromptForm => {
@@ -183,12 +193,12 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::SprintForm => {
             if let Some(form) = &view.sprint_form {
-                draw_sprint_form(frame, form, asks, area);
+                draw_sprint_form(frame, view, form, asks, area);
             }
         }
         Modal::SprintEditForm => {
             if let Some(form) = &view.sprint_edit_form {
-                draw_sprint_edit_form(frame, form, asks, area);
+                draw_sprint_edit_form(frame, view, form, asks, area);
             }
         }
         Modal::PendingCloseSprint => {
@@ -204,12 +214,12 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Boards => draw_boards(frame, view, area),
         Modal::NewItem => {
             if let Some(form) = &view.new_item {
-                draw_new_item_modal(frame, form, asks, area);
+                draw_new_item_modal(frame, view, form, asks, area);
             }
         }
         Modal::Dropdown => {
             if let Some(dropdown) = &view.dropdown {
-                draw_dropdown(frame, dropdown, area);
+                draw_dropdown(frame, view, dropdown, area);
             }
         }
         Modal::Standup => {
@@ -394,6 +404,58 @@ fn active_style() -> Style {
         .fg(on_accent())
         .bg(accent())
         .add_modifier(Modifier::BOLD)
+}
+
+/// Draw the entries of a list, each of which a click selects. `top` is the first one that was
+/// on the screen, and the list scrolls no further from there than the selected one needs: what
+/// the human clicks on stays under the pointer. Returns the first one now.
+fn draw_list(
+    frame: &mut Frame,
+    view: &BoardView,
+    entries: Vec<ListItem<'_>>,
+    selected: Option<usize>,
+    top: usize,
+    area: Rect,
+) -> usize {
+    let height = |entry: &ListItem<'_>| u16::try_from(entry.height()).unwrap_or(u16::MAX);
+    let heights: Vec<u16> = entries.iter().map(height).collect();
+    // With more room than before, no row stays empty that entries above could take.
+    let top = top.min(first_to_fit(&heights, area.height));
+    let mut state = ListState::default()
+        .with_offset(top)
+        .with_selected(selected);
+    let list = List::new(entries).highlight_style(selection_style());
+    frame.render_stateful_widget(list, area, &mut state);
+
+    let mut targets = view.targets.borrow_mut();
+    let mut left = area;
+    for (row, height) in heights.into_iter().enumerate().skip(state.offset()) {
+        // One that does not fit as a whole is not drawn.
+        if height > left.height {
+            break;
+        }
+        targets.add(Rect { height, ..left }, Target::Entry(row));
+        left.y += height;
+        left.height -= height;
+    }
+    state.offset()
+}
+
+/// The popup of an overlay that has nothing but a list. See [`draw_list`].
+fn draw_popup_list(
+    frame: &mut Frame,
+    view: &BoardView,
+    modal: Modal,
+    block: Block<'_>,
+    entries: Vec<ListItem<'_>>,
+    selected: Option<usize>,
+    popup: Rect,
+) {
+    let area = block.inner(popup);
+    frame.render_widget(block, popup);
+    let top = view.list_tops.borrow().get(&modal).copied();
+    let top = draw_list(frame, view, entries, selected, top.unwrap_or(0), area);
+    view.list_tops.borrow_mut().insert(modal, top);
 }
 
 /// Clear the place of a popup before it is drawn. Every overlay goes through here.

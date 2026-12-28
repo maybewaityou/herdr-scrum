@@ -7,14 +7,14 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::i18n::{WORDING, fill, status_label, tr, translate};
 use super::theme::{accent, cyan, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, clamped, hanging, wrapped};
 use super::{
-    centered_rect, centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded,
-    selection_style,
+    centered_rect, centered_rect_fixed, clear_popup, draw_list, draw_popup_list, keep_in_range,
+    max_scroll, padded,
 };
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
@@ -23,8 +23,9 @@ use crate::domain::{
 use crate::service::Round;
 use crate::service::flow::duration;
 use crate::tui::app::{
-    BatchMovePicker, BoardView, CloseSprintPreview, DependencyPicker, MovePicker, PendingArchive,
-    PendingUnplan, PromptPreview, RoundDialog, SprintEventPrompt, SprintHistory, SprintView,
+    BatchMovePicker, BoardView, CloseSprintPreview, DependencyPicker, Modal, MovePicker,
+    PendingArchive, PendingUnplan, PromptPreview, RoundDialog, SprintEventPrompt, SprintHistory,
+    SprintView,
 };
 
 /// How many of the `items` are in the flow already, and which. Long mark batches are
@@ -573,13 +574,10 @@ pub(super) fn draw_sprint_history(
         )))
     });
 
-    // `List` adjusts the state's offset so the selected row stays visible,
-    // which keeps long histories navigable without manual scrolling.
     let selected = views
         .iter()
         .position(|entry| *entry == history.selected)
         .unwrap_or(0);
-    let mut state = ListState::default().with_selected(Some(selected));
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -589,10 +587,8 @@ pub(super) fn draw_sprint_history(
             selected + 1,
             count
         ));
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(selection_style());
-    frame.render_stateful_widget(list, popup, &mut state);
+    let (modal, items) = (Modal::SprintHistory, items.collect());
+    draw_popup_list(frame, view, modal, block, items, Some(selected), popup);
 }
 
 /// Text without a colour of its own in an entry of a list.
@@ -604,25 +600,38 @@ fn selected_text(is_selected: bool) -> Style {
     }
 }
 
-pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
+pub(super) fn draw_move_picker(
+    frame: &mut Frame,
+    view: &BoardView,
+    picker: &MovePicker,
+    area: Rect,
+) {
     let title = fill(
         " Move {} · from {} ",
         &[picker.item_key.as_str(), tr(picker.from.label())],
     );
-    draw_statuses(frame, &picker.options, picker.selected, title, 36, area);
+    let list = (Modal::MovePicker, &picker.options[..], picker.selected);
+    draw_statuses(frame, view, list, title, 36, area);
 }
 
-pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rect) {
+pub(super) fn draw_batch_move_picker(
+    frame: &mut Frame,
+    view: &BoardView,
+    picker: &BatchMovePicker,
+    area: Rect,
+) {
     let count = picker.item_keys.len().to_string();
     let title = format!(" {} ", fill("Move {} marked item(s)", &[count]));
-    draw_statuses(frame, &picker.options, picker.selected, title, 46, area);
+    let list = (Modal::BatchMove, &picker.options[..], picker.selected);
+    draw_statuses(frame, view, list, title, 46, area);
 }
 
-/// The statuses that items can move to, in a popup of `width` columns.
+/// The statuses that items can move to, in a popup of `width` columns. The list is that of
+/// which overlay, what is in it and which one is selected.
 fn draw_statuses(
     frame: &mut Frame,
-    options: &[Status],
-    selected: usize,
+    view: &BoardView,
+    (modal, options, selected): (Modal, &[Status], usize),
     title: String,
     width: u16,
     area: Rect,
@@ -640,11 +649,8 @@ fn draw_statuses(
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(title);
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(selection_style());
-    let mut state = ListState::default().with_selected(Some(selected));
-    frame.render_stateful_widget(list, popup, &mut state);
+    let items = items.collect();
+    draw_popup_list(frame, view, modal, block, items, Some(selected), popup);
 }
 
 pub(super) fn draw_dependencies(
@@ -733,12 +739,9 @@ pub(super) fn draw_dependencies(
             1,
         ))
     });
-    let mut state = ListState::default()
-        .with_offset(picker.top.get())
-        .with_selected(Some(picker.selected));
-    let rows = List::new(rows).highlight_style(selection_style());
-    frame.render_stateful_widget(rows, list, &mut state);
-    picker.top.set(state.offset());
+    let (rows, selected) = (rows.collect(), Some(picker.selected));
+    let top = draw_list(frame, view, rows, selected, picker.top.get(), list);
+    picker.top.set(top);
 }
 
 pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {

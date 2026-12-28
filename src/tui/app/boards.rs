@@ -129,6 +129,7 @@ impl App {
         next.view.keymap = self.view.keymap.clone();
         next.view.columns = self.view.columns.clone();
         next.view.show_details = self.view.show_details;
+        next.view.mouse = self.view.mouse;
         next.view.new_version = self.view.new_version;
         next.view.herdr_version = self.view.herdr_version.clone();
         next.scroll = self.scroll.take();
@@ -174,6 +175,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     use crossterm::event::KeyModifiers;
 
@@ -182,7 +184,8 @@ mod tests {
     use crate::domain::{Board, Status};
     use crate::tui::app::test_support::*;
     use crate::tui::app::{
-        BoardColumn, Modal, PlannerResult, PlannerTurn, SpawnKind, StartResult, WorkerUpdate,
+        BoardColumn, Modal, PlannerResult, PlannerTurn, SpawnKind, StartResult, Target,
+        WorkerUpdate,
     };
 
     /// The database in `dir`, with a board for each name. Those after the first have a
@@ -376,6 +379,45 @@ mod tests {
         assert!(turns.clone().next() > Some(0), "something waits there");
         assert_eq!(turns.sum::<usize>(), app.view.turns_elsewhere());
         assert_eq!(app.view.boards[2].overview.in_progress, 3);
+    }
+
+    #[test]
+    fn two_clicks_on_a_board_go_there_as_enter_does() {
+        let state = |app: &mut App| {
+            let marks = app.view.boards.iter().map(|board| board.is_open);
+            let marks: Vec<bool> = marks.collect();
+            let modals = app.view.open_modals();
+            let (name, status) = (app.board.name.clone(), app.view.status.clone());
+            (name, modals, marks, status, app.take_arrival())
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+        let boards = ["api", "web", "app"];
+        let mut mouse = app_with(dir.path(), &boards);
+        let store = Store::open(&dir.path().join("scrum.db")).expect("database");
+        let mut keys = open(store, &mouse.board.clone());
+        mouse.view.mouse = true;
+        let mut now = Instant::now();
+        for (row, name) in [(1, "web"), (2, "app"), (0, "api")] {
+            press(&mut mouse, "o");
+            go_to(&mut keys, name);
+            let rows = cells_of(&mouse, Target::Entry(row), 80);
+            assert_eq!(rows.len(), 2);
+
+            now += Duration::from_secs(1);
+            click_on(&mut mouse, SCREEN, rows[0], now);
+            assert_eq!(mouse.view.selected_board().expect("a board").label, name);
+            assert_ne!(mouse.board.name, name);
+            now += Duration::from_millis(200);
+            assert!(click_on(&mut mouse, SCREEN, rows[1], now));
+            assert_eq!(state(&mut mouse), state(&mut keys));
+            assert_eq!(mouse.board.name, name);
+            assert!(mouse.view.mouse, "the help still has it");
+
+            // One more has nothing to do with those on the other board.
+            now += Duration::from_millis(100);
+            click_on(&mut mouse, SCREEN, rows[0], now);
+            assert_eq!(mouse.view.active_modal(), None);
+        }
     }
 
     #[test]

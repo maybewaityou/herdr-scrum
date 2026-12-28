@@ -1,0 +1,74 @@
+//! What a click can hit, and where that is on the screen.
+//!
+//! Only drawing knows how lists and columns are scrolled and how many lines an entry takes.
+//! So it notes the places here, and the mouse looks them up: a click always hits what the
+//! human sees.
+
+use ratatui::layout::{Position, Rect};
+
+use super::forms::{
+    LinkField, NewItemField, ReworkField, SprintEditField, SprintField, StartField,
+};
+
+/// A field or button of a form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormField {
+    Start(StartField),
+    Link(LinkField),
+    Rework(ReworkField),
+    NewItem(NewItemField),
+    Sprint(SprintField),
+    SprintEdit(SprintEditField),
+}
+
+impl FormField {
+    /// Whether text is typed right into it. Enter has nothing to open or change there and
+    /// only goes on to the next field.
+    pub(super) fn is_typed_into(self) -> bool {
+        match self {
+            Self::Start(_) => false,
+            Self::Link(field) => field != LinkField::Link,
+            // Enter opens its text in `$EDITOR`.
+            Self::Rework(_) => false,
+            Self::NewItem(field) => matches!(
+                field,
+                NewItemField::Title | NewItemField::Points | NewItemField::Labels
+            ),
+            Self::Sprint(field) => matches!(field, SprintField::Days | SprintField::Goal),
+            Self::SprintEdit(field) => field != SprintEditField::Save,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// A card, by the index of its column and its row there.
+    Card(usize, usize),
+    /// The title of a column, its frame and where it has no card.
+    Column(usize),
+    /// An entry in the list of an overlay, by its row there.
+    Entry(usize),
+    Field(FormField),
+}
+
+/// All that the last frame has for a click. While an overlay is open, that is only what is
+/// in the topmost one.
+#[derive(Debug, Clone, Default)]
+pub struct Targets(Vec<(Rect, Target)>);
+
+impl Targets {
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn add(&mut self, area: Rect, target: Target) {
+        self.0.push((area, target));
+    }
+
+    /// What is in this cell. A card is in its column too, so the first one added counts.
+    pub fn at(&self, x: u16, y: u16) -> Option<Target> {
+        let mut targets = self.0.iter();
+        let found = targets.find(|(area, _)| area.contains(Position { x, y }));
+        found.map(|(_, target)| *target)
+    }
+}
