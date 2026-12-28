@@ -1,0 +1,343 @@
+# The board
+
+[← README](../README.md) · **English** | [简体中文](board.zh-CN.md)
+
+## Open the board
+
+Herdr 0.9.5 keeps keybindings in the user config, not in the plugin manifest.
+Add this to `~/.config/herdr/config.toml`:
+
+```toml
+[[keys.command]]
+key = "prefix+alt+s"
+type = "plugin_action"
+command = "maybewaityou.scrum.board"
+description = "Scrum board"
+
+[[keys.command]]
+key = "prefix+alt+t"
+type = "plugin_action"
+command = "maybewaityou.scrum.standup"
+description = "Scrum standup"
+```
+
+`prefix+s` is intentionally avoided because the author's Herdr config uses it
+for `settings`. You can always open the board with:
+
+```bash
+herdr plugin action invoke maybewaityou.scrum.board
+```
+
+Each board opens in one overlay pane, and that pane follows you: while it is open,
+the shortcut brings it to the pane you are in, also in another tab or workspace,
+with everything you have typed or selected. The tab it leaves looks as it did
+before. `q` takes you back to the pane where you pressed the shortcut, and zooms
+it again if it was zoomed. If Herdr cannot move the pane, the shortcut takes you to
+the board instead. When an item's tab or workspace is closed, for example after
+its merge, a board in there moves to a tab of its own first.
+
+## What the board shows
+
+A board without any item says in its middle how to begin: `n` creates an item, `G` plans a
+sprint with the [planner](sprints.md#sprint-planner) and `?` shows all keys. It names the
+keys that you have set under `[keys]`, and is gone once the board has its first item.
+
+The board opens with the **Current work**: every unfinished item, and the done
+and cancelled items of the active sprint. It follows when a sprint closes or
+starts, also from the CLI or another board. Between sprints it leaves out only
+what finished sprints completed or cancelled, so a board that never uses sprints
+shows every item. The header names the view.
+
+`V` chooses what the board shows: **Current work**, **All items** or one sprint (newest
+first). ↑/↓ selects, Enter switches, Esc closes. The board stays with your choice until
+you choose again or start a sprint on it. Closed sprints are read-only.
+
+### The header
+
+The header says how much of the sprint is done, and how long it still runs: `12/40pt ·
+3d left`. That is the active sprint, or the one you are viewing; for a past one it is
+what it came to when it ended. The points are those of the burndown and of `sprint
+close`: a cancelled item does not count, nor does an archived one unless it is done. A
+sprint without any points counts its items instead, such as `3/5 items`. If the window
+is too narrow for everything, the dates of the sprint go first, then the Product Goal,
+and then the names of the board and the sprint.
+
+### Columns
+
+The Backlog column has the items that are not in a sprint yet. An item in the
+active sprint stays there until it is Ready; its card says `this sprint`.
+
+The Done column has the items completed last on top. The columns before it go by
+priority, and `[` / `]` move an item within its priority.
+
+A column that is too long for the screen has the number of items out of sight in its
+lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
+and only when the selected card would leave the screen. A refresh keeps the same cards in
+view and the same item selected; a column that is at its top stays there and shows what is
+new. When you leave a column with `h` or `l` and return, the item you had selected there is
+selected again, or one near it if it has left the column.
+
+### Cards
+
+A card shows what you need to scan the board; the details have the rest:
+
+```
+S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
+  Sync as soon as     title, on at most two lines
+  an agent change…
+  ⚠ needs you         what needs you comes first
+  ● working           status of its agent
+  due 2026-12-31      checks, review, merge, due date
+```
+
+The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
+`◎` for one that serves the Sprint Goal.
+
+The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
+It says for how long the current step has gone on, so that an agent that may be stuck and
+an item that has waited for a day stand out. It counts from the last change of the status,
+or from the start of the checks, the review or the merge while one of them is under way.
+It goes on by itself.
+
+A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
+time is left out, and then the points. In its title a narrow column shortens the status and
+keeps the number of items: `In Pr… (12)`.
+
+### Cancelled and archived items
+
+Cancelled items are hidden by default so the board keeps its six-column
+layout. Press `C` to append a dimmed Cancelled column; press it again to hide
+the column. `Cancelled → Backlog` remains a legal move (`m`) to reopen an item.
+While a sprint is active, the Current work has only what was cancelled in that
+sprint; `V` → **All items** shows the rest.
+
+Archived items work the same way: press `H` to append a dimmed Archived column
+(newest archive first). Archived cards are frozen — workflow actions ask you to
+restore them first — and `A` on a marked archived card unarchives it.
+
+## Your turn
+
+While items wait for you, the header starts with their number, such as
+`⚠ your turn: 3 (y)`. It counts the whole board, also what is off the screen, hidden by
+the filter or not in the sprint you are viewing. `y` selects the next of them, in the
+order of the columns, and goes back to the first after the last. If the filter hides
+that item, the filter is cleared; if the view lacks one, the board goes back to *Current
+work*. An item counts while
+
+- it waits for you to accept it, or its review or merge ended without that,
+- its agent ran `item block`, or stopped without a report,
+- Automatic Review or Automatic Acceptance stopped and left it to you, or
+- its agent, Reviewer or Finalizer is Waiting for Approval, from the first moment.
+
+These are the rules for [notifications](facilitator-and-notifications.md#notifications),
+but the number needs no setting, and an item counts until you have dealt with it, however
+long that takes. What somebody is at work on does not count, and neither does an item that
+you blocked or moved to Review yourself. If you cancel a review or a merge, the item waits
+for you as before.
+
+## All boards
+
+`o` lists all your boards, apart from archived ones:
+
+```text
+╭ Boards · 1/3 ────────────────────────────────────────────────────────╮
+│▸ billing-service  ⚠ your turn: 2                                     │
+│    invoices · 8/29pt · 4d left · In Progress 1 · Blocked 1           │
+│  herdr-scrum  •                                                      │
+│    sprint-12 · 12/40pt · 3d left · In Progress 3 · Blocked 0         │
+│  website                                                             │
+│    no active sprint · In Progress 0 · Blocked 0                      │
+╰──────────────────────────────────────────────────────────────────────╯
+```
+
+These are the numbers that each board shows once it is open. Boards with something for you
+come first, and `•` marks the one you are on. Enter changes to the selected board, Esc
+stays. When something waits for you on another board, the header says how many items do,
+such as `other boards: 2 (o)`.
+
+- The change happens in the same pane, and settings under `[boards.<slug>]` apply to the
+  board you are on. The shortcut in the repository of the new board now brings this pane,
+  and in that of the old one it opens another. If two panes show the same board, it takes
+  the one in your tab, if there is one.
+- Each board keeps its filter, marks, selection and drafts until you quit.
+- A start, merge or message that is under way goes on. The status line says so, such as
+  `api: starting S-1`, and then `api: a result waits`. You read the result on the board
+  that it belongs to, once you are back there. If you quit before it is done, that is the
+  same as quitting on that board.
+- Only the board on the screen looks after its agents. The others are like closed boards:
+  what their agents do arrives through the plugin's event hook, and Automatic Review goes
+  on there with the [background timer](facilitator-and-notifications.md#background-timer).
+
+## Keys
+
+The footer shows the keys that help with the selected item, as `[keys]` binds
+them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
+`s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
+most useful ones stay, and `?` and `q` are always there. `?` lists all keys as
+`[keys]` binds them, in two columns from 116 columns on; `no key` stands for an action
+that is bound to something no key sends, such as a tab. While you type a filter, or a
+form or another overlay is open, the footer shows the keys for that instead, and the one
+that ends or closes it is always there. The line above the columns
+shows what an action came to, or why a key did nothing, until you press the next
+key. What a background start or merge reports while a form or another overlay is
+open appears once that is closed.
+
+TUI item actions mirror the CLI:
+
+| CLI | TUI |
+|---|---|
+| `item new` | `n` |
+| `item edit` | `e` |
+| `item move` | `m` (only legal transitions are listed) |
+| `item move --to` (batch) | Space marks items, then `m` moves them together |
+| `item archive` (batch) | `A` archives all marked items |
+| `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
+| `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
+| — | `P` (into the active sprint or back to the backlog, also for all marked items) |
+| `item rank` | `[` / `]` (within the same priority group; not in Done) |
+| undo the last move | `Ctrl-Z` (single-item moves) |
+| `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
+| `item start` (several keys) | Space marks items, then `s` starts them together |
+| `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
+| `item review cancel` | `v` while the review goes on, then `c` |
+| — | `D` (the item's changes; see [Looking at the changes](review-and-merge.md#looking-at-the-changes)) |
+| `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
+| `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
+| Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
+| `item finalize cancel` | `d` while the merge goes on, then `c` |
+| `item prompt` | `p` (send a message to the linked agent) |
+| `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
+| `item link` | `L` |
+| `item unlink` | `U` (confirmation) |
+| `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
+| `item show` | Enter (read-only overlay) |
+| — | `i` (shows or hides the Details panel under the columns) |
+| `item list` | Board + `/` filter |
+| `item list --status cancelled` | `C` toggles the Cancelled column |
+| `item list --include-archived` | `H` toggles the Archived column |
+| `standup` | `t` (scrollable overlay; `r` refresh, `w` write Markdown) |
+| `sprint review` | `I` (`a` add feedback, `w` write the document) |
+| `follow-up list` | `O` (`a` shows all or only the open ones) |
+| `follow-up file` / `follow-up dismiss` | `O`, then `n` / `x` |
+| `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
+| `report burndown` | `B` (chart for the active sprint, or the last closed one) |
+| `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
+| — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |
+
+Both have the same rules for a move, a start, a Rework and an acceptance. If one of them
+is in the way, the TUI says what you can do about it on the board. There is no `--force`
+in the TUI; use the CLI for that.
+
+Moving through the `m` picker keeps the blocking semantics: choosing Blocked
+opens the same reason prompt as `b` and records `blocked_by=human`; moving a
+blocked item back to In Progress opens the same note prompt as `u`.
+
+### Several items at once
+
+In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows how many
+are marked, and the footer the keys for them. `m` with marks opens a batch move picker
+that only offers transitions legal for **every** marked item; blocking is excluded there
+(use `b` for a single item with a reason). `s` starts an agent on every marked item, while
+`m` to In Progress only changes the status. `A` archives all marked items and releases
+their managed tabs/badges; on an archived card it restores instead. Archiving a card that
+already entered the flow (Ready, In Progress, Blocked or Review) asks for confirmation,
+because it removes the item from sprint accounting. `P` moves all marked items into the
+active sprint, or back to the backlog if they are all in it already. Items that are Done,
+Cancelled, archived or already in the sprint are skipped; the message says how many were
+moved, and how many were skipped and why. As with `A`, items that already entered the flow
+only leave the sprint after a confirmation. `Esc` clears the marks first, then the filter,
+one at a time, and only quits when there is neither.
+
+### Mouse, undo and refresh
+
+Mouse capture is enabled by default: the wheel moves the selection (or scrolls
+a modal), and a left click selects the card under the cursor. Set
+`[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
+last single-item move while its state has not changed (batch moves are not
+undone); the item's history records that as a `move_undone` event. The board also asks
+SQLite whether another process (for example the CLI) has written, and then reloads
+within about 250 ms. What is written while it reloads is shown right after that.
+`[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
+
+### Filter
+
+`/` filters by key, title, description, acceptance, external ref, agent or label; Enter
+or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
+the selected item stays selected. If no item in the view matches, the board says so,
+with the key that clears the filter.
+
+## Details
+
+The board opens without the Details panel, so that the columns have the whole
+height. `i` shows the panel for the selected item under the columns and hides it
+again. With `[ui] details = true` the board opens with it. The key only affects the
+board that is open, never the config file.
+
+The Details panel (`i`) shows the last ten events and any event notes (block reasons,
+unblock notes), with times in your local time zone. `J` / `K` (or PageDown / PageUp) and
+Home / End scroll it when the content is taller than the panel; they do nothing while it
+is hidden, and it always appears from the top. Press Enter on a card to open the same
+information as a read-only popup with the full event history, timestamps and wrapped
+description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it, `r` reloads
+the snapshot in place (keeping the scroll position), and Esc / Enter closes it. Background
+refreshes leave the popup untouched so the text does not shift while it is being read,
+except that an async review or finalize round changing state refreshes it once in place
+(scroll position kept). The panel and the popup keep the line breaks and the indentation
+of the description, the Completion Report and the notes of the Reviewer and the Finalizer,
+and align long lines when they wrap. So do the standup, the Sprint Review, the
+Retrospective and the planner.
+
+## Forms
+
+The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
+Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab
+moves between fields.
+
+Kind / Priority / Sprint are dropdowns: Enter or Space opens the list, ↑/↓
+selects and Enter confirms (←/→ also cycles quickly). Description and
+Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
+form. Enter on Create submits and Esc cancels. New items follow the Sprint
+field: `auto` joins the active sprint, `current` requires one, and `backlog`
+keeps the item unassigned.
+
+### Esc in a form
+
+`Esc` closes a form right away only if you have not changed anything in it.
+Otherwise the first `Esc` keeps the form and says
+`Press again to discard what you entered`; a second one closes it, and any other key
+goes on with the form. This holds for every form with a text input, the feedback in the
+Sprint Review and the message in the sprint planner. A form that opens with values, such
+as the length of a sprint or the name of the board, only asks if they differ from those.
+While there is something to lose, the footer shows `Esc Esc Discard`.
+
+### Pasted text
+
+Pasted text goes into the current input as a whole: it never submits a form or
+triggers a shortcut, and without an input nothing happens. Messages to an agent,
+block reasons and notes, rework reasons, the description, the acceptance criteria
+and the planner keep the line breaks. Inputs of one line, such as the title, the
+labels and the filter, turn them into blanks, and number fields only take the
+digits.
+
+### Your editor
+
+`item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple template. The
+TUI `e` key does the same with terminal suspend/resume.
+
+What you write in the editor is not lost if it cannot be saved: a field is wrong, the
+title is empty, the database refuses it or the editor exits with an error. The message
+names the field and the file, which is in `unsaved/` in the state directory. Edit the
+item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
+your text. The full details of the item (`Enter`) show the reason and the file until
+then. To discard the text, empty the file. Once it is saved, the file is removed. In the
+forms of the board, your text stays in the form if the editor fails. An empty `$VISUAL`
+or `$EDITOR` counts as not set.
+
+## What goes on in the background
+
+Start, review, Rework and finalize runs and messages to an agent happen on background
+workers. After you confirm, the card immediately shows `starting…`, `reviewing…`,
+`returning…`, `finalizing…` or `messaging…`, before herdr has created the tab, booted
+the agent or delivered the message; a second such action for the same item is rejected
+while it runs. Quitting the board does not wait for them: a message that was being sent
+may have arrived without being in the item's history.

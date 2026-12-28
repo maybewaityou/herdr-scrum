@@ -1,0 +1,64 @@
+# Updating and going back
+
+[← README](../README.md) · **English** | [简体中文](updating.zh-CN.md)
+
+## Update
+
+`herdr plugin update` upgrades the plugins that were installed from GitHub. Every `herdr
+plugin update` installs into a new directory and then moves the
+[link to the CLI](../README.md#install) along. The
+[background timer](facilitator-and-notifications.md#background-timer) follows an update as
+well. Herdr builds each version from source; there is no option to skip that.
+
+To see whether an update has arrived, run `herdr-scrum --version`. It shows the commit
+that the build was made from, such as `herdr-scrum 0.3.0 (6f2e672)`, and `doctor` starts
+with the same line. `herdr plugin list` shows the commit that Herdr installed. A build
+from sources without Git information shows only the number, and a debug build shows
+`(debug)` instead of the commit.
+
+A plugin update does not restart a board that is open; it goes on with the old
+version. From its next refresh on, the frame below the status line says that there
+is a new version: press `q` and open the board again when nothing in it is
+unfinished. The shortcut alone only moves the old one.
+
+## Go back to an older version
+
+A new version may change the database schema, and an older version may not work
+with the result. The first command of the new version therefore backs up the
+database before it upgrades it. If the backup fails, for example because the disk
+is full, the database stays as it is and the command says why.
+
+The backups are complete SQLite files next to `scrum.db` in the state directory
+(`herdr-scrum doctor` prints its path). `scrum-v20-20261226-153000.db` has schema
+v20 and was made on 2026-12-26 at 15:30:00 UTC. The newest three are kept; rename
+one to keep it for longer. The [changelog](../CHANGELOG.md) says which release
+introduced which schema.
+
+To go back, for example to 0.3.0 with schema v20:
+
+1. Close the board, stop every `herdr-scrum sync --watch` and run
+   `herdr-scrum watch uninstall`: the background timer would upgrade the database
+   again within a minute. Let no agent use the board until you are done.
+2. Install the old version first. The new one would upgrade the backup again:
+
+   ```bash
+   herdr plugin install maybewaityou/herdr-scrum --ref v0.3.0 --yes
+   ```
+
+3. Put the backup in place of the database. `scrum.db-wal` and `scrum.db-shm`
+   belong to the upgraded database and have to go with it:
+
+   ```bash
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum
+   mkdir upgraded && mv scrum.db* upgraded/
+   cp scrum-v20-20261226-153000.db scrum.db
+   ```
+
+Changes made after the upgrade are only in `upgraded/`. Delete it once you no
+longer need them.
+
+## Uninstall
+
+Before you uninstall the plugin, remove the
+[background timer](facilitator-and-notifications.md#background-timer) with `herdr-scrum
+watch uninstall`.

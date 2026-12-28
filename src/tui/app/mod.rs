@@ -28,6 +28,7 @@ use crate::tui::ui::{self, StatusText, status_text};
 mod agents;
 #[cfg(test)]
 mod another_session_tests;
+mod boards;
 mod dependencies;
 mod follow_ups;
 mod form_keys;
@@ -65,10 +66,12 @@ pub use self::forms::{
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+#[cfg(test)]
+pub use self::view::BoardList;
 pub use self::view::{
     BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Lasted,
-    Modal, NoCards, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt, SprintHistory,
-    SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
+    ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt,
+    SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -206,6 +209,13 @@ pub struct App {
     data_version: Option<i64>,
     /// `None` for a development build, which no update replaces.
     running_build: Option<RunningBuild>,
+    /// Board id -> a board that was open here before, as the human left it. Only the
+    /// one that is open has any. See [`boards`].
+    left: HashMap<i64, App>,
+    /// This is one of them.
+    is_left: bool,
+    /// The human has just come here from another board; see `take_arrival`.
+    has_arrived: bool,
 }
 
 fn clean_option(value: &str) -> Option<String> {
@@ -221,9 +231,18 @@ impl App {
     /// `config` is the config the command loaded; `reload` keeps it current
     /// by re-reading the plugin config file.
     pub fn new(store: Store, board: Board, config: Config) -> Self {
+        let mut app = Self::for_board(store, board, config);
+        app.config_path = Some(crate::config::plugin_config_dir().join("config.toml"));
+        app.running_build = RunningBuild::find();
+        app.reload();
+        app
+    }
+
+    /// Nothing is loaded yet, and the config stays as it is.
+    fn for_board(store: Store, board: Board, config: Config) -> Self {
         let (start_tx, start_rx) = mpsc::channel();
         let (planner_tx, planner_rx) = mpsc::channel();
-        let mut app = Self {
+        Self {
             view: BoardView {
                 board_name: board.name.clone(),
                 keymap: Keymap::from_config(&config.keys),
@@ -232,7 +251,7 @@ impl App {
             store,
             board,
             config,
-            config_path: Some(crate::config::plugin_config_dir().join("config.toml")),
+            config_path: None,
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
@@ -252,10 +271,11 @@ impl App {
             detail_stamp: None,
             last_refresh: Instant::now(),
             data_version: None,
-            running_build: RunningBuild::find(),
-        };
-        app.reload();
-        app
+            running_build: None,
+            left: HashMap::new(),
+            is_left: false,
+            has_arrived: false,
+        }
     }
 
     pub fn refresh_due(&self, interval: Duration) -> bool {
@@ -519,6 +539,9 @@ impl App {
         match your_turns(&self.store, &self.board, &self.config) {
             Ok(keys) => self.view.your_turns = keys,
             Err(error) => problems.push(status_text!("your turn: {}", error)),
+        }
+        if let Err(error) = self.refresh_boards() {
+            problems.push(status_text!("boards: {}", error));
         }
         match self.store.follow_ups(self.board.id) {
             Ok(follow_ups) => self.view.follow_ups = follow_ups,

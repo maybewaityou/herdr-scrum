@@ -1,0 +1,177 @@
+# 与 Agent 协作
+
+[← README](../README.zh-CN.md) · [English](working-with-agents.md) | **简体中文**
+
+## 启动工作项
+
+`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。它为工作项打开一个标签页,在其中启动 Agent,并发送生成的[任务简报](#任务简报)。在哪个工作区、哪份检出里启动,由[工作区模式](#工作区模式)决定。
+
+使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。
+
+TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立即关闭,准备 worktree 和启动 Agent 期间看板保持响应,顶部状态栏显示 `启动中 S-1` 直到关联落地。卡片和详情会显示当前步骤和已用时间,例如 `正在运行 setup… 42 秒`;CLI 则把每一步输出到 stderr。对已在启动中的工作项再次按 Start 会被忽略,SQLite 的关联步骤也会拒绝第二次启动,作为最后一道防线。准备期间编辑了工作项,Agent 会收到新内容;把它移出 Ready,就不会启动 Agent。
+
+### 同时启动多个工作项
+
+要同时启动多个工作项,先用 `Space` 标记再按 `s`,或给 `item start` 传入多个 key。这些 Agent 并行启动,类型相同;请使用 `worktree` 模式,避免它们同时修改同一份检出。每一项都必须处于 Ready 且依赖已完成,否则一个都不会启动,错误信息会列出所有不满足条件的项。开始启动后各项互不影响:失败的项留在 Ready,其余照常运行;TUI 会在状态栏列出失败项,CLI 则以非零状态退出。
+
+## 工作区模式
+
+```toml
+workspace_mode = "shared"   # shared | per-item | worktree
+```
+
+### `shared`
+
+这是默认模式。启动时把看板绑定到一个名为 `<board name> · scrum` 的 Herdr 工作区,在其中为工作项打开一个标签页(标签为 `[S-12] title`),并把工作项关联到工作区/标签页/窗格/Agent。在 `herdr agent list` 里,这个 Agent 叫 `scrum-<board-slug>-s-12`,审核和收尾的 Agent 以 `review-`、`finalize-` 开头(Herdr 的名字最多 32 个字符,放不下时会缩短看板名)。之后的启动会复用同一工作区并再开一个标签页,于是项目的所有 Agent 都在一起。工作区创建后,其根标签页会被重命名并用于第一个工作项,避免留下空标签页。如果共享工作区已被关闭,下次启动会重新创建它;并发的首次启动会通过 SQLite 原子化解决(竞争失败的一方会关闭自己重复创建的工作区)。
+
+### `per-item`
+
+设置 `workspace_mode = "per-item"` 可保留旧行为:每次启动都创建独立工作区,并且不单独跟踪标签页。
+
+### `worktree`
+
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+
+### 提交
+
+worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内置任务简报会要求 Agent 在完成前把改动提交到该工作项的分支;移动进入 Review 时,如果检出仍有未提交改动会打印警告(但不阻止移动),审核提示词也会要求审核者额外检查 `git status` / `git diff HEAD`。`shared` 与 `per-item` 模式下审核者直接查看工作树、finalize 也没有分支可合并,所以简报不要求提交;若你仍要提交,请只暂存属于该工作项的文件,因为检出中可能还有别的工作项的在途改动。
+
+## 基础分支
+
+新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
+
+## 准备 worktree
+
+新 worktree 里只有 Git 跟踪的文件,没有 `.env`、`node_modules` 这类内容。启动 Agent 之前会先做两步准备:
+
+1. 主检出的根目录有 `.worktreeinclude` 时,从主检出复制**既**匹配它、**又**被 Git 忽略的文件。语法与 `.gitignore` 相同:
+
+   ```gitignore
+   .env*
+   !.env.example
+   node_modules/
+   ```
+
+   worktree 里已有的内容保持不变。符号链接仍复制为链接,检出内部的其他 Git 仓库会跳过。工作项分支没有忽略的文件不会复制,以免 Agent 把它提交进去;启动时会用警告列出这些文件。
+2. 在 worktree 里用 `sh` 运行 `[worktree] setup` 命令(例如 `pnpm install`)。[你的 shell 能找到的程序](#setup-和校验用哪个-path),它也能找到。
+
+任意一步失败,或者超过 `setup_timeout_secs`(默认 600 秒),就不会启动 Agent,工作项留在 Ready。错误信息以命令最后的输出结尾,并作为 `preparation_failed` 事件保存在工作项历史里。每次启动都会重新执行这两步,所以排除原因后直接再启动即可;也因此,这个命令要能在已经准备过的 worktree 里重复运行。因超时、Ctrl-C 或退出 TUI 而中断时,setup 和它启动的所有进程会一起停止。审核和收尾的 Agent 直接使用 worktree 的现状,不再准备。
+
+```toml
+[worktree]
+# base_branch = "main"    # 新 worktree 从这里切出并合并回来;默认:主检出的当前分支
+# setup = "pnpm install"  # 每次启动 Agent 前在 worktree 里运行
+# setup_timeout_secs = 600 # 也限制复制 .worktreeinclude 所列文件的时间
+```
+
+### setup 和校验用哪个 `PATH`
+
+setup 和[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)的校验,在终端里和自动审核的标签页里,用的就是那里的 `PATH`,包括 `nvm use` 或虚拟环境做的改动。在 Herdr 里打开的看板由 Herdr 服务端启动,服务端的 `PATH` 里往往没有 nvm、bun 或 Homebrew。所以在这样的看板和插件的钩子里,它们用你的 shell 的 `PATH`:
+
+- 第一次要运行 setup 或校验时,herdr-scrum 以登录且交互的方式启动一次 `$SHELL`,只取它的 `PATH`,不带入其他环境变量。zsh、bash 和 fish 都可以。改了 shell 的启动文件后,按 `q` 退出看板再重新打开。
+- 这个 shell 没有终端:启动文件输出的内容不会显示,里面的提问也得不到回答。取到 `PATH` 后,或者满 10 秒时,它和它启动的所有进程都会被停止。
+- 取不到,或者没有设置 `$SHELL` 时,用 Herdr 服务端的 `PATH`。如果命令这时失败,输出的最后一行会说明这一点。
+
+## Agent 类型与参数
+
+没有另外指定时,`item start` 和看板的启动表单使用 `default_agent_kind` 设置的 Agent;没有设置时是 `claude`。在 TUI 中,Agent 字段是 herdr 所支持类型的下拉框:Enter/Space 打开,↑/↓ 或 j/k 选择,Enter 确认。若 `default_agent_kind` 不在内置列表中,它仍会排在最前面,以便自定义值依然可选。
+
+Herdr 支持按类型设置原生 Agent 参数。在[配置](configuration.zh-CN.md)中按类型设置,即可让它们对每次启动生效,包括 TUI 的 `s` 流程:
+
+```toml
+default_agent_kind = "claude"
+
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+```
+
+CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `cc () { claude "$@" --dangerously-skip-permissions; }` 这样的 shell 函数并不是可执行文件,herdr 无法按名称启动它;`agent_args` 的等价配置才能让 `cc` 这类启动方式生效。
+
+## 任务简报
+
+任务简报由模板生成。在 `[start]` 中设置内联文本或文件路径(二选一);未知占位符会原样保留,`doctor` 会列出它们:
+
+```toml
+[start]
+# prompt_template = "Working on {key}: {title}\n\n{description}"
+# prompt_template_file = "/absolute/path/to/brief.md"
+```
+
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为提交步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加提交步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{rework_reasons}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+
+各种任务简报里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
+
+### 语言
+
+```toml
+agent_language = "zh"       # 简报与 Agent 回复语言:en | zh | 任意语言名
+```
+
+`agent_language` 控制所有面向 Agent 的任务简报(`item start`、`item review start` 与 finalize 门禁)的语言,并指示 Agent 用该语言进行过程说明、填写 `--note`、给出最终总结。`en`(默认)与 `zh` 使用内置本地化简报;其它任意非空值(例如 `"Japanese"`)保持英文简报并追加明确的输出语言指令。命令、代码、标识符与命令输出保持原样。它与 `[ui] locale` 相互独立——后者只本地化 TUI 界面。自定义 `[start] prompt_template` 仍以你的模板为准,但同样会追加该语言指令。
+
+## Agent 启动时要你确认
+
+Agent 接手工作之前,可能先有自己的问题要问。例如 Codex 第一次在某个仓库里运行时,会问你是否信任这个目录。这只能由你回答:此时不会发送任务简报,看板会停下并说明,例如:
+
+> S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it (`f` on the board), then start the review again (`v`)
+
+1. 在工作项上按 `f`,或运行 `herdr-scrum item focus S-1`,跳到这个 Agent(它的标签页一直开着),在那里回答。
+2. 按提示里的键重新启动。原来的标签页随即关闭,新启动的 Agent 会收到任务简报:
+
+| 谁在问 | 工作项停在 | 重新启动 |
+|---|---|---|
+| 审核者,包括[自动审核](review-and-merge.zh-CN.md#自动审核automatic-review)请的 | Review | `v`,或 `item review start S-1` |
+| 你启动的工作项的实现 Agent | Ready | `s`,或 `item start S-1` |
+| [返工](review-and-merge.zh-CN.md#返工rework)时新启动的实现 Agent | Review | `w`,或 `item rework S-1 "原因"` |
+| 收尾 Agent(Finalizer) | Review | `d`,或 `item move S-1 done` |
+
+Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每个仓库只会遇到一次。工作项历史里保留这条说明。只有像自动审核那样,不是你当场要求启动 Agent 时,才会[通知](facilitator-and-notifications.zh-CN.md#通知)你;否则命令或看板会直接显示。
+
+为了发现这类问题,每次启动都会在发送简报前多观察新 Agent 五秒。因为其他原因没能启动时,提示会说明原因,标签页也会关闭。
+
+## 给 Agent 发消息
+
+`item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在另一个 Herdr 会话里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
+
+`item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
+
+## 跳到工作项的 Agent
+
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在另一个 Herdr 会话里。
+
+## 工作项怎样跟随 Agent
+
+`sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)。人工设置的阻塞不会被自动清除。
+
+Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
+
+用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
+
+## 多个 Herdr 会话
+
+同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。
+
+每个会话都从 1 开始给工作区、标签页和窗格编号,所以工作项在另一个会话里的东西不会被碰:在这里完成、取消、归档、转移工作项,取消它的关联,或关闭它所在的冲刺时,它的标签页保持打开,也不写徽章,并有一行提示(例如 `the tab of S-1 stays open in the Herdr session work`)说明要到哪个会话里关闭。自动审核接受或退回这样的工作项时,这行提示写在它的标签页里,也作为 `tab_left_open` 事件留在工作项的历史和详情里。`item prompt` 和 `item focus` 只说明在哪个会话。`item start` 和 `item rework` 会在当前会话里启动新的 Agent,工作项从此属于当前会话;原来的 Agent 会继续运行,直到你停止它。`shared` 模式下,看板在每个会话里各有一个工作区。
+
+在 Herdr 之外启动或关联的工作项,属于 `herdr` 命令在那里使用的会话:默认会话,或 `HERDR_SESSION` 指定的会话。
+
+## Herdr 侧边栏里的徽章
+
+`sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
+
+## Agent 技能
+
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。
+
+用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
+
+```bash
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
+```
+
+`skills add` 默认安装到项目中;加 `-g` 用于用户级目录。它默认建立链接而非复制(`--copy` 可复制)。支持的 Agent 包括 Claude Code、Codex、pi、oh-my-pi(omp)和 Antigravity。
+
+该技能附带一个小型 `scripts/scrum.sh` 包装脚本。它会依次通过 `HERDR_SCRUM_BIN`、`PATH`、检出目录的 `target/release/`、Herdr 插件安装位置,或可选的 `.herdr-scrum-bin` 文件来查找 `herdr-scrum` 二进制,因此 Agent 无需把二进制放在 `PATH` 上。
+
+[agent-skills]: https://agentskills.io
+[skills-cli]: https://skills.sh

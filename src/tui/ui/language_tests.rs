@@ -27,9 +27,10 @@ use crate::service::standup::{Block, StandupGoal};
 use crate::service::{KeptText, PreparationStep, Round, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
-    BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, Modal, NewItemField,
-    NewItemForm, NoteAction, PendingOperation, RetroView, ReworkField, SpawnKind, SprintChoice,
-    SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode, SwimlaneGroup,
+    BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, ListedBoard, Modal,
+    NewItemField, NewItemForm, NoteAction, PendingOperation, RetroView, ReworkField, SpawnKind,
+    SprintChoice, SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode,
+    SwimlaneGroup,
 };
 
 /// Wide enough for the whole header.
@@ -191,6 +192,21 @@ fn board() -> BoardView {
     }
 }
 
+/// The open board and one that waits for the human, where workers do this `work`.
+fn other_boards(work: &str) -> Vec<ListedBoard> {
+    let mut boards = vec![listed_board(1, "演示"), listed_board(2, "记账")];
+    boards[1].overview.your_turns = ["S-1".to_string()].into();
+    match work {
+        "one that goes on" => {
+            let start = PendingOperation::from(SpawnKind::Start);
+            boards[1].pending.insert("S-2".to_string(), start);
+        }
+        "one that is over" => boards[1].has_report = true,
+        _ => {}
+    }
+    boards
+}
+
 fn event(kind: EventKind, note: Option<&str>) -> ItemEvent {
     ItemEvent {
         id: 1,
@@ -346,6 +362,16 @@ fn boards(screens: &mut Screens) {
     screens.board("somebody waits", |view| {
         view.your_turns = ["S-1".to_string()].into();
     });
+    for work in ["none", "one that goes on", "one that is over"] {
+        screens.board(format!("another board waits, with work: {work}"), |view| {
+            view.boards = other_boards(work);
+            view.your_turns = ["S-1".to_string()].into();
+        });
+        // Here, the header has less room.
+        let mut view = board();
+        view.boards = other_boards(work);
+        screens.sized(format!("the same, narrow: {work}"), view, (80, 24));
+    }
     screens.board("all items", |view| view.sprint_view = SprintView::All);
     for (id, state) in (2..).zip([
         SprintState::Planned,
@@ -599,6 +625,18 @@ fn histories(screens: &mut Screens) {
 }
 
 fn overlays(screens: &mut Screens) {
+    for (work, days) in [
+        ("none", 3),
+        ("one that goes on", 0),
+        ("one that is over", -2),
+    ] {
+        screens.overlay(Modal::Boards, work, |view| {
+            view.boards = other_boards(work);
+            let sprint = &mut view.boards[1].overview.sprint;
+            sprint.as_mut().unwrap().0.ends_on = day(days);
+            view.boards[0].overview.sprint = None;
+        });
+    }
     for modal in MODALS {
         screens.overlay(modal, "as it opens", |_| {});
         // Here it can be scrolled.
@@ -1131,7 +1169,7 @@ fn drawn(screen: &Screen) -> Vec<Vec<String>> {
 }
 
 /// What stays as it is in Chinese: the names of keys and programs, and the terms that
-/// `README.zh-CN.md` leaves in English too. The names of the agents come on top.
+/// the Chinese pages in `docs/` leave in English too. The names of the agents come on top.
 const KEPT: &[&str] = &[
     "Agent",
     "Backlog",

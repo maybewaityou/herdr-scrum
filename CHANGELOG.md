@@ -51,7 +51,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The database is backed up before its schema is upgraded, because an upgrade
   cannot be undone. The backup is a complete SQLite file in the state directory,
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
-  be made, the database is not upgraded and the error says why. The README
+  be made, the database is not upgraded and the error says why. `docs/updating.md`
   explains how to go back to an older version with it.
 - Follow-ups: a Reviewer or a Developer Agent can leave what is worth handling later but
   does not stand in the way of accepting the item, such as a suggestion or a known
@@ -78,6 +78,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   What happened before the upgrade, or is in an older backup, does not always tell who did
   it. A block then counts as yours, and a Completion Report as the agent's if the item had
   one.
+- `o` in the TUI lists all boards that are not archived, with the active sprint, its
+  points and days left, what is in progress and blocked, and how many items wait for you
+  there. Boards with something for you come first. Enter changes to the selected board
+  within the same pane, and the plugin's shortcut finds that board from then on. Each
+  board keeps its filter, marks and drafts. What a start, a merge or an agent comes to
+  while you are on another board is shown once you are back on the board that it belongs
+  to; until then the status line says what goes on there.
+- The TUI header says how many items wait for you on other boards, such as
+  `other boards: 2 (o)`. If you have several boards, a narrow header gives up the names of
+  the view and the sprint before that of the board.
+- `herdr-scrum boards` prints the same numbers in a second line for each board. With
+  `--json` they are `sprint` (`null` without an active one), `in_progress`, `blocked` and
+  `your_turn`.
 - The TUI header shows how much of the sprint is done, such as `12/40pt`, with the same
   points as the burndown and `sprint close`. A sprint without any points counts its items:
   `3/5 items`. A past sprint that you view with `V` shows what it came to when it ended.
@@ -87,9 +100,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that is too narrow leaves it out, and keeps the key, the points and the priority.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
-  can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
-  the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
-  gives `D` to another action, that entry is ignored now; choose another character.
+  can also use `{worktree}`, `{key}` and `{board}`. `docs/review-and-merge.md`
+  shows how to comment on the diff with `plannotator-tui` and send the comments back as
+  Rework. If `[keys]` gives `D` to another action, that entry is ignored now; choose
+  another character.
   For a Done item that the finalizer merged, it shows what the merge brought in. Its
   worktree is gone by then, so the default runs if your command uses `{worktree}`.
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
@@ -240,6 +254,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The README has only the essentials: what the board is, how to install it, the first steps
+  and the most used keys and commands. Everything else is in ten pages under `docs/`, in
+  English and Chinese, to which the README links. New there is a table of all settings, and
+  what happens if the configuration file has a mistake.
 - The review brief has the Reviewer record a problem below the bar for a rejection as a
   follow-up, if it is worth handling later, and no longer as a suggestion in the note.
 - `[keys]` has a new action `follow_ups` on `O`. If you have another action on `O`, that
@@ -258,7 +276,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   every item that it moved to Review or Blocked, and nobody did when an open TUI was
   faster. With Automatic Review on, an item that enters Review is no longer announced.
   With the Facilitator on, a Waiting for Approval is only announced once it has lasted.
-  The README has a table of what is announced and which setting turns it on.
+  `docs/facilitator-and-notifications.md` has a table of what is announced and which
+  setting turns it on.
 - Notifications say what is needed, such as `S-1 needs you: approved and waiting to be
   accepted`, and are always titled `herdr-scrum · <board>`. `sync --notify` covers all
   that `[notifications] enabled` does.
@@ -370,6 +389,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `y` on the board is now taken by the new `your_turn` action. If you had bound
   another action to `y` under `[keys]`, that binding is ignored until you also bind
   `your_turn` to a free key.
+- `o` on the board is now taken by the new `boards` action. If you had bound another
+  action to `o` under `[keys]`, that binding is ignored until you also bind `boards` to a
+  free key.
 - The TUI header has a line of its own for what an action came to. The board, the
   Product Goal and the sprint moved into its border. The number of marked items
   stays there for as long as there are any.
@@ -411,6 +433,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   note of the approval as a suggestion. With `auto_done` the same bar applies.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
+- The help (`?`) shows the keys as `[keys]` binds them, and marks an action as `no key` if
+  no key sends what it is bound to. It is in two columns in a window of at least 116
+  columns, and fits into one of 160 by 45 without scrolling. It also has the keys that it
+  lacked: those of the lists of boards and sprints, the swimlanes, the questions, a running
+  review or merge, and the refresh in the full details. The key that you bind to `help`
+  closes it as well, in place of `?`.
 
 ### Removed
 
@@ -421,6 +449,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Long lines of the help are no longer cut off, such as the one for `d`.
+- While you type a filter, the footer shows how to clear it and how to end the input. It
+  showed the keys of the board, which were typed into the filter.
 - The Product Backlog item for feedback of several lines from a Sprint Review has the
   first line as its title. It could take the first 97 characters with their line breaks.
 - Repositories with the same folder name no longer share a board. Boards were only told

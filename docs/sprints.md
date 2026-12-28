@@ -1,0 +1,316 @@
+# Sprints
+
+[← README](../README.md) · **English** | [简体中文](sprints.zh-CN.md)
+
+## Run a sprint on the board
+
+The board can run the whole sprint loop without the CLI:
+
+- `S` opens the sprint form: days, goal and a **start now / plan only** mode.
+  When a sprint is already active the form defaults to plan only; Enter on
+  `[ Start sprint ]` or `[ Schedule sprint ]` submits
+- `E` edits the active sprint, or the planned one you are viewing (name, days,
+  goal)
+- `X` asks for confirmation, then closes the sprint (shows done points, how
+  many unfinished items return to the backlog, and how many stay archived)
+- `P` toggles the selected item between the active sprint and the backlog. With
+  marked items it moves [all of them](board.md#several-items-at-once)
+- `a` chooses what the selected item [depends on](commands.md#dependencies)
+- `V` chooses [what the board shows](board.md#what-the-board-shows), such as a past sprint
+- `G` opens the [sprint planner](#sprint-planner)
+
+## Sprint planner
+
+`G` opens a full-screen, multi-turn requirements chat. Type what the sprint
+should achieve; the assistant asks clarifying questions. When the requirements
+are clear, press `Ctrl+G`: the assistant is asked for a strict JSON plan, and a
+preview opens with the goal, timebox and work items.
+
+- `y` / Enter starts the sprint and creates every item in **one SQLite
+  transaction**, so a bad plan cannot leave an empty sprint behind
+- `n` / Esc returns to the conversation to refine it
+- `Ctrl+L` clears the whole conversation and starts a fresh headless session
+- Esc closes the planner but keeps the conversation; `G` reopens it. A message
+  that you have not sent yet is discarded, so Esc [asks first](board.md#esc-in-a-form)
+
+The planner refuses to generate while a sprint is already active; close it
+with `X` first. It does not start Herdr agents: each turn runs the selected
+headless planner with the conversation, the board metadata, the unsprinted
+backlog, and (when installed) the text of the adopted workflow skill, with
+write-capable tools disabled. When the plan sets an item's `existing_key`,
+accepting the preview moves that backlog item into the new sprint instead of
+creating a duplicate.
+
+### Requirements workflow skills
+
+When a planner turn starts it checks whether [`mattpocock/skills`][matt-skills] or
+[`superpowers`][superpowers] is installed and, when it is, embeds that set's
+requirements workflow in the system prompt (the interviewer from `grilling`,
+the spec template from `to-spec`, or `brainstorming`'s design conversation).
+When both are installed, **Matt Pocock's skills win**. Detection looks at
+`~/.claude/skills`, `~/.agents/skills`, and every plugin listed in
+`~/.claude/plugins/installed_plugins.json` (honouring `CLAUDE_CONFIG_DIR`).
+
+With a workflow active, the final JSON also contains a `requirements` field:
+the complete Markdown requirements document. Accepting the plan writes it to
+`docs/requirements/<sprint-name>.md` in the board's repository (an existing
+file gets a `-2`, `-3`, … suffix). The document is written before the sprint
+transaction; if it cannot be saved, the preview stays open so you can fix the
+problem and retry. Each backend runs without write-capable tools (`pi`/`omp`
+use `--no-tools`, Claude Code uses `--tools ""`, Codex uses
+`--sandbox read-only`); the app writes the document.
+
+Set `skills` to `"auto"` (default), `"mattpocock"`, `"superpowers"`, or
+`"off"` to override detection:
+
+```toml
+[sprint_planner]
+backend = "pi"      # pi | claude | codex | omp
+timeout_secs = 180
+skills = "auto"
+```
+
+### Planner backend
+
+`backend` selects a built-in preset; the default is `pi` in headless print
+mode. The planner keeps multi-turn memory by passing `{session}` (a lowercase
+UUID v4) to the backend, so clearing the chat (`Ctrl+L`) starts a new UUID.
+
+| Backend | Command | Session strategy |
+| --- | --- | --- |
+| `pi` | `pi -p` | `--session-id` (create or open) |
+| `claude` | `claude -p` | `--session-id` on the first turn, `--resume` afterwards |
+| `codex` | `codex exec` | `codex exec` on the first turn, `codex exec resume <id>` afterwards |
+| `omp` | `omp -p` | `--session-id` (create or open) |
+
+Claude Code and Codex need a little state under the plugin state directory to
+remember whether the conversation has started and, for Codex, its thread id.
+Oh My Pi accepts only lowercase UUID session ids, which is why the planner uses
+UUID v4 ids. The selected CLI must be installed and logged in. The presets are
+tested with pi 1.9.0, Claude Code 2.1.341, Codex CLI 0.175.0 and Oh My Pi
+19.4.10.
+
+For another headless command, omit `backend` and set `command`/`args`;
+`{session}`, `{system}` and `{cwd}` are expanded in `args`, and the user's
+message is always appended as the last argument. `backend` takes precedence
+when both are present.
+
+[matt-skills]: https://github.com/mattpocock/skills
+[superpowers]: https://github.com/obra/superpowers
+
+## Plan a sprint from a file
+
+`plan` is the agent-facing counterpart of the TUI planner. It reuses the same
+validation and the same single-transaction creation, but the plan is a JSON
+file instead of a chat:
+
+```json
+{
+  "goal": "ship the feature",
+  "days": 14,
+  "items": [
+    {
+      "title": "Implement the API",
+      "kind": "story",
+      "priority": 1,
+      "points": 3,
+      "labels": ["api"],
+      "description": "What to do",
+      "acceptance": "- How to verify it\n- One list item per criterion",
+      "existing_key": null
+    }
+  ]
+}
+```
+
+- `--from <FILE|->` reads the plan; `-` reads stdin.
+- `--doc <FILE>` attaches a Markdown requirements document and saves it to
+  `docs/requirements/<sprint-name>.md`. The plan's inline `requirements` field
+  is the alternative; passing both is an error. The path is stored on the
+  sprint, and `requirements list` marks it `linked`.
+- `--mode new` (default) starts a new sprint; `--mode append` adds the plan to
+  the active sprint instead, without creating another sprint.
+- Set `"existing_key": "S-3"` to pull an existing backlog item into the sprint
+  instead of duplicating it. Unknown keys abort the whole plan; Done and
+  Cancelled items cannot be reused.
+- `--dry-run` validates and prints the preview without writing anything,
+  including which items would be reused.
+- Without `--dry-run`, the document is written first, then the sprint and every
+  item are created in one SQLite transaction. New mode rejects an active
+  sprint; append mode requires one.
+- `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
+  Append mode takes neither.
+
+## Product Goal
+
+Each board can carry one active Product Goal, the long-term objective the
+backlog is ordered toward:
+
+```bash
+herdr-scrum boards goal set "The fastest way to review agent work"
+herdr-scrum boards goal show            # active goal + history (--json)
+herdr-scrum boards goal achieve --note "v1 shipped"   # or: abandon
+```
+
+A new goal can only be set after the active one is achieved or abandoned;
+closed goals stay as history (and in backups). The TUI header shows the
+active goal (`◆`) if there is room, the sprint planner is asked to serve it, and `sprint
+review` prints it.
+
+## Sprint Goal
+
+Mark the items that directly deliver the Sprint Goal with `item new
+--goal-item` or `item edit KEY --goal-item` / `--no-goal-item` (the planner's
+JSON plan accepts the same `goal_item` field). Goal items carry `◎` on cards.
+
+- `standup` opens with a *Sprint Goal progress* section: goal items done out
+  of the total and the unfinished goal items, blockers first.
+- `sprint close --goal-met yes|partial|no [--goal-note "..."]` records the
+  outcome. The TUI `X` dialog pre-fills it from goal-item progress and `g`
+  cycles it. Goal-item progress is frozen on the sprint at close, before
+  unfinished items return to the backlog.
+- `report velocity` adds a *Goal* column and a goal hit rate; `retro write`
+  includes the goal outcome and goal-item progress.
+
+## Definition of Ready and refinement
+
+```toml
+[dor]
+require_acceptance = true
+require_points = true
+# require_description = true
+# require_dependencies_done = true   # every dependency Done/Cancelled
+# max_points = 8                     # larger items must be split
+enforce = "warn"                     # off | warn (default) | block
+```
+
+Rules are off until configured (and `[boards.<slug>.dor]` overrides them per
+board). Backlog/Ready items that miss a rule show `⚠ not ready` on their TUI
+card and the missing rules in the details panel, `item show` reports them
+(`--json` → `"dor"`), and `item list --not-ready` lists them. Moving Backlog →
+Ready warns (`warn`) or is refused (`block`); in the CLI, `--force` bypasses and records
+a `dor_bypassed` event.
+
+`item refine KEY` asks the sprint planner's headless backend (read-only) to
+complete the acceptance criteria, estimate the points and, when the item is
+too large, propose a split. It shows the proposal and asks before writing
+(`--apply` writes without asking; `--json` prints it for review). Accepted
+acceptance criteria and points replace the item's, a suggested description
+only fills a missing one, and split items are created in the backlog as
+children of the refined item. `--from FILE` applies a hand-written refinement
+JSON without calling the planner.
+
+`item estimate KEY [--runs 3]` asks several independent planner sessions for
+a Fibonacci estimate and shows each answer, the range and the median, and
+flags estimates that diverge by more than one step. It never writes the
+points; you pick the number with `item edit KEY --points N`.
+
+## Timebox, scope and flow
+
+- **Close**: `sprint close` returns unfinished sprint items to the backlog and records
+  velocity. Archived unfinished items are left archived (with their sprint and status
+  intact) and reported separately instead of being reopened.
+- **Cancel**: `sprint cancel --reason "..."` ends the active sprint early when
+  its goal became obsolete. Unfinished work returns to the backlog (with a
+  `sprint_cancelled` event), Done work stays with the sprint, and the sprint
+  records no velocity, so forecasts and `report velocity` ignore it.
+- **Scope changes**: joining or leaving a sprint is logged as
+  `added_to_sprint` / `removed_from_sprint` events. Closing a sprint freezes
+  the points added or removed after its first day (`scope_added_points`,
+  `scope_removed_points`); `sprint close` prints them and `report velocity`
+  shows a *Scope change* column next to *Committed* (the final scope).
+  Burndowns gain a scope column and a burnup chart (`report burndown`; the TUI
+  `B` chart adds a scope line), so added work is not mistaken for slow work.
+- **Timebox**: an active sprint past its end date is flagged in the TUI header (`overdue
+  Nd · X to close`) and by `sync` (`sync --watch` repeats it hourly; the background timer
+  writes it to its log). The [Facilitator](facilitator-and-notifications.md#facilitator)
+  notifies you of it once a day. With
+
+  ```toml
+  [sprint]
+  auto_close = true      # close overdue sprints from sync / the TUI
+  # forecast_sprints = 3 # closed sprints averaged for forecasts
+  ```
+
+  the overdue sprint is closed automatically instead.
+- **Forecast**: `sprint start` prints the average velocity of the last closed sprints
+  and suggests it as capacity (`--json` → `forecast`), and the sprint planner is told to
+  size the plan to it.
+
+## Capacity and WIP limits
+
+`sprint start`, `sprint schedule` and `sprint edit` accept `--capacity N`
+(story points); `sprint edit --clear-capacity` removes it. Capacity is shown
+by `sprint current` but does not block anything. WIP limits are configured in
+`[wip_limits]`; exceeding them prints a warning on `item move` and in the TUI
+status line, but never blocks the move. Archived items do not count.
+
+```toml
+[wip_limits]
+in_progress = 3
+review = 5
+```
+
+## Sprint Review and Retrospective
+
+When a sprint closes while the TUI is open, the board asks whether to hold its Sprint
+Review now, and once that is written, whether to go on with the Retrospective. You can
+skip either. `I` and `T` open them at any time, for the sprint you are viewing (`V`) or
+else for the active or last closed one.
+
+### Sprint Review
+
+`sprint review [--sprint NAME]` collects the sprint's Increment into
+`docs/review/<sprint>.md` (`--out PATH`, or `--print` for stdout; an existing document is
+kept unless `--force`). Only Done items that meet the Definition of Done are part of the
+Increment; Done items whose DoD failed, or that were forced past the gate, are listed
+separately under *Not in the Increment*. Each entry shows the merged branch and the
+base-branch commit recorded by the finalize gate. `--feedback "..."` (repeatable) turns
+each piece of stakeholder feedback into a Product Backlog story (`external_ref =
+review:<sprint>`, label `feedback`). *Follow-ups* lists what agents left for later on the
+items of the sprint and you have not [decided about](review-and-merge.md#follow-ups). The
+TUI `I` key opens the same review; `a` adds feedback and `w` writes the document, asking
+first if there is one already. With
+
+```toml
+[sprint_review]
+tag = true             # tag the base branch when a sprint closes
+# tag_prefix = "sprint/"
+```
+
+closing a sprint tags the base branch (`[worktree] base_branch`, else the
+current branch) as `sprint/<name>`, anchoring the Increment.
+
+### Retrospective
+
+`retro write` writes the Retrospective to `docs/retro/<sprint-name>.md` (or
+`--out`). It starts with what the board recorded: dates, goal, capacity, committed
+points, velocity, remaining points at close, completed and returned items, every
+Rework and Impediment with its reason, and the time in each stage. The sections
+"What went well / What to improve / Action items" are for your notes. An existing
+file is not overwritten unless `--force`; `--edit` opens it in `$VISUAL` /
+`$EDITOR` when running in a terminal.
+
+With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
+the board's records. It opens them in your editor and writes the document only
+after you confirm. Actions you mark with `[x]` go into the Product Backlog; the
+others are only listed in the document. If you decide against it, or the document
+cannot be written, your notes are kept, and the next `retro write --draft` goes on
+from them instead of asking the planner again. Without a terminal, or with
+`--json`, the draft is only printed. `--from FILE` (`-` for stdin) writes notes in
+that format.
+
+`T` in the TUI does the same: `d` drafts in the background, `e` opens the notes in
+your editor, `Tab` and `Space` select actions, and `w` writes. A draft has to go
+through the editor before `w` writes it. If the document exists already, you
+choose whether to overwrite or keep it. Notes you have not written yet come back
+with `T` until you quit the board.
+
+Retrospective action items are tracked work, not checkboxes in a document.
+`retro add-action [--sprint NAME] "..."` creates an `improvement` item in the
+Product Backlog (priority 2 by default, `external_ref = retro:<sprint>`);
+`retro actions` lists the open ones (`--all` includes finished ones).
+`retro write` lists open actions from earlier retrospectives first and the
+sprint's own actions under *Action items*. The sprint planner sees open
+improvements and recommends pulling at least one into the next sprint.
+`improvement` is also a regular kind for `item new --kind`.

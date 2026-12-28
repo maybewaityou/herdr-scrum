@@ -21,7 +21,7 @@ use crate::domain::{
     ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{KeptText, SprintPlan, StandupReport};
+use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
 use crate::tui::ui::{StatusText, status_text};
 
 /// Which slice of items the board is showing.
@@ -41,6 +41,39 @@ pub struct SprintHistory {
     /// The view itself rather than its position, because a sprint that starts
     /// while the list is open moves the others down.
     pub selected: SprintView,
+}
+
+/// One of all boards that are not archived, as the list of them and the header show it.
+#[derive(Debug, Clone)]
+pub struct ListedBoard {
+    pub overview: BoardOverview,
+    /// The name, with the slug if another board has the same name.
+    pub label: String,
+    /// It is the one on the screen.
+    pub is_open: bool,
+    /// What the workers do there; see [`BoardView::pending`].
+    pub pending: HashMap<String, PendingOperation>,
+    /// The human left it, and since then a worker has come to something.
+    pub has_report: bool,
+}
+
+impl ListedBoard {
+    pub fn id(&self) -> i64 {
+        self.overview.board.id
+    }
+
+    /// How many items wait for the human, counted as in [`BoardView::turns`].
+    pub fn turns(&self) -> usize {
+        let turns = self.overview.your_turns.iter();
+        turns.filter(|key| !self.pending.contains_key(*key)).count()
+    }
+}
+
+/// The list to choose a board from.
+#[derive(Debug, Clone)]
+pub struct BoardList {
+    /// Its id rather than its position, which changes when another one begins to wait.
+    pub selected: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,6 +478,9 @@ pub struct BoardView {
     pub sprints: Vec<Sprint>,
     pub sprint_view: SprintView,
     pub sprint_history: Option<SprintHistory>,
+    /// Every board that is not archived. Those that wait for the human come first.
+    pub boards: Vec<ListedBoard>,
+    pub board_list: Option<BoardList>,
     pub move_picker: Option<MovePicker>,
     pub batch_move: Option<BatchMovePicker>,
     pub dependency_picker: Option<DependencyPicker>,
@@ -542,6 +578,7 @@ pub enum Modal {
     SprintEditForm,
     PendingCloseSprint,
     SprintHistory,
+    Boards,
     EventPrompt,
 }
 
@@ -592,6 +629,7 @@ impl BoardView {
                 Modal::PendingCloseSprint,
             ),
             (self.sprint_history.is_some(), Modal::SprintHistory),
+            (self.board_list.is_some(), Modal::Boards),
             // A sprint can also close by itself, so this waits below whatever
             // the human is doing.
             (self.event_prompt.is_some(), Modal::EventPrompt),
@@ -789,6 +827,21 @@ impl BoardView {
     pub fn turns(&self) -> impl Iterator<Item = &String> {
         let turns = self.your_turns.iter();
         turns.filter(|key| !self.pending.contains_key(*key))
+    }
+
+    /// How many items wait for the human on the other boards.
+    pub fn turns_elsewhere(&self) -> usize {
+        let others = self.boards.iter().filter(|board| !board.is_open);
+        others.map(ListedBoard::turns).sum()
+    }
+
+    /// The selected one in the list of boards. If it has just been archived, that is
+    /// the first one.
+    pub fn selected_board(&self) -> Option<&ListedBoard> {
+        let selected = self.board_list.as_ref()?.selected;
+        let mut boards = self.boards.iter();
+        let board = boards.find(|board| board.id() == selected);
+        board.or(self.boards.first())
     }
 
     /// The next item after the selected one that is the human's turn: down the

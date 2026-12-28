@@ -141,6 +141,7 @@ impl App {
                 | Modal::StartForm
                 | Modal::PendingCloseSprint
                 | Modal::SprintHistory
+                | Modal::Boards
                 | Modal::EventPrompt,
             ) => None,
         }

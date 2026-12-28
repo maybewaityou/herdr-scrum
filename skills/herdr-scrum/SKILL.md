@@ -53,7 +53,9 @@ herdr-scrum item show S-12 --json
 Without `--board`, the CLI uses the board of the current git repository, by its
 path, and creates one the first time something is changed there; reading does not.
 Use `boards --json` to see each board's `slug` and `repo_root`. The slug can differ
-from the folder name: a second repository called `api` has the board `api-2`.
+from the folder name: a second repository called `api` has the board `api-2`. It also
+says how each board stands: the active `sprint` with its `progress` and `days_left`,
+`in_progress`, `blocked`, and in `your_turn` how many items wait for the human.
 
 - `--board` is a **global** flag and must come before the subcommand:
   `herdr-scrum --board demo item list --json`.
@@ -540,7 +542,7 @@ machine-readable view.
 
 | Goal | Command |
 |---|---|
-| List boards | `boards --json` |
+| List boards and how each stands | `boards --json` |
 | Active sprint + its items | `sprint current --json` |
 | All items | `item list --json` |
 | One item + history | `item show S-12 --json` |
@@ -568,3 +570,11 @@ machine-readable view.
 
 `references/cli.md` covers the full command set, JSON shapes, the sprint
 lifecycle, configuration, and troubleshooting.
+
+When the user asks about something that is not in there, such as a key of the board or a
+setting, read the page for it in the
+[documentation](https://github.com/maybewaityou/herdr-scrum/blob/main/README.md#documentation).
+The two most likely ones are
+[the board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md) and
+[configuration](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md).
+Each page has a Chinese version for the user, such as `docs/board.zh-CN.md`.

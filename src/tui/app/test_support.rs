@@ -2,8 +2,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{self};
-use std::time::Instant;
 
 use super::App;
 use super::view::{BoardColumn, BoardView};
@@ -23,38 +21,7 @@ pub(in crate::tui) fn test_app() -> App {
     let board = store
         .get_or_create_board("demo", "Demo", None)
         .expect("board");
-    let (start_tx, start_rx) = mpsc::channel();
-    let (planner_tx, planner_rx) = mpsc::channel();
-    App {
-        view: BoardView {
-            board_name: board.name.clone(),
-            ..BoardView::default()
-        },
-        store,
-        board,
-        config: Config::default(),
-        config_path: None,
-        should_quit: false,
-        reload_requested: false,
-        edit_requested: None,
-        long_text_request: None,
-        pending_select: None,
-        last_move: None,
-        starting: HashMap::new(),
-        start_tx,
-        start_rx,
-        planner_tx,
-        planner_rx,
-        waiting_reports: Vec::new(),
-        start_report: Default::default(),
-        rework_drafts: HashMap::new(),
-        prompt_drafts: HashMap::new(),
-        retro_work: HashMap::new(),
-        detail_stamp: None,
-        last_refresh: Instant::now(),
-        data_version: None,
-        running_build: None,
-    }
+    App::for_board(store, board, Config::default())
 }
 
 /// A Herdr whose only agent, in `pane`, has this status. The current thread uses

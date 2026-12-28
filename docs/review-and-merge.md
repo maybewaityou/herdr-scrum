@@ -1,0 +1,470 @@
+# Review and merge
+
+[← README](../README.md) · **English** | [简体中文](review-and-merge.zh-CN.md)
+
+How an item gets from its agent's report to Done. The agent hands it in with a
+[Completion Report](#completion-report); you [look at the changes](#looking-at-the-changes)
+and may ask [another agent for a review](#agent-review). Then you [accept](#accept-and-merge)
+the item, which can also merge it, or return it for [Rework](#rework).
+[Automatic Review](#automatic-review) and [Automatic Acceptance](#automatic-acceptance) take
+these steps without you.
+
+## Completion Report
+
+An agent that stops is not necessarily finished: it may be asking a question. The
+task brief therefore asks it to say so. Its last step is
+
+```bash
+herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; tests pass"
+```
+
+which moves the item to Review and stores the summary (`--summary-file FILE`, or
+`-` for stdin, for longer ones). `item show`, the TUI details and the review brief
+show this Completion Report. An agent that is stuck runs `item block S-12
+--reason "..."` before it asks, and `item unblock S-12` once it has its answer.
+The commands in the brief name the board and run the build that wrote it.
+
+An agent that stops without a report still lands in Review, so that nothing waits
+unseen, but the item is marked: `⚠ no report` on the card, and a note in the
+details, the Done dialog, `item show`, the review brief and the notification. If
+it only had a question, answer it; the agent can report from Review as well,
+which removes the mark. When an item goes back to In Progress, its report stays
+in the history only.
+
+## Looking at the changes
+
+`D` in the TUI shows what an item has changed, so that you can judge it before you
+accept it. The board has no diff viewer of its own: it runs your command in a Herdr
+pane over the board, in the item's worktree. The board is back when the command ends.
+
+```toml
+[ui]
+diff_command = "git diff {base}...{branch}"   # default
+```
+
+| Placeholder | Value |
+|---|---|
+| `{base}` | the item's Base Branch |
+| `{branch}` | the item's branch |
+| `{worktree}` | the path of the item's worktree |
+| `{key}` | the item's key, such as `S-12` |
+| `{board}` | the board's slug, for `herdr-scrum --board` |
+
+- The command runs with `sh`. Values are quoted where the shell needs it, so leave
+  out quotes of your own.
+- The default shows what accepting the item would merge, so uncommitted changes are
+  not in it.
+- Only items started in `worktree` mode have a branch to compare. After the worktree
+  is removed, commands without `{worktree}` still work, in the main checkout. For a
+  Done item, `D` runs the default instead of a command that needs the worktree.
+- For a Done item that the finalizer merged, `{base}` and `{branch}` are the two
+  commits that its merge joined, so the default shows what the merge brought in. The
+  branch itself is gone by then. If `[finalize] merge_args` made it a fast-forward,
+  there is no merge commit to go by, and `D` says so.
+- The pane waits for Enter if the command fails or ends within two seconds, as a pager
+  does when the diff fits on the screen.
+
+To comment on lines and send the comments back as Rework, use
+[`plannotator-tui`](https://github.com/plannotator/plannotator-tui):
+
+```toml
+[ui]
+diff_command = '''
+notes=$(mktemp) &&
+PLANNOTATOR_TUI_DELIVER_CMD="sed '/^Treat the findings above/,\$d' >> $notes" \
+  plannotator-tui review {worktree} --base {base} &&
+if [ -s "$notes" ]; then
+  herdr-scrum --board {board} item rework {key} --from-file - < "$notes"
+fi
+'''
+```
+
+Write your comments and send them with `E`. Once you quit with `q`, `item rework`
+returns the item to its agent with all of them; without comments nothing happens.
+`sed` drops the closing instructions that `plannotator-tui` adds, because they tell
+the agent not to change any code yet. The pane has to find both programs on the
+`PATH` of the Herdr server; [Install](../README.md#install) shows how to link `herdr-scrum`.
+
+## Definition of Done
+
+The Definition of Done (DoD) is the quality bar every Done item must meet. It
+is briefed to the implementing agent, judged entry by entry by the reviewer,
+and checked by the Review → Done gate:
+
+```toml
+[dod]
+items = [
+  { text = "Unit tests pass", check = "cargo test" },
+  { text = "No clippy warnings", check = "cargo clippy -- -D warnings" },
+  { text = "CHANGELOG updated" },
+]
+enforce = "warn"     # off | warn (default) | block
+# timeout_secs = 600 # per check
+
+# A board can replace the global DoD:
+[boards.my-repo.dod]
+items = [{ text = "Docs build", check = "mdbook build" }]
+enforce = "block"
+```
+
+- The built-in task briefs (en/zh) include the checklist through the
+  `{definition_of_done}` placeholder; a custom `[start]` template that omits
+  it still gets the checklist appended.
+- The reviewer brief asks for one verdict per entry with
+  `item review finish ... --dod-json '[{"text":"Unit tests pass","met":true}]'`
+  (entries are matched by `text` or 1-based `index`). With `enforce` other
+  than `off`, an approval must cover every entry and may not approve an unmet
+  one (`block` rejects such a verdict, `warn` records it with a warning).
+  Entries whose checks [have passed](#passed-checks) may be left out.
+- Accepting Review → Done (CLI `item move`, bulk moves, the TUI `d` dialog,
+  and `review.auto_done`) runs every entry that has a `check` in the item's
+  checkout (its worktree in `worktree` mode, otherwise the board repository).
+  Failed checks and entries the reviewer marked unmet are failures: `warn`
+  prints them and still moves the item, `block` refuses the move.
+  In the CLI, `--force` skips the gate and records a `dod_bypassed` event. Each run is
+  stored as a `dod_checked` event with the commit it ran on.
+- Checks find the programs that your shell finds, also from a board in Herdr; see
+  [which `PATH` they use](working-with-agents.md#which-path-setup-and-checks-use).
+- A check that has passed on the commit in the checkout is not run on it again.
+  That needs a checkout without uncommitted changes, untracked files included;
+  a changed command counts as another check.
+- <a id="passed-checks"></a>In `worktree` mode the reviewer and the finalizer do not
+  repeat them either, once every check has passed on the item's commit. The review brief
+  lists the results and asks the reviewer to read the code, run the tests that belong to
+  the acceptance criteria and try the change out instead. Entries that the reviewer does
+  not report are filled in from the results; in `--json` they have a `checked_commit`. If
+  it reports one as unmet, that counts. The finalizer still tests if the merge brings in
+  new commits.
+- `item show` (and `--json` → `"dod"`) and the TUI details panel / Done dialog
+  show each entry as `[x]` met, `[!]` failing or `[ ]` unverified. `item show` and
+  the details also show the command of a failed check and the end of its output.
+- `doctor` reports empty or duplicate entries and `block` without any check.
+
+The TUI refuses batch Done while DoD checks are enabled, so checks always run
+in the background for one item at a time.
+
+## Agent review
+
+`item review start` adds an independent reviewer for a Review item. It runs in its own
+pane (never the implementing agent), receives a read-only brief with the acceptance
+criteria and a one-time token, and ends by calling `item review finish` with `approved`
+or `rejected`. An approval marks the card `agent approved` but leaves it in Review for
+the human, unless [`[review] auto_done`](#automatic-acceptance) accepts it. A rejection
+leaves the note on the item and also keeps it in Review; return it with [`item
+rework`](#rework). [Automatic Review](#automatic-review) starts Reviewers by itself and
+returns what they reject.
+
+`[review] agent` selects the reviewer kind pre-selected by the TUI `v` form and `item
+review start`; it falls back to `default_agent_kind`, then `claude`, and the dropdown
+can still override it per review.
+
+```toml
+[review]
+agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
+auto = false        # true: check, review and return reported items without you (Automatic Review)
+max_rework = 2      # how often in a row Automatic Review may return an item
+auto_done = false   # true: accept what a Reviewer approves without you (Automatic Acceptance)
+```
+
+### What a Reviewer rejects
+
+The brief says what is worth sending the item back for. The reviewer rejects it if
+
+- an acceptance criterion or a Definition of Done entry is not met in situations that
+  really occur,
+- a defect causes wrong results, a crash, lost data or a security problem,
+- the change broke existing behaviour,
+- the evidence for this is missing, or
+- in `worktree` mode, the implementation depends on uncommitted changes.
+
+Everything else, such as a rare combination of circumstances, wording or style, does not
+stop an approval. What of it is worth handling later the reviewer records as a
+[follow-up](#follow-ups), and you decide whether it becomes an item of its own. `item
+show` and the TUI details show it, and the whole note. A limitation that the agent admits
+in its [Completion Report](#completion-report) is judged by the same bar. After a
+[Rework](#rework) the brief lists why the item was returned since it was last accepted, by
+you or by Automatic Review. The reviewer checks these reasons first, and rejects the item
+if one of yours is not resolved.
+
+### Acceptance criteria
+
+The reviewer judges the acceptance criteria one by one. Each Markdown list item in
+them (`- ...`, `1. ...`, nested ones too) is one criterion; without a list, the whole
+text is one. The brief numbers them, and `--criteria-json` reports a verdict on each,
+by that number (`index`) or by its `text`. An approval is refused, and nothing is
+recorded, while a criterion is unmet or has no verdict. This does not depend on
+`[dod] enforce`. `item show` (`criteria` in `--json`), the TUI details and the Done
+dialog mark each criterion `[x]` met, `[!]` unmet or `[ ]` not judged, with the
+reviewer's note. The suggested reason for a [Rework](#rework) lists the unmet ones. If
+you edit a criterion after the review, it counts as not judged. Accepting the item is
+still up to you, whatever the verdicts say.
+
+### Review rounds
+
+The token is never printed by `--json` or `item review show`. A pending review is
+cancelled when the item leaves Review or when the reviewer exits without a verdict. A
+round belongs to one Review visit: leaving Review supersedes the verdict, so an item
+that goes back through Ready/In Progress for rework does not show the previous rejection
+again when it returns to Review. Earlier rounds remain in `item review show` history.
+
+### Cancel a review or a merge
+
+While a review goes on, `v` shows the Reviewer and for how long it has been at work;
+while a merge goes on, `d` does the same for the finalizer. From there `f` goes to the
+agent, and `c` cancels the review or merge once you have confirmed it with `y`, as
+`item review cancel` and `item finalize cancel` do. The item stays in Review, where you
+can have it reviewed again, accept it or return it right away; Automatic Review leaves
+it to you. If the review or merge ends while the dialog is open, nothing is cancelled.
+
+## Rework
+
+`item rework KEY "reason"` returns an item from Review in one step: it moves the
+item to In Progress, tells the Developer Agent why, and keeps the whole reason in
+the item's history as a `rework_requested` event. `--from-file FILE` reads the
+reason from a file, `-` from stdin.
+
+- If the item's agent is still running, it gets the reason as a message.
+- If it is gone, a new agent starts where the work is; in `worktree` mode that is
+  the same worktree. Its brief lists every reason so far. `--agent` and
+  `--agent-arg` choose the agent, as for `item start`.
+- If it is Waiting for Approval, nothing happens: answer it first, then return
+  the item again. A second agent would work on the same files.
+
+[Automatic Review](#automatic-review) returns items in the same way, as an
+`auto_rework_requested` event. If the reason is a [failed merge](#unmerged), the event
+and the message to the agent say so.
+
+The item also stays in Review while a review or finalize is pending (unless
+[Automatic Review](#automatic-review) stopped without a verdict or the
+[finalizer](#when-a-finalizer-stops-without-a-result) without a result), and when the reason
+cannot be delivered or the new agent does not start. An open dependency
+stops a Rework like it stops a start; in the CLI, `--force` skips that check.
+
+In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
+Reviewer said, with the unmet Definition of Done entries, which checks failed, or why the
+merge failed, whichever came last. Type to add to it or press Enter to edit it in
+`$EDITOR`, then press Tab and Enter to send it. If sending fails, the next `w` brings your
+text back. Moving the item to In Progress with `m` still only changes the status.
+
+## Accept and merge
+
+**Done must be accepted from Review**, by you unless [`[review]
+auto_done`](#automatic-acceptance) is on; the TUI `d` key opens a confirmation dialog,
+which `j` / `k` scroll if it does not fit.
+
+When `[finalize] agent` is set, accepting a Review item starts a finalizer
+agent instead of moving it immediately. In the item's worktree, the agent merges
+the item's Base Branch into its branch and runs the tests, then calls `item
+finalize finish`. It does not test if the merge brings in nothing new and every
+Definition of Done check [has passed](#passed-checks) on the item's commit: that is
+exactly what gets merged. An item that an older version started has no recorded Base
+Branch and gets the one a start would use now. The finish command merges the
+tested work into the Base Branch with `merge_args` (default `--no-ff`), removes
+the Git worktree, clears the item link, moves Review → Done, deletes the item's
+local branch, and closes the implementation workspace/tab/agent last.
+
+The Base Branch only moves in that command, after the tests:
+
+- If they fail, or the worktree has uncommitted changes or untracked files, it stays
+  where it is. The item stays in Review with a `finalize failed` event that says why,
+  and its workspace stays open. An item that was accepted automatically [goes back to its
+  agent](#unmerged) if its code has to change.
+- If it got new commits since the agent merged it, for example from another
+  accepted item, `finish` changes nothing and has the agent merge and test again.
+- A checkout that is on the Base Branch, usually the main one, is
+  fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
+  moves, they stay as they are and the finalize fails. Checkouts on other
+  branches are not touched.
+
+The finalizer runs after your acceptance, or after an approval that `auto_done` accepts. It
+never decides that itself; it only performs the tests, merge and cleanup that follow.
+
+```toml
+[finalize]
+# agent = "claude"   # unset: Done is immediate; set: test/merge/cleanup before Done
+# merge_args = ["--no-ff"]  # default; for the `git merge` into the Base Branch
+```
+
+`merge_args` cannot influence how conflicts are resolved, because the agent does
+that before, on the item's branch. `--squash` and `--no-commit` do not work: the
+item's branch has to be merged for real.
+
+`item move ... done --force` bypasses the gate, and bulk Done is rejected while the gate
+is enabled. The TUI `d` confirmation runs the same background flow; cards show
+`finalizing` / `finalize failed` / `⚠ needs you`.
+
+A finalizer prefers a tab in the item's own dedicated workspace (per-item/worktree mode)
+and falls back to the board's shared workspace when that workspace is shared or already
+closed. A `worktree` item's workspace closes as soon as the item is Done, and a
+finalizer in it closes too; what it reported stays in the item's event history.
+
+### The item's branch
+
+The item's branch is only deleted while it is exactly what was tested and merged,
+whatever the main checkout is on. If it has a newer commit or is checked out in
+another worktree, it stays and `finish` prints a warning; the item is Done all the
+same. An item that gets to Done without a merge keeps its branch: with `--force`,
+or on a board without a finalizer. When you reopen an item whose branch is gone,
+its next start cuts a new one from the current Base Branch.
+
+### When a finalizer stops without a result
+
+A finalizer can also end its turn without a result, because it has a question or forgot
+to record one. The card then says `⚠ needs you` instead of `finalizing`, the details and
+`item show` say which finalizer it is, and with `notifications.enabled` you are [told
+once](facilitator-and-notifications.md#notifications). It makes no difference whether you or
+[`auto_done`](#automatic-acceptance) accepted the item. You can:
+
+- answer it in its tab (`f` goes there). It goes on, the card says `finalizing` again, and
+  its result counts as if it had not stopped. You are told again if it stops again.
+- go on without it: accept the item again, return it or ask for another review. There is
+  no need for `item finalize cancel`. That ends the old merge, and a result that comes
+  later changes nothing.
+
+A finalizer that has just got its brief is given 20 seconds to begin.
+
+## Automatic Review
+
+With `auto = true` under `[review]`, or under `[boards.<slug>.review]` for one
+board, an item takes care of itself between its report and your acceptance. Moving
+it to Review, by its agent's [Completion Report](#completion-report) or by you,
+starts this:
+
+1. The checks of the Definition of Done run in a Herdr tab next to the item's work,
+   where you can watch them. Without any, or with `enforce = "off"`, this step is
+   skipped.
+2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
+   check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
+   results; with `block` the item goes straight back.
+3. If the Reviewer approves, the item waits in Review for you, with what is worth handling
+   later as [follow-ups](#follow-ups). If it rejects, the item goes back for
+   [Rework](#rework) with the Reviewer's note, and starts over with the next report. With
+   `auto_done` on, an approved item is [accepted without you](#automatic-acceptance)
+   instead.
+
+It stops and leaves the item in Review when it needs you. The card then says `⚠ needs
+you`, `item show` and the top of the details say why, and with
+`notifications.enabled` you are [told once](facilitator-and-notifications.md#notifications):
+
+- The item was not accepted, or [could not be merged](#unmerged) without a change to it,
+  and has already been returned `max_rework` times in a row (default 2; 0 never returns
+  one). When you return it yourself with `item rework`, the count starts again.
+- The agent reported again without a new commit since the Rework. The same work is not
+  judged twice. Outside of `worktree` mode agents are not told to commit, so there
+  uncommitted changes count as new work.
+- The Reviewer exited or stopped without a verdict. No other one is started, and it
+  does not count as a Rework. If it only had a question, answer it: its verdict still
+  counts. Or go on without it: return the item, accept it or ask for another review.
+  That cancels the old review, and a verdict that comes later changes nothing.
+- The checks were interrupted, no Reviewer could be started, or the item could not be
+  returned, for example because its agent is Waiting for Approval.
+- The Reviewer
+  [has a question at its start](working-with-agents.md#when-an-agent-asks-something-at-its-start).
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
+
+Good to know:
+
+- An item whose agent only stopped, without a report, is left alone: the agent may just
+  have a question.
+- The sandbox of an agent or a Reviewer may keep it from reaching Herdr. The next sync,
+  which the event hook, the TUI and `sync` all do, then takes the next step.
+- A tab closes once it is done. One with failed checks, or in which something else went
+  wrong, stays open until the item leaves Review or is reported again.
+- An item whose checks are running cannot be accepted, except with `--force` in the CLI.
+  If their tab is closed before the end, the card says `checks interrupted`.
+- After an `item review start` of your own, a rejection waits for you.
+- With `auto_done` on as well, an approved item does not wait for you either, see
+  [Automatic Acceptance](#automatic-acceptance).
+
+`item check S-1` runs the checks in your own terminal, also with `auto` off, and
+exits with an error if one fails. Nothing follows from the result, unless Automatic
+Review was still waiting for the checks: then it goes on with yours.
+
+## Automatic Acceptance
+
+With `auto_done = true` under `[review]`, an item that a Reviewer approves is accepted
+as if you had pressed `d`: the Definition of Done is checked, and with `[finalize]
+agent` the finalizer tests and merges it. Together with `auto = true`, nobody has to do
+anything between an agent's report and Done:
+
+```toml
+[review]
+auto = true
+auto_done = true
+
+[finalize]
+agent = "claude"
+
+[boards.my-repo.review]     # this board keeps the acceptance to you
+auto_done = false
+```
+
+This means that work gets into the Base Branch before you have looked at it; [ADR
+0003](adr/0003-an-approval-can-accept-and-merge.md) has the reasons and the price.
+Pushing is still up to you, and so is starting the next item. `doctor` shows for which
+boards it is on.
+
+- Only what was reviewed is accepted. With a new commit since the review, or uncommitted
+  changes in the checkout, the item waits for you, and the finalizer may add nothing but
+  merges with the Base Branch. New files count as changes, whatever
+  `status.showUntrackedFiles` says. In `shared` and `per-item` mode items share a
+  checkout, so changes that belong to another item count too; `worktree` mode avoids
+  that. While the repository has no commit at all, every item waits for you.
+- An item that depends on unfinished ones (`item depend`) waits for you as well. `d`
+  does not check that; it is up to you whether to accept the item before them.
+- <a id="unmerged"></a>If the item cannot be merged without a change to its code, it goes
+  back to its agent for [Rework](#rework), with the finalizer's note as the reason. That
+  is so when the tests fail on it together with the Base Branch, or when it is not obvious
+  how to resolve a conflict. The agent first merges the Base Branch into the item's branch
+  and then solves the problem. After its report the item is checked, reviewed, accepted
+  and merged as before. This needs `auto = true` and counts towards `max_rework`, together
+  with the rejections.
+- If the item cannot be accepted, its merge fails for another reason, such as a missing
+  permission, or the finalizer
+  [stops without a result](#when-a-finalizer-stops-without-a-result), it stays in Review
+  and you are [told once](facilitator-and-notifications.md#notifications) why. Nothing is
+  tried again; go on with `d`, `w` or another review.
+- You come first. Until it is accepted you can accept or return the item yourself, or
+  keep it in Review with `item review cancel`. Once the finalizer has started, that
+  command refuses, and `item finalize cancel` stops the merge. After a failed merge you
+  can do the same until the item is back with its agent. With `auto` on, a new report
+  starts another review.
+- What was approved before you turned `auto_done` on still waits for you.
+- With `auto` off it applies to the reviews that you start with `v` or `item review
+  start`.
+- It runs in a Herdr tab, as the other steps do. If the Reviewer's sandbox cannot reach
+  Herdr, the next sync opens the tab.
+- The history (`auto_accepted`), `item show` and the details say that an item was
+  accepted automatically, and which commit had been approved.
+
+## Follow-ups
+
+A Reviewer or a Developer Agent often finds something that is worth handling later but does
+not stand in the way of accepting the item: a suggestion, or a limitation of the solution.
+It records each one as a follow-up:
+
+```bash
+# With the Completion Report
+herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; tests pass" \
+  --follow-up "Uploads above 1 GB are slow" --follow-up "The retries have no limit"
+# With an approval, not with a rejection
+herdr-scrum --board my-repo item review finish S-12 --verdict approved --token <token> \
+  --follow-up "The flag --retry is not in the README"
+```
+
+The built-in briefs say when to do that. What the item has already is not recorded again,
+even if you have dealt with it.
+
+`item show`, the details in the TUI and the Sprint Review show them, with who left them and
+what became of them. You decide about each one; nothing is created by itself:
+
+- `O` in the TUI lists the open ones of the whole board, oldest first. `n` puts the selected
+  one into the Product Backlog, `x` dismisses it, and `a` shows those too that you have dealt
+  with.
+- In the CLI, `follow-up list` shows them with their numbers (`--all`, `--item S-12`), and
+  `follow-up file 3` and `follow-up dismiss 3` do the same as `n` and `x`.
+
+The new item is a task with the label `follow-up`, whose description says where it is from.
+Both items refer to each other, and a follow-up becomes an item only once. One that you
+dismissed can still be filed. No work waits for a follow-up, so it does not count as your
+turn, and you are not notified.

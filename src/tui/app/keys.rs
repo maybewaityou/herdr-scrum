@@ -110,6 +110,7 @@ impl App {
             KeyAction::SprintEdit => self.open_sprint_edit_form(),
             KeyAction::SprintClose => self.request_close_sprint(),
             KeyAction::SprintHistory => self.open_sprint_history(),
+            KeyAction::Boards => self.open_boards(),
             KeyAction::Standup => self.open_standup(),
             KeyAction::Planner => self.open_planner(),
             KeyAction::ToggleCancelled => {
@@ -213,6 +214,7 @@ impl App {
             Some(Modal::SprintEditForm) => self.key_sprint_edit_form(code),
             Some(Modal::PendingCloseSprint) => self.key_pending_close_sprint(code),
             Some(Modal::SprintHistory) => self.key_sprint_history(code),
+            Some(Modal::Boards) => self.key_boards(code),
             Some(Modal::EventPrompt) => self.key_event_prompt(code),
             None => self.key_board(code, modifiers),
         }
@@ -269,15 +271,18 @@ impl App {
     /// stray shortcut cannot mutate the board behind it.
     fn key_help(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') => {
-                self.view.help_open = false;
-            }
+            KeyCode::Esc | KeyCode::Char('q') => self.view.help_open = false,
             KeyCode::Up | KeyCode::Char('k') => scroll_by(&self.view.help_scroll, -1),
             KeyCode::Down | KeyCode::Char('j') => scroll_by(&self.view.help_scroll, 1),
             KeyCode::PageUp => scroll_by(&self.view.help_scroll, -10),
             KeyCode::PageDown => scroll_by(&self.view.help_scroll, 10),
             KeyCode::Home => self.view.help_scroll.set(0),
             KeyCode::End => self.view.help_scroll.set(u16::MAX),
+            KeyCode::Char(character)
+                if self.view.keymap.action_for(character) == Some(KeyAction::Help) =>
+            {
+                self.view.help_open = false;
+            }
             _ => {}
         }
     }
@@ -571,6 +576,13 @@ mod tests {
         app.handle_key(KeyCode::Char('?'), KeyModifiers::NONE);
         assert!(!app.view.help_open);
         assert!(!app.should_quit);
+
+        // Another key that is bound to it does the same, and `?` nothing any more.
+        app.view.keymap = Keymap::from_config(&[("help".to_string(), "x".to_string())].into());
+        for (key, open) in [('?', false), ('x', true), ('?', true), ('x', false)] {
+            app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+            assert_eq!(app.view.help_open, open, "{key}");
+        }
     }
 
     #[test]
@@ -651,11 +663,11 @@ mod tests {
     #[test]
     fn the_key_for_the_details_can_be_changed() {
         let mut app = test_app();
-        let keys = [("toggle_details".to_string(), "o".to_string())];
+        let keys = [("toggle_details".to_string(), "x".to_string())];
         app.view.keymap = Keymap::from_config(&keys.into());
         app.handle_key(KeyCode::Char('i'), KeyModifiers::NONE);
         assert!(!app.view.show_details);
-        app.handle_key(KeyCode::Char('o'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
         assert!(app.view.show_details);
     }
 
