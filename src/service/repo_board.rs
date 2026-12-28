@@ -10,6 +10,7 @@ use std::process::Command;
 
 use super::worktree::main_checkout;
 use crate::domain::Board;
+use crate::process;
 use crate::store::{Store, StoreError};
 
 /// The board of a repository.
@@ -192,12 +193,13 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 fn git_root(cwd: &Path) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
+    let output = process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(["rev-parse", "--show-toplevel"]),
+    )
+    .ok()?;
 
     if !output.status.success() {
         return None;

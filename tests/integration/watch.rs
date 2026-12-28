@@ -7,7 +7,9 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use crate::common::{fake_herdr, wait_until, write_config, write_script};
+use crate::common::{
+    fake_herdr, herdr_scrum, path_with_git, wait_until, write_config, write_script,
+};
 
 /// Stands in for `launchctl` and `systemctl`: remembers whether the timer is
 /// loaded, and refuses what the real ones refuse.
@@ -70,7 +72,7 @@ impl Home {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut command = herdr_scrum();
         command
             .args(args)
             .current_dir(self.path("demo"))
@@ -78,7 +80,11 @@ impl Home {
             .env("HOME", self.temp.path())
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.path("bin").display()),
+                format!(
+                    "{}:{}",
+                    self.path("bin").display(),
+                    path_with_git("/usr/bin:/bin")
+                ),
             )
             .env("HERDR_PLUGIN_STATE_DIR", self.path("state"))
             .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))

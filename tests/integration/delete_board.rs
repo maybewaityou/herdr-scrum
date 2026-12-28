@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 
@@ -110,7 +110,7 @@ impl Desk {
 
     /// Run `boards delete` in a terminal and type `answer`.
     fn answer(&self, args: &[&str], answer: &str) -> (bool, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut command = herdr_scrum();
         command
             .args(["boards", "delete"])
             .args(args)

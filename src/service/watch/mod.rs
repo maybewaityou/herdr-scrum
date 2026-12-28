@@ -15,7 +15,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use anyhow::{Context, bail};
 use jiff::{SignedDuration, Timestamp};
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config;
 use crate::domain::Board;
+use crate::process;
 use crate::service::file_lock::FileLock;
 use crate::store::Store;
 
@@ -414,10 +415,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 /// Run a command of the scheduler.
 fn call(program: &str, args: &[&str]) -> anyhow::Result<()> {
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
+    let output = process::output(Command::new(program).args(args))
         .with_context(|| format!("run {program}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -540,7 +538,7 @@ mod tests {
         thread::scope(|scope| {
             let starting = scope.spawn(|| {
                 for _ in 0..100 {
-                    Command::new("true").status().expect("run true");
+                    process::status(&mut Command::new("true")).expect("run true");
                 }
             });
             while !starting.is_finished() {

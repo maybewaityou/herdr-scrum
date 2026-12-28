@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 use crate::common::*;
 use crate::prompt_on_the_board;
@@ -47,7 +46,7 @@ impl Desk {
 
     /// Press `keys` on the board, of which the last one quits.
     fn run_board(&self, keys: &str) -> String {
-        let mut board = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+        let mut board = herdr_scrum();
         board
             .arg("board")
             .current_dir(self.path("project"))

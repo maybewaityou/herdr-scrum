@@ -2,10 +2,7 @@
 
 use std::fs;
 
-use crate::screen::{Screen, Switch};
-
-/// ratatui writes this once for each frame.
-const FRAME: &str = "\x1b[?25l";
+use crate::screen::{FRAME, Screen, Switch, complete_frames};
 
 /// What the terminal sends for an event over the first column.
 fn mouse(button: u8, end: char) -> String {
@@ -111,11 +108,11 @@ fn two_clicks_on_a_long_text_open_the_editor_and_the_form_goes_on() {
     let (before, once) = (questions(&board), click(&board, "Description"));
     board.send(&once.repeat(2));
     answer(&mut board, before);
-    // Drawn again from top to bottom, down to its button.
+    // Drawn again from top to bottom, and not what was there before the editor.
     board.wait_until("the form", |_| {
         let output = board.output();
         let since = output.rsplit("\x1b[6n").next();
-        since.is_some_and(|since| since.contains("Create item"))
+        since.is_some_and(|since| complete_frames(since).contains("Create item"))
     });
     assert!(board.edited.exists(), "the editor was opened");
     assert!(board.shown().contains("login"), "{}", board.shown());

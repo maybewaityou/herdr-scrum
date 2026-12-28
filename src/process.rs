@@ -1,12 +1,45 @@
-//! Waiting for a child process, but not longer than a limit.
+//! Starting child processes, and waiting for them, but not longer than a limit.
+//!
+//! The rest of the code starts every process through this module; [`spawn`] says why.
 
 use std::io::{self, Read};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+/// Like [`Command::spawn`], but only one process is started at a time.
+///
+/// macOS cannot create a pipe that other processes do not inherit: the standard library
+/// has to mark it afterwards. A process that another thread starts in between keeps the
+/// pipe for as long as it runs, and whoever reads the pipe to its end waits for that
+/// process. Like this, the board stood still until an agent had started.
+///
+/// Others wait until the process has been started, not until it ends.
+pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    command.spawn()
+}
+
+/// Run `command` without any input to its end, like [`Command::output`].
+pub fn output(command: &mut Command) -> io::Result<Output> {
+    spawn(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )?
+    .wait_with_output()
+}
+
+/// Run `command` to its end, like [`Command::status`].
+pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
+    spawn(command)?.wait()
+}
 
 /// A child process that can be waited for with a limit, which [`Child`] cannot do.
 ///
@@ -22,7 +55,7 @@ pub struct Running {
 
 impl Running {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        let child = command.spawn()?;
+        let child = spawn(command)?;
         let pid = Pid::from_child(&child);
         let (tell, ended) = channel();
         std::thread::spawn(move || {
@@ -166,7 +199,9 @@ pub fn assert_gone(pid: Pid) {
 mod tests {
     use super::*;
 
-    use std::os::unix::process::ExitStatusExt;
+    use std::io::Write;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::path::Path;
     use std::time::Instant;
 
     /// More than any machine needs.
@@ -200,7 +235,7 @@ mod tests {
                     let output = output_within(command, LONG).expect("run");
                     output.expect("ends in time")
                 });
-                (limited, time(|command| command.output().expect("run")))
+                (limited, time(|command| output(command).expect("run")))
             })
             .unzip();
         let fastest = |times: Vec<Duration>| times.into_iter().min().expect("41 of them");
@@ -213,20 +248,132 @@ mod tests {
 
     #[test]
     fn a_failure_comes_with_its_status_and_both_outputs() {
-        let output = output_of("echo out; echo err >&2; exit 3");
-        assert_eq!(output.status.code(), Some(3));
-        assert_eq!(output.stdout, b"out\n");
-        assert_eq!(output.stderr, b"err\n");
+        let without_a_limit = |script: &str| output(&mut sh(script)).expect("run");
+        for run in [output_of, without_a_limit] {
+            let output = run("echo out; echo err >&2; exit 3");
+            assert_eq!(output.status.code(), Some(3));
+            assert_eq!(output.stdout, b"out\n");
+            assert_eq!(output.stderr, b"err\n");
 
-        let output = output_of("echo out; kill -KILL $$");
-        assert_eq!(output.status.signal(), Some(9));
-        assert_eq!(output.stdout, b"out\n");
+            // It has no input, so `cat` ends at once.
+            let output = run("cat; echo out; kill -KILL $$");
+            assert_eq!(output.status.signal(), Some(9));
+            assert_eq!(output.stdout, b"out\n");
+        }
+
+        let status = status(&mut sh("exit 3")).expect("run");
+        assert_eq!(status.code(), Some(3));
     }
 
     #[test]
     fn a_command_that_does_not_exist_is_an_error() {
-        let error = output_within(&mut Command::new("/no/such/program"), LONG);
-        assert_eq!(error.expect_err("none").kind(), io::ErrorKind::NotFound);
+        let mut command = Command::new("/no/such/program");
+        for error in [
+            output_within(&mut command, LONG).expect_err("none"),
+            output(&mut command).expect_err("none"),
+            status(&mut command).expect_err("none"),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        }
+    }
+
+    /// Without this, a process on macOS gets the pipes of another one now and then: too
+    /// rarely for a test. Here a start takes long, and another one has to wait for it.
+    #[test]
+    fn one_process_is_started_at_a_time() {
+        let (mut begun, begin) = io::pipe().expect("pipe");
+        let (go_on, mut release) = io::pipe().expect("pipe");
+        let mut slow = Command::new("true");
+        // SAFETY: between fork and exec only async-signal-safe functions may be called.
+        // `write` and `read` are, and turning their errors into an `io::Error` allocates
+        // nothing.
+        unsafe {
+            slow.pre_exec(move || {
+                rustix::io::write(&begin, b"!")?;
+                rustix::io::read(&go_on, &mut [0])?;
+                Ok(())
+            });
+        }
+        std::thread::scope(|scope| {
+            let slow = scope.spawn(|| status(&mut slow).expect("run"));
+            begun.read_exact(&mut [0]).expect("it is being started");
+            let (tell, ended) = channel();
+            scope.spawn(move || {
+                let other = output(&mut Command::new("true")).expect("run");
+                tell.send(other.status).expect("tell");
+            });
+
+            let early = ended.recv_timeout(Duration::from_millis(200));
+
+            release.write_all(b"!").expect("release");
+            assert_eq!(early, Err(RecvTimeoutError::Timeout));
+            assert!(slow.join().expect("slow").success());
+            assert!(ended.recv().expect("the other one").success());
+        });
+    }
+
+    /// Each process ends well only if the others run at the same time.
+    #[test]
+    fn processes_run_at_the_same_time() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let meet = |name: &str| {
+            let script = "touch $0; for _ in $(seq 600); do \
+                          [ -e a ] && [ -e b ] && [ -e c ] && exit 0; sleep 0.1; done; exit 1";
+            let mut command = sh(script);
+            command.arg(name).current_dir(dir.path());
+            command
+        };
+        std::thread::scope(|scope| {
+            let runs = [
+                scope.spawn(|| status(&mut meet("a")).expect("run")),
+                scope.spawn(|| output(&mut meet("b")).expect("run").status),
+                scope.spawn(|| {
+                    let output = output_within(&mut meet("c"), 2 * LONG).expect("run");
+                    output.expect("ends in time").status
+                }),
+            ];
+            for run in runs {
+                assert!(run.join().expect("run").success(), "it was alone");
+            }
+        });
+    }
+
+    /// The unit tests as well: they run next to each other in one process.
+    #[test]
+    fn every_process_is_started_here() {
+        // What else has a `status()`. A thread always gets something to `spawn`.
+        const NO_PROCESSES: [&str; 3] = ["agent", "timer", "BackgroundTimer::new()"];
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // The integration tests use `test_script` too, and have no such module.
+        let exceptions = [source.join("process.rs"), source.join("test_script.rs")];
+        let mut checked = 0;
+        let mut directories = vec![source];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(directory).expect("directory") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    directories.push(path);
+                    continue;
+                }
+                if exceptions.contains(&path) {
+                    continue;
+                }
+                let code = std::fs::read_to_string(&path).expect("source");
+                for start in ["spawn", "output", "status"] {
+                    let called = code.match_indices(&format!(".{start}()")).any(|(at, _)| {
+                        let of = code[..at].trim_end();
+                        !(start == "status" && NO_PROCESSES.iter().any(|it| of.ends_with(it)))
+                    });
+                    assert!(
+                        !called && !code.contains(&format!("Command::{start}")),
+                        "{} starts a process with `{start}`; use `crate::process`",
+                        path.display()
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "only {checked} files were checked");
     }
 
     #[test]
@@ -242,8 +389,6 @@ mod tests {
             assert!(started.elapsed() >= limit);
             let child = pid_in(&dir.path().join("child"))?;
             assert!(is_running(child), "it waited");
-            // On macOS it can have inherited the pipe of a test that runs next to this
-            // one, which would wait for it.
             rustix::process::kill_process(child, rustix::process::Signal::KILL).expect("kill");
             let pid = pid_in(&dir.path().join("pid"))?;
             assert!(!is_running(pid), "it was not killed");

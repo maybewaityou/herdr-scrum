@@ -43,6 +43,7 @@ CI also builds with Rust 1.89, the minimum version, so use only APIs that exist 
 - **Layers**: `domain` depends on no other layer; `service`, `store` and `herdr` never depend on `commands` or `tui`.
 - **Schema**: released migrations are frozen. Add a version in `src/store/migrations.rs`, raise `SCHEMA_VERSION`, and decide whether backup and restore must carry the new data.
 - **Output**: print with `println!` and `eprintln!`, or write to `output::stdout()`. `src/output.rs` makes sure that a command finishes its work even if nobody reads on (`| head -1`).
+- **Processes**: start them with the functions of `src/process.rs`, in unit tests as well. The comment on `spawn` explains why, and a test checks it.
 - **Write transactions** in the store go through `write_tx`; its comment explains why.
 - **Config**: one unknown key invalidates the whole file, so renaming or removing a key breaks existing users. Keep the old name as an alias.
 

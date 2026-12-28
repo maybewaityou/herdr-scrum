@@ -2,9 +2,11 @@
 
 use std::fs;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-use crate::common::{fake_herdr, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake};
+use crate::common::{
+    fake_herdr, herdr_scrum, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake,
+};
 
 #[test]
 fn m7_prompt_requires_a_linked_agent() {
@@ -175,7 +177,7 @@ fn m7_prompt_reads_stdin_and_rejects_two_message_sources() {
         &["item", "start", "S-1", "--agent", "claude", "--json"],
     );
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let mut child = herdr_scrum()
         .args(["item", "prompt", "S-1", "--from-file", "-", "--json"])
         .current_dir(&project)
         .env("HERDR_PLUGIN_STATE_DIR", &state)

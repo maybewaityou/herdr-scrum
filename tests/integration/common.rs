@@ -1,5 +1,7 @@
 //! Shared fixtures: temp boards, the fake `herdr` binary and CLI runners.
 
+use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::fd::BorrowedFd;
@@ -7,7 +9,7 @@ use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus, Output, Stdio};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -521,6 +523,42 @@ pub fn close_surface(herdr: &Path, log: &Path, kind: &str, id: &str) {
     assert!(status.success(), "{kind} close {id}");
 }
 
+/// `path` with the directory of the real Git before all others. A test puts its stand-ins
+/// before that.
+///
+/// On a Mac, `/usr/bin/git` only looks for the real Git and runs it. That doubles the
+/// processor time of most calls, and one run of the tests has thousands of them.
+pub fn path_with_git(path: &str) -> String {
+    static DIR: LazyLock<Option<String>> = LazyLock::new(|| {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        let found = Command::new("xcrun").args(["-f", "git"]).output().ok()?;
+        let git = String::from_utf8(found.stdout).ok()?;
+        let dir = git.trim_end().strip_suffix("/git")?;
+        found.status.success().then(|| dir.to_string())
+    });
+    match &*DIR {
+        Some(dir) => format!("{dir}:{path}"),
+        None => path.to_string(),
+    }
+}
+
+/// `program` with the real Git in its `PATH`. All that may run Git is started with this.
+pub fn with_git(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    let own = env::var("PATH").unwrap_or_default();
+    let path = path_with_git(&own);
+    if path != own {
+        command.env("PATH", path);
+    }
+    command
+}
+
+pub fn herdr_scrum() -> Command {
+    with_git(env!("CARGO_BIN_EXE_herdr-scrum"))
+}
+
 /// Worktree mode needs a real Git working tree, and a commit on `main` that a
 /// new worktree can start from.
 pub fn git_init(dir: &Path) {
@@ -533,7 +571,7 @@ pub fn git_init(dir: &Path) {
 const NO_HERDR: &str = "/nonexistent/herdr";
 
 pub fn scrum(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    herdr_scrum()
         .args(args)
         .current_dir(cwd)
         .env("HERDR_PLUGIN_STATE_DIR", state)
@@ -564,7 +602,7 @@ pub fn scrum_with_fake(
     agent_status: Option<&str>,
     args: &[&str],
 ) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+    let mut command = herdr_scrum();
     command
         .args(args)
         .current_dir(cwd)
@@ -612,9 +650,9 @@ pub fn scrum_with_path(
     let path = format!(
         "{}:{}",
         bin_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
+        path_with_git(&env::var("PATH").unwrap_or_default())
     );
-    Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    herdr_scrum()
         .args(args)
         .current_dir(cwd)
         .env("HERDR_PLUGIN_STATE_DIR", state)
@@ -634,7 +672,7 @@ pub fn scrum_with_stdin(
     args: &[&str],
     input: &str,
 ) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let mut child = herdr_scrum()
         .args(args)
         .current_dir(cwd)
         .env("HERDR_PLUGIN_STATE_DIR", state)
@@ -720,7 +758,7 @@ pub fn item_in_review_with_fake(
 }
 
 pub fn git_run(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = with_git("git")
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -747,7 +785,7 @@ pub fn walk_to_review(state: &Path, config: &Path, project: &Path, key: &str) {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = with_git("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -868,4 +906,28 @@ pub fn try_in_terminal(program: Command, keys: &str) -> (ExitStatus, String) {
     let _ = pty.read_to_end(&mut output);
     let status = running.wait().expect("wait for the program");
     (status, String::from_utf8_lossy(&output).into_owned())
+}
+
+#[test]
+fn programs_find_the_real_git_after_what_a_test_brings_along() {
+    let found = |path: &str| {
+        let mut shell = with_git("sh");
+        let output = shell
+            .args(["-c", "command -v git"])
+            .env("PATH", path)
+            .output();
+        String::from_utf8(output.expect("run sh").stdout).expect("utf-8")
+    };
+    let path = path_with_git("/usr/bin:/bin");
+    if cfg!(target_os = "macos") {
+        assert!(path.ends_with(":/usr/bin:/bin"), "{path}");
+        assert_ne!(found(&path), "/usr/bin/git\n");
+    } else {
+        assert_eq!(path, "/usr/bin:/bin");
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin = temp.path().display();
+    write_script(temp.path().join("git"), "#!/bin/sh\n");
+    assert_eq!(found(&format!("{bin}:{path}")), format!("{bin}/git\n"));
 }
