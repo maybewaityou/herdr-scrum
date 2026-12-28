@@ -259,9 +259,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `boards delete SLUG|ID` deletes a board with all its data; until now a board could only be
   archived. It shows the board and asks for its slug, unless you pass `--yes`. With
   `[backup] dir` set it writes a last backup first and says how to restore it, and
-  `--with-backups` deletes the automatic backups of the board instead. While an item is
-  linked to an agent, or is being checked, reviewed or merged, nothing is deleted. The
-  repository with its branches and worktrees stays as it is.
+  `--with-backups` deletes the automatic backups of the board instead. What you wrote in
+  your editor about the board and could not save goes as well, and is listed before the
+  question. While an item is linked to an agent, is being checked, reviewed or merged, or
+  waits in the merge queue, or while such a text is open in an editor, nothing is deleted.
+  The repository with its branches and worktrees stays as it is.
+- A window whose board is deleted says so. From there, `o` goes to another board and `q`
+  quits. Without this it would look like an empty board, and later show and change the
+  items of a new board that has got the same number in the database.
 - Items can start by themselves. `item start S-1 S-2 S-3 --queue` starts what can start now
   and puts the rest into a start queue. Each of them starts once everything it depends on is
   Done and fewer items are In Progress than `[wip_limits] in_progress` allows; without that

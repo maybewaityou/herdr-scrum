@@ -5,12 +5,14 @@
 //! belongs to, and waits there until the human is back.
 
 use std::collections::HashMap;
+use std::sync::mpsc;
 
 use anyhow::Context;
 use crossterm::event::KeyCode;
 
-use super::view::{BoardList, ListedBoard};
+use super::view::{BoardList, BoardView, ListedBoard};
 use super::{App, KeyAction};
+use crate::domain::Board;
 use crate::service::board_overview;
 use crate::store::{Store, StoreError};
 use crate::tui::ui::{StatusText, status_text};
@@ -27,7 +29,8 @@ impl App {
         let mut listed = Vec::with_capacity(boards.len());
         for board in boards {
             let left = self.left.get(&board.id);
-            let is_open = board.id == self.board.id;
+            // A new board may have the id of the one that was open here and is deleted.
+            let is_open = board.is_same(&self.board);
             let pending = if is_open {
                 Some(&self.view.pending)
             } else {
@@ -109,6 +112,7 @@ impl App {
     /// Show another board in place of this one. If that fails, this one stays.
     fn go_to_board(&mut self, to: &ListedBoard) -> anyhow::Result<()> {
         let board = self.store.board_by_id(to.id())?;
+        let board = board.filter(|board| board.is_same(&to.overview.board));
         let board = board.context("the board no longer exists")?;
         let mut next = match self.left.remove(&board.id) {
             Some(app) => app,
@@ -126,24 +130,69 @@ impl App {
         next.config = self.config.clone();
         next.config_path = self.config_path.clone();
         next.running_build = self.running_build.clone();
-        next.view.keymap = self.view.keymap.clone();
-        next.view.columns = self.view.columns.clone();
-        next.view.show_details = self.view.show_details;
-        next.view.mouse = self.view.mouse;
-        next.view.new_version = self.view.new_version;
-        next.view.herdr_version = self.view.herdr_version.clone();
+        next.view.take_window_from(&self.view);
         next.scroll = self.scroll.take();
 
         next.left = std::mem::take(&mut self.left);
         let mut left = std::mem::replace(self, next);
-        left.is_left = true;
-        self.left.insert(left.board.id, left);
+        // Nobody comes back to a deleted board, and this one may have its id.
+        if !left.view.is_deleted {
+            left.is_left = true;
+            self.left.insert(left.board.id, left);
+        }
 
         // First, because what the reload may have to say matters more.
         self.view.info(status_text!("switched to {}", to.label));
         self.reload_requested = false;
         self.reload();
         Ok(())
+    }
+
+    /// Let go of the boards of this window that somebody has deleted since the last
+    /// reload. Returns whether the open one is among them. This comes before anything
+    /// that reads or writes for a board: a new one may have its id by now.
+    pub fn notice_deleted_boards(&mut self) -> bool {
+        self.db_changed() && self.let_go_of_deleted_boards()
+    }
+
+    pub(super) fn let_go_of_deleted_boards(&mut self) -> bool {
+        // If the database cannot say, the next reload shows what is wrong.
+        let is_there = |board: &Board| self.store.has_board(board).unwrap_or(true);
+        self.left.retain(|_, app| is_there(&app.board));
+        if self.view.is_deleted || is_there(&self.board) {
+            return false;
+        }
+
+        let mut view = BoardView {
+            is_deleted: true,
+            board_name: std::mem::take(&mut self.view.board_name),
+            ..BoardView::default()
+        };
+        view.take_window_from(&self.view);
+        self.view = view;
+        // What its workers still come to must not reach the view any more.
+        (self.start_tx, self.start_rx) = mpsc::channel();
+        (self.planner_tx, self.planner_rx) = mpsc::channel();
+        true
+    }
+
+    /// In place of a deleted board: go to another one, or quit.
+    pub(super) fn key_deleted(&mut self, code: KeyCode) {
+        let action = match code {
+            KeyCode::Char(character) => self.view.keymap.action_for(character),
+            _ => None,
+        };
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => self.should_quit = true,
+            _ if action == Some(KeyAction::Quit) => self.should_quit = true,
+            _ if code == KeyCode::Enter || action == Some(KeyAction::Boards) => {
+                self.open_boards();
+                if self.view.boards.is_empty() {
+                    self.view.board_list = None;
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Whether the human has just come to this board from another one.
@@ -181,7 +230,7 @@ mod tests {
 
     use super::*;
     use crate::config::Config;
-    use crate::domain::{Board, Status};
+    use crate::domain::Status;
     use crate::tui::app::test_support::*;
     use crate::tui::app::{
         BoardColumn, Modal, PlannerResult, PlannerTurn, SpawnKind, StartResult, Target,
@@ -307,7 +356,8 @@ mod tests {
 
     /// One turn of the loop that the board runs in.
     fn tick(app: &mut App) -> bool {
-        let mut changed = app.poll_start_results();
+        let mut changed = app.notice_deleted_boards();
+        changed |= app.poll_start_results();
         changed |= app.poll_planner_results();
         changed |= app.poll_left_boards();
         changed | app.reload_if_changed()
@@ -736,5 +786,181 @@ mod tests {
         assert_eq!((app.board.name.as_str(), app.left.len()), ("Demo", 0));
         assert_eq!(app.view.filter, "retry");
         assert!(!app.take_arrival());
+    }
+
+    /// As `boards delete` does in another process.
+    fn delete(other: &mut Store, board: &Board) {
+        let version = other.data_version().expect("version");
+        assert!(other.delete_board(board, version).expect("delete"));
+    }
+
+    /// `web` and `api`, of which the second one is open, and another connection. The last
+    /// board has to be the one that is deleted: only then a new one gets its id.
+    fn two_boards(dir: &Path) -> (App, Store, Board) {
+        let (mut store, mut boards) = store_with(dir, &["web", "api"]);
+        let api = boards.remove(1);
+        for title in ["first", "second"] {
+            add_item(&mut store, api.id, title, Status::Ready);
+        }
+        let other = Store::open(&dir.join("scrum.db")).expect("database");
+        (open(store, &api), other, api)
+    }
+
+    /// A new board with the id of `deleted`, and with an item that has the same key.
+    fn board_in_place_of(other: &mut Store, deleted: &Board) -> Board {
+        let new = other.get_or_create_board("notes", "notes", None);
+        let new = new.expect("board");
+        assert_eq!(new.id, deleted.id);
+        assert_eq!(add_item(other, new.id, "a new one", Status::Ready), "S-1");
+        new
+    }
+
+    fn titles(app: &App) -> Vec<&str> {
+        let items = app.view.items.iter();
+        items.map(|item| item.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_window_stops_with_a_board_that_is_deleted_whoever_gets_its_id() {
+        // The loop finds out by itself, unless a key comes first.
+        for key_first in [false, true] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (mut app, mut other, api) = two_boards(dir.path());
+            app.view.show_details = true;
+            app.select_item("S-1");
+            press(&mut app, "n");
+            assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+            press(&mut app, "\x1b ");
+            assert_eq!(app.view.marked.len(), 1);
+
+            delete(&mut other, &api);
+            let new = board_in_place_of(&mut other, &api);
+            let asked = dir.path().join("asked");
+            herdr_running(dir.path(), &format!("touch '{}'", asked.display()));
+            let version = other.data_version().expect("version");
+            if key_first {
+                // Into the sprint, or on to the next status: whatever it is, not now.
+                press(&mut app, "A");
+            } else {
+                assert!(tick(&mut app), "the screen changes");
+            }
+            assert_eq!(app.view.open_modals(), [Modal::Deleted]);
+            assert!(titles(&app).is_empty() && app.view.marked.is_empty());
+            assert!(app.view.show_details, "the panel belongs to the window");
+
+            for key in ('!'..='~').filter(|key| !"oq".contains(*key)) {
+                press(&mut app, &key.to_string());
+                tick(&mut app);
+                assert_eq!(app.view.open_modals(), [Modal::Deleted], "{key}");
+            }
+            app.reload();
+            assert!(titles(&app).is_empty() && !app.should_quit);
+            assert_eq!(other.data_version().expect("version"), version);
+            assert!(!asked.exists(), "nobody looks after its agents");
+
+            // The new one is a board like any other, and nothing of the old one is on it.
+            press(&mut app, "o");
+            assert_eq!(labels(&app), ["web", "notes"]);
+            assert!(app.view.boards.iter().all(|board| !board.is_open));
+            press(&mut app, "\x1b");
+            assert_eq!(app.view.active_modal(), Some(Modal::Deleted));
+            go_to(&mut app, "notes");
+            assert!(app.board.is_same(&new) && app.take_arrival());
+            assert_eq!(titles(&app), ["a new one"]);
+            assert!(app.left.is_empty() && app.view.marked.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_deleted_board_can_be_left_or_the_window_closed() {
+        for (keys, quits) in [("\n", false), ("\x1b", true), ("q", true), ("x", true)] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (mut app, mut other, api) = two_boards(dir.path());
+            let bound = [("quit".to_string(), "x".to_string())];
+            app.view.keymap = crate::tui::app::Keymap::from_config(&bound.into());
+            delete(&mut other, &api);
+            tick(&mut app);
+            press(&mut app, keys);
+            let list = (!quits).then_some(Modal::Boards);
+            assert_eq!(app.view.active_modal(), list.or(Some(Modal::Deleted)));
+            assert_eq!(app.should_quit, quits, "{keys:?}");
+        }
+
+        // Without another board, there is none to choose.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with(dir.path(), &["api"]);
+        let mut other = Store::open(&dir.path().join("scrum.db")).expect("database");
+        delete(&mut other, &app.board);
+        tick(&mut app);
+        press(&mut app, "o\n");
+        assert_eq!(app.view.open_modals(), [Modal::Deleted]);
+        // Until somebody makes one.
+        other
+            .get_or_create_board("web", "web", None)
+            .expect("board");
+        tick(&mut app);
+        go_to(&mut app, "web");
+        assert_eq!(app.view.open_modals(), []);
+    }
+
+    #[test]
+    fn a_board_that_was_left_and_is_deleted_does_not_come_back_as_another_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut app, mut other, api) = two_boards(dir.path());
+        app.view.filter = "first".to_string();
+        app.prompt_drafts.insert("S-1".into(), "hello".into());
+        let finish = begin_start(&mut app, "S-1");
+        go_to(&mut app, "web");
+        assert_eq!(app.left.len(), 1);
+
+        delete(&mut other, &api);
+        let new = board_in_place_of(&mut other, &api);
+        // What the worker came to is for the board that is gone.
+        finish(Err("no space left"));
+        tick(&mut app);
+
+        assert!(!app.view.is_deleted && app.left.is_empty());
+        let listed = app.view.boards.iter().find(|board| board.label == "notes");
+        let listed = listed.expect("the new board");
+        assert!(listed.pending.is_empty() && !listed.has_report);
+        go_to(&mut app, "notes");
+        tick(&mut app);
+        assert_eq!(app.view.status, "switched to notes");
+        assert!(app.board.is_same(&new) && app.view.filter.is_empty());
+        assert!(app.prompt_drafts.is_empty() && app.view.pending.is_empty());
+        assert_eq!(titles(&app), ["a new one"]);
+    }
+
+    #[test]
+    fn a_board_that_changes_hands_while_the_list_is_open_is_not_opened() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (store, boards) = store_with(dir.path(), &["web", "api"]);
+        let mut other = Store::open(&dir.path().join("scrum.db")).expect("database");
+        let mut app = open(store, &boards[0]);
+        press(&mut app, "oj");
+        delete(&mut other, &boards[1]);
+        board_in_place_of(&mut other, &boards[1]);
+        press(&mut app, "\n");
+        assert_eq!(app.board.name, "web");
+        assert_eq!(app.view.status, "switch to api: the board no longer exists");
+    }
+
+    #[test]
+    fn a_board_that_is_renamed_or_archived_stays_open() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut app, mut other, api) = two_boards(dir.path());
+        app.select_item("S-1");
+        press(&mut app, " ");
+        other.rename_board(api.id, "invoices").expect("rename");
+        tick(&mut app);
+        assert_eq!(labels(&app), ["web", "invoices"]);
+        other.archive_board(api.id).expect("archive");
+        tick(&mut app);
+
+        assert!(!app.view.is_deleted);
+        assert_eq!(titles(&app), ["first", "second"]);
+        assert_eq!(app.view.marked.len(), 1);
+        go_to(&mut app, "web");
+        assert_eq!(app.left.len(), 1, "it is still there");
     }
 }

@@ -55,7 +55,7 @@ pub use board_pane::{
 };
 pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round, cancel_start};
 pub use cleanup::cleanup_finished_rounds;
-pub use delete_board::{Backups, delete_board};
+pub use delete_board::{Backups, delete_board, guard_unused};
 pub use diff::show_diff;
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
@@ -99,7 +99,7 @@ pub use sync::{
     sync_agents,
 };
 pub use unsaved::{
-    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, run_editor,
-    unsaved_items,
+    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,
+    run_editor, unsaved_items,
 };
 pub use worktree::uncommitted_review_warning;

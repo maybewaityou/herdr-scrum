@@ -408,6 +408,9 @@ impl Lasted {
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
+    /// The board has been deleted while it was open here. Nothing of it is left in this
+    /// view, and nothing is read or written for it any more.
+    pub is_deleted: bool,
     /// Active Product Goal text, shown in the header.
     pub product_goal: Option<String>,
     pub sprint: Option<Sprint>,
@@ -613,9 +616,22 @@ pub enum Modal {
     SprintHistory,
     Boards,
     EventPrompt,
+    /// In place of a board that has been deleted. It cannot be closed.
+    Deleted,
 }
 
 impl BoardView {
+    /// Take what belongs to the window and not to a board from the view that was in it
+    /// before.
+    pub(super) fn take_window_from(&mut self, before: &Self) {
+        self.keymap = before.keymap.clone();
+        self.columns = before.columns.clone();
+        self.show_details = before.show_details;
+        self.mouse = before.mouse;
+        self.new_version = before.new_version;
+        self.herdr_version = before.herdr_version.clone();
+    }
+
     /// Every open overlay, topmost first. This one order decides which
     /// overlay receives keys (`App::handle_key`), whether the board is
     /// covered (`App::has_modal`) and the drawing order (`ui::draw` paints
@@ -666,6 +682,7 @@ impl BoardView {
             // A sprint can also close by itself, so this waits below whatever
             // the human is doing.
             (self.event_prompt.is_some(), Modal::EventPrompt),
+            (self.is_deleted, Modal::Deleted),
         ];
         open.into_iter()
             .filter_map(|(is_open, modal)| is_open.then_some(modal))

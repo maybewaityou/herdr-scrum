@@ -147,7 +147,8 @@ impl App {
                 | Modal::PendingCloseSprint
                 | Modal::SprintHistory
                 | Modal::Boards
-                | Modal::EventPrompt,
+                | Modal::EventPrompt
+                | Modal::Deleted,
             ) => None,
         }
     }

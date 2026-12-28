@@ -109,8 +109,7 @@ pub fn auto_backup(
         }
     }
     // Another process may have deleted the board that this one still works on.
-    let found = store.board_by_slug(&board.slug)?;
-    if found.is_none_or(|found| found.id != board.id) {
+    if !store.has_board(board)? {
         return Ok(None);
     }
     back_up_now(store, board, config)

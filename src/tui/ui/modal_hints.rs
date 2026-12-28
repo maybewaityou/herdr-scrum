@@ -29,6 +29,8 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
     let reload = overlay_key(&view.keymap, KeyAction::Reload);
     let help = overlay_key(&view.keymap, KeyAction::Help);
     let close_help = help.map_or("Esc".to_string(), |key| format!("{key}/Esc"));
+    let boards = overlay_key(&view.keymap, KeyAction::Boards);
+    let other_boards = boards.map_or("⏎".to_string(), |key| format!("{key}/⏎"));
     let (keys, close): (Vec<Key>, Key) = match modal {
         Modal::PlannerPreview => (vec![("y/⏎", "Create sprint"), SCROLL], ("n/Esc", "Back")),
         Modal::Planner => {
@@ -146,6 +148,11 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
                 vec![("y/⏎", "Retrospective")]
             };
             (keys, ("n/Esc", "Later"))
+        }
+        Modal::Deleted => {
+            let has_others = !view.boards.is_empty();
+            let keys = has_others.then_some((other_boards.as_str(), "Other boards"));
+            (keys.into_iter().collect(), ("q/Esc", "Quit"))
         }
     };
     // Without an input on top, Esc does the same as always, even if a plan has arrived
@@ -267,7 +274,7 @@ pub(super) mod tests {
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 34] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 35] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -302,6 +309,7 @@ pub(super) mod tests {
         Modal::SprintHistory,
         Modal::Boards,
         Modal::EventPrompt,
+        Modal::Deleted,
     ];
 
     /// Open `modal` as the board does, and say what the footer has to show then.
@@ -582,6 +590,11 @@ pub(super) mod tests {
                 });
                 "y/⏎ Sprint Review  • s Skip to Retrospective  • n/Esc Later"
             }
+            Modal::Deleted => {
+                view.is_deleted = true;
+                view.boards = vec![listed_board(2, "记账")];
+                "o/⏎ Other boards  • q/Esc Quit"
+            }
         }
     }
 
@@ -802,6 +815,7 @@ pub(super) mod tests {
             &|view| view.dependency_picker.as_mut().unwrap().filter = "x".to_string(),
             "Space Add / remove  • ↑/↓ Choose  • Ctrl-U Clear filter  • ⏎/Esc Close",
         );
+        check(Modal::Deleted, &|view| view.boards.clear(), "q/Esc Quit");
         let round = |round: Round, confirms| {
             move |view: &mut BoardView| {
                 let dialog = view.round_dialog.as_mut().unwrap();
@@ -840,6 +854,18 @@ pub(super) mod tests {
             (Modal::ItemDetail, "reload", "j", "Esc Close"),
             (Modal::Help, "help", "x", "↑/↓ Scroll  • x/Esc Close"),
             (Modal::Help, "help", "j", "↑/↓ Scroll  • Esc Close"),
+            (
+                Modal::Deleted,
+                "boards",
+                "Z",
+                "Z/⏎ Other boards  • q/Esc Quit",
+            ),
+            (
+                Modal::Deleted,
+                "boards",
+                "j",
+                "⏎ Other boards  • q/Esc Quit",
+            ),
         ] {
             let keys = [(name.to_string(), key.to_string())];
             let bind = |view: &mut BoardView| {

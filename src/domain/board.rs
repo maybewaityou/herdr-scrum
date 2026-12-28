@@ -12,3 +12,12 @@ pub struct Board {
     pub created_at: String,
     pub archived_at: Option<String>,
 }
+
+impl Board {
+    /// Whether `other` is this board, which may have been renamed or archived since. The
+    /// id does not tell: once a board is deleted, a new one gets it. Even the slug can be
+    /// the same then.
+    pub fn is_same(&self, other: &Self) -> bool {
+        (self.id, &self.slug, &self.created_at) == (other.id, &other.slug, &other.created_at)
+    }
+}

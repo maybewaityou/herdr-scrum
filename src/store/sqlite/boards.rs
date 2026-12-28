@@ -29,6 +29,12 @@ pub(super) fn map_board(row: &Row<'_>) -> rusqlite::Result<Board> {
     })
 }
 
+/// Whether the board has not been deleted. This finds what [`Board::is_same`] accepts.
+pub(super) fn is_there(conn: &Connection, board: &Board) -> rusqlite::Result<bool> {
+    conn.prepare("SELECT 1 FROM board WHERE id = ?1 AND slug = ?2 AND created_at = ?3")?
+        .exists(params![board.id, board.slug, board.created_at])
+}
+
 /// `slug`, or with the lowest number that no board has yet.
 fn free_slug(conn: &Connection, slug: &str) -> rusqlite::Result<String> {
     let mut taken = conn.prepare("SELECT 1 FROM board WHERE slug = ?1")?;
@@ -127,6 +133,12 @@ impl Store {
                 map_board,
             )
             .optional()?)
+    }
+
+    /// Whether the board still exists, and not only a newer one with its id; see
+    /// [`Board::is_same`].
+    pub fn has_board(&self, board: &Board) -> Result<bool, StoreError> {
+        Ok(is_there(&self.conn, board)?)
     }
 
     pub fn board_by_id(&self, id: i64) -> Result<Option<Board>, StoreError> {

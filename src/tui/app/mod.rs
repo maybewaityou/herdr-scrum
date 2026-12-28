@@ -412,6 +412,15 @@ impl App {
         // Before anything is read: the calls to Herdr below take time, and what
         // others write meanwhile has to cause another reload.
         self.data_version = self.store.data_version().ok();
+        self.let_go_of_deleted_boards();
+        if self.view.is_deleted {
+            // Only the list of the others goes on.
+            if let Err(error) = self.refresh_boards() {
+                self.view.error(status_text!("boards: {}", error));
+            }
+            self.last_refresh = Instant::now();
+            return;
+        }
         let herdr = Herdr::new();
         if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
             self.view.herdr_version = herdr

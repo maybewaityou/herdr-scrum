@@ -60,7 +60,7 @@ pub use self::status_text::{StatusText, placeholders};
 pub use self::theme::set_theme;
 
 use self::board::{board_layout, draw_columns, draw_header, first_to_fit};
-use self::boards::draw_boards;
+use self::boards::{draw_boards, draw_deleted};
 use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
@@ -90,8 +90,8 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     let mut list_tops = view.list_tops.borrow_mut();
     list_tops.retain(|modal, _| open.contains(modal));
     drop(list_tops);
-    // The planner takes the place of the board.
-    if !view.planner_open {
+    // The planner takes the place of the board, and so does the news that it is deleted.
+    if !view.planner_open && !view.is_deleted {
         let layout = board_layout(view, frame.area());
         draw_header(frame, view, layout.header);
         draw_columns(frame, view, &layout.columns);
@@ -212,6 +212,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
             }
         }
         Modal::Boards => draw_boards(frame, view, area),
+        Modal::Deleted => draw_deleted(frame, view, area),
         Modal::NewItem => {
             if let Some(form) = &view.new_item {
                 draw_new_item_modal(frame, view, form, asks, area);

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -70,6 +70,48 @@ impl Desk {
         let stderr = String::from_utf8(output.stderr).expect("utf-8");
         assert!(output.status.success(), "{args:?}: {stderr}");
         (String::from_utf8(output.stdout).expect("utf-8"), stderr)
+    }
+
+    /// Edit S-1 of a board or, with a sprint, its Retrospective, in an editor that runs
+    /// `script` with the file as `$1`.
+    fn edit(&self, project: &str, retro: bool, script: &str) -> Command {
+        let editor = self.path(&format!("editor-{project}-{retro}"));
+        write_script(&editor, format!("#!/bin/sh\n{script}\n"));
+        let mut command = herdr_scrum();
+        let args: &[&str] = if retro {
+            &["retro", "write", "--draft"]
+        } else {
+            &["item", "edit", "S-1"]
+        };
+        command
+            .args(args)
+            .current_dir(self.path(project))
+            .env("HERDR_PLUGIN_STATE_DIR", self.path("state"))
+            .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("EDITOR", editor)
+            .env_remove("VISUAL")
+            .env_remove("HERDR_PANE_ID")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        command
+    }
+
+    /// Leave a text about S-1 that could not be saved.
+    fn leave_text(&self, project: &str) {
+        let fails = "echo 'title:' > \"$1\"";
+        let output = self.edit(project, false, fails).output().expect("run edit");
+        assert!(!output.status.success(), "{output:?}");
+    }
+
+    /// The directories of the texts that are not saved.
+    fn texts(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.path("state/unsaved")) else {
+            return Vec::new();
+        };
+        let name = |entry: fs::DirEntry| entry.file_name().into_string().expect("utf-8");
+        let mut names: Vec<String> = entries.map(|entry| name(entry.expect("entry"))).collect();
+        names.sort();
+        names
     }
 
     fn slugs(&self, args: &[&str]) -> Vec<String> {
@@ -373,4 +415,94 @@ fn a_board_stays_while_somebody_works_on_its_items() {
     desk.done(&["--board", "demo", "item", "review", "cancel", "S-2"]);
     desk.done(&["boards", "delete", "demo", "--yes"]);
     assert_eq!(desk.boards(), ["demo-2"]);
+}
+
+#[test]
+fn the_texts_that_were_never_saved_go_with_their_board() {
+    let desk = Desk::new();
+    let reply = r#"{"went_well":["S-1 shipped"],"to_improve":[],"actions":[]}"#;
+    desk.configure(&fake_planner(desk.root.path(), reply));
+    for project in ["demo", "demo-2"] {
+        desk.leave_text(project);
+    }
+    let notes = desk.edit("demo", true, "echo '- more' >> \"$1\"; exit 3");
+    let (written, output) = try_in_terminal(notes, "");
+    assert!(!written.success(), "{output}");
+    // `demo` has the second sprint.
+    let all = ["demo-2-S-1", "demo-S-1", "demo-retro-2"];
+    assert_eq!(desk.texts(), all);
+
+    // They are named before the question, and stay until it is answered.
+    let paths = ["demo-S-1/S-1.md", "demo-retro-2/retro-2.md"];
+    let shown = |output: &str| {
+        for text in ["S-1: ", "the retrospective of s1: ", "2 texts"] {
+            assert!(output.contains(text), "no {text}: {output}");
+        }
+        for path in paths {
+            assert!(output.contains(path), "no {path}: {output}");
+        }
+        assert!(!output.contains("demo-2-S-1"), "{output}");
+    };
+    shown(&desk.refused(&["boards", "delete", "demo"]));
+    let (deleted, output) = desk.answer(&["demo"], "no\n");
+    assert!(!deleted, "{output}");
+    shown(&output);
+    assert_eq!(desk.texts(), all);
+
+    let (stdout, stderr) = desk.done(&["boards", "delete", "demo", "--yes"]);
+    shown(&stderr);
+    let deleted = "deleted 2 unsaved texts: S-1, the retrospective of s1\n";
+    assert!(stdout.contains(deleted), "{stdout}");
+    assert_eq!(desk.texts(), ["demo-2-S-1"]);
+
+    // The next board with this slug begins with nothing.
+    desk.json_in("demo", &["item", "new", "another", "--json"]);
+    let looks = "! grep -q 'not saved' \"$1\"";
+    let output = desk.edit("demo", false, looks).output().expect("run edit");
+    assert!(output.status.success(), "{output:?}");
+
+    let (stdout, _) = desk.done(&["boards", "delete", "demo-2", "--yes", "--json"]);
+    let deleted: Value = serde_json::from_str(&stdout).expect("json");
+    assert_eq!(deleted["deleted_texts"], serde_json::json!(["S-1"]));
+    assert_eq!(desk.texts(), [""; 0]);
+}
+
+#[test]
+fn a_board_stays_while_a_text_is_open_in_an_editor() {
+    let desk = Desk::with_backup_dir();
+    desk.leave_text("demo");
+    let (opened, done) = (desk.path("opened"), desk.path("done"));
+    let waits = format!(
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+        opened.display(),
+        done.display()
+    );
+    let mut editing = desk.edit("demo", false, &waits);
+    editing.stderr(Stdio::null());
+    let mut editing = editing.spawn().expect("run edit");
+    wait_until("the editor is open", || opened.exists());
+
+    for more in [[].as_slice(), &["--yes"]] {
+        let error = desk.refused(&[&["boards", "delete", "demo"], more].concat());
+        assert!(error.contains("S-1: open in an editor"), "{error}");
+        assert!(error.contains("close the editor"), "{error}");
+    }
+    assert_eq!(desk.boards(), ["demo-2", "demo"]);
+    assert_eq!(desk.texts(), ["demo-S-1"]);
+    assert_eq!(desk.backups(), [""; 0]);
+    // Another board does not mind.
+    desk.done(&["boards", "delete", "demo-2", "--yes"]);
+
+    fs::write(&done, "").expect("close the editor");
+    assert!(!editing.wait().expect("wait for it").success());
+    assert_eq!(desk.texts(), ["demo-S-1"]);
+
+    // It could be deleted now, but the backup fails, so nothing goes.
+    fs::remove_dir_all(desk.path("backups")).expect("remove the backups");
+    fs::write(desk.path("backups"), "not a directory").expect("obstacle");
+    desk.refused(&["boards", "delete", "demo", "--yes"]);
+    assert_eq!(desk.texts(), ["demo-S-1"]);
+    fs::remove_file(desk.path("backups")).expect("remove the obstacle");
+    desk.done(&["boards", "delete", "demo", "--yes"]);
+    assert_eq!(desk.texts(), [""; 0]);
 }
