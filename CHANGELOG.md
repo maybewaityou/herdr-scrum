@@ -271,6 +271,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The selected card is highlighted as a whole, from one border of its column to the other.
+  Only the text had the background, so its edge was ragged.
 - `item list` says which items are in the start queue: the new column `START` has `queued`, or
   `starting` while the agent is being started, and every item in `--json` has the
   `queued_start` of `item show --json`. `item list --ready` leaves these items out, because an

@@ -143,6 +143,20 @@ thread_local! {
     static TEST_THEME: std::cell::Cell<Option<Theme>> = const { std::cell::Cell::new(None) };
 }
 
+/// Run `check` once with each theme, which it gets the name of.
+#[cfg(test)]
+pub(super) fn in_every_theme(mut check: impl FnMut(&str)) {
+    for (name, theme) in [
+        ("dark", Theme::dark()),
+        ("light", Theme::light()),
+        ("mono", Theme::mono()),
+    ] {
+        TEST_THEME.set(Some(theme));
+        check(name);
+    }
+    TEST_THEME.set(None);
+}
+
 pub(super) fn text() -> Style {
     Style::new().fg(theme().text)
 }
@@ -218,7 +232,8 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, hint_text, is_light, muted_border, muted_text, status_color,
+        TEST_THEME, Theme, accent, hint_text, in_every_theme, is_light, muted_border, muted_text,
+        status_color,
     };
     use crate::domain::Status;
     use crate::tui::app::{BoardView, ItemDetailView, Modal, NewItemForm, SprintForm, SprintMode};
@@ -387,16 +402,16 @@ mod tests {
     #[test]
     fn the_lines_of_the_burndown_differ_in_every_theme() {
         let view = opened(Modal::Burndown);
-        for theme in [Theme::dark(), Theme::light(), Theme::mono()] {
-            TEST_THEME.set(Some(theme));
+        in_every_theme(|theme| {
             let [remaining, scope, ideal] =
                 ["⠤●⠤", "⠤◇⠤", "⠄ ⠄"].map(|swatch| color_of(&view, swatch));
-            assert!(remaining != scope && scope != ideal && ideal != remaining);
+            let differ = remaining != scope && scope != ideal && ideal != remaining;
+            assert!(differ, "{theme}");
             // The cumulative flow has a colour for work that is done.
             let done = status_color(Status::Done);
-            assert!([remaining, scope, ideal].iter().all(|color| *color != done));
-        }
-        TEST_THEME.set(None);
+            let is_free = [remaining, scope, ideal].iter().all(|color| *color != done);
+            assert!(is_free, "{theme}");
+        });
     }
 
     #[test]
