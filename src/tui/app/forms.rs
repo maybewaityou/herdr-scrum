@@ -205,8 +205,15 @@ impl DependencyPicker {
         }
     }
 
+    /// Select the item whose key is the filter, or else the first one shown. `Space`
+    /// saves at once, so typing `S-3` must not leave the cursor on S-30.
     pub(super) fn filter_changed(&mut self) {
-        self.selected = 0;
+        let key = self.filter.trim();
+        let shown = self.shown();
+        let row = shown
+            .iter()
+            .position(|item| item.key.eq_ignore_ascii_case(key));
+        self.selected = row.unwrap_or(0);
         self.top.set(0);
         self.message = None;
     }

@@ -280,9 +280,12 @@ blocker is open.
 In the TUI, `a` does the same for the selected item. It lists the other items of the
 board with key, status and title: first what the item depends on already, then the
 unfinished ones. Type to filter by key or title, choose with ↑/↓ and press `Space` to
-add or remove the dependency; it is saved at once. A choice that would close a cycle is
-refused, and the list names the item that already waits for this one. `Ctrl-U` clears the
-filter, Enter or `Esc` closes the list.
+add or remove the dependency; it is saved at once. If the text is the key of an item in the
+list, the cursor is on that item, whatever else matches: `S-3` and `Space` change the
+dependency on S-3, also if S-30 is further up. Upper and lower case are the same, and so are
+blanks around the key. With any other text, the cursor is on the first match. A choice that
+would close a cycle is refused, and the list names the item that already waits for this one.
+`Ctrl-U` clears the filter, Enter or `Esc` closes the list.
 
 ### Parents and subtasks
 
