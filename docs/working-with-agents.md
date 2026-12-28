@@ -1,0 +1,372 @@
+# Working with agents
+
+[← README](../README.md) · **English** | [简体中文](working-with-agents.zh-CN.md)
+
+## Start an item
+
+`item start` requires a **Ready** item on a repo-backed board. It opens a tab for the
+item, starts the agent there and sends it the generated [task brief](#the-task-brief).
+The [workspace mode](#workspace-modes) decides in which workspace and checkout that
+happens.
+
+Use `--dry-run` to inspect the prompt and labels without changing anything. Moving an
+item back to Ready (or Backlog/Cancelled) clears its link; in shared mode the managed
+tab is also closed. A stale link whose agent no longer exists is cleared automatically
+instead of blocking the next start.
+
+The TUI runs real starts on a worker thread: the start dialog closes as soon as
+you press Start, the board stays responsive while the worktree is prepared and
+herdr boots the agent, and the header shows `starting S-1` until the link lands.
+The card and the details show the current step and for how long it has been
+running, such as `running setup… 42s`; the CLI prints each step to stderr.
+Pressing Start again for an item that is already starting is ignored, and the
+SQLite link step rejects a second start as a final guard. If you edit the item
+during the setup, the agent gets the new text; if you move it out of Ready, no
+agent starts.
+
+### Several items at once
+
+To start several items at once, mark them with `Space` and press `s`, or pass
+several keys to `item start`. The agents start in parallel and get the same agent
+kind; use `worktree` mode so that they do not edit the same checkout. Every item
+must be Ready with its dependencies finished: otherwise nothing starts and the
+error names each item in the way. After that the starts are independent. A
+failed one stays in Ready while the others run, the TUI lists it in the status
+line, and the CLI exits non-zero.
+
+## Workspace modes
+
+```toml
+workspace_mode = "shared"   # shared | per-item | worktree
+```
+
+### `shared`
+
+This is the default. A start binds the board to one Herdr workspace named `<board name> ·
+scrum`, opens a tab there for the item (labelled `[S-12] title`), and links the item to
+the workspace/tab/pane/agent. In `herdr agent list` the agent is called
+`scrum-<board-slug>-s-12`; its reviewer and finalizer start with `review-` and `finalize-`
+(a slug that does not fit into Herdr's 32 characters is shortened). Later starts reuse the
+same workspace and open another tab, so all of a project's agents live together. When the
+workspace is created, its root tab is renamed and used for the first item instead of
+leaving an empty tab behind. If the shared workspace was closed, the next start recreates
+it; a concurrent first start is resolved atomically through SQLite (the loser closes its
+duplicate workspace).
+
+### `per-item`
+
+Set `workspace_mode = "per-item"` to keep the old
+behaviour: every start creates a dedicated workspace and no tab is tracked
+separately.
+
+### `worktree`
+
+Set `workspace_mode = "worktree"` to give every item an isolated Git checkout.
+The first start creates (or checks out) a branch named
+`scrum/<board-slug>/<item-key>`, opens the worktree as a dedicated Herdr
+workspace grouped with the repository workspace, and runs the agent there; the
+task brief's `{repo_root}` points at the worktree path. Restarting the same
+item reuses its worktree by branch instead of creating another checkout, and a
+failed start only closes the Herdr tab/workspace — the checkout and any
+uncommitted work are left on disk. With `[finalize] agent` configured, the
+Review → Done gate removes the worktree and the item's branch after the merge.
+Otherwise this mode never removes either: finish with `herdr worktree remove
+--workspace <id>` (or `git worktree remove <path>`) and `git branch -d <branch>`
+once the work is merged.
+Inside a worktree, `herdr-scrum` and the board shortcut use the board of the main
+checkout. Only if there is none, or if the worktree already has a board of its own
+from an earlier version, do they use one named after the worktree; archive that one
+with `herdr-scrum boards archive <slug>` to get the repository's board. If the
+board's `repo_root` is not inside a Git work tree (for example a workspace
+directory holding several repositories), the start falls back to the default
+`shared` mode and reports a warning instead of failing.
+
+### Commits
+
+In `worktree` mode the reviewer diff and the finalize merge are based on
+commits, so the built-in task brief asks the agent to commit its work on the
+item's branch; moving a worktree item into Review prints a warning when its
+checkout still has uncommitted changes (the move is not blocked), and the
+review brief asks the reviewer to check `git status` / `git diff HEAD` as well.
+In `shared` and `per-item` mode the reviewer inspects the working tree and
+finalize has no branch to merge, so the brief does not require a commit. If you
+do commit there, stage only the item's files, because the checkout may contain
+another item's in-flight changes.
+
+## Base Branch
+
+A new item branch is cut from the item's **Base Branch**, whatever the main
+checkout is on: `[boards.<slug>.worktree] base_branch`, else the global
+`[worktree] base_branch`, else the branch of the main checkout. The start
+records it on the item, and the reviewer's diff and the finalize merge use the
+recorded branch, so changing the setting only affects items started later. A
+restart keeps it for as long as the item's branch exists. `item show` and the
+TUI details show it. The start is refused if the branch does not exist locally,
+or if none is configured and the main checkout is on a detached HEAD. In
+`shared` and `per-item` mode there is no Base Branch, because nothing is merged.
+
+## Prepare a worktree
+
+A new worktree holds only what Git tracks, so `.env` or `node_modules` would be
+missing. Two things prepare it before the agent starts:
+
+1. If the root of the main checkout has a `.worktreeinclude`, the files that it
+   names **and** that Git ignores are copied from there. It uses the syntax of
+   `.gitignore`:
+
+   ```gitignore
+   .env*
+   !.env.example
+   node_modules/
+   ```
+
+   Whatever exists in the worktree already is left alone. Symbolic links stay
+   links, and Git repositories inside the checkout are skipped. A file that the
+   item's branch does not ignore is not copied, because the agent could commit
+   it; the start names it in a warning.
+2. The `[worktree] setup` command (for example `pnpm install`) runs with `sh` in the
+   worktree, and finds the programs that
+   [your shell finds](#which-path-setup-and-checks-use).
+
+If either step fails, or takes longer than `setup_timeout_secs` (default 600), no
+agent is started and the item stays in Ready. The error ends with the last output
+of the command, and the item's history keeps it as a `preparation_failed` event.
+Every start runs both steps again, so once the cause is gone, just start the item
+again; the command should therefore cope with a worktree that is already set up.
+A setup that is cut short, by the timeout, Ctrl-C or quitting the TUI, is stopped
+together with everything it started. The reviewer and the finalizer use the
+worktree as they find it.
+
+```toml
+[worktree]
+# base_branch = "main"  # new worktrees start here and merge back; default: the main checkout's current branch
+# setup = "pnpm install"     # runs in the worktree before every agent start
+# setup_timeout_secs = 600   # also limits copying the files in .worktreeinclude
+```
+
+### Which `PATH` setup and checks use
+
+In a terminal, and in the tabs of Automatic Review, the setup and the
+[Definition of Done](review-and-merge.md#definition-of-done) checks use the `PATH` you
+have there, including what `nvm use` or a virtual environment has changed. A board that
+you open in Herdr is started by the Herdr server, whose `PATH` often lacks nvm, bun or
+Homebrew. So there, and in the plugin's hooks, they use the `PATH` of your shell:
+
+- herdr-scrum starts `$SHELL` once as a login and interactive shell, when the first
+  setup or check needs it, and takes over its `PATH` and nothing else. zsh, bash and
+  fish work. After a change to your startup files, quit the board with `q` and open it
+  again.
+- That shell has no terminal, so what your startup files print is not shown, and a
+  question in them gets no answer. It is stopped with all it started once its `PATH` is
+  known, or after 10 seconds.
+- If there is no answer, or `$SHELL` is not set, they use the `PATH` of the Herdr
+  server. When a command then fails, its output ends with a line that says so.
+
+## Agent kinds and arguments
+
+`default_agent_kind` is the agent that `item start` and the start form on the board use
+unless you choose another. Without it, that is `claude`.
+In the TUI the Agent field is a dropdown of herdr's supported kinds: Enter/Space opens
+it, ↑/↓ or j/k selects, Enter confirms. A `default_agent_kind` that is not in the
+built-in list is still offered first so custom values stay selectable.
+
+Herdr supports kind-specific native agent arguments. Configure them per kind in the
+[configuration](configuration.md) to apply them to every start, including the TUI `s`
+flow:
+
+```toml
+default_agent_kind = "claude"
+
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+```
+
+`--agent-arg` on the CLI overrides the configured list for that start. Note
+that a shell function such as `cc () { claude "$@" --dangerously-skip-permissions; }`
+is not an executable, so herdr cannot launch it by name; the `agent_args`
+equivalent is what makes `cc`-style launches work.
+
+## The task brief
+
+The task brief is built from a template. Set inline text or a file (not both)
+in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
+
+```toml
+[start]
+# prompt_template = "Working on {key}: {title}\n\n{description}"
+# prompt_template_file = "/absolute/path/to/brief.md"
+```
+
+Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`, `{repo_root}`,
+`{description}`, `{acceptance}`, `{rework_reasons}` (why the item was returned from Review
+so far, empty if it never was, see [Rework](review-and-merge.md#rework)),
+`{definition_of_done}` (see [Definition of Done](review-and-merge.md#definition-of-done)),
+`{commit_instructions}` (a commit step in `worktree` mode, empty in `shared` and
+`per-item`), and `{report_instructions}` (the commands to report completion or a blocker,
+see [Completion Report](review-and-merge.md#completion-report)). A custom `worktree` brief
+that omits `{commit_instructions}` still gets the commit step appended, so the finalize
+merge cannot silently miss uncommitted work; `{rework_reasons}` and
+`{report_instructions}` are appended to every brief that omits them. Unset fields render
+as `(none)`. The built-in template is used when neither field is set.
+
+Agent briefs call `herdr-scrum` by name if that leads to the running build, and by its
+full path otherwise.
+
+### Language
+
+```toml
+agent_language = "en"       # briefs and agent replies: en | zh | any language name
+```
+
+`agent_language` controls the language of every agent-facing brief (`item
+start`, `item review start`, and the finalize gate) and asks the agent to
+narrate, write `--note` text, and summarize in that language. `en` (default)
+and `zh` use built-in localized briefs; any other non-empty value (for example
+`"Japanese"`) keeps the English brief and appends an explicit instruction to
+answer in that language. Commands, code, identifiers, and command output are
+left untouched. This setting is independent of `[ui] locale`, which only
+localizes the TUI. A custom `[start] prompt_template` remains authoritative but
+still gets the language instruction appended.
+
+## When an agent asks something at its start
+
+An agent can have a question of its own before it takes any work. Codex, for example,
+asks whether you trust the folder the first time it runs in a repository. Only you
+answer that: the brief is not sent, and the board stops with a message such as:
+
+> S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it
+> (`f` on the board), then start the review again (`v`)
+
+1. Press `f` on the item, or run `herdr-scrum item focus S-1`, to get to the agent,
+   whose tab is still open. Answer it there.
+2. Start it again with the key in the message. That closes the old tab and starts a new
+   agent, which gets the brief:
+
+| Who asked | The item stays in | Start it again |
+|---|---|---|
+| The Reviewer, also that of [Automatic Review](review-and-merge.md#automatic-review) | Review | `v`, or `item review start S-1` |
+| The Developer Agent of an item you started | Ready | `s`, or `item start S-1` |
+| A new Developer Agent for a [Rework](review-and-merge.md#rework) | Review | `w`, or `item rework S-1 "reason"` |
+| The Finalizer | Review | `d`, or `item move S-1 done` |
+
+Codex remembers its answer for the whole repository, including the worktrees of all its
+items, so this happens once per repository. The item's history keeps the message. You are
+only [notified](facilitator-and-notifications.md#notifications) when nobody had asked for
+the agent just then, as with Automatic Review; otherwise the command or the board shows
+it.
+
+To notice such a question, every start watches a new agent for five more seconds before
+it sends the brief. When an agent does not start for another reason, the message says
+which, and its tab is closed.
+
+## Send a message to an agent
+
+`item prompt` sends a message to the agent already linked to an item
+and records a `prompted` event. `--from-file -` reads stdin. It fails when the
+item has no linked agent or its agent is in another Herdr session, and it does
+**not** retry `agent_blocked` or `agent_prompt_stalled`; inspect the pane before
+resending. The TUI `p` key
+opens a form for the message and sends it in the background. If it does not arrive,
+the board says why, and `p` brings the text back until a message for that item has
+arrived or you quit the board.
+
+`item prompt --capture` (optionally `--capture 80`) also records the agent's
+recent output after delivery (default 40 lines) as an `agent_output` event,
+capped at 2 KB. `sync --capture` does the same for every item whose status
+changed. Capture failures are warnings; the prompt or sync still succeeds.
+Both event kinds appear in the TUI details overlay and `item show --json`.
+
+## Go to the agent of an item
+
+`item focus`, or `f` in the TUI, jumps to where an item is being worked on: to
+the Finalizer while a merge is under way, to the Reviewer during a review, and
+otherwise to the Developer Agent. An agent that
+[has a question at its start](#when-an-agent-asks-something-at-its-start) comes
+before all of them. If the agent is not running, it goes to the tab the agent was
+in, then to its workspace. If the workspace is closed as well but the item's
+worktree still exists, the worktree is opened again. When there is nowhere to go,
+the message says why: the item has not been started, for example, its worktree
+was removed after the merge, or it is worked on in another Herdr session.
+
+## How an item follows its agent
+
+`sync` maps agent states onto linked items: `working → In Progress`, `blocked → Blocked
+(by agent)`, and `done`/`idle → Review` (idle only counts after a short grace period, so
+the initial idle state right after `start` is not mistaken for the end of a run). Linked
+work whose agent or pane disappeared is also returned to Review. Either way the item is
+marked as having no [Completion Report](review-and-merge.md#completion-report). A
+human-set block is never cleared automatically.
+
+An agent's status reaches the board as soon as it changes, whether or not the
+board is open: Herdr then runs the plugin's event hook. Agents that do not work
+on any board cause no write. If an agent goes idle within the grace period, the
+hook waits until it is over. Herdr reports no change when the pane of a working
+agent is closed; the next sync or TUI refresh notices that.
+
+An item that you hand back to its agent, with `item move KEY in-progress`,
+`item unblock` or `item rework`, stays In Progress until the agent has worked on
+it and stopped, even if it had stopped before. If the agent is Waiting for
+Approval at that moment, the item becomes Blocked and the command says so.
+
+## Several Herdr sessions
+
+A sync only judges the agents of the Herdr session it runs in. Items whose agent
+was started in another session stay as they are until something syncs there, and so
+does their Automatic Review. The same goes for a Reviewer or Finalizer, which can run in
+another session than the item's agent: it belongs to the session that you started it
+from. The board shows the state of all of them.
+
+Every session numbers its workspaces, tabs and panes from 1. What an item has in another
+session is therefore left alone: when you finish, cancel, archive, unlink or transfer the
+item, or close its sprint, its tab stays open and gets no badges, and a line such as
+`the tab of S-1 stays open in the Herdr session work` says where to close it. When
+Automatic Review accepts or returns such an item, the line is in its tab and, as a
+`tab_left_open` event, in the item's history and details.
+`item prompt` and `item focus` name the session and do nothing else. `item start` and
+`item rework` begin with a new agent in this session, to which the item belongs from then
+on; the old agent goes on until you stop it. In `shared` mode the board has a workspace
+in each session.
+
+What you start or link outside Herdr belongs to the session that the `herdr` command
+uses there: the default one, or the one that `HERDR_SESSION` names.
+
+## Badges in the Herdr sidebar
+
+`sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,
+`scrum_points` and `scrum_sprint` tokens on each linked tab's pane. In shared
+mode the workspace itself carries a summary instead: `scrum_items`,
+`scrum_working`, `scrum_blocked` and `scrum_review`. In per-item and worktree
+modes the item tokens stay on its dedicated workspace. Herdr rejects dotted token keys,
+so the names use underscores. Add the custom tokens to your sidebar config,
+for example `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`.
+The `startup` hook reapplies badges to every board after a server restart.
+
+## Agent skill
+
+`skills/herdr-scrum/` is a portable [Agent Skill][agent-skills] that teaches a
+coding agent how to work the board through the CLI: read the active sprint,
+file and claim items, report blockers, move finished work to Review, and build
+a standup. It follows the same rules as the board — above all, **Done is a
+human decision** unless the board opts into `review.auto_done`; an independent
+reviewer records a verdict and never moves the item to Done itself.
+
+Install it with the [`skills` CLI][skills-cli], which indexes public
+repositories containing `skills/<name>/SKILL.md`, detects installed agents, and
+links the skill into their directories:
+
+```bash
+npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
+```
+
+`skills add` installs to the project by default; add `-g` for user-level
+directories. It links rather than copies by default (`--copy` to copy). The
+supported agents include Claude Code, Codex, pi, oh-my-pi (omp), and
+Antigravity.
+
+The skill ships a small `scripts/scrum.sh` wrapper that finds the
+`herdr-scrum` binary through `HERDR_SCRUM_BIN`, `PATH`, the checkout's
+`target/release/`, a Herdr plugin installation, or an optional
+`.herdr-scrum-bin` file, so agents do not need the binary on `PATH`.
+
+[agent-skills]: https://agentskills.io
+[skills-cli]: https://skills.sh

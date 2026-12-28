@@ -1,0 +1,153 @@
+# Configuration
+
+[← README](../README.md) · **English** | [简体中文](configuration.zh-CN.md)
+
+## The file
+
+The settings are in `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`, or
+in the directory that `HERDR_PLUGIN_CONFIG_DIR` names; `herdr-scrum doctor` prints it.
+Create the file if there is none yet. Whatever it does not set has its default.
+
+- An unknown name or another mistake makes the whole file invalid. Commands then print a
+  warning and use the defaults for everything, and a board that is open keeps the settings
+  it has. `doctor` says what is wrong.
+- Commands read the file each time. A board that is open reads `theme`, `locale`, `mouse`,
+  `refresh_secs`, `columns` and `details` of `[ui]` only when it opens, and everything else
+  again with each refresh.
+
+## All settings
+
+| Setting | What it is for | More |
+|---|---|---|
+| `default_board` | the board of commands without `--board` | [Choose a board](commands.md#choose-a-board) |
+| `default_sprint_days` | the length of a new sprint, 1 to 31 days (default 14) | |
+| `default_agent_kind`, `[agent_args]` | which agent starts, and with which arguments | [Agent kinds and arguments](working-with-agents.md#agent-kinds-and-arguments) |
+| `workspace_mode` | where agents work: `shared`, `per-item` or `worktree` | [Workspace modes](working-with-agents.md#workspace-modes) |
+| `agent_language` | the language of briefs and agent replies | [Language](working-with-agents.md#language) |
+| `[start]` `prompt_template`, `prompt_template_file` | a task brief of your own | [The task brief](working-with-agents.md#the-task-brief) |
+| `[worktree]` `base_branch` | where an item's work starts and is merged back | [Base Branch](working-with-agents.md#base-branch) |
+| `[worktree]` `setup`, `setup_timeout_secs` | what prepares a worktree | [Prepare a worktree](working-with-agents.md#prepare-a-worktree) |
+| `[review]` `agent` | the default Reviewer | [Agent review](review-and-merge.md#agent-review) |
+| `[review]` `auto`, `max_rework` | checks, reviews and Rework without you | [Automatic Review](review-and-merge.md#automatic-review) |
+| `[review]` `auto_done` | acceptance without you | [Automatic Acceptance](review-and-merge.md#automatic-acceptance) |
+| `[finalize]` `agent`, `merge_args` | tests, merge and cleanup of accepted items | [Accept and merge](review-and-merge.md#accept-and-merge) |
+| `[dod]` `items`, `enforce`, `timeout_secs` | what every Done item has to meet | [Definition of Done](review-and-merge.md#definition-of-done) |
+| `[dor]` `require_acceptance`, `require_points`, `require_description`, `require_dependencies_done`, `max_points`, `enforce` | what every Ready item has to have | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[sprint]` `auto_close`, `forecast_sprints` | the end of a sprint, and the forecast | [Timebox, scope and flow](sprints.md#timebox-scope-and-flow) |
+| `[sprint_planner]` `skills` | the workflow that the planner follows | [Requirements workflow skills](sprints.md#requirements-workflow-skills) |
+| `[sprint_planner]` `backend`, `command`, `args`, `timeout_secs` | what the planner runs | [Planner backend](sprints.md#planner-backend) |
+| `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
+| `[wip_limits]` `in_progress`, `review` | when a move warns about too much work | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
+| `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
+| `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
+| `[ui]` `diff_command` | what `D` runs | [Looking at the changes](review-and-merge.md#looking-at-the-changes) |
+| `[ui]` `theme`, `locale`, `columns`, `details`, `mouse`, `refresh_secs` | the board on the screen | [The look of the board](#the-look-of-the-board) |
+| `[keys]` | the keys of the board | [Keys](#keys) |
+| `[boards.<slug>]` | other settings for a single board | [Settings for one board](#settings-for-one-board) |
+
+## Settings for one board
+
+One config file serves every board, but repositories differ in their branches
+and habits. `[boards.<slug>]` changes settings for a single board
+(`herdr-scrum boards` lists the slugs):
+
+```toml
+[boards.my-repo]
+workspace_mode = "worktree"
+
+[boards.my-repo.worktree]
+base_branch = "develop"
+setup = "pnpm install"
+
+[boards.my-repo.review]
+agent = "codex"
+
+[boards.my-repo.finalize]
+agent = ""           # this board accepts into Done without a finalizer
+```
+
+- `worktree`, `review`, `finalize` and `facilitator` are merged field by field:
+  whatever the board does not set comes from the global section. `dod` and `dor`
+  replace the global section as a whole.
+- An empty string goes back to the default instead of the global value:
+  `agent = ""` under `finalize` turns the gate off, `setup = ""` under `worktree`
+  turns the setup off, and `base_branch = ""` means the main checkout's current
+  branch when an item starts.
+- `base_branch` used to be in `[finalize]` and still works there, globally and
+  per board. If both sections set it, `[worktree]` wins; a board's setting always
+  wins over a global one.
+- `doctor` warns about an override whose slug matches no board.
+
+## The look of the board
+
+```toml
+[ui]
+refresh_secs = 10   # 1..=300
+mouse = true
+theme = "default"   # follows the terminal; or "dark", "light", "mono"
+locale = "en"       # or "zh"
+columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+details = false     # true: the board opens with the Details panel
+diff_command = "git diff {base}...{branch}"   # what `D` runs
+```
+
+`[ui] columns` sets the column subset and order; unknown or duplicate names are ignored
+and an empty list restores the standard six. The board page explains
+[`details`](board.md#details), and [`mouse` and
+`refresh_secs`](board.md#mouse-undo-and-refresh).
+
+### Theme
+
+`[ui] theme` sets the colours of the TUI:
+
+| Value | Colours |
+|---|---|
+| `"default"` | Tokyo Night, in a dark or a light variant to suit the background of your terminal |
+| `"dark"` | always the dark variant |
+| `"light"` | always the light variant |
+| `"mono"` | only the colours that your terminal itself defines |
+
+For `default`, the board asks the terminal for its background once, when it opens; in a
+Herdr pane, Herdr passes on what your terminal said. If there is no answer within about a
+tenth of a second, the board is dark. Set `"light"` if that happens in a light terminal,
+for example over a slow connection. Reopen the board after you change the background.
+Unknown names mean `default`.
+
+### Language
+
+`[ui] locale = "zh"` localizes the TUI: the header, the cards, the details with the
+notes that the board itself writes into the history, the footer, the help, the forms,
+every overlay (the standup, Sprint Review and Retrospective as well), the hints of the
+planner, and all status messages of the board, also why it does not start, review, return
+or accept an item. What you and the agents write stays as it is. The other detailed
+errors and warnings that the messages quote from the store, the services, Git and Herdr
+remain English, as in the CLI, whose output stays English so agents can parse it, like
+the documents that are written to `docs/`. Unknown locales fall back to English.
+
+## Keys
+
+`[keys]` overrides single-character actions. Action names: `new_item`, `edit`, `move`,
+`start`, `review`, `rework`, `diff`, `prompt`, `done`, `block`, `unblock`, `rename`,
+`link`, `unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
+`clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
+`sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
+`toggle_archived`, `toggle_details`, `burndown`, `cfd`, `swimlane`, `your_turn`,
+`depend`, `follow_ups`, `boards`. A character already used by another action is ignored;
+arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay fixed.
+
+```toml
+[keys]
+your_turn = "y"
+boards = "o"
+follow_ups = "O"
+new_item = "n"
+move = "m"
+start = "s"
+review = "v"
+done = "d"
+filter = "/"
+reload = "r"
+help = "?"
+quit = "q"
+```

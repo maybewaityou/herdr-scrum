@@ -1,0 +1,255 @@
+# 审核与合并
+
+[← README](../README.zh-CN.md) · [English](review-and-merge.md) | **简体中文**
+
+工作项从 Agent 报告完工到 Done 的过程。Agent 用[完工报告](#完工报告completion-report)交付;你[查看改动](#查看改动),也可以请[另一个 Agent 审核](#agent-审核);然后[接受](#接受与合并)它(可以同时合并),或退回[返工](#返工rework)。[自动审核](#自动审核automatic-review)和[自动接受](#自动接受automatic-acceptance)可以替你完成这些步骤。
+
+## 完工报告(Completion Report)
+
+Agent 停下不等于完工:它可能只是在提问。因此任务简报要求它明确报告,最后一步是运行:
+
+```bash
+herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试通过"
+```
+
+这条命令把工作项移到 Review 并保存总结(较长时用 `--summary-file FILE`,`-` 表示标准输入)。`item show`、TUI 详情和审核简报都会显示这份报告。Agent 受阻时,先运行 `item block S-12 --reason "..."` 再提问,得到答复后运行 `item unblock S-12`。简报里的命令写明了看板,并指向生成简报的那个版本。
+
+没有报告就停下的工作项仍会进入 Review,以免无人注意,但会被标明:卡片上显示 `⚠ no report`(中文界面为 `⚠ 未报告完工`),详情、Done 确认框、`item show`、审核简报和通知里也有说明。如果 Agent 只是有问题,答复它即可;它在 Review 中也能补交报告,标记随之消失。工作项回到 In Progress 后,旧报告只保留在历史里。
+
+## 查看改动
+
+在 TUI 中按 `D` 查看工作项改了什么,接受之前先看一眼。看板不自带 diff 查看器,而是在盖住看板的 Herdr 窗格里运行你配置的命令,工作目录是工作项的 worktree。命令结束后回到看板。
+
+```toml
+[ui]
+diff_command = "git diff {base}...{branch}"   # 默认值
+```
+
+| 占位符 | 值 |
+|---|---|
+| `{base}` | 工作项的基础分支 |
+| `{branch}` | 工作项的分支 |
+| `{worktree}` | 工作项 worktree 的路径 |
+| `{key}` | 工作项的 key,例如 `S-12` |
+| `{board}` | 看板的 slug,用于 `herdr-scrum --board` |
+
+- 命令由 `sh` 运行。值在需要时会自动加引号,不要自己再加。
+- 默认命令显示接受后会合并的内容,因此不包含未提交的改动。
+- 只有以 `worktree` 模式启动的工作项才有可以比较的分支。worktree 移除后,不含 `{worktree}` 的命令仍然可用,改在主检出中运行。对于 Done 工作项,如果你的命令需要 worktree,`D` 会改用默认命令。
+- 对于由收尾 Agent 合并的 Done 工作项,`{base}` 和 `{branch}` 是那次合并的两个父提交,因此默认命令显示合并带进来的改动;分支本身这时已经删除。如果 `[finalize] merge_args` 让合并变成了快进,就没有合并提交可以依据,`D` 会提示这一点。
+- 命令失败,或在两秒内结束时(diff 不满一屏时分页器会直接退出),窗格会等你按 Enter 再关闭。
+
+想逐行写评论,并把评论作为 Rework 退回,可以使用 [`plannotator-tui`](https://github.com/plannotator/plannotator-tui):
+
+```toml
+[ui]
+diff_command = '''
+notes=$(mktemp) &&
+PLANNOTATOR_TUI_DELIVER_CMD="sed '/^Treat the findings above/,\$d' >> $notes" \
+  plannotator-tui review {worktree} --base {base} &&
+if [ -s "$notes" ]; then
+  herdr-scrum --board {board} item rework {key} --from-file - < "$notes"
+fi
+'''
+```
+
+写好评论后按 `E` 发送。按 `q` 退出后,`item rework` 会把工作项连同全部评论退回给它的 Agent;没有评论就什么也不做。`plannotator-tui` 会在末尾附加一段说明,要求 Agent 先不要改代码,所以这里用 `sed` 去掉它。窗格要能在 Herdr 服务端的 `PATH` 中找到这两个程序;`herdr-scrum` 的链接方法见[安装](../README.zh-CN.md#安装)。
+
+## 完成定义(Definition of Done)
+
+完成定义(DoD)是每个 Done 工作项都必须满足的质量标准:它会写进实现 Agent 的任务简报,由审核 Agent 逐条判断,并由 Review → Done 门禁校验。
+
+```toml
+[dod]
+items = [
+  { text = "单元测试通过", check = "cargo test" },
+  { text = "无 clippy 警告", check = "cargo clippy -- -D warnings" },
+  { text = "CHANGELOG 已更新" },
+]
+enforce = "warn"     # off | warn(默认)| block
+# timeout_secs = 600 # 每条校验命令的超时
+
+# 看板级覆盖(替换全局 DoD):
+[boards.my-repo.dod]
+items = [{ text = "文档可构建", check = "mdbook build" }]
+enforce = "block"
+```
+
+- 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
+- 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
+- 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
+- 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](working-with-agents.zh-CN.md#setup-和校验用哪个-path)。
+- 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
+- <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
+- `item show`(`--json` 中的 `"dod"`)、TUI 详情面板与 Done 确认框以 `[x]` 满足、`[!]` 失败、`[ ]` 未验证显示每一条。`item show` 和详情还会显示失败校验的命令与输出结尾。
+- `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。
+
+启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
+
+## Agent 审核
+
+`item review start` 会为 Review 工作项启动一个独立的审核 Agent:它运行在单独的窗格(绝不会是实现 Agent),收到包含验收标准、检出路径与一次性 token 的只读任务简报,最后通过 `item review finish` 回写 `approved` 或 `rejected`。审核通过会在卡片上标记「Agent 已通过」,但默认仍停在 Review 等人工确认;只有启用 [`[review] auto_done`](#自动接受automatic-acceptance) 才会自动接受。驳回会把备注留在工作项上,同样停在 Review 由人决定下一步,可用 [`item rework`](#返工rework) 退回;[自动审核](#自动审核automatic-review)会自己请审核者,并自动退回被驳回的工作项。
+
+TUI 在 Review 卡片上按 `v` 打开审核表单。`[review] agent` 决定其中默认选中的 Agent(其次回退到 `default_agent_kind`,最后是 `claude`),仍可在下拉框中临时修改。
+
+```toml
+[review]
+agent = "codex"     # 默认审核 Agent;未设置时回退到 default_agent_kind,再回退到 claude
+auto = false        # true:工作项报告完工后自动校验、审核和退回(自动审核)
+max_rework = 2      # 自动审核最多连续退回同一个工作项几次
+auto_done = false   # true:审核通过后自动接受,不需要你操作(自动接受)
+```
+
+### 审核者什么时候驳回
+
+审核简报写明了什么情况才值得退回。有下面的问题时,审核者会驳回:
+
+- 验收标准或完成定义在实际会遇到的情况下没有满足;
+- 有会造成错误结果、崩溃、丢失数据或安全问题的缺陷;
+- 改坏了原有的行为;
+- 缺少证据,无法确认以上几点;
+- `worktree` 模式下,实现依赖没有提交的改动。
+
+其他的(罕见的组合、措辞、风格等)不影响通过。其中值得以后处理的,审核者记为[遗留事项](#遗留事项follow-up),由你决定要不要另开工作项;`item show` 和 TUI 详情会显示它们以及完整的备注。[完工报告](#完工报告completion-report)里写明的限制也用同一个门槛判断。[返工](#返工rework)之后的审核简报会列出上次接受以来历次退回的原因,包括你写的和自动审核给出的。审核者先核对这些原因是否已经解决;你提出的原因没有解决时,同样会驳回。
+
+### 验收标准
+
+审核者逐条判断验收标准。其中每个 Markdown 列表项(`- ...`、`1. ...`,嵌套的也算)是一条;没有列表时整段算一条。审核简报给它们编号,`--criteria-json` 按编号(`index`)或原文(`text`)给出每一条的结论。只要有一条不满足或没有结论,就不能给出 `approved`,命令会报错且什么都不记录;这与 `[dod] enforce` 无关。`item show`(`--json` 中的 `criteria`)、TUI 详情与 Done 确认框以 `[x]` 满足、`[!]` 不满足、`[ ]` 未判断显示每一条,并附上审核者的备注。[返工](#返工rework)的原因里会预先列出不满足的条目。审核之后改过的条目算作未判断。无论结论如何,是否接受仍由你决定。
+
+### 审核轮次
+
+token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review 或审核 Agent 未给结论就退出时,待处理审核会自动取消。每轮审核只属于当次 Review 停留:离开 Review 后旧结论即被取代,因此返工后经 Ready/In Progress 再次进入 Review 时,不会在新审核开始前重新显示上一次的驳回结果;旧轮次仍保留在 `item review show` 的历史里。
+
+### 取消审核或合并
+
+审核进行中时按 `v`,会显示审核者是谁、已经进行了多久;合并进行中时按 `d`,同样显示收尾 Agent 的情况。在弹窗里按 `f` 跳到那个 Agent,按 `c` 再按 `y` 确认后取消这次审核或合并,结果和 `item review cancel`、`item finalize cancel` 相同。工作项留在 Review,可以马上重新审核、接受或退回;自动审核不再处理它,由你决定下一步。弹窗打开期间已经结束的审核或合并不会被取消。
+
+## 返工(Rework)
+
+`item rework KEY "原因"` 一步把工作项从 Review 退回:移动到 In Progress、把原因告诉实现 Agent,并把完整原因作为 `rework_requested` 事件写入历史。`--from-file FILE` 从文件读取原因,`-` 表示标准输入。
+
+- 工作项的 Agent 还在运行时,直接把原因发给它。
+- Agent 已退出时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。
+- Agent 停在审批或提问上(Waiting for Approval)时什么都不做:请先处理它,再重新退回。另起一个 Agent 会同时改动相同的文件。
+
+[自动审核](#自动审核automatic-review)也这样退回工作项,历史中记为 `auto_rework_requested` 事件。因为[合并失败](#unmerged)而退回时,事件和发给 Agent 的消息都会写明。
+
+还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#收尾-agent-没有结果就停下)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,在 CLI 中可用 `--force` 跳过该检查。
+
+在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
+
+## 接受与合并
+
+**Done 必须从 Review 接受**,除非启用 [`[review] auto_done`](#自动接受automatic-acceptance),否则都由你来接受;TUI 的 `d` 键会打开确认对话框,放不下时用 `j` / `k` 滚动。
+
+配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent。它在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。如果没有合入新提交,而且工作项的提交[已经通过](#passed-checks)完成定义的全部校验,就不再测试,因为要合并的正是这个提交。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
+
+基础分支只在这个命令里推进,而且是在测试之后:
+
+- 测试失败,或 worktree 里还有未提交的改动或未跟踪的文件时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。自动接受的工作项必须改代码时,会[退回给它的 Agent](#unmerged)。
+- Agent 合入基础分支之后,基础分支又有了新提交(例如另一个工作项刚被接受)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
+- 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
+
+收尾 Agent 在你接受之后,或 `auto_done` 接受审核通过的工作项之后才运行。要不要接受从不由它决定,它只负责随后的测试、合并和清理。
+
+```toml
+[finalize]
+# agent = "claude"        # 不设置:Done 立即生效;设置:先测试/合并/清理再 Done
+# merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
+```
+
+`merge_args` 不影响冲突的解决方式,因为冲突由 Agent 事先在工作项分支上解决。`--squash` 和 `--no-commit` 不可用:工作项分支必须真正合并。
+
+`item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示 `finalizing` / `finalize failed` /「⚠ 需要你处理」。
+
+收尾 Agent 优先在工作项自己的专用工作区(per-item / worktree 模式)中新建标签页;若该工作区是共享的或已经关闭,则使用看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
+
+### 工作项的分支
+
+只有当工作项分支仍然是测试并合并过的那个提交时,才会删除它,与主检出停在哪个分支无关。如果分支又有了新提交,或者在别的 worktree 里检出,就保留分支,`finish` 给出警告,工作项照样进入 Done。没有经过合并就进入 Done 的工作项(用了 `--force`,或看板没有配置收尾 Agent)保留分支。重新打开分支已删除的工作项时,下一次启动会从当前的基础分支切出新分支。
+
+### 收尾 Agent 没有结果就停下
+
+收尾 Agent 也可能没有记录结果就停下,因为它有问题要问,或者忘了记录。这时卡片显示「⚠ 需要你处理」,不再显示 `finalizing`;详情和 `item show` 说明是哪个收尾 Agent;`notifications.enabled` 开启时[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。工作项是你接受的还是由 [`auto_done`](#自动接受automatic-acceptance) 接受的,没有区别。你可以:
+
+- 到它的标签页里答复(按 `f` 跳过去)。它继续工作后,卡片又显示 `finalizing`,之后给出的结果照样有效。如果它再次停下,会再通知你一次。
+- 不等它,直接重新接受、退回或重新请人审核,不必先运行 `item finalize cancel`。原来那次合并随即取消,迟到的结果不再起作用。
+
+刚拿到任务简报的收尾 Agent 有 20 秒的时间开始工作。
+
+## 自动审核(Automatic Review)
+
+在 `[review]` 里设置 `auto = true`(只对一个看板启用时写在 `[boards.<slug>.review]` 里),工作项从报告完工到等你接受之间就不用你操心。工作项移到 Review 时,不管是 Agent 提交[完工报告](#完工报告completion-report)还是你自己移动,都会依次:
+
+1. 在 Herdr 里单独的标签页中运行完成定义的校验,你可以看着它们跑。没有校验命令或 `enforce = "off"` 时跳过这一步。
+2. 请审核者(`[review] agent`)审核,与 `item review start` 相同。有校验失败时,`enforce = "warn"` 把结果写进审核简报,由审核者判断;`block` 不经审核直接退回。
+3. 审核通过后,工作项留在 Review 等你接受,值得以后处理的问题记为[遗留事项](#遗留事项follow-up);开启 `auto_done` 时则[自动接受](#自动接受automatic-acceptance)。审核驳回时,工作项带着审核者的备注退回[返工](#返工rework),下次报告完工时从头再来。
+
+需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。这些情况会停下:
+
+- 没有通过,或者[不改代码就无法合并](#unmerged),而且已经连续自动退回了 `max_rework` 次(默认 2;0 表示从不自动退回)。你自己用 `item rework` 退回之后重新计数。
+- 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
+- 审核者没有给出结论就退出或停下。不会另请一个,也不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
+- 校验被中断、审核者启动不了,或工作项退不回去,例如它的 Agent 正在等待审批(Waiting for Approval)。
+- 审核者[启动时要你确认](working-with-agents.zh-CN.md#agent-启动时要你确认)。这时卡片会直接说明:「⚠ codex 在 demo 等你确认：先按 f，再按 v」。
+
+其他细节:
+
+- Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
+- Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
+- 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
+- 校验正在运行的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
+- 你自己用 `item review start` 请的审核者驳回后,由你决定下一步。
+- 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
+
+`item check S-1` 在你自己的终端里运行校验,`auto` 没开也能用,有校验失败时以错误退出。结果不会触发后续动作;只有自动审核还在等校验结果时,它才会用你这次的结果继续。
+
+## 自动接受(Automatic Acceptance)
+
+在 `[review]` 里设置 `auto_done = true` 后,审核者通过的工作项会自动接受,和你按 `d` 一样:检查完成定义,配置了 `[finalize] agent` 时由收尾 Agent 测试并合并。再加上 `auto = true`,从 Agent 报告完工到 Done 都不需要你操作:
+
+```toml
+[review]
+auto = true
+auto_done = true
+
+[finalize]
+agent = "claude"
+
+[boards.my-repo.review]     # 这个看板仍由你接受
+auto_done = false
+```
+
+这意味着没有人看过的改动也会进入基础分支;理由和代价见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。推送和启动下一个工作项仍由你来做。`doctor` 会列出哪些看板开启了它。
+
+- 只接受审核过的内容。审核之后有新提交,或检出里有未提交的改动时,工作项留下来等你;收尾 Agent 也只能添加与基础分支的合并提交。`shared` 和 `per-item` 模式下工作项共用一个检出,其他工作项未提交的改动也算在内;`worktree` 模式没有这个问题。新文件也算改动,不管 `status.showUntrackedFiles` 怎么设置。仓库还没有任何提交时,工作项总是留下来等你。
+- 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
+- <a id="unmerged"></a>不改工作项的代码就无法合并时,它会自动退回给原来的 Agent [返工](#返工rework),原因就是收尾 Agent 的备注。这包括两种情况:和基础分支合在一起后测试不通过,或者冲突的解决方式不明确。Agent 先把基础分支合入工作项的分支,再解决问题;报告完工后照常校验、审核、自动接受和合并。这需要 `auto = true`,并且和审核驳回共用 `max_rework` 的次数。
+- 不能接受、因为其他原因(例如没有权限)合并失败,或收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)时,工作项留在 Review,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
+- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。收尾 Agent 启动之后,这个命令会报错,要用 `item finalize cancel` 阻止合并。合并失败后,在工作项退回给 Agent 之前,你同样可以这样做。`auto` 开启时,再次报告完工会重新审核。
+- 开启 `auto_done` 之前就已通过的工作项,仍由你接受。
+- `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
+- 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。
+- 历史(`auto_accepted`)、`item show` 和详情会写明工作项是自动接受的,以及审核通过的是哪个提交。
+
+## 遗留事项(Follow-up)
+
+审核者和实现 Agent 常会发现一些值得以后处理、但不妨碍这次验收的内容:一条建议,或者方案的某个限制。它们把每一条记为遗留事项:
+
+```bash
+# 随完工报告一起
+herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试通过" \
+  --follow-up "超过 1 GB 的上传很慢" --follow-up "重试次数没有上限"
+# 审核通过时;驳回时不能用
+herdr-scrum --board my-repo item review finish S-12 --verdict approved --token <token> \
+  --follow-up "README 里没有写 --retry"
+```
+
+内置的任务简报说明了什么时候该用。工作项上已有的内容不会重复记录,即使你已经处理过。
+
+`item show`、TUI 详情和 Sprint Review 会显示它们、来自谁、处理结果如何。怎么处理只由你决定,程序不会自动创建工作项:
+
+- TUI 中按 `O` 列出整个看板上未处理的遗留事项,最早的在最前。`n` 把选中的一条转为 Product Backlog 里的工作项,`x` 标记为不处理,`a` 连同已处理的一起显示。
+- 命令行中,`follow-up list` 列出它们和编号(`--all`、`--item S-12`),`follow-up file 3` 和 `follow-up dismiss 3` 分别相当于 `n` 和 `x`。
+
+新工作项的类型是 task,带有标签 `follow-up`,描述里写明来源。两个工作项会互相指向对方,一条遗留事项只能转一次。标记为不处理的以后仍然可以转为工作项。没有任何工作在等遗留事项,所以它不算轮到你,也不会通知你。

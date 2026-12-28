@@ -570,3 +570,11 @@ machine-readable view.
 
 `references/cli.md` covers the full command set, JSON shapes, the sprint
 lifecycle, configuration, and troubleshooting.
+
+When the user asks about something that is not in there, such as a key of the board or a
+setting, read the page for it in the
+[documentation](https://github.com/maybewaityou/herdr-scrum/blob/main/README.md#documentation).
+The two most likely ones are
+[the board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md) and
+[configuration](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md).
+Each page has a Chinese version for the user, such as `docs/board.zh-CN.md`.

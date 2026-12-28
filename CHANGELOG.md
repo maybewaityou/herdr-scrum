@@ -51,7 +51,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The database is backed up before its schema is upgraded, because an upgrade
   cannot be undone. The backup is a complete SQLite file in the state directory,
   such as `scrum-v20-20261226-153000.db`; the newest three are kept. If it cannot
-  be made, the database is not upgraded and the error says why. The README
+  be made, the database is not upgraded and the error says why. `docs/updating.md`
   explains how to go back to an older version with it.
 - Follow-ups: a Reviewer or a Developer Agent can leave what is worth handling later but
   does not stand in the way of accepting the item, such as a suggestion or a known
@@ -100,9 +100,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that is too narrow leaves it out, and keeps the key, the points and the priority.
 - `D` in the TUI shows the changes of the selected item: it runs `[ui] diff_command`
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
-  can also use `{worktree}`, `{key}` and `{board}`. The README shows how to comment on
-  the diff with `plannotator-tui` and send the comments back as Rework. If `[keys]`
-  gives `D` to another action, that entry is ignored now; choose another character.
+  can also use `{worktree}`, `{key}` and `{board}`. `docs/review-and-merge.md`
+  shows how to comment on the diff with `plannotator-tui` and send the comments back as
+  Rework. If `[keys]` gives `D` to another action, that entry is ignored now; choose
+  another character.
   For a Done item that the finalizer merged, it shows what the merge brought in. Its
   worktree is gone by then, so the default runs if your command uses `{worktree}`.
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
@@ -253,6 +254,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The README has only the essentials: what the board is, how to install it, the first steps
+  and the most used keys and commands. Everything else is in ten pages under `docs/`, in
+  English and Chinese, to which the README links. New there is a table of all settings, and
+  what happens if the configuration file has a mistake.
 - The review brief has the Reviewer record a problem below the bar for a rejection as a
   follow-up, if it is worth handling later, and no longer as a suggestion in the note.
 - `[keys]` has a new action `follow_ups` on `O`. If you have another action on `O`, that
@@ -271,7 +276,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   every item that it moved to Review or Blocked, and nobody did when an open TUI was
   faster. With Automatic Review on, an item that enters Review is no longer announced.
   With the Facilitator on, a Waiting for Approval is only announced once it has lasted.
-  The README has a table of what is announced and which setting turns it on.
+  `docs/facilitator-and-notifications.md` has a table of what is announced and which
+  setting turns it on.
 - Notifications say what is needed, such as `S-1 needs you: approved and waiting to be
   accepted`, and are always titled `herdr-scrum · <board>`. `sync --notify` covers all
   that `[notifications] enabled` does.

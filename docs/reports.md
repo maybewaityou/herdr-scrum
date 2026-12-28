@@ -1,0 +1,83 @@
+# Reports
+
+[← README](../README.md) · **English** | [简体中文](reports.zh-CN.md)
+
+## Standup
+
+`standup` reports yesterday (items that reached Review/Done in the window),
+today (In Progress), and blockers. `--out` writes the Markdown report to a file.
+
+In the TUI, `t` opens the same report as a scrollable overlay over the whole
+board (not just the sprint currently in view). `↑`/`↓`, `j`/`k` and PageUp/
+PageDown scroll; `r` rebuilds the snapshot from the latest board state and
+`w` writes `standup-YYYY-MM-DD.md` next to the repository root (or in the
+working directory when the board has no repo). Esc or `t` closes it.
+
+## Burndown
+
+`report snapshot` records today's remaining/done points for the active sprint. Snapshots
+also happen automatically (best effort) on `sync`, TUI reloads and `sprint close`;
+repeated writes on the same day update that day's row.
+
+`report burndown` defaults to the active sprint (then the most recently closed one),
+supports `--sprint NAME` and renders a Markdown table plus ASCII bars whose `|` marks
+the ideal burndown position, or JSON with `--format json`. `--out` writes to a file.
+
+`B` opens the same burndown as a chart in the TUI; Esc or `q` closes it. It has
+three lines, and the legend beside the chart, or above it in a narrow window,
+shows their values on the day of the latest snapshot:
+
+- `●` and a solid line: the remaining points.
+- `◇` and a dashed line: the scope, which is the remaining and the done points
+  together.
+- a dotted line: the ideal, from the capacity on the first day to 0 on the last
+  day of the sprint.
+
+Each `●` and `◇` is a snapshot, at its real date, so a day without a mark has no
+snapshot. The first and the last date under the chart are the start and the end
+of the sprint, and a vertical line marks today. An overdue sprint goes on to the
+right of its end.
+
+## Cumulative flow
+
+`report cfd` rebuilds the per-day status counts of a sprint from the item event
+log and renders a Markdown table plus stacked bars (`B` backlog, `R` ready,
+`I` in progress, `X` blocked, `V` review, `D` done), or JSON with `--format
+json`. It counts items currently in that sprint and not archived. For a closed
+sprint whose items have since moved away, the rebuild undercounts.
+
+`F` opens the same cumulative flow diagram in the TUI. Each day is a column in
+which the statuses are stacked, from Done at the bottom to Backlog at the top, so
+its height is the total of that day. The legend to the right of the chart shows
+the colour and the pattern of each status, with the counts of the latest day.
+Every status with items gets at least one row if there is room, so with more
+items than rows the heights are approximate.
+
+## Swimlanes
+
+`W` opens a swimlane overlay in the TUI: rows are lanes and columns are the six
+statuses, with each cell listing the item keys in that status. Keys that do not
+fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
+shows only the number, such as `+5`. Done begins with what was completed last, as on
+the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
+agent. Grouping by label lists an item in each of its label lanes. The overlay
+reads the items currently shown on the board (respecting the view and filter),
+skips archived and cancelled items, and closes with Esc or `q`.
+
+## Velocity, lead time and cycle time
+
+`report velocity` lists the most recent closed sprints with committed points
+(sum at close, excluding Cancelled), done points (velocity), completion
+percentage and the average. Sprints closed before this feature show `-` for
+committed. `report cycle` lists Done items with lead time (`created_at` →
+completion) and cycle time (first In Progress → completion), plus average and
+median, as Markdown or JSON.
+
+## Aging and Impediments
+
+- **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress, Blocked and
+  Review items by how long they have sat in their status.
+- **Impediments**: `report impediments [--sprint NAME]` pairs every block with its
+  unblock: reason, who raised it (human/agent), duration and resolution. `standup` shows
+  each open block's reason and age, and `retro write` adds an *Impediments* section for
+  the sprint.
