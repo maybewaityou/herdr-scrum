@@ -1,0 +1,13 @@
+# Output goes through `src/output.rs`, so that a command does its work to the end even if
+# nobody reads what it prints. The macros need nothing for that: the ones in there have the
+# same names.
+disallowed-macros = [
+    { path = "std::print", reason = "it panics if nobody reads the output; `mod output` has to come first in `main.rs`" },
+    { path = "std::println", reason = "it panics if nobody reads the output; `mod output` has to come first in `main.rs`" },
+    { path = "std::eprint", reason = "it panics if nobody reads the output; `mod output` has to come first in `main.rs`" },
+    { path = "std::eprintln", reason = "it panics if nobody reads the output; `mod output` has to come first in `main.rs`" },
+]
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "it fails if nobody reads the output; use `crate::output::stdout`" },
+    { path = "std::io::stderr", reason = "it fails if nobody reads the output; use `crate::output::stderr`" },
+]

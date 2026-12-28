@@ -97,4 +97,4 @@ herdr-scrum watch install
 
 ### `sync --watch`
 
-`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。
+`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。发现输出已经没有人读时(例如 `sync --watch | head`),它在这次轮询之后结束。

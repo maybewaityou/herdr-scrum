@@ -12,6 +12,7 @@ use crate::commands::context::{Ctx, open_board, resolve_board};
 use crate::commands::refusal::with_advice;
 use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
+use crate::output;
 use crate::service::{
     Backups, BoardOverview, automatic_backups, board_overview, delete_board, missing_repo,
     shell_quote,
@@ -284,11 +285,11 @@ fn backup_plan(board: &Board, config: &BackupConfig, backups: Backups) -> anyhow
 /// Have the human type the slug of the board.
 fn confirm(board: &Board) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
-    if !stdin.is_terminal() || !std::io::stderr().is_terminal() {
+    if !stdin.is_terminal() || !output::stderr().is_terminal() {
         bail!("nothing was deleted: confirm it in a terminal, or pass --yes");
     }
     eprint!("Type {} to delete the board: ", board.slug);
-    std::io::stderr().flush()?;
+    output::stderr().flush()?;
     let mut answer = String::new();
     stdin.read_line(&mut answer).context("read the answer")?;
     if answer.trim() != board.slug {

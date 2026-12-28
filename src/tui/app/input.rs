@@ -72,10 +72,14 @@ impl App {
     /// Put pasted text into the input that has the keyboard. Without one, nothing
     /// happens.
     pub fn handle_paste(&mut self, pasted: &str) {
-        let Some(mut input) = self.focused_input() else {
+        if self.view.filter_mode && !self.has_modal() {
+            self.view
+                .edit_filter(|filter| Input::line(filter).paste(pasted));
+        } else if let Some(mut input) = self.focused_input() {
+            input.paste(pasted);
+        } else {
             return;
-        };
-        input.paste(pasted);
+        }
 
         // The rest is what a typed character does, too.
         self.view.clear_status();
@@ -91,12 +95,14 @@ impl App {
                     picker.filter_changed();
                 }
             }
-            None => self.view.filter_changed(),
             _ => {}
         }
     }
 
-    /// The input that typed characters go to; see [`App::handle_key`].
+    /// The input that typed characters go to; see [`App::handle_key`]. The filter of
+    /// the board is not among them, because [`BoardView::edit_filter`] has to change it.
+    ///
+    /// [`BoardView::edit_filter`]: super::BoardView::edit_filter
     fn focused_input(&mut self) -> Option<Input<'_>> {
         let view = &mut self.view;
         match view.active_modal() {
@@ -116,7 +122,6 @@ impl App {
             Some(Modal::Dependencies) => {
                 Some(Input::line(&mut view.dependency_picker.as_mut()?.filter))
             }
-            None if view.filter_mode => Some(Input::line(&mut view.filter)),
             None => None,
             // Named one by one, so that a new overlay has to decide.
             Some(

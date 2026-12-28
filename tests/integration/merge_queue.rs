@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
 use crate::common::{git, list_agents};
+use crate::unread_output::nobody;
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
 const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
@@ -404,6 +405,30 @@ fn the_end_of_a_merge_leaves_the_workspace_of_the_board_open() {
     assert_eq!(queue.turns(), ["S-2"]);
 }
 
+/// Agents like to end their commands with `2>&1 | head`.
+#[test]
+fn a_merge_ends_the_same_when_nobody_reads_the_result() {
+    for json in [&[][..], &["--json"]] {
+        let queue = Queue::accepted(2, "");
+        let listed = PathBuf::from(format!("{}.state", queue.board.log.display()));
+        let listed = listed.join("earlier_worktrees");
+        let worktrees = fs::read_to_string(&listed).expect("the worktrees");
+        let (closed, open) = ("\"open_workspace_id\":null", "\"open_workspace_id\":\"w5\"");
+        fs::write(&listed, worktrees.replacen(closed, open, 1)).expect("write");
+        git(&queue.checkout(1), &["merge", "--quiet", "main"]);
+
+        let mut finish = queue.result(1, "finish");
+        finish.args(json).stdout(nobody()).stderr(nobody());
+        let status = finish.status().expect("finish");
+
+        assert!(status.success(), "{status}");
+        assert_eq!(queue.status(1), "done");
+        assert_eq!(queue.turns(), ["S-2"]);
+        let log = fs::read_to_string(&queue.board.log).expect("log");
+        assert!(log.contains("workspace close w5\n"), "{log}");
+    }
+}
+
 /// The sandbox of a Finalizer may keep it from Herdr.
 #[test]
 fn the_next_sync_goes_on_where_a_result_could_not() {
@@ -581,6 +606,59 @@ fn a_queued_item_says_so_and_needs_nobody() {
     assert!(
         started.expect("S-2").contains("--kind codex"),
         "{started:?}"
+    );
+}
+
+/// Cancelling a review keeps an item that Automatic Review has accepted, but does not take
+/// back what a human has accepted.
+#[test]
+fn cancelling_the_review_of_a_queued_item_depends_on_who_accepted_it() {
+    let queue = Queue::new(4, ACCEPT);
+    let cancel = |at: usize| {
+        [
+            "item",
+            "review",
+            "cancel",
+            ["S-1", "S-2", "S-3", "S-4"][at - 1],
+        ]
+    };
+    queue.accept(1);
+    // Without a review, and with an approval that the human was faster than.
+    queue.accept(2);
+    queue.approve(3);
+    queue.accept(3);
+    queue.approve(4);
+    succeeded(queue.board.run_tab());
+    assert_eq!(queue.states(), ["pending", "queued", "queued", "queued"]);
+    assert_ne!(queue.show(3)["auto_review"]["step"], "accepting");
+    assert_eq!(queue.show(4)["auto_review"]["step"], "accepting");
+
+    for at in [2, 3] {
+        let before = queue.round(at);
+        let refused = queue.board.fails(&cancel(at));
+        let why = format!(
+            "S-{at} is already accepted and waits to be merged (queued to be merged · {} ahead); \
+             `item finalize cancel S-{at}` takes it out of the merge queue",
+            at - 1
+        );
+        assert!(refused.contains(&why), "{refused}");
+        assert_eq!(queue.round(at), before);
+    }
+    let kept = queue.board.ok(&cancel(4));
+    assert!(kept.contains("not accepted automatically"), "{kept}");
+    assert_eq!(queue.states(), ["pending", "queued", "queued", "cancelled"]);
+    assert_eq!(queue.status(4), "review");
+
+    // There is no review to cancel, and no place in the queue either.
+    queue.board.ok(&["item", "finalize", "cancel", "S-2"]);
+    for at in [1, 2, 4] {
+        let refused = queue.board.fails(&cancel(at));
+        let why = format!("item S-{at} has no pending review");
+        assert!(refused.contains(&why), "{refused}");
+    }
+    assert_eq!(
+        queue.states(),
+        ["pending", "cancelled", "queued", "cancelled"]
     );
 }
 

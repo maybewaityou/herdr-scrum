@@ -77,7 +77,7 @@ Consequences for agents:
 | `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
-| `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
+| `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round, or keep an item in Review that is about to be [accepted automatically](#automatic-acceptance) or waits in the [merge queue](#merge-queue) after that |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: accept a Review item and spawn its finalizer, or [queue](#merge-queue) it while another item is being merged |
 | `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: merge the tested work, clean up, move to Done |
@@ -167,9 +167,10 @@ that a human has not queued.
   object of a plain start, and one that waits is `{"key", "queued_start"}`; several keys give
   an array in the order of the command. The command waits for the starts that begin at once
   and exits with an error if one of them fails.
-- `item show --json` → `queued_start` is `null` or has `agent`, `agent_args`, `herdr_socket`,
-  `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
-  that are not Done) and `ahead` (the items before it that could take the next place).
+- `queued_start` in `item show --json`, and of every item in `item list --json`, is `null` or
+  has `agent`, `agent_args`, `herdr_socket`, `queued_at`, `starting_since` (`null` until its
+  agent is being started), `waits_for` (keys that are not Done) and `ahead` (the items before
+  it that could take the next place).
 - With `--dry-run` nothing is started or queued.
 - `item unqueue` leaves the item in Ready; `--json` prints `[{"key", "was_starting"}]`. The
   item also leaves the queue when it leaves Ready, is archived, or is started without
@@ -368,7 +369,7 @@ for S-1. It is separate from the runtime `Blocked` status.
   not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
-- `item list --ready` returns Ready items whose blockers are all finished.
+- `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
 - Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
@@ -414,7 +415,8 @@ that; archiving is the way to merely hide a board.
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
 - `--sprint all|current|backlog` (default `all`)
-- `--ready` only Ready items with no open blockers (overrides the other filters)
+- `--ready` only Ready items that are free to be claimed: no open blockers, and not in the
+  [start queue](#start-queue) (overrides `--status`, `--sprint` and `--include-archived`)
 - `--include-archived` include soft-archived items (hidden by default)
 - `--kind story|task|bug|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
@@ -423,7 +425,8 @@ that; archiving is the way to merely hide a board.
   labels
 - `--limit N`
 - `--overdue` only items whose due date is before today
-- `--json`
+- `--json` prints every item with its fields and [`queued_start`](#start-queue); in the table,
+  the column `START` says `queued` or `starting` for items in the start queue
 
 ## Status model
 
@@ -996,9 +999,11 @@ change it. Items without a branch to merge (`shared` and `per-item` mode) do not
   `fail` and `cancel` start it from a Herdr tab of its own; if they cannot reach Herdr, the
   next sync does. Do not wait for it and do not start it yourself.
 - `item finalize cancel` takes a queued item out; it stays in Review and the merge that is
-  under way goes on. The item also leaves the queue when it is returned, moved, archived,
-  reviewed again or reported again, and with `item move <key> done --force`. Without
-  `--force`, that command fails for an item that is queued already.
+  under way goes on. `item review cancel` does so only for an item that was accepted
+  automatically. For one that a human accepted it fails, names `item finalize cancel <key>`
+  and leaves the item in its place. The item also leaves the queue when it is returned,
+  moved, archived, reviewed again or reported again, and with `item move <key> done
+  --force`. Without `--force`, that command fails for an item that is queued already.
 - The history has `finalize_queued`, then `finalize_requested`, or `finalize_cancelled` with
   the reason. If the finalizer does not start at its turn, that is `finalize_failed`, or
   `auto_done_failed` if the item was accepted automatically.
@@ -1040,8 +1045,9 @@ wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
 TUI applied first. `--capture` records recent agent output for every item whose
-status changed (`agent_output` event, 2 KB cap). Agents should not run `--watch`
-and should not poll `sync` in a loop.
+status changed (`agent_output` event, 2 KB cap). It ends after a poll in which nobody
+reads its output any more. Agents should not run `--watch` and should not poll `sync` in
+a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
 them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the
@@ -1136,6 +1142,7 @@ TUI.
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
+| `the command did its work, but its output is incomplete` | The output could not be written, for example because the disk is full. Do not run the command again; look at the result with `item show` or `item list`. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |

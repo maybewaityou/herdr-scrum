@@ -178,7 +178,8 @@ fn an_item_starts_by_itself_once_what_it_builds_on_is_done() {
     let finish = ["item", "finalize", "finish", "S-1", "--token", token];
     let finished = queue.board.ok(&finish);
     let next = "S-2: its turn to be started; starting it from tab ";
-    assert!(finished.contains(next), "{finished}");
+    let (_, tab) = finished.split_once(next).expect(&finished);
+    let tab = tab.lines().next().expect("a tab");
     // Others come by while the tab opens.
     queue.everybody_syncs();
     assert_eq!(queue.turns(), ["S-2"]);
@@ -193,12 +194,10 @@ fn an_item_starts_by_itself_once_what_it_builds_on_is_done() {
     assert_eq!(queue.board.prompts("scrum-demo-s-2").len(), 1);
 
     // The tab has done its work, and nobody does it again.
-    let tab = queue.board.closed();
+    let closed = || queue.board.closed().lines().filter(|it| *it == tab).count();
+    assert_eq!(closed(), 0);
     queue.board.ok(&["sync"]);
-    assert_eq!(
-        queue.board.closed().lines().count(),
-        tab.lines().count() + 1
-    );
+    assert_eq!(closed(), 1, "{tab}: {}", queue.board.closed());
     let again = text(queue.board.shell(&command).output().expect("run"));
     assert!(
         again.contains("S-2 is not to be started any more"),
@@ -364,6 +363,73 @@ fn a_queued_item_says_so_and_needs_nobody() {
         started.expect("S-2").contains("--kind gemini"),
         "{started:?}"
     );
+}
+
+#[test]
+fn the_list_says_which_items_are_in_the_queue() {
+    let queue = Queue::new(5, ONE);
+    queue
+        .board
+        .ok(&["item", "edit", "S-2", "--title", "登录超时"]);
+    let edit = ["item", "edit", "S-3", "--title", "支付 api 重试", "--kind"];
+    queue.board.ok(&[&edit[..], &["improvement"]].concat());
+    queue.depends(4, 3);
+    queue.queue(&[1, 2, 3, 4]);
+    queue.moved(1, "review");
+    assert_eq!(queue.turns(), ["S-2"]);
+
+    let table = queue.board.ok(&["item", "list"]);
+    let mut lines = table.lines();
+    let heading = lines.next().expect("a heading");
+    let start = heading.find("START").expect("START");
+    let title = heading.find("TITLE").expect("TITLE");
+    // Everything before the titles is ASCII, so bytes are columns.
+    let mut rows: Vec<_> = lines
+        .map(|line| {
+            let key = line.split(' ').next().expect("a key");
+            (key, line[start..title].trim_end(), &line[title..])
+        })
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows[1..],
+        [
+            ("S-2", "starting", "登录超时"),
+            ("S-3", "queued", "支付 api 重试"),
+            ("S-4", "queued", "item 4"),
+            ("S-5", "", "item 5"),
+        ],
+        "{table}"
+    );
+    assert_eq!((rows[0].0, rows[0].1), ("S-1", ""), "{table}");
+
+    let listed = queue.json(&["item", "list", "--json"]);
+    let listed = listed.as_array().expect("items");
+    assert_eq!(listed.len(), 5);
+    for listed in listed {
+        let key = listed["key"].as_str().expect("key");
+        let shown = queue.json(&["item", "show", key, "--json"]);
+        let mut expected = shown["item"].clone();
+        expected["queued_start"] = shown["queued_start"].clone();
+        assert_eq!(*listed, expected);
+        let is_queued = ["S-2", "S-3", "S-4"].contains(&key);
+        assert_eq!(listed["queued_start"].is_object(), is_queued, "{listed}");
+    }
+
+    let keys = |args: &[&str]| {
+        let listed = queue.json(&[&["item", "list", "--json"], args].concat());
+        let listed = listed.as_array().expect("items").iter();
+        let mut keys: Vec<_> = listed.map(|item| item["key"].to_string()).collect();
+        keys.sort_unstable();
+        keys.join(" ").replace('"', "")
+    };
+    assert_eq!(keys(&["--ready"]), "S-5");
+    // The limit counts what is left.
+    assert_eq!(keys(&["--ready", "--limit", "1"]), "S-5");
+    assert_eq!(keys(&["--status", "ready"]), "S-2 S-3 S-4 S-5");
+
+    queue.unqueue(3);
+    assert_eq!(keys(&["--ready"]), "S-3 S-5");
 }
 
 #[test]
