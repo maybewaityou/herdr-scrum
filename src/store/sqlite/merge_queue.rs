@@ -161,7 +161,7 @@ impl Store {
         queued_finalize(&self.conn, item_id)
     }
 
-    /// Refuse to accept an item again that waits to be merged.
+    /// Refuse to accept an item again that waits to be merged, or to cancel its review.
     pub fn guard_not_queued(&self, item: &Item) -> Result<(), StoreError> {
         guard_not_queued(&self.conn, item)
     }

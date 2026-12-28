@@ -322,9 +322,11 @@ because another one was faster.
   result](#when-a-finalizer-stops-without-a-result), waits for an approval or is gone. It
   can go on later all the same; `finish` then checks for new commits as always.
 - To take an item out of the queue, press `d` on it, then `c` and `y`, or run `item finalize
-  cancel`. It stays in Review, and the merge that is under way goes on. An item also leaves
-  the queue when you return, move or archive it, when you ask for another review, and when
-  its agent reports again.
+  cancel`. It stays in Review, and the merge that is under way goes on. `item review cancel`
+  does the same for an item that `auto_done` accepted. It does not take back what you
+  accepted yourself: it fails and names `item finalize cancel`. An item also leaves the
+  queue when you return, move or archive it, when you ask for another review, and when its
+  agent reports again.
 - What you accepted is merged as it is when its turn comes. What `auto_done` accepted is
   [checked again](#automatic-acceptance) first.
 - If its finalizer does not start, the item stays in Review with the reason in its history,
@@ -467,10 +469,12 @@ boards it is on.
   and you are [told once](facilitator-and-notifications.md#notifications) why. Nothing is
   tried again; go on with `d`, `w` or another review.
 - You come first. Until it is accepted you can accept or return the item yourself, or
-  keep it in Review with `item review cancel`, also while it waits in the merge queue. Once
-  the finalizer has started, that command refuses, and `item finalize cancel` stops the
-  merge. After a failed merge you can do the same until the item is back with its agent.
-  With `auto` on, a new report starts another review.
+  keep it in Review with `item review cancel`. That also works while an item that
+  `auto_done` accepted waits in the merge queue; for one that you accepted, [use `item
+  finalize cancel`](#one-merge-at-a-time). On the board it is `d` and then `c` for both.
+  Once the finalizer has started, `item review cancel` refuses, and `item finalize cancel`
+  stops the merge. After a failed merge you can do the same until the item is back with its
+  agent. With `auto` on, a new report starts another review.
 - What was approved before you turned `auto_done` on still waits for you.
 - With `auto` off it applies to the reviews that you start with `v` or `item review
   start`.

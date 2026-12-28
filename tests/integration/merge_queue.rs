@@ -584,6 +584,59 @@ fn a_queued_item_says_so_and_needs_nobody() {
     );
 }
 
+/// Cancelling a review keeps an item that Automatic Review has accepted, but does not take
+/// back what a human has accepted.
+#[test]
+fn cancelling_the_review_of_a_queued_item_depends_on_who_accepted_it() {
+    let queue = Queue::new(4, ACCEPT);
+    let cancel = |at: usize| {
+        [
+            "item",
+            "review",
+            "cancel",
+            ["S-1", "S-2", "S-3", "S-4"][at - 1],
+        ]
+    };
+    queue.accept(1);
+    // Without a review, and with an approval that the human was faster than.
+    queue.accept(2);
+    queue.approve(3);
+    queue.accept(3);
+    queue.approve(4);
+    succeeded(queue.board.run_tab());
+    assert_eq!(queue.states(), ["pending", "queued", "queued", "queued"]);
+    assert_ne!(queue.show(3)["auto_review"]["step"], "accepting");
+    assert_eq!(queue.show(4)["auto_review"]["step"], "accepting");
+
+    for at in [2, 3] {
+        let before = queue.round(at);
+        let refused = queue.board.fails(&cancel(at));
+        let why = format!(
+            "S-{at} is already accepted and waits to be merged (queued to be merged · {} ahead); \
+             `item finalize cancel S-{at}` takes it out of the merge queue",
+            at - 1
+        );
+        assert!(refused.contains(&why), "{refused}");
+        assert_eq!(queue.round(at), before);
+    }
+    let kept = queue.board.ok(&cancel(4));
+    assert!(kept.contains("not accepted automatically"), "{kept}");
+    assert_eq!(queue.states(), ["pending", "queued", "queued", "cancelled"]);
+    assert_eq!(queue.status(4), "review");
+
+    // There is no review to cancel, and no place in the queue either.
+    queue.board.ok(&["item", "finalize", "cancel", "S-2"]);
+    for at in [1, 2, 4] {
+        let refused = queue.board.fails(&cancel(at));
+        let why = format!("item S-{at} has no pending review");
+        assert!(refused.contains(&why), "{refused}");
+    }
+    assert_eq!(
+        queue.states(),
+        ["pending", "cancelled", "queued", "cancelled"]
+    );
+}
+
 #[test]
 fn a_queued_item_leaves_the_queue_with_whatever_happens_to_it() {
     let queue = Queue::accepted(5, "");
