@@ -93,6 +93,7 @@ impl Board {
             .current_dir(&self.project)
             .env("HERDR_PLUGIN_STATE_DIR", self.temp.path().join("state"))
             .env("HERDR_PLUGIN_CONFIG_DIR", self.temp.path().join("config"))
+            .env("HERDR_SOCKET_PATH", self.socket())
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             // A merge needs them, and a CI machine has none of its own.
@@ -103,6 +104,12 @@ impl Board {
             .env_remove("HERDR_PANE_ID")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
         command
+    }
+
+    /// The one Herdr server that the commands and the tabs belong to, wherever the tests
+    /// run.
+    fn socket(&self) -> PathBuf {
+        self.temp.path().join("herdr.sock")
     }
 
     pub fn run(&self, args: &[&str]) -> Output {
@@ -213,6 +220,7 @@ impl Board {
             .args(["-c", &command])
             .current_dir(&self.project)
             .env("HOME", self.temp.path())
+            .env("HERDR_SOCKET_PATH", self.socket())
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             .env_remove("HERDR_PLUGIN_STATE_DIR")
