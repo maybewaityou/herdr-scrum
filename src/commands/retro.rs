@@ -15,6 +15,7 @@ use crate::service::retro::{
 use crate::service::sprint_events::{DocumentOutcome, event_sprint};
 use crate::service::{Unsaved, UnsavedText, editor_command, planner_cwd, run_editor};
 use crate::store::Store;
+use crate::tui::ui::padded;
 
 /// On top of the notes that `--draft` hands to the human.
 const EDIT_HINT: &str =
@@ -66,10 +67,10 @@ fn actions(args: RetroActionsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     for item in &items {
         println!(
-            "{:<6} {:<12} {:<20} {}",
+            "{:<6} {:<12} {} {}",
             item.key,
             item.status.label(),
-            action_origin(item).unwrap_or("-"),
+            padded(action_origin(item).unwrap_or("-"), 20),
             item.title
         );
     }

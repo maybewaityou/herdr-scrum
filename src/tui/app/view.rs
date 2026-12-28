@@ -289,8 +289,20 @@ impl SwimlaneGroup {
 /// Read-only swimlane overlay built from the items currently shown on the board.
 #[derive(Debug, Clone)]
 pub struct SwimlaneView {
+    /// Those that match the filter.
     pub items: Vec<Item>,
+    /// The filter of the board, or empty without one.
+    pub filter: String,
+    /// How many more items there would be without the filter.
+    pub hidden: usize,
     pub group_by: SwimlaneGroup,
+}
+
+impl SwimlaneView {
+    /// Whether there is a column for this item.
+    pub fn has_column_for(item: &Item) -> bool {
+        item.archived_at.is_none() && Status::BOARD.contains(&item.status)
+    }
 }
 
 /// Read-only item detail overlay, opened with Enter on the selected card.

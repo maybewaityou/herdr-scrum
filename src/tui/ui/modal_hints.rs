@@ -350,6 +350,8 @@ pub(super) mod tests {
             Modal::Swimlane => {
                 view.swimlane = Some(SwimlaneView {
                     items: view.items.clone(),
+                    filter: String::new(),
+                    hidden: 0,
                     group_by: SwimlaneGroup::Kind,
                 });
                 "g Change grouping  • Esc Close"
