@@ -565,20 +565,5 @@ Sprint 越短,Sprint Planning、Review、Retrospective 通常越短。Backlog Re
 ## 附录 E:与 herdr-scrum 的对应关系
 
 本仓库在「个人 + Agent」场景下实践 Scrum:人承担 Product Owner 与 Scrum Master,编码 Agent
-承担 Developers 的大部分执行工作。各要素在本项目中的当前实现与缺口,以及补齐计划,见
-[路线图](roadmap.md)。
-
-简要对应(截至 0.2.0):
-
-| Scrum 要素 | herdr-scrum |
-|---|---|
-| Product Backlog | Backlog 列、`item rank`、优先级、标签、父子层级、依赖 |
-| Sprint | `sprint start / schedule / edit / close`,未完成项关闭时回 Backlog |
-| Sprint Planning | TUI 规划器(`G`)、`plan --from plan.json`、需求文档 |
-| Sprint Backlog | 冲刺内工作项、容量、WIP 限制 |
-| Daily Scrum | `standup` 报告 |
-| Increment / DoD | 部分:Agent 审核 + finalize 合并门禁;尚无显式 DoD(路线图 M8) |
-| Sprint Review | 尚无(路线图 M9) |
-| Sprint Retrospective | `retro write` 模板;行动项闭环见路线图 M9 |
-| Product Goal | 尚无(路线图 M10) |
-| 预测实践 | 燃尽图 + 理想线、CFD、速率、前置/周期时间 |
+承担 Developers 的大部分执行工作。各要素在本项目中怎样实现、曾经缺什么,见
+[路线图的现状对照](roadmap.md#2-现状对照)。
