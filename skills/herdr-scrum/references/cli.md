@@ -74,7 +74,7 @@ Consequences for agents:
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item start <key>... [--agent KIND] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
-| `item check <key> [--json]` | Run the Definition of Done checks of a Review item in this terminal; exits with an error if one fails |
+| `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round, or keep an item in Review that is about to be [accepted automatically](#automatic-acceptance) or waits in the [merge queue](#merge-queue) after that |
@@ -796,7 +796,8 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `no_verdict`, `no_check_result`, `not_accepted` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
-  `commit`, `tab_id` and `note`. It belongs to one Review visit.
+  `commit`, `tab_id` and `note`. It belongs to the work In Progress or to one Review visit;
+  only a round that still runs is taken along to Review.
 - `dod.checked_commit` is the commit of the last results, `null` if the checkout had
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.
@@ -806,9 +807,15 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   no new commits, the finalizer not to run them again either.
 - While the checks run, `item move <key> done` fails without `--force`.
 
-`item check <key>` runs the checks in the foreground, with `auto` on or off.
-`--json` prints `{"key", "passed", "commit", "results": [...]}` and sends the output
-of the checks to stderr.
+`item check <key>` runs the checks in the foreground, with `auto` on or off, for an item
+that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
+"results": [...]}` and sends the output of the checks to stderr.
+
+- Before the report, a `warning:` on stderr says that the results will not count: the
+  checkout has uncommitted changes (`commit` is `null` if it had them from the start) or
+  has changed during the run. The exit code is still 0 if all have passed.
+- It is refused while the checks of the item already run. A report meanwhile does not start
+  a second run of the same commit: Automatic Review waits for the first one.
 
 ### Automatic Acceptance
 

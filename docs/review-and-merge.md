@@ -418,9 +418,19 @@ Good to know:
 - With `auto_done` on as well, an approved item does not wait for you either, see
   [Automatic Acceptance](#automatic-acceptance).
 
-`item check S-1` runs the checks in your own terminal, also with `auto` off, and
-exits with an error if one fails. Nothing follows from the result, unless Automatic
-Review was still waiting for the checks: then it goes on with yours.
+<a id="item-check"></a>`item check S-1` runs the checks of an item that is In Progress or
+in Review in your own terminal, also with `auto` off, and exits with an error if one fails:
+
+- In `worktree` mode the [task brief](working-with-agents.md#the-task-brief) has the agent
+  run it once, on its last commit. When the agent then reports, only the checks that have
+  not passed on that commit run. If all have, a Reviewer follows at once.
+- The results are for a commit. If the checkout has uncommitted changes, new files
+  included, the command says that they will not count after the report.
+- If the agent reports while the command still runs, Automatic Review waits for that run
+  instead of starting another one. Should it be stopped before the end, the checks run
+  again in a tab. A report of another commit gets a run of its own, after the current one.
+- In Review nothing follows from the result, unless Automatic Review was still waiting for
+  the checks: then it goes on with yours.
 
 ## Automatic Acceptance
 

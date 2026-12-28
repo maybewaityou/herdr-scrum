@@ -134,7 +134,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item review start` | 在 Review 卡片上按 `v`(同一个 Agent/试运行表单);自动审核也会启动 |
 | `item review cancel` | 审核进行中时按 `v`,再按 `c` |
 | — | `D`(工作项的改动;见[查看改动](review-and-merge.zh-CN.md#查看改动)) |
-| `item check` | —(自动审核会运行校验,按 `d` 接受时也会) |
+| `item check` | —(Agent 报告前会运行;自动审核和按 `d` 接受时运行还没有通过的校验) |
 | `item rework` | 在 Review 卡片上按 `w`(表单预填审核意见、未通过的校验或合并失败原因) |
 | Review → Done | `d`(确认;配置 `[finalize]` 时先合并/清理) |
 | `item finalize cancel` | 合并进行中或排队等待合并时按 `d`,再按 `c` |

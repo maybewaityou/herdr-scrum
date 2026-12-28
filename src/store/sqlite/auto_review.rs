@@ -436,7 +436,7 @@ impl Store {
                 request_check(&tx, item_id, commit)?;
             }
             FirstStep::Asking => {
-                end_checks(&tx, item_id)?;
+                end_checks(&tx, item_id, "there are no checks any more")?;
                 step(&tx, &review, NextStep::Asking, false)?;
             }
             FirstStep::Stopped { cause, note } => {

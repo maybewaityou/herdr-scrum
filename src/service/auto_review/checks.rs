@@ -1,9 +1,13 @@
-//! Check rounds: the Definition of Done checks of an item in Review.
+//! Check rounds: the Definition of Done checks of an item.
 //!
-//! A round passes through several processes. Whoever moves the item asks for the
-//! round and tries to open a tab for it; an agent's sandbox may not let it reach
+//! A round passes through several processes. Whoever moves the item to Review asks for
+//! the round and tries to open a tab for it; an agent's sandbox may not let it reach
 //! Herdr, and then the next sync does that ([`advance`]). In the tab, `item
 //! check` runs the checks ([`check_item`]).
+//!
+//! The Developer Agent runs `item check` itself before it reports. What has passed then
+//! does not run again, and a run that still goes on when the item comes to Review is the
+//! one that Automatic Review waits for.
 
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
@@ -16,7 +20,7 @@ use super::{Notice, Progress, checkout_dir, is_on};
 use crate::config::Config;
 use crate::domain::{Board, CheckRound, CheckState, DodCheckResult, Item, Status, short_commit};
 use crate::herdr::Herdr;
-use crate::service::dod::Checks;
+use crate::service::dod::{Checks, changes, head};
 use crate::service::start::{create_side_tab, item_label};
 use crate::store::Store;
 
@@ -61,10 +65,20 @@ pub(super) fn advance(
                 launch(store, herdr, board, config, &key, &round)
             }
             CheckState::Running if !is_running(store, round.id) => {
-                interrupt(store, &key, &round, CheckRound::STOPPED)
+                // Without a tab, the agent has run them itself. It reported meanwhile, and
+                // the run was stopped with it.
+                if round.tab_id.is_none()
+                    && is_on(config, board)
+                    && super::waits_for_checks(store, round.item_id)?
+                {
+                    let round = store.request_check(board.id, &key, None)?;
+                    launch(store, herdr, board, config, &key, &round)
+                } else {
+                    interrupt(store, board, &key, &round, CheckRound::STOPPED)
+                }
             }
             CheckState::Pending if tab::is_overdue(round.opened_at.as_deref()) => {
-                interrupt(store, &key, &round, CheckRound::NEVER_RAN)
+                interrupt(store, board, &key, &round, CheckRound::NEVER_RAN)
             }
             _ => continue,
         };
@@ -77,10 +91,24 @@ fn is_unopened(round: &CheckRound) -> bool {
     round.state == CheckState::Pending && round.opened_at.is_none()
 }
 
-/// `None` when another process has done something with the round meanwhile, or
-/// when Automatic Review waits for its result and will say that there is none.
+/// End a round whose process was stopped, now that somebody asks for another one. It
+/// would look as if its result was still to come.
+pub(super) fn give_up_stopped(store: &mut Store, board: &Board, item: &Item) -> anyhow::Result<()> {
+    if let Some(round) = store.current_check(item.id)?
+        && round.state == CheckState::Running
+        && !is_running(store, round.id)
+    {
+        interrupt(store, board, &item.key, &round, CheckRound::STOPPED)?;
+    }
+    Ok(())
+}
+
+/// `None` when another process has done something with the round meanwhile, when
+/// Automatic Review waits for its result and will say that there is none, or when the
+/// item is not in Review: its agent is still at work and can run them again.
 fn interrupt(
     store: &mut Store,
+    board: &Board,
     key: &str,
     round: &CheckRound,
     note: &str,
@@ -89,7 +117,10 @@ fn interrupt(
         return Ok(None);
     }
     forget_runner(store, round.id);
-    if super::waits_for_checks(store, round.item_id)? {
+    let item = store.get_item(board.id, key)?;
+    if item.is_none_or(|item| item.status != Status::Review)
+        || super::waits_for_checks(store, round.item_id)?
+    {
         return Ok(None);
     }
     Ok(Some(Notice::Interrupted {
@@ -139,7 +170,7 @@ fn open(
     let dir = match checkout_dir(board, config, item) {
         Ok(dir) => dir,
         // Waiting does not bring it back.
-        Err(error) => return interrupt(store, key, round, &format!("{error:#}")),
+        Err(error) => return interrupt(store, board, key, round, &format!("{error:#}")),
     };
     let checks = Checks::plan(store, config.dod_for(&board.slug), item, dir.clone())?;
     if checks.all_passed() {
@@ -174,6 +205,9 @@ fn open(
 pub enum CheckRun {
     Finished {
         results: Vec<DodCheckResult>,
+        /// Why nobody can rely on the results once the item is reported, if so. In Review
+        /// this is not told: whoever asks there wants to know now.
+        void: Option<String>,
         /// Keep this until the process ends. The tab of a finished round is
         /// closed otherwise, together with whatever still goes on in it.
         alive: Alive,
@@ -182,16 +216,18 @@ pub enum CheckRun {
     NotNeeded,
 }
 
-/// Run the checks of an item in Review in this process.
+/// Run the checks of an item that is In Progress or in Review in this process.
 ///
-/// `automatic` is the round that a tab was opened for. Without it, a human asks
-/// for the checks, whatever the settings of Automatic Review say.
+/// `automatic` is the round that a tab was opened for. Without it, a human or the
+/// item's agent asks for the checks from `caller_pane`, whatever the settings of
+/// Automatic Review say.
 pub fn check_item(
     store: &mut Store,
     board: &Board,
     config: &Config,
     key: &str,
     automatic: Option<i64>,
+    caller_pane: Option<&str>,
     out: &mut dyn Write,
 ) -> anyhow::Result<CheckRun> {
     let item = store
@@ -199,7 +235,7 @@ pub fn check_item(
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
     let round = match automatic {
         Some(id) => store.current_check(item.id)?.filter(|it| it.id == id),
-        None => Some(request_by_hand(store, board, config, &item)?),
+        None => Some(request_by_hand(store, board, config, &item, caller_pane)?),
     };
     let Some(round) = round else {
         return Ok(CheckRun::NotNeeded);
@@ -212,14 +248,18 @@ pub fn check_item(
     };
 
     match check_in_turn(store, board, config, &item, &round, out) {
-        Ok(Some(results)) => Ok(CheckRun::Finished { results, alive }),
+        Ok(Some(results)) => Ok(CheckRun::Finished {
+            void: why_void(board, config, &item, &results),
+            results,
+            alive,
+        }),
         Ok(None) => Ok(CheckRun::NotNeeded),
         Err(error) => {
             let running = CheckRound {
                 state: CheckState::Running,
                 ..round
             };
-            interrupt(store, key, &running, &format!("{error:#}"))?;
+            interrupt(store, board, key, &running, &format!("{error:#}"))?;
             Err(error)
         }
     }
@@ -230,14 +270,10 @@ fn request_by_hand(
     board: &Board,
     config: &Config,
     item: &Item,
+    caller_pane: Option<&str>,
 ) -> anyhow::Result<CheckRound> {
     let key = &item.key;
-    if item.status != Status::Review {
-        return Err(anyhow!(
-            "{key} is {}; only Review items can be checked",
-            item.status.label()
-        ));
-    }
+    store.guard_checkable(item, caller_pane)?;
     let dod = config.dod_for(&board.slug);
     if dod.items.iter().all(|entry| entry.check().is_none()) {
         return Err(anyhow!(
@@ -247,14 +283,46 @@ fn request_by_hand(
     }
     checkout_dir(board, config, item)?;
     if let Some(round) = store.current_check(item.id)?
-        && round.state == CheckState::Running
+        && let Some(place) = running_place(store, &round)
     {
-        if let Some(place) = running_place(store, &round) {
-            return Err(anyhow!("the checks of {key} are already running{place}"));
-        }
-        interrupt(store, key, &round, CheckRound::STOPPED)?;
+        return Err(anyhow!("the checks of {key} are already running{place}"));
     }
-    Ok(store.request_check(board.id, key, None)?)
+    give_up_stopped(store, board, item)?;
+    Ok(store.request_check_by_hand(board.id, key, caller_pane)?)
+}
+
+/// See [`CheckRun::Finished`].
+fn why_void(
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    results: &[DodCheckResult],
+) -> Option<String> {
+    if item.status == Status::Review {
+        return None;
+    }
+    let dir = checkout_dir(board, config, item).ok()?;
+    // Without a commit there is none that they could count for.
+    let commit = head(&dir)?;
+    if !changes(&dir).ok()?.is_empty() {
+        return Some(uncommitted(&item.key));
+    }
+    let is_checked = |result: &DodCheckResult| result.commit.as_ref() == Some(&commit);
+    (!results.iter().all(is_checked)).then(|| {
+        let key = &item.key;
+        format!(
+            "the checkout has changed while the checks ran, so their results do not count once \
+             {key} is reported: run `item check {key}` again"
+        )
+    })
+}
+
+/// What to do about results that are about more than a commit.
+fn uncommitted(key: &str) -> String {
+    format!(
+        "the checkout has uncommitted changes, so these results do not count once {key} is \
+         reported: commit, then run `item check {key}` again"
+    )
 }
 
 /// Whether the process that runs a round, or does what follows from it, exists.
@@ -306,6 +374,13 @@ fn check_in_turn(
             "Definition of Done checks on commit {} in {}",
             short_commit(commit),
             checks.dir.display()
+        ),
+        // Minutes before they are through.
+        None if item.status != Status::Review && head(&checks.dir).is_some() => writeln!(
+            out,
+            "Definition of Done checks in {}\n{}",
+            checks.dir.display(),
+            uncommitted(&item.key)
         ),
         None => writeln!(
             out,

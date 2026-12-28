@@ -580,9 +580,6 @@ fn a_run_that_cannot_begin_is_announced() {
 #[test]
 fn a_human_can_run_the_checks_at_any_time_in_review() {
     let board = Board::new(CHECKS);
-    let refused = board.fails(&["item", "check", "S-1"]);
-    assert!(refused.contains("only Review items"), "{refused}");
-
     board.report();
     let output = board.run(&["item", "check", "S-1", "--json"]);
     assert!(!output.status.success());

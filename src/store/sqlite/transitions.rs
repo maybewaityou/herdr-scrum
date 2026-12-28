@@ -4,6 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::clear_link;
+use super::checks::{end_checks, end_finished_checks};
 use super::error::StoreError;
 use super::items::query_item;
 use super::now_rfc3339;
@@ -118,6 +119,10 @@ pub(super) fn apply_transition(
     // cancel) ends the visit's review and finalize rounds.
     if item.status == Status::Review && to != Status::Review {
         end_review_visit(tx, item.id, &now, "closed by item move")?;
+    } else if ends_run(to) {
+        end_checks(tx, item.id, "closed by item move")?;
+    } else if item.status != Status::Review && to == Status::Review {
+        end_finished_checks(tx, item.id)?;
     }
 
     if item.status == Status::Ready && to != Status::Ready {
@@ -130,15 +135,20 @@ pub(super) fn apply_transition(
     Ok(event_id)
 }
 
-/// Moving back into the queue or cancelling ends a run. Reopening an accepted
-/// item also starts a new run, so the old agent link is meaningless.
-fn clears_link_on_move(from: Status, to: Status) -> bool {
+/// Moving back into the queue or cancelling ends a run.
+fn ends_run(to: Status) -> bool {
     // Done is a terminal accept: the implementation tab/agent belongs to the
     // Review run that just ended, so the link must not outlive it.
     matches!(
         to,
         Status::Backlog | Status::Ready | Status::Done | Status::Cancelled
-    ) || (from == Status::Done && to == Status::InProgress)
+    )
+}
+
+/// Reopening an accepted item also starts a new run, so the old agent link is
+/// meaningless.
+fn clears_link_on_move(from: Status, to: Status) -> bool {
+    ends_run(to) || (from == Status::Done && to == Status::InProgress)
 }
 
 pub(super) fn is_terminal(status: Status) -> bool {

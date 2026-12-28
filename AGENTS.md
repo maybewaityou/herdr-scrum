@@ -27,6 +27,12 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --all-targets --locked
 ```
 
+The tests take about 7 minutes of processor time, and several agents share the machine, so all of this runs once per change, on its last commit:
+
+1. While you work, run only the tests of what you change, such as `cargo test --locked --test integration all_boards::` or `cargo test --locked --bin herdr-scrum service::dod`.
+2. Commit, then `git merge main`.
+3. For an item of the board, run `herdr-scrum item check KEY`, which records the result for that commit, so that nobody repeats it. Otherwise run the three commands.
+
 CI also builds with Rust 1.89, the minimum version, so use only APIs that exist there.
 
 ## Design rules

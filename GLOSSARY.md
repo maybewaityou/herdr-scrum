@@ -82,7 +82,7 @@ The Ready items of a **Board** that a human wants done and whose agents start by
 _Avoid_: Autostart, scheduler, backlog of starts
 
 **Check Round**:
-One run of the commands in the Definition of Done for an item in Review, started by **Automatic Review** or by the human. Its results count for the commit that was checked.
+One run of the commands in the Definition of Done for an item, started by its **Developer Agent** before the **Completion Report**, by **Automatic Review** or by the human. Its results count for the commit that was checked, and what has passed there does not run again.
 _Avoid_: CI run, build, test run
 
 **Rework**:

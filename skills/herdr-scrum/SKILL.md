@@ -330,16 +330,32 @@ first (see above). If the item is already in Review because you stopped to ask,
 the same command adds the report.
 
 If your brief lists a **Definition of Done**, every entry must hold before you
-move to Review: run each listed check command and fix failures first. The
-board runs those checks again, on some boards as soon as you report: the command
-then prints `running the DoD checks in tab ...` or `the next sync starts the DoD
-checks`. Either way your report is saved and you are done; do not wait for them.
-On such a board a Reviewer follows by itself, and you get a message with the reason
+move to Review. All its checks together keep the machine busy for minutes, so they run
+**once per item**, at the end. In `worktree` mode:
+
+1. While you work, run only the tests of what you change.
+2. Commit. If your brief says so, merge the Base Branch as well (`git merge main`) and
+   resolve conflicts.
+3. Run `herdr-scrum item check S-12` once instead of the listed check commands. It runs
+   them in the item's checkout and records the results for its commit. Raise the timeout
+   of your tool: a run that is stopped has no result.
+4. If it exits with an error, fix that, commit and run it again. If it warns that the
+   results do not count, commit and run it again as well. Once it passes without a
+   warning, report.
+
+In `shared` and `per-item` mode, run each listed check command yourself instead: without a
+commit, a result cannot be recorded for later.
+
+What has passed on your commit does not run again. On some boards the rest runs as soon as
+you report: the command then prints `running the DoD checks in tab ...` or `the next sync
+starts the DoD checks`. Either way your report is saved and you are done; do not wait for
+them. On such a board a Reviewer follows by itself, and you get a message with the reason
 if the item is returned to you.
-Commit before you report: a result only counts for a commit, so a clean checkout
-spares the human a second run. After a Rework, a report without a new commit is not
-reviewed again; if you disagree with the reason, say so with `item block`. If you are asked to fix a failed check, read
-`item show S-12` (`check_failure` in `--json`), fix it, commit and report again.
+
+After a Rework, a report without a new commit is not reviewed again; if you disagree with
+the reason, say so with `item block`. If you are asked to fix a failed check, read
+`item show S-12` (`check_failure` in `--json`), fix it, and go through the steps above
+again.
 
 In `worktree` mode, commit the work on the item's branch before moving it to
 Review: the reviewer diff and the finalize merge only see commits, and
@@ -569,7 +585,7 @@ machine-readable view.
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
 | What agents left for later | `follow-up list --json` |
-| Run the DoD checks | `item check S-12 --json` |
+| Run the DoD checks, once before you finish | `item check S-12 --json` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |

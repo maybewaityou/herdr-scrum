@@ -260,6 +260,7 @@ pub(super) fn request(
     } else {
         FirstStep::Asking
     };
+    checks::give_up_stopped(store, board, item)?;
     let review = store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
     let stopped = review.step == AutoReviewStep::Stopped;
     Ok(stopped.then(|| Notice::stopped(&item.key, &review)))
@@ -599,7 +600,7 @@ pub(super) fn cancel_after_approval(store: &mut Store, item: &Item) -> anyhow::R
     }
 }
 
-/// Go on with an item whose checks the human has just run themselves.
+/// Go on with an item whose checks somebody has just run themselves.
 pub fn after_checks_by_hand(
     store: &mut Store,
     herdr: &Herdr,

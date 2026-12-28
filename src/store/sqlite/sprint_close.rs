@@ -4,6 +4,7 @@ use jiff::ZonedDateTime;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+use super::checks::end_checks;
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item};
 use super::metrics::SprintWork;
@@ -245,6 +246,8 @@ impl Store {
             )?;
             if status == Status::Review {
                 end_review_visit(&tx, item_id, &now, "closed by sprint close")?;
+            } else {
+                end_checks(&tx, item_id, "closed by sprint close")?;
             }
             leave_start_queue(&tx, item_id)?;
             carryover_keys.push(key);

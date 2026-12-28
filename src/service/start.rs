@@ -23,6 +23,7 @@ use super::boot::{Boot, close_waiting, is_waiting};
 use super::completion::{follow_up_section, report_instructions, review_section};
 use super::dod::{PassedChecks, head};
 use super::finalize::own_command;
+use super::finish_steps::Finish;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
 use super::refusal::{NotStartable, Refusal};
@@ -54,6 +55,8 @@ pub struct StartOptions {
     pub language: AgentLanguage,
     /// Definition of Done entries briefed to the agent.
     pub dod: Vec<DodItem>,
+    /// Whether a Finalizer merges what is accepted.
+    pub finalizer: bool,
     /// Start even while the item's dependencies are unfinished.
     pub force: bool,
 }
@@ -70,6 +73,7 @@ impl Default for StartOptions {
             prompt_template: None,
             language: AgentLanguage::English,
             dod: Vec::new(),
+            finalizer: false,
             force: false,
         }
     }
@@ -96,6 +100,7 @@ impl StartOptions {
                 .context("load start prompt template")?,
             language: config.agent_language(),
             dod: config.dod_for(&board.slug).items.clone(),
+            finalizer: config.finalize_for(&board.slug).agent.is_some(),
             force: false,
         })
     }
@@ -383,6 +388,7 @@ fn launch(
         .as_deref()
         .map(|branch| base_branch_for_start(repo, item, branch, options.base_branch.as_deref()))
         .transpose()?;
+    let steps = finish_steps(board, item, effective_mode, base_branch.as_deref(), options);
     let setup = branch.as_ref().and(options.setup.command.clone());
     let herdr = Herdr::new();
 
@@ -408,7 +414,7 @@ fn launch(
                     .prompt_template
                     .as_deref()
                     .unwrap_or_else(|| default_prompt_template(&options.language)),
-                effective_mode,
+                &steps,
                 &options.language,
                 &options.dod,
                 &rework_section(store, item, rework, &options.language)?,
@@ -532,7 +538,7 @@ fn launch(
             .prompt_template
             .as_deref()
             .unwrap_or_else(|| default_prompt_template(&options.language)),
-        effective_mode,
+        &steps,
         &options.language,
         &options.dod,
         &reworks,
@@ -2055,14 +2061,11 @@ pub(super) fn item_label(item: &Item) -> String {
     label
 }
 
-/// Built-in task brief. Placeholders are expanded by `build_prompt`.
+/// Built-in task brief. Placeholders are expanded by
+/// [`build_prompt_with_dod`].
 ///
-/// `{commit_instructions}` expands to a commit step only in `worktree` mode:
-/// there the reviewer diff and the finalize merge read the item's branch, so
-/// uncommitted work is invisible. `shared` and `per-item` work in the board's
-/// checkout, where the reviewer reads the working tree and finalize has no
-/// branch to merge, so a commit is optional (and forcing one could sweep in
-/// another item's in-flight changes).
+/// `{commit_instructions}` expands to the steps of [`Finish`], which only
+/// `worktree` mode has.
 pub const DEFAULT_PROMPT_TEMPLATE: &str = "\
 You are working on Scrum item {key}: {title}\n\n\
 Type: {kind}\n\
@@ -2118,35 +2121,20 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "report_instructions",
 ];
 
-/// Commit step that `worktree` mode must always carry.
-///
-/// The reviewer diff and the finalize merge read the item's branch, so an
-/// uncommitted implementation is invisible to both. The built-in template
-/// inserts it through `{commit_instructions}`; a custom template that omits
-/// the placeholder still gets it appended (see [`build_prompt_with_dod`]).
-const WORKTREE_COMMIT_INSTRUCTION: &str = "\
-- Commit the completed work on the item's branch with a clear message; the review and finalize merge are based on commits, not the working tree. Stage only files that belong to this item.\n";
-
-const WORKTREE_COMMIT_INSTRUCTION_ZH: &str = "\
-- 用清晰的提交信息把已完成的工作提交到该工作项的分支上；审核与终结合并基于提交而非工作区。只暂存属于该工作项的文件。\n";
-
-pub(super) fn worktree_commit_instruction(language: &AgentLanguage) -> &'static str {
-    if language.is_chinese() {
-        WORKTREE_COMMIT_INSTRUCTION_ZH
-    } else {
-        WORKTREE_COMMIT_INSTRUCTION
-    }
-}
-
-#[cfg(test)]
-fn build_prompt(
+/// The steps of [`Finish`] for an agent that works on `item` as `options` say.
+pub(super) fn finish_steps(
+    board: &Board,
     item: &Item,
-    repo_root: &str,
-    template: &str,
     mode: WorkspaceMode,
-    language: &AgentLanguage,
-) -> String {
-    build_prompt_with_dod(item, "demo", repo_root, template, mode, language, &[], "")
+    base_branch: Option<&str>,
+    options: &StartOptions,
+) -> Vec<String> {
+    let finish = Finish {
+        mode,
+        dod: &options.dod,
+        merged_into: base_branch.filter(|_| options.finalizer),
+    };
+    finish.steps(&own_command(), &board.slug, &item.key, &options.language)
 }
 
 /// The `{definition_of_done}` section: a heading plus checklist, or empty
@@ -2171,7 +2159,7 @@ fn build_prompt_with_dod(
     board_slug: &str,
     repo_root: &str,
     template: &str,
-    mode: WorkspaceMode,
+    finish_steps: &[String],
     language: &AgentLanguage,
     dod: &[DodItem],
     rework_section: &str,
@@ -2185,10 +2173,6 @@ fn build_prompt_with_dod(
         .points
         .map(|points| points.to_string())
         .unwrap_or_else(|| none.to_string());
-    let commit_instructions = match mode {
-        WorkspaceMode::Worktree => worktree_commit_instruction(language),
-        WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
-    };
     let report = report_instructions(&own_command(), board_slug, &item.key, language);
     let values = [
         ("key", item.key.clone()),
@@ -2205,7 +2189,7 @@ fn build_prompt_with_dod(
             "acceptance",
             item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
-        ("commit_instructions", commit_instructions.to_string()),
+        ("commit_instructions", finish_steps.concat()),
         ("rework_reasons", rework_section.to_string()),
         ("definition_of_done", dod_brief_section(dod, language)),
         ("report_instructions", report.clone()),
@@ -2225,17 +2209,19 @@ fn build_prompt_with_dod(
         prompt.push_str(&dod_section);
     }
     // A custom brief is otherwise authoritative, but dropping the commit step
-    // in worktree mode would make the item impossible to review or merge. The
-    // check is on the expanded prompt so placing the placeholder (or writing
-    // the exact instruction) never duplicates it.
-    let commit_instruction = worktree_commit_instruction(language);
-    if mode == WorkspaceMode::Worktree && !prompt.contains(commit_instruction) {
+    // in worktree mode would make the item impossible to review or merge, and
+    // without the others its checks run twice. The check is on the expanded
+    // prompt so placing the placeholder (or writing the exact instruction)
+    // never duplicates one.
+    let left_out = finish_steps.iter().filter(|step| !prompt.contains(*step));
+    let left_out: String = left_out.map(String::as_str).collect();
+    if !left_out.is_empty() {
         prompt.push_str(if language.is_chinese() {
             "\n提交要求：\n"
         } else {
             "\nCommit requirement:\n"
         });
-        prompt.push_str(commit_instruction);
+        prompt.push_str(&left_out);
     }
     // Without these steps the board could not tell a finished agent from one
     // that stopped to ask a question.
@@ -2285,7 +2271,7 @@ pub(super) fn expand_prompt_template(template: &str, values: &[(&str, String)]) 
     output
 }
 
-/// Placeholder names in `template` that `build_prompt` does not expand.
+/// Placeholder names in `template` that [`build_prompt_with_dod`] does not expand.
 pub fn unknown_prompt_placeholders(template: &str) -> Vec<String> {
     let mut unknown = Vec::new();
     let mut rest = template;
@@ -2344,6 +2330,21 @@ mod tests {
             base_branch: None,
             goal_item: false,
         }
+    }
+
+    fn build_prompt(
+        item: &Item,
+        repo_root: &str,
+        template: &str,
+        mode: WorkspaceMode,
+        language: &AgentLanguage,
+    ) -> String {
+        let options = StartOptions {
+            language: language.clone(),
+            ..StartOptions::default()
+        };
+        let steps = finish_steps(&board(), item, mode, None, &options);
+        build_prompt_with_dod(item, "demo", repo_root, template, &steps, language, &[], "")
     }
 
     #[test]
@@ -2442,6 +2443,42 @@ mod tests {
         );
         assert_eq!(prompt.matches("Commit the completed work").count(), 1);
         assert!(!prompt.contains("Commit requirement:"));
+    }
+
+    /// Whatever a template has of the steps already is not said twice.
+    #[test]
+    fn every_worktree_brief_has_each_step_before_the_report_once() {
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            let options = StartOptions {
+                language: language.clone(),
+                dod: vec![DodItem {
+                    text: "tests pass".to_string(),
+                    check: Some("cargo test".to_string()),
+                }],
+                finalizer: true,
+                ..StartOptions::default()
+            };
+            let steps = |mode| finish_steps(&board(), &item(), mode, Some("main"), &options);
+            let worktree = steps(WorkspaceMode::Worktree);
+            assert_eq!(worktree.len(), 4);
+            let written_out = format!("Do {{key}}.\n{}", worktree[1]);
+            let built_in = default_prompt_template(&language);
+            let placed = "Do {key}.\n{commit_instructions}";
+            for template in [built_in, placed, "Do {key}.", &written_out] {
+                let brief = |steps: &[String]| {
+                    let (item, dod) = (item(), &options.dod);
+                    build_prompt_with_dod(
+                        &item, "demo", "/repo", template, steps, &language, dod, "",
+                    )
+                };
+                let prompt = brief(&worktree);
+                for step in &worktree {
+                    assert_eq!(prompt.matches(step).count(), 1, "{step} in {prompt}");
+                }
+                let shared = brief(&steps(WorkspaceMode::Shared));
+                assert!(!shared.contains("item check"), "{shared}");
+            }
+        }
     }
 
     #[test]
@@ -2984,7 +3021,7 @@ mod tests {
                 "demo",
                 "/repo",
                 template,
-                WorkspaceMode::Shared,
+                &[],
                 language,
                 &[],
                 &rework_brief_section(reworks, None, language),

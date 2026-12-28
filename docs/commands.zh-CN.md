@@ -36,7 +36,7 @@ herdr-scrum item move S-1 review
 herdr-scrum item move S-1 review --summary "加了重试;测试通过"   # Completion Report
 herdr-scrum item move S-1 review --summary-file -   # 从标准输入读取总结
 herdr-scrum item move S-1 review --summary "..." --follow-up "超过 1 GB 的上传很慢"
-herdr-scrum item check S-1              # 在 Review 中运行完成定义的校验
+herdr-scrum item check S-1              # 运行完成定义的校验(In Progress 或 Review)
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1

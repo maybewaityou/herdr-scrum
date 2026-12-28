@@ -1,5 +1,5 @@
-//! Check rounds: runs of an item's Definition of Done checks while it is in
-//! Review, normally started by Automatic Review.
+//! Check rounds: runs of an item's Definition of Done checks, started by its agent
+//! before it reports, by Automatic Review or by a human.
 
 use serde::Serialize;
 

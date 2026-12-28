@@ -150,7 +150,7 @@ pub enum ItemCommand {
     StartQueued(ItemStartQueuedArgs),
     /// Request, record or inspect an independent agent review
     Review(ItemReviewArgs),
-    /// Run the Definition of Done checks of a Review item
+    /// Run the Definition of Done checks of an item that is In Progress or in Review
     Check(ItemCheckArgs),
     /// Merge, clean up and accept a Review item into Done
     Finalize(ItemFinalizeArgs),
