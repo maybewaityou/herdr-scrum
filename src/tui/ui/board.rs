@@ -2364,6 +2364,36 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_item_that_a_filter_finds_in_another_column_is_on_the_screen() {
+        for (width, show_details) in [(60, false), (80, false), (80, true), (200, true)] {
+            let mut view = long_column();
+            view.show_details = show_details;
+            view.toggle_cancelled();
+            view.toggle_archived();
+            let mut found = view.items[0].clone();
+            (found.id, found.key) = (31, "S-31".to_string());
+            found.status = Status::Review;
+            view.items.push(found);
+            column_rows(&view, width, READY);
+
+            view.edit_filter(|filter| filter.push_str("s-31"));
+            let rows = column_rows(&view, width, 4);
+            assert!(rows[0].starts_with("▸ S-31"), "{width}: {rows:#?}");
+
+            // Among all the others again, further down than the column is high.
+            let mut view = long_column();
+            view.show_details = show_details;
+            view.selected_row = 0;
+            column_rows(&view, width, READY);
+            view.edit_filter(|filter| filter.push_str("s-28"));
+            view.clear_filter();
+            let rows = column_rows(&view, width, READY);
+            let selected = rows.iter().any(|row| row.starts_with("▸ S-28"));
+            assert!(selected, "{width}: {rows:#?}");
+        }
+    }
+
+    #[test]
     fn a_click_after_scrolling_selects_the_card_under_the_pointer() {
         // Scrolled down, then up a little, and again without the selection.
         let mut view = uneven_column();

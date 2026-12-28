@@ -268,8 +268,16 @@ within about 250 ms. What is written while it reloads is shown right after that.
 
 `/` filters by key, title, description, acceptance, external ref, agent or label; Enter
 or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
-the selected item stays selected. If no item in the view matches, the board says so,
-with the key that clears the filter.
+the selected item stays selected.
+
+With every change of the text, the selected item stays selected as long as it matches.
+Otherwise the first match in its column is selected, or if there is none, the first match
+in the leftmost column that has one. So if only S-11 matches, `/`, `S-11`, Enter and Enter
+again open its details, whichever column it is in.
+
+If no item in the view matches, none is selected, and the board says so, with the key that
+clears the filter. When you clear it, the item you had selected before you typed the filter
+is selected again.
 
 ## Details
 

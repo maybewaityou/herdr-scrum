@@ -459,6 +459,9 @@ pub struct BoardView {
     pub dependencies: HashMap<i64, Vec<i64>>,
     pub filter: String,
     pub filter_mode: bool,
+    /// The column that the human was in before the filter being typed selected
+    /// anything. See [`Self::start_filter`].
+    pub filter_home: usize,
     /// Show the Cancelled column (hidden by default).
     pub show_cancelled: bool,
     /// Show the Archived column (hidden by default).
@@ -1092,31 +1095,55 @@ impl BoardView {
     /// Show all items again. The selected one stays selected, although it is
     /// usually in another row then.
     pub fn clear_filter(&mut self) {
-        let selected = self.selected_item().map(|item| item.id);
         self.edit_filter(String::clear);
-        if let Some(row) = self
-            .items_in_column(self.selected_col)
-            .iter()
-            .position(|item| Some(item.id) == selected)
-        {
-            self.selected_row = row;
-        }
-        self.clamp_details_scroll();
     }
 
+    /// Begin to type a new filter.
+    pub fn start_filter(&mut self) {
+        self.edit_filter(String::clear);
+        self.filter_mode = true;
+        self.set_filter_home();
+    }
+
+    /// What is selected now is the human's choice, and not only what the filter found
+    /// so far. The selection returns to it from a filter that finds nothing.
+    fn set_filter_home(&mut self) {
+        self.remember_selected();
+        self.filter_home = self.selected_col;
+    }
+
+    /// Change the text of the filter. The selected item stays selected if it still
+    /// matches. Otherwise it is the first match in its column, or else in the first
+    /// column that has one. The columns show what is found from the top.
     pub fn edit_filter(&mut self, edit: impl FnOnce(&mut String)) {
         let before = self.filter.clone();
+        let mut selected = self.selected_item().map(|item| item.id);
         edit(&mut self.filter);
-        if self.filter != before {
-            self.filter_changed();
+        if self.filter == before {
+            return;
         }
-    }
 
-    /// Keep the selection inside its column after the filter has changed. The
-    /// columns show what is found from the top.
-    pub fn filter_changed(&mut self) {
+        let columns = self.columns();
+        if selected.is_none() {
+            // The filter before found nothing, so it is what was selected before that.
+            let column = columns.get(self.selected_col);
+            selected = column.and_then(|column| self.last_selected.get(column).copied());
+        }
+        let found = std::iter::once(self.selected_col)
+            .chain(0..columns.len())
+            .map(|column| (column, self.items_in_column(column)))
+            .find(|(_, items)| !items.is_empty())
+            .map(|(column, items)| {
+                let row = items.iter().position(|item| Some(item.id) == selected);
+                (column, row.unwrap_or(0))
+            });
+        let nothing = if self.filter_mode {
+            (self.filter_home, 0)
+        } else {
+            (self.selected_col, 0)
+        };
+        (self.selected_col, self.selected_row) = found.unwrap_or(nothing);
         self.column_scroll.get_mut().clear();
-        self.clamp_selection();
         self.clamp_details_scroll();
     }
 
@@ -1129,6 +1156,9 @@ impl BoardView {
         self.selected_col = column;
         self.selected_row = row;
         self.clamp_selection();
+        if self.filter_mode {
+            self.set_filter_home();
+        }
         self.clamp_details_scroll();
     }
 
@@ -1139,14 +1169,14 @@ impl BoardView {
         }
     }
 
+    /// Without a selected item, the filter hides the whole column, and what was
+    /// selected before is still remembered.
     fn remember_selected(&mut self) {
-        let Some(column) = self.columns().get(self.selected_col).copied() else {
-            return;
-        };
-        match self.selected_item().map(|item| item.id) {
-            Some(id) => self.last_selected.insert(column, id),
-            None => self.last_selected.remove(&column),
-        };
+        let column = self.columns().get(self.selected_col).copied();
+        let selected = self.selected_item().map(|item| item.id);
+        if let (Some(column), Some(id)) = (column, selected) {
+            self.last_selected.insert(column, id);
+        }
     }
 
     /// The row of the item selected last in a column, or where it would be while the
