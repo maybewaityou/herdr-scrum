@@ -89,7 +89,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points and a split; `--apply` writes it |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -167,10 +167,10 @@ that a human has not queued.
   object of a plain start, and one that waits is `{"key", "queued_start"}`; several keys give
   an array in the order of the command. The command waits for the starts that begin at once
   and exits with an error if one of them fails.
-- `queued_start` in `item show --json`, and of every item in `item list --json`, is `null` or
-  has `agent`, `agent_args`, `herdr_socket`, `queued_at`, `starting_since` (`null` until its
-  agent is being started), `waits_for` (keys that are not Done) and `ahead` (the items before
-  it that could take the next place).
+- `queued_start` in `item show --json`, and of every item in `item list --json` and
+  `sprint current --json`, is `null` or has `agent`, `agent_args`, `herdr_socket`,
+  `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
+  that are not Done) and `ahead` (the items before it that could take the next place).
 - With `--dry-run` nothing is started or queued.
 - `item unqueue` leaves the item in Ready; `--json` prints `[{"key", "was_starting"}]`. The
   item also leaves the queue when it leaves Ready, is archived, or is started without
@@ -491,6 +491,9 @@ Starting, scheduling, editing, closing or cancelling a sprint is a human decisio
   "next_sprint": { "name": "sprint-2", "state": "planned", ... }
 }
 ```
+
+Every item has the same fields as in `item list --json`, with its
+[`queued_start`](#start-queue).
 
 When no sprint is active, `sprint` is `null`, `last_sprint` and `next_sprint`
 may be populated, and `items` is omitted. `sprint edit` rejects closed
@@ -1056,9 +1059,8 @@ wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
 TUI applied first. `--capture` records recent agent output for every item whose
-status changed (`agent_output` event, 2 KB cap). It ends after a poll in which nobody
-reads its output any more. Agents should not run `--watch` and should not poll `sync` in
-a loop.
+status changed (`agent_output` event, 2 KB cap). It ends when nobody reads its output any
+more, also while idle. Agents should not run `--watch` and should not poll `sync` in a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
 them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the

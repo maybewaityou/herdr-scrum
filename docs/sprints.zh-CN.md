@@ -123,7 +123,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;在 CLI 中可用 `--force` 绕过并记录 `dor_bypassed` 事件。
 
-`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点,并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅)。采纳后验收标准与点数会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
+`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点,并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准与点数会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
 
 `item estimate KEY [--runs 3]` 让多个相互独立的规划器会话给出斐波那契估点,展示每个结果、范围与中位数,并在分歧超过一个台阶时提示。它从不写入点数;由你用 `item edit KEY --points N` 决定。
 
