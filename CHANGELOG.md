@@ -275,6 +275,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 - The selected card is highlighted as a whole, from one border of its column to the other.
   Only the text had the background, so its edge was ragged.
+- The lists in overlays highlight the selected entry in the same way, in all of its lines:
+  the move menus, the boards, the sprint history, the dependencies, the choices in forms, the
+  follow-ups and the action items of the Retrospective. The text keeps its colours, such as
+  the yellow of `your turn`, and `▸` marks the entry in the last two as well, which had `›`
+  and no background.
 - `item list` says which items are in the start queue: the new column `START` has `queued`, or
   `starting` while the agent is being started, and every item in `--json` has the
   `queued_start` of `item show --json`. `item list --ready` leaves these items out, because an
