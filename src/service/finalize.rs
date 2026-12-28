@@ -10,7 +10,7 @@ use crate::config::{AgentLanguage, Config, FinalizeSettings};
 use crate::domain::{
     Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, Status, short_commit,
 };
-use crate::herdr::{Herdr, WorktreeEntry};
+use crate::herdr::{Herdr, WRITE_TIMEOUT, WorktreeEntry};
 use crate::process;
 use crate::service::auto_review::{self, tab::Alive};
 use crate::service::board_pane::{close_tab, close_workspace};
@@ -26,8 +26,16 @@ use crate::service::start::{
 use crate::service::worktree::{hold_worktrees, started_base_branch};
 use crate::store::{NewFinalize, NewMerge, Store, StoreError};
 
-/// How long the worktree of a merged item waits for those that others create.
-const REMOVAL_LIMIT: Duration = Duration::from_secs(30);
+/// How long the worktree of a merged item waits for one that somebody else creates.
+///
+/// Longer than Herdr may take for that. A removal that does not wait until the end can make
+/// the creation fail, and an item of the Start Queue then loses its place.
+///
+/// Less than two minutes, with some time left for the rest of `item finalize finish`: an
+/// agent runs it, and the tool that it does that with often stops a command after two
+/// minutes.
+const REMOVAL_LIMIT: Duration = WRITE_TIMEOUT.saturating_add(Duration::from_secs(10));
+const _: () = assert!(REMOVAL_LIMIT.as_secs() < 120);
 
 /// Options for starting a finalizer agent.
 #[derive(Debug, Clone)]
