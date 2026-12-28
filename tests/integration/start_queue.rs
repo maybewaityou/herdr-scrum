@@ -178,7 +178,8 @@ fn an_item_starts_by_itself_once_what_it_builds_on_is_done() {
     let finish = ["item", "finalize", "finish", "S-1", "--token", token];
     let finished = queue.board.ok(&finish);
     let next = "S-2: its turn to be started; starting it from tab ";
-    assert!(finished.contains(next), "{finished}");
+    let (_, tab) = finished.split_once(next).expect(&finished);
+    let tab = tab.lines().next().expect("a tab");
     // Others come by while the tab opens.
     queue.everybody_syncs();
     assert_eq!(queue.turns(), ["S-2"]);
@@ -193,12 +194,10 @@ fn an_item_starts_by_itself_once_what_it_builds_on_is_done() {
     assert_eq!(queue.board.prompts("scrum-demo-s-2").len(), 1);
 
     // The tab has done its work, and nobody does it again.
-    let tab = queue.board.closed();
+    let closed = || queue.board.closed().lines().filter(|it| *it == tab).count();
+    assert_eq!(closed(), 0);
     queue.board.ok(&["sync"]);
-    assert_eq!(
-        queue.board.closed().lines().count(),
-        tab.lines().count() + 1
-    );
+    assert_eq!(closed(), 1, "{tab}: {}", queue.board.closed());
     let again = text(queue.board.shell(&command).output().expect("run"));
     assert!(
         again.contains("S-2 is not to be started any more"),
