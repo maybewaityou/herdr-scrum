@@ -86,7 +86,8 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         | Modal::SprintForm
         | Modal::SprintEditForm
         | Modal::PendingCloseSprint
-        | Modal::EventPrompt => Nothing,
+        | Modal::EventPrompt
+        | Modal::Deleted => Nothing,
     }
 }
 

@@ -174,6 +174,10 @@ such as `other boards: 2 (o)`.
 - Only the board on the screen looks after its agents. The others are like closed boards:
   what their agents do arrives through the plugin's event hook, and Automatic Review goes
   on there with the [background timer](facilitator-and-notifications.md#background-timer).
+- If somebody [deletes](commands.md#delete-a-board) the board that is open, the window says
+  so within a moment. It shows nothing of the board any more, changes nothing and leaves its
+  agents alone. `o` or Enter lists the other boards, `q` or Esc quits. Text in an open form
+  is gone as well.
 
 ## Keys
 

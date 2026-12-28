@@ -75,8 +75,8 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         }
         Some(in_use @ StoreError::BoardInUse { .. }) => {
             return Some(format!(
-                "{in_use}\nwait until that is over, or end it first with `item unlink`, \
-                 `item review cancel`, `item finalize cancel` or `item unqueue`"
+                "{in_use}\nwait until that is over, or end it first: close the editor, or use \
+                 `item unlink`, `item review cancel`, `item finalize cancel` or `item unqueue`"
             ));
         }
         _ => {}

@@ -154,6 +154,10 @@ impl App {
             self.should_quit = true;
             return;
         }
+        // The key was meant for what is on the screen, which is gone now.
+        if self.notice_deleted_boards() {
+            return;
+        }
         // What the last action came to has been read by now.
         self.view.clear_status();
         // Esc closes a form, and it is easily pressed after typing. So the first one
@@ -199,6 +203,7 @@ impl App {
             Some(Modal::SprintHistory) => self.key_sprint_history(code),
             Some(Modal::Boards) => self.key_boards(code),
             Some(Modal::EventPrompt) => self.key_event_prompt(code),
+            Some(Modal::Deleted) => self.key_deleted(code),
             None => self.key_board(code, modifiers),
         }
     }

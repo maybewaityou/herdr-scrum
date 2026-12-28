@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use super::file_lock::FileLock;
 use super::sprint_events::file_stem;
 use crate::config;
-use crate::domain::{Board, Item};
+use crate::domain::{Board, Item, Sprint};
 use crate::process;
+use crate::store::{ItemFilter, SprintFilter, Store};
 
 /// Starts each line that herdr-scrum writes above the text. No line needs another one,
 /// so whatever the human does to them, nothing of the text is taken for a notice.
@@ -71,6 +72,79 @@ pub fn unsaved_items(root: &Path, board: &Board, items: &[Item]) -> HashMap<i64,
         })
     });
     kept.collect()
+}
+
+/// What the notes of a Retrospective are called: the name of their text on the board, and
+/// what the human reads.
+pub fn retro_text(sprint: &Sprint) -> (String, String) {
+    let name = format!("retro-{}", sprint.id);
+    (name, format!("the retrospective of {}", sprint.name))
+}
+
+/// The text of something on a board that is about to be deleted. Nobody can edit it until
+/// this is dropped.
+#[derive(Debug)]
+pub struct HeldText {
+    /// What the human edited, such as the key of an item.
+    pub what: String,
+    dir: PathBuf,
+    /// `None` if nothing was written yet.
+    file: Option<PathBuf>,
+    _lock: FileLock,
+}
+
+impl HeldText {
+    /// The path as a shell abbreviates it. `None` if there is nothing to lose.
+    pub fn shown_path(&self) -> Option<String> {
+        self.file.as_deref().map(below_home)
+    }
+
+    pub fn delete(self) -> anyhow::Result<()> {
+        let context = || format!("delete {}", self.dir.display());
+        fs::remove_dir_all(&self.dir).with_context(context)
+    }
+}
+
+/// Take hold of the texts of a board, those of archived items included. The others are
+/// open in an editor: what these are is the second part.
+///
+/// The name of a directory does not tell its board: `demo-2-S-1` belongs to `demo-2` and
+/// not to `demo`. So this looks for the directory of each thing on the board.
+pub(super) fn hold_texts(
+    root: &Path,
+    store: &Store,
+    board: &Board,
+) -> anyhow::Result<(Vec<HeldText>, Vec<String>)> {
+    let everything = ItemFilter {
+        status: None,
+        sprint: SprintFilter::All,
+        include_archived: true,
+    };
+    let items = store.list_items(board.id, everything)?.into_iter();
+    let items = items.map(|item| (item.key.clone(), item.key));
+    let sprints = store.list_sprints(board.id)?;
+    let mut held = Vec::new();
+    let mut open = Vec::new();
+    for (name, what) in items.chain(sprints.iter().map(retro_text)) {
+        let (dir, file) = place(root, board, &name);
+        let context = || format!("open {}", dir.display());
+        let locked = match File::open(&dir) {
+            Ok(opened) => FileLock::try_exclusive(opened),
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(context),
+        };
+        match locked {
+            Ok(lock) => held.push(HeldText {
+                what,
+                file: file.exists().then_some(file),
+                dir,
+                _lock: lock,
+            }),
+            Err(TryLockError::WouldBlock) => open.push(what),
+            Err(TryLockError::Error(error)) => return Err(error).with_context(context),
+        }
+    }
+    Ok((held, open))
 }
 
 fn below_home(path: &Path) -> String {
@@ -341,7 +415,6 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::domain::{ItemKind, NewItem};
-    use crate::store::Store;
 
     fn board() -> Board {
         let mut store = Store::open_in_memory().expect("store");
@@ -350,6 +423,27 @@ mod tests {
 
     fn open(root: &Path, current: &str) -> anyhow::Result<UnsavedText> {
         UnsavedText::open(root, &board(), "S-1", "S-1", current)
+    }
+
+    fn new_item(title: &str) -> NewItem {
+        NewItem {
+            kind: ItemKind::Task,
+            title: title.to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        }
     }
 
     fn left_in(root: &Path) -> usize {
@@ -409,25 +503,7 @@ mod tests {
         let mut store = Store::open_in_memory().expect("store");
         let board = store.get_or_create_board("demo", "Demo", None).unwrap();
         for title in ["first", "second"] {
-            let new = NewItem {
-                kind: ItemKind::Task,
-                title: title.to_string(),
-                description: None,
-                acceptance: None,
-                priority: 3,
-                points: None,
-                labels: Vec::new(),
-                external_ref: None,
-                workspace_id: None,
-                pane_id: None,
-                tab_id: None,
-                agent_name: None,
-                due_on: None,
-                estimate_minutes: None,
-                spent_minutes: None,
-                goal_item: false,
-            };
-            store.create_item(board.id, &new, None).unwrap();
+            store.create_item(board.id, &new_item(title), None).unwrap();
         }
         let items: Vec<Item> = ["S-1", "S-2"]
             .map(|key| store.get_item(board.id, key).unwrap().unwrap())
@@ -449,6 +525,66 @@ mod tests {
         assert_eq!(found(), kept(Some("disk full")));
         open(root.path(), "old").unwrap().saved();
         assert!(found().is_empty());
+    }
+
+    #[test]
+    fn a_board_has_the_texts_of_its_items_and_sprints_and_no_others() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let boards = ["demo", "demo-2"].map(|slug| {
+            let board = store.get_or_create_board(slug, slug, None).unwrap();
+            for title in ["first", "second", "third"] {
+                store
+                    .create_item(board.id, &new_item(title), None)
+                    .expect("item");
+            }
+            let sprint = store.start_sprint(board.id, "s1", 7, None).expect("sprint");
+            (board, sprint)
+        });
+        let demo = &boards[0].0;
+        store.archive_item(demo.id, "S-2").expect("archive");
+        let write = |board: &Board, name: &str, editor: &str| {
+            let mut edit = UnsavedText::open(root.path(), board, name, name, "old").unwrap();
+            let _ = edit.edit(editor, "old", None);
+            edit
+        };
+        for (board, sprint) in &boards {
+            for name in ["S-1", "S-2", &retro_text(sprint).0] {
+                drop(write(board, name, "printf new >"));
+            }
+        }
+        // Nothing is written there yet, and this one is no more on the board.
+        fs::create_dir(root.path().join("demo-S-3")).expect("mkdir");
+        drop(write(demo, "S-9", "printf new >"));
+
+        let (held, open) = hold_texts(root.path(), &store, demo).expect("texts");
+        assert_eq!(open, [""; 0]);
+        let found: Vec<_> = held
+            .iter()
+            .map(|text| (text.what.as_str(), text.shown_path().is_some()))
+            .collect();
+        let expected = [
+            ("S-1", true),
+            ("S-2", true),
+            ("S-3", false),
+            ("the retrospective of s1", true),
+        ];
+        assert_eq!(found, expected);
+        // Nobody can go on with them now.
+        assert!(UnsavedText::open(root.path(), demo, "S-1", "S-1", "old").is_err());
+        assert_eq!(left_in(root.path()), 8);
+        for text in held {
+            text.delete().expect("delete");
+        }
+        // Those of the other board, and the one of nobody.
+        assert_eq!(left_in(root.path()), 4);
+
+        let edit = write(&boards[1].0, "S-1", "true");
+        let (held, open) = hold_texts(root.path(), &store, &boards[1].0).expect("texts");
+        assert_eq!((held.len(), open), (2, vec!["S-1".to_string()]));
+        drop((held, edit));
+        let (held, open) = hold_texts(root.path(), &store, &boards[1].0).expect("texts");
+        assert_eq!((held.len(), open.len()), (3, 0));
     }
 
     #[test]

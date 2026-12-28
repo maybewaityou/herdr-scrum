@@ -14,7 +14,7 @@ use crate::service::retro::{
     improvement_items, is_open, request_draft, retro_doc_path, write_retro,
 };
 use crate::service::sprint_events::{DocumentOutcome, event_sprint};
-use crate::service::{Unsaved, UnsavedText, editor_command, planner_cwd, run_editor};
+use crate::service::{Unsaved, UnsavedText, editor_command, planner_cwd, retro_text, run_editor};
 use crate::store::Store;
 use crate::tui::ui::padded;
 
@@ -106,8 +106,7 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             if path.exists() && !args.force {
                 return Err(exists());
             }
-            let name = format!("retro-{}", sprint.id);
-            let what = format!("the retrospective of {}", sprint.name);
+            let (name, what) = retro_text(&sprint);
             let mut edit = UnsavedText::open(&unsaved_dir(), &board, &name, &what, "")?;
             let notes = edit_notes(&mut edit, &path, || {
                 draft_notes(&store, ctx.config, &board, &sprint)

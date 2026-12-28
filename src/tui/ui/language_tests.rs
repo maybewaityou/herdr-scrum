@@ -669,6 +669,9 @@ fn overlays(screens: &mut Screens) {
             view.boards[0].overview.sprint = None;
         });
     }
+    screens.overlay(Modal::Deleted, "without another board", |view| {
+        view.boards.clear();
+    });
     for modal in MODALS {
         screens.overlay(modal, "as it opens", |_| {});
         // Here it can be scrolled.

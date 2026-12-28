@@ -120,6 +120,60 @@ fn the_header_counts_what_waits_on_other_boards() {
     board.wait_until("over", |shown| !shown.contains('⚠'));
 }
 
+/// Another repository gets the id of the deleted board, and with it items of the same keys.
+#[test]
+fn a_window_says_that_its_board_is_deleted_and_goes_on_with_another() {
+    let mut board = Screen::open("");
+    board.wait_to_see("first");
+    board.scrum(&["boards", "delete", "project", "--yes", "--json"]);
+    board.wait_to_see("project has been deleted");
+    board.wait_to_see("There is no other board.");
+    let shown = board.shown();
+    assert!(!shown.contains("Backlog"), "{shown}");
+
+    let new = board.scrum_in("web", &["item", "new", "a new page", "--json"]);
+    assert_eq!((&new["key"], &new["board_id"]), (&"S-1".into(), &1.into()));
+    board.wait_to_see("o/⏎ Other boards");
+    // These would mark the new item and archive it.
+    board.send(" A");
+    board.send("o");
+    board.wait_to_see("▸ web");
+    let shown = board.shown();
+    assert!(!shown.contains("a new page"), "{shown}");
+    board.send("\r");
+    board.wait_to_see("switched to web");
+    board.wait_to_see("a new page");
+    let item = board.scrum_in("web", &["item", "show", "S-1", "--json"]);
+    assert_eq!(item["item"]["archived_at"], json!(null));
+
+    board.scrum_in("web", &["boards", "delete", "web", "--yes", "--json"]);
+    board.wait_to_see("web has been deleted");
+    board.send("q");
+    board.wait_for_the_end();
+}
+
+/// The next command in the repository makes a new board, with the same id and slug and
+/// mostly in the same second.
+#[test]
+fn a_new_board_of_the_same_repository_is_not_taken_for_the_deleted_one() {
+    let mut board = Screen::open("");
+    board.wait_to_see("first");
+    let identity = |board: &Screen| {
+        let boards = board.scrum(&["boards", "--json"]);
+        json!([boards[0]["id"], boards[0]["slug"]])
+    };
+    let before = identity(&board);
+    board.scrum(&["boards", "delete", "project", "--yes", "--json"]);
+    board.scrum(&["item", "new", "a second one", "--json"]);
+    assert_eq!(identity(&board), before);
+
+    board.wait_to_see("project has been deleted");
+    let shown = board.shown();
+    assert!(!shown.contains("a second one"), "{shown}");
+    switch(&mut board, "project");
+    board.wait_to_see("a second one");
+}
+
 #[test]
 fn boards_prints_how_every_board_stands() {
     let temp = tempfile::tempdir().expect("tempdir");
