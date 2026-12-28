@@ -59,8 +59,9 @@ waits for, and confirming it queues those. Nothing is ever started that you have
   limit, run `item start` without `--queue`.
 - The first in the queue starts first: in the order of the command, or on the board from top
   to bottom. One that still waits for a dependency lets later ones pass.
-- The card, the details and `item show` say `queued to start · waits for S-1`, `· waits for
-  room, 2 ahead` or `· next once In Progress has room`. In `item show --json` that is
+- The details and `item show` say `queued to start · waits for S-1`, `· waits for room, 2
+  ahead` or `· next once In Progress has room`. The card has less room and says `starts after
+  S-1`, `start queue · 2 ahead` or `start queue · next`. In `item show --json` that is
   `queued_start`. The item stays Ready, and it is not [your turn](board.md#your-turn).
 - Marked items that are in the queue already do not stand in the way of the others: the
   dialog lists them with what they wait for, and confirming it leaves them and their agents
@@ -377,10 +378,10 @@ from. The board shows the state of all of them.
 
 An item in the [merge queue](review-and-merge.md#one-merge-at-a-time) is merged in the
 session that it belongs to, by the next sync there. If that takes longer than two minutes,
-or the session has ended, the items behind it go first; it keeps its place and follows once
-something syncs in its session. An item in the [start
-queue](#items-that-start-by-themselves) starts in the session in which you queued it, by the
-same rule, but if that session has ended, another one starts it.
+the items behind it go first; it keeps its place and follows once something syncs in its
+session. An item in the [start queue](#items-that-start-by-themselves) starts in the session
+in which you queued it, by the same rule. If the session has ended, neither has to wait for
+it: when it is the item's turn, the session that notices first merges or starts it.
 
 Every session numbers its workspaces, tabs and panes from 1. What an item has in another
 session is therefore left alone: when you finish, cancel, archive, unlink or transfer the
