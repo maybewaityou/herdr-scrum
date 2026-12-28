@@ -12,6 +12,7 @@ use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::refresh_item_badges;
+use crate::service::sessions::gone_sessions;
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store};
 
 /// Herdr's agents at one moment, and what that changed on each board.
@@ -83,15 +84,19 @@ impl Observation {
 /// Only one process at a time does this. Without the lock, one that read first
 /// but writes last would put an outdated state on the board, and the event hook
 /// does not come back to correct it: it runs once per change.
+///
+/// This also looks after the items of other Herdr sessions that are gone, see
+/// [`sessions`](super::sessions): nobody else would notice that their agents are.
 pub fn sync_agents(
     store: &mut Store,
     herdr: &Herdr,
     boards: &[Board],
 ) -> anyhow::Result<AgentSync> {
     let seen = Observation::new(store, herdr)?;
+    let gone = gone_sessions(store).context("look for other herdr sessions")?;
     let boards = boards
         .iter()
-        .map(|board| apply(store, board, &seen.updates))
+        .map(|board| apply(store, board, &seen.updates, &gone))
         .collect();
     Ok(AgentSync {
         agents: seen.agents,
@@ -184,13 +189,15 @@ pub(super) fn lock(store: &Store, what: &str) -> std::io::Result<Option<File>> {
     Ok(Some(lock))
 }
 
+/// `gone` are the sockets of the other Herdr sessions whose agents are gone.
 fn apply(
     store: &mut Store,
     board: &Board,
     updates: &[AgentStateUpdate],
+    gone: &[String],
 ) -> anyhow::Result<AgentChanges> {
     store.record_waiting_agents(board.id, updates)?;
-    Ok(AgentChanges {
+    let mut changes = AgentChanges {
         items: store.apply_agent_states(board.id, updates)?,
         // A reviewer that exits without a verdict must not lock the item out of
         // the next review round. This is independent from the implementation
@@ -198,7 +205,16 @@ fn apply(
         aborted_reviews: store.abort_stale_reviews(board.id, updates)?,
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
         stopped_finalizes: store.record_stopped_finalizers(board.id, updates)?,
-    })
+    };
+    for session in gone {
+        let items = store.apply_gone_session(board.id, session)?;
+        changes.items.extend(items);
+        let reviews = store.abort_reviews_of_gone_session(board.id, session)?;
+        changes.aborted_reviews.extend(reviews);
+        let finalizes = store.abort_finalizes_of_gone_session(board.id, session)?;
+        changes.aborted_finalizes.extend(finalizes);
+    }
+    Ok(changes)
 }
 
 /// The boards that the agent in `pane_id` works for; none for most agents.

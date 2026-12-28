@@ -6,7 +6,9 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
-use super::agents::{AgentStateUpdate, round_on_this_server, this_server};
+use super::agents::{
+    AgentStateUpdate, Agents, in_session, round_on_this_server, round_server, this_server,
+};
 use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
 use super::error::StoreError;
 use super::finalize::{blocking_finalize, pending_finalize};
@@ -229,7 +231,7 @@ fn entry_verdicts(row: &Row<'_>, column: &str) -> rusqlite::Result<Vec<EntryVerd
 }
 
 /// `map_review` reads columns by name; the qualified form has the same names,
-/// so the join in `abort_stale_reviews` can reuse it.
+/// so the join in `abort_reviews_without` can reuse it.
 fn map_review_qualified(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
     map_review(row)
 }
@@ -582,14 +584,32 @@ impl Store {
         board_id: i64,
         live: &[AgentStateUpdate],
     ) -> Result<Vec<String>, StoreError> {
+        self.abort_reviews_without(board_id, Agents::Here(live))
+    }
+
+    /// The same for the Reviewers that were in the Herdr session `socket`, which is gone.
+    pub fn abort_reviews_of_gone_session(
+        &mut self,
+        board_id: i64,
+        socket: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        self.abort_reviews_without(board_id, Agents::Gone(socket))
+    }
+
+    fn abort_reviews_without(
+        &mut self,
+        board_id: i64,
+        agents: Agents<'_>,
+    ) -> Result<Vec<String>, StoreError> {
         let pending: Vec<(i64, String, ItemReview)> = {
-            let here = round_on_this_server("r.herdr_socket");
+            let theirs = in_session(&round_server("r.herdr_socket"));
             let mut stmt = self.conn.prepare(&format!(
                 "SELECT i.key, {REVIEW_COLUMNS_QUALIFIED} FROM item_review r
                  JOIN item i ON i.id = r.item_id
-                 WHERE i.board_id = ?1 AND r.state = 'pending' AND {here}"
+                 WHERE i.board_id = ?1 AND r.state = 'pending' AND {theirs}"
             ))?;
-            let rows = stmt.query_map(params![board_id, this_server()], |row| {
+            let session = params![board_id, agents.server(), this_server()];
+            let rows = stmt.query_map(session, |row| {
                 Ok((row.get::<_, String>(0)?, map_review_qualified(row)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -610,7 +630,7 @@ impl Store {
             if fresh {
                 continue;
             }
-            let alive = live.iter().any(|agent| agent.is_reviewer_of(&review));
+            let alive = agents.listed().iter().any(|it| it.is_reviewer_of(&review));
             if alive {
                 continue;
             }

@@ -1,6 +1,7 @@
 //! Automatic Review after the checks: the Reviewer, and Rework without a human.
 
 use std::fs;
+use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -624,11 +625,19 @@ fn a_reviewer_at_work_or_asked_by_a_human_is_not_passed_over() {
     }
 }
 
+/// A Herdr session, which exists until it is dropped, and its socket.
+fn open_session(board: &Board, name: &str) -> (UnixListener, String) {
+    let socket = board.temp.path().join(format!("{name}.sock"));
+    let session = UnixListener::bind(&socket).expect("listen");
+    (session, socket.to_str().expect("UTF-8").to_string())
+}
+
 /// Every Herdr session numbers its tabs and panes from 1.
 #[test]
 fn a_sync_leaves_the_automatic_reviews_of_other_sessions_alone() {
-    let (work, play) = ("/sessions/work/herdr.sock", "/sessions/play/herdr.sock");
     let board = Board::new(AUTO);
+    let [(_work, work), (_play, play)] = ["work", "play"].map(|name| open_session(&board, name));
+    let (work, play) = (work.as_str(), play.as_str());
     let link = ["item", "link", "S-1", "--pane", PANE, "--agent", "dev"];
     board.ok(&["item", "unlink", "S-1"]);
     in_session(board.command(&link), work);
@@ -668,8 +677,9 @@ fn a_sync_leaves_the_automatic_reviews_of_other_sessions_alone() {
 
 #[test]
 fn a_move_from_another_session_leaves_the_tab_to_the_right_one() {
-    let (work, play) = ("/sessions/work/herdr.sock", "/sessions/play/herdr.sock");
     let board = Board::new(AUTO);
+    let [(_work, work), (_play, play)] = ["work", "play"].map(|name| open_session(&board, name));
+    let (work, play) = (work.as_str(), play.as_str());
     let link = ["item", "link", "S-1", "--pane", PANE, "--agent", "dev"];
     board.ok(&["item", "unlink", "S-1"]);
     in_session(board.command(&link), work);

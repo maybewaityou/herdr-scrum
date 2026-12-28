@@ -806,11 +806,26 @@ fn an_item_is_merged_in_the_herdr_session_that_it_is_in() {
     queue.run_in(WORK, &["sync"]);
     assert_eq!(queue.turns(), ["S-2"]);
 
-    // That session ends, and its Finalizer with it.
+    // That session ends, and its Finalizer with it. It could also be an update of Herdr, so
+    // S-3 waits for a while.
     drop(playing);
+    queue.board.age("item_finalize", "requested_at", 60);
+    for _ in 0..2 {
+        queue.run_in(WORK, &["sync"]);
+        assert_eq!(queue.states(), ["cancelled", "pending", "queued"]);
+        assert_eq!(queue.turns(), ["S-2"]);
+        queue.board.age("unreachable_session", "since", 60);
+    }
+    assert_eq!(queue.board.notifications(), "");
     let said = queue.run_in(WORK, &["sync"]);
+    assert!(
+        said.contains("S-2: finalize aborted (finalizer exited)"),
+        "{said}"
+    );
     assert!(said.contains("S-3: its turn to be merged"), "{said}");
-    assert_eq!(queue.events(2, "finalize_stopped").len(), 1);
+    assert_eq!(queue.states()[1], "cancelled");
+    assert_eq!(queue.events(2, "finalize_aborted").len(), 1);
+    assert_eq!(queue.events(2, "finalize_stopped").len(), 0);
     let news = queue.board.notifications();
     assert_eq!(news.lines().count(), 1, "{news}");
 }

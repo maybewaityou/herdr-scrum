@@ -16,8 +16,9 @@ use super::PreparationStep;
 use super::auto_review::tab::{self, Alive};
 use super::auto_review::{Notice, Progress};
 use super::notify::{Undelivered, announce};
-use super::queue::{self, has_ended, is_awaited, is_gone};
+use super::queue::{self, is_awaited, is_gone};
 use super::refusal::{Refusal, is_cancelled_start};
+use super::sessions::has_ended;
 use super::start::{
     StartOptions, StartOutcome, StartUpdate, create_side_tab, default_agent_kind, guard_start,
     item_label, load_items, start_each, start_queued,

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use super::agents::{is_own_agent, round_on_this_server, this_server};
+use super::agents::{is_own_agent, other_server, round_on_this_server, round_server, this_server};
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
@@ -39,7 +39,10 @@ fn map_check(row: &Row<'_>) -> rusqlite::Result<CheckRound> {
     })
 }
 
-/// See [`Store::request_check`].
+/// Ask for the checks of an item in Review, whose checkout is at `commit`.
+///
+/// A round that is still open serves the request, unless it already runs on something else.
+/// A new one takes the place of the earlier ones.
 pub(super) fn request_check(
     tx: &Transaction<'_>,
     item_id: i64,
@@ -115,10 +118,8 @@ pub(super) fn end_finished_checks(tx: &Transaction<'_>, item_id: i64) -> Result<
 }
 
 impl Store {
-    /// Ask for the checks of an item in Review, whose checkout is at `commit`.
-    ///
-    /// A round that is still open serves the request, unless it already runs on
-    /// something else. A new one takes the place of the earlier ones.
+    /// The same outside of an Automatic Review, which only tests need.
+    #[cfg(test)]
     pub fn request_check(
         &mut self,
         board_id: i64,
@@ -137,6 +138,27 @@ impl Store {
         let round = request_check(&tx, item.id, commit)?;
         tx.commit()?;
         Ok(round)
+    }
+
+    /// Ask for the checks of an item in Review anew, because the process of the running
+    /// `round` is gone. `None` when another process was faster: it has asked already, or the
+    /// result is not wanted any more.
+    pub fn request_stopped_check(
+        &mut self,
+        round: &CheckRound,
+    ) -> Result<Option<CheckRound>, StoreError> {
+        let tx = self.write_tx()?;
+        let is_open: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item_check WHERE id = ?1 AND state = 'running')",
+            [round.id],
+            |row| row.get(0),
+        )?;
+        if !is_open {
+            return Ok(None);
+        }
+        let again = request_check(&tx, round.item_id, None)?;
+        tx.commit()?;
+        Ok(Some(again))
     }
 
     /// Refuse to have `item` checked as it is now, for whoever asks from `caller_pane`.
@@ -324,14 +346,24 @@ impl Store {
             .collect())
     }
 
-    /// Rounds without a result that this Herdr session has to see to, with the
-    /// keys of their items.
-    pub fn open_checks(&self, board_id: i64) -> Result<Vec<(String, CheckRound)>, StoreError> {
-        self.checks_where(
-            board_id,
-            Some(this_server()),
-            "c.state IN ('pending', 'running') AND i.archived_at IS NULL",
-        )
+    /// Rounds without a result, with the keys of their items and the Herdr session that
+    /// has to see to them, if that is another one than this.
+    pub fn open_checks(
+        &self,
+        board_id: i64,
+    ) -> Result<Vec<(String, CheckRound, Option<String>)>, StoreError> {
+        let server = round_server("c.herdr_socket");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.key, {CHECK_COLUMNS}, {server} AS server FROM item_check c
+             JOIN item i ON i.id = c.item_id
+             WHERE i.board_id = ?1 AND c.state IN ('pending', 'running')
+               AND i.archived_at IS NULL
+             ORDER BY c.id"
+        ))?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((row.get("key")?, map_check(row)?, other_server(row)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Rounds whose tab, in this Herdr session, nobody needs any more. What a
@@ -414,6 +446,13 @@ mod tests {
             output: String::new(),
             commit: commit.map(str::to_string),
         }
+    }
+
+    /// The other session that has to see to the only open round.
+    fn up_to(store: &Store, board_id: i64) -> Option<String> {
+        let mut open = store.open_checks(board_id).unwrap();
+        assert_eq!(open.len(), 1);
+        open.remove(0).2
     }
 
     fn state(store: &Store, item: &Item) -> Option<CheckState> {
@@ -563,7 +602,7 @@ mod tests {
         let round = store.request_check(board.id, &item.key, None).unwrap();
         store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
         run_in_another_session(&store, item.id);
-        assert!(store.open_checks(board.id).unwrap().is_empty());
+        assert_eq!(up_to(&store, board.id).as_deref(), ELSEWHERE);
         let shown = &store.current_checks(board.id).unwrap()[&item.id];
         assert_eq!(shown.state, CheckState::Pending);
 
@@ -600,8 +639,26 @@ mod tests {
         store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
         // Its command could not be run there.
         store.release_check(round.id).unwrap();
+        assert_eq!(up_to(&store, board.id), None);
         link_in_session(&store, item.id, ELSEWHERE);
-        assert!(store.open_checks(board.id).unwrap().is_empty());
+        assert_eq!(up_to(&store, board.id).as_deref(), ELSEWHERE);
+    }
+
+    /// Two syncs can find at the same time that the process of a round is gone.
+    #[test]
+    fn a_stopped_round_is_only_replaced_once() {
+        let (mut store, board, item) = in_review();
+        let stopped = store.request_check(board.id, &item.key, None).unwrap();
+        store.begin_check(stopped.id).unwrap();
+
+        let again = store.request_stopped_check(&stopped).unwrap();
+        let again = again.expect("a new round");
+        assert_ne!(again.id, stopped.id);
+        // That one runs by the time the other sync gets here.
+        store.begin_check(again.id).unwrap();
+        assert!(store.request_stopped_check(&stopped).unwrap().is_none());
+        assert_eq!(store.current_check(item.id).unwrap().unwrap().id, again.id);
+        assert!(store.check_is_running(again.id).unwrap());
     }
 
     #[test]
@@ -611,7 +668,7 @@ mod tests {
         store.begin_check(round.id).unwrap();
         assert!(!store.interrupt_check(&round, "never began").unwrap());
 
-        let (_, round) = store.open_checks(board.id).unwrap().remove(0);
+        let (_, round, _) = store.open_checks(board.id).unwrap().remove(0);
         assert!(store.interrupt_check(&round, "it was stopped").unwrap());
         assert_eq!(state(&store, &item), Some(CheckState::Cancelled));
         let events = store.events_for_item(item.id).unwrap();

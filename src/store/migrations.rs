@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 33;
+pub const SCHEMA_VERSION: i64 = 34;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -207,6 +207,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 33 {
         conn.execute_batch(SCHEMA_V33)?;
+        conn.pragma_update(None, "user_version", 33)?;
+    }
+
+    if version < 34 {
+        conn.execute_batch(SCHEMA_V34)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -918,4 +923,19 @@ CREATE TABLE IF NOT EXISTS queued_start (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_queued_start
   ON queued_start(item_id) WHERE state = 'queued';
+"#;
+
+/// v34 (M15) records since when a Herdr session cannot be reached whose agents an item
+/// waits for. Every sync is a process of its own, and only one after about two minutes
+/// takes those agents for gone: during an update of Herdr, its socket is away for a moment
+/// while the agents go on. The row is removed once the session answers again, or nobody
+/// waits for it any more.
+///
+/// It is about the sessions of a computer and not about a board, so deleting a board does
+/// not touch it, and it is not backed up or restored.
+const SCHEMA_V34: &str = r#"
+CREATE TABLE IF NOT EXISTS unreachable_session (
+  herdr_socket TEXT PRIMARY KEY,
+  since TEXT NOT NULL
+);
 "#;

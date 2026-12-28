@@ -19,6 +19,7 @@ mod delete_board;
 mod docs;
 mod doctor;
 mod dod;
+mod ended_session;
 mod facilitator;
 mod finalize;
 mod focus;

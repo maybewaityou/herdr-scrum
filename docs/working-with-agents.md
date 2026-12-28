@@ -376,7 +376,8 @@ A sync only judges the agents of the Herdr session it runs in. Items whose agent
 was started in another session stay as they are until something syncs there, and so
 does their Automatic Review. The same goes for a Reviewer or Finalizer, which can run in
 another session than the item's agent: it belongs to the session that you started it
-from. The board shows the state of all of them.
+from. The board shows the state of all of them. Only when a session [has
+ended](#when-a-session-has-ended) do the others look after its items.
 
 An item in the [merge queue](review-and-merge.md#one-merge-at-a-time) is merged in the
 session that it belongs to, by the next sync there. If that takes longer than two minutes,
@@ -396,15 +397,29 @@ Automatic Review accepts or returns such an item, the line is in its tab and, as
 on; the old agent goes on until you stop it. In `shared` mode the board has a workspace
 in each session.
 
-Once a session has ended, its agents, tabs and workspaces are gone, and nothing sends you
-there any more. There is no line about a tab that stays open, and no `tab_left_open` event.
+What you start or link outside Herdr belongs to the session that the `herdr` command
+uses there: the default one, or the one that `HERDR_SESSION` names.
+
+### When a session has ended
+
+Its agents, tabs and workspaces are gone then, and the next sync in any other session looks
+after its items:
+
+- What only has to be started goes on at once, in the session that notices first: the checks
+  and the next step of an Automatic Review, or an item whose turn in a queue has come.
+- Its agents count as gone after nobody could reach the session for about two minutes. An
+  update of Herdr also interrupts a session, but only for a moment; if it is back before
+  that, nothing changes. Otherwise the same happens as when an agent exits in this session:
+  an item that is In Progress, or Blocked by its agent, comes to Review without a Completion
+  Report and makes room in In Progress, and a review or merge that was going on is aborted.
+
+What you have blocked yourself stays blocked. The item still belongs to the session that has
+ended until `item start` or `item rework` brings it a new agent, but nothing sends you there
+any more. There is no line about a tab that stays open, and no `tab_left_open` event.
 `item prompt` says that the session has ended and which commands bring the item a new agent
 in this one. `item focus` opens the item's worktree; without one, it says why there is
 nowhere to go. If nobody can tell whether the session has ended, as in a sandbox that hides
 the sockets of Herdr, it counts as one that still exists.
-
-What you start or link outside Herdr belongs to the session that the `herdr` command
-uses there: the default one, or the one that `HERDR_SESSION` names.
 
 ## Badges in the Herdr sidebar
 

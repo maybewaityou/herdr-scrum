@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::agents::{round_on_this_server, this_server};
+use super::agents::{other_server, round_on_this_server, round_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
@@ -684,18 +684,25 @@ impl Store {
             .collect())
     }
 
-    /// Those with which this Herdr session may have something to do, with the keys
-    /// of their items.
+    /// Those that something is still to be done for, with the keys of their items and the
+    /// Herdr session that has to do it, if that is another one than this.
     pub fn open_auto_reviews(
         &self,
         board_id: i64,
-    ) -> Result<Vec<(String, AutoReview)>, StoreError> {
-        self.auto_reviews_where(
-            board_id,
-            Some(REVIEWER_SERVER),
-            "a.superseded_at IS NULL AND i.archived_at IS NULL AND i.status = 'review'
-             AND a.step NOT IN ('approved', 'stopped')",
-        )
+    ) -> Result<Vec<(String, AutoReview, Option<String>)>, StoreError> {
+        let server = round_server(REVIEWER_SERVER);
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.key, {COLUMNS}, {server} AS server FROM auto_review a
+             JOIN item i ON i.id = a.item_id
+             WHERE i.board_id = ?1 AND a.superseded_at IS NULL
+               AND i.archived_at IS NULL AND i.status = 'review'
+               AND a.step NOT IN ('approved', 'stopped')
+             ORDER BY a.id"
+        ))?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((row.get("key")?, map_auto_review(row)?, other_server(row)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Those with a tab in this Herdr session whose step is done. One that stopped
@@ -782,6 +789,13 @@ mod tests {
         let board = board(&mut store);
         let item = item_in_review(&mut store, board.id, "work");
         (store, board, item)
+    }
+
+    /// The other session that has to go on with the only open one.
+    fn up_to(store: &Store, board_id: i64) -> Option<String> {
+        let mut open = store.open_auto_reviews(board_id).unwrap();
+        assert_eq!(open.len(), 1);
+        open.remove(0).2
     }
 
     fn current(store: &Store, item: &Item) -> AutoReview {
@@ -879,7 +893,7 @@ mod tests {
             .set_auto_review_tab(review.id, "w9", Some("w9:t2"))
             .unwrap();
         run_in_another_session(&store, item.id);
-        assert!(store.open_auto_reviews(board.id).unwrap().is_empty());
+        assert_eq!(up_to(&store, board.id).as_deref(), ELSEWHERE);
         let shown = store.current_auto_reviews(board.id).unwrap();
         assert_eq!(shown[&item.id].step, AutoReviewStep::Checking);
 
@@ -925,8 +939,8 @@ mod tests {
             assert!(store.step_auto_review(&asking, next, true).unwrap());
             link_in_session(&store, item.id, link.as_deref());
             rounds_in_session(&store, item.id, round.as_deref());
-            let open = store.open_auto_reviews(board.id).unwrap();
-            assert_eq!(!open.is_empty(), is_here, "{link:?} {round:?}");
+            let elsewhere = up_to(&store, board.id);
+            assert_eq!(elsewhere.is_none(), is_here, "{link:?} {round:?}");
 
             let rejected = ReviewVerdict::Rejected;
             let (note, entries) = (Some("no tests"), EntryVerdicts::default());
@@ -941,9 +955,9 @@ mod tests {
                     entries,
                 )
                 .unwrap();
-            let open = store.open_auto_reviews(board.id).unwrap();
+            let elsewhere = up_to(&store, board.id);
             let item_is_here = link.as_deref() != ELSEWHERE;
-            assert_eq!(!open.is_empty(), item_is_here, "{link:?} {round:?}");
+            assert_eq!(elsewhere.is_none(), item_is_here, "{link:?} {round:?}");
         }
     }
 
