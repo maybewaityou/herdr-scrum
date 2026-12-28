@@ -113,7 +113,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 7. **Stay non-interactive.** Never run the `board` TUI, `item start`, or an
    `item edit` without flags (it opens `$EDITOR` and hangs).
 8. **Check the exit status.** JSON goes to stdout only; errors go to stderr
-   prefixed with `Error:`. Report failures instead of guessing.
+   prefixed with `Error:`. Report failures instead of guessing. Cutting the
+   output off, as with `| head`, does not stop a command, but the pipe hides its
+   exit status. Look at the result instead of running the command again.
 9. **Do not hand-edit links or drive other agents.** `item link`,
    `item unlink`, and `item prompt` are for the human and the Herdr workflow;
    leave them alone unless the user explicitly asks you to relay a message.

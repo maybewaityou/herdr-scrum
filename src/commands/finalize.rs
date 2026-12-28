@@ -12,6 +12,7 @@ use crate::commands::sync::print_notices;
 use crate::config::Config;
 use crate::domain::{AutoReviewStep, Board, ChosenAgent, ItemFinalize};
 use crate::herdr::Herdr;
+use crate::output;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
@@ -134,7 +135,7 @@ fn print_queued(key: &str, queued: &ItemFinalize, json: bool) -> anyhow::Result<
 fn go_on(args: FinalizeContinueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let out = &mut std::io::stdout();
+    let out = &mut output::stdout();
     merge_queue::run_turn(&mut store, &board, ctx.config, &args.key, args.id, out)
 }
 

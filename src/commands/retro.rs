@@ -8,6 +8,7 @@ use crate::commands::context::{Ctx, look_up_board, resolve_board};
 use crate::commands::item::read_text_file;
 use crate::config::{Config, unsaved_dir};
 use crate::domain::{Board, Sprint};
+use crate::output;
 use crate::service::retro::{
     NewAction, RetroNotes, action_origin, add_action, build_retro, draft_system_prompt,
     improvement_items, is_open, request_draft, retro_doc_path, write_retro,
@@ -81,7 +82,7 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (mut store, board) = look_up_board(ctx)?;
     let sprint = event_sprint(&store, board.id, args.sprint.as_deref())?;
     let interactive =
-        !args.json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        !args.json && std::io::stdin().is_terminal() && output::stdout().is_terminal();
 
     if args.draft && !interactive {
         return print_draft(&store, ctx.config, &board, &sprint, args.json);
@@ -149,7 +150,7 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     if args.edit {
-        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        if !std::io::stdin().is_terminal() || !output::stdout().is_terminal() {
             bail!("--edit requires an interactive terminal; the file was written already");
         }
         run_editor(&editor_command(), &path)
@@ -265,7 +266,7 @@ fn edit_notes(
             println!("  {text}");
         }
         print!("write {}? [y]es / [e]dit again / [N]o ", path.display());
-        std::io::stdout().flush()?;
+        output::stdout().flush()?;
         let mut answer = String::new();
         std::io::stdin().lock().read_line(&mut answer)?;
         match answer.trim().to_ascii_lowercase().as_str() {

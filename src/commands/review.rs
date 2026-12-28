@@ -13,6 +13,7 @@ use crate::domain::{
     parse_dod_verdicts, short_commit,
 };
 use crate::herdr::{Herdr, own_pane_id};
+use crate::output;
 use crate::service::auto_review;
 use crate::service::{
     CancelledReview, ReviewOptions, Undelivered, announce, cancel_review, refresh_item_badges,
@@ -29,7 +30,7 @@ pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()>
         ReviewCommand::Continue(args) => {
             let mut store = Store::open_default().context("open scrum database")?;
             let board = resolve_board(&mut store, ctx)?.board;
-            let out = &mut std::io::stdout();
+            let out = &mut output::stdout();
             auto_review::run_steps(&mut store, &board, ctx.config, &args.key, args.id, out)
         }
     }
