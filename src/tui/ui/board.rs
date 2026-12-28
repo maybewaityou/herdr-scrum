@@ -13,11 +13,9 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
-use super::theme::{
-    accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
-};
+use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
-use super::{fit_count, fit_line, pending_label, points_label, step_label};
+use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, ReviewState, Sprint,
     SprintProgress, SprintState, Status,
@@ -806,8 +804,7 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
 
         frame.render_widget(Paragraph::new(lines).block(block), *column_area);
         if let Some(area) = selected_card {
-            let background = Style::default().bg(selection_bg());
-            frame.buffer_mut().set_style(area, background);
+            frame.buffer_mut().set_style(area, selection_style());
         }
     }
 }
@@ -2081,20 +2078,13 @@ pub(super) mod tests {
         }
     }
 
-    /// All that the board draws, with the second halves of wide characters, which the
-    /// backend does not get.
     fn drawn(view: &BoardView, screen: Rect) -> Buffer {
-        let backend = TestBackend::new(screen.width, screen.height);
-        let mut terminal = Terminal::new(backend).expect("terminal");
-        let frame = terminal.draw(|frame| draw(frame, view)).expect("draw");
-        frame.buffer.clone()
+        frame_buffer(screen, |frame| draw(frame, view))
     }
 
     /// The cells of `screen` with the background of a selected card.
     fn highlighted(view: &BoardView, screen: Rect) -> Vec<Position> {
-        let buffer = drawn(view, screen);
-        let is_highlighted = |at: &Position| buffer[*at].bg == selection_bg();
-        screen.positions().filter(is_highlighted).collect()
+        highlighted_cells(&drawn(view, screen))
     }
 
     /// The cells of the rows in which a click selects the card that is selected already.

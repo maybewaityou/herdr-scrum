@@ -225,8 +225,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `a` in the TUI chooses what the selected item depends on, which used to need `item
   depend` and `item undepend`. It lists the other items of the board with key, status and
   title. Type to filter them, also in Chinese, and press `Space` to add or remove a
-  dependency; it is saved at once. One that would close a cycle is refused with the
-  reason. The key can be changed as `depend` under `[keys]`.
+  dependency; it is saved at once. The key of an item, such as `S-3`, puts the cursor on
+  that item, even if others that match, such as S-30, are further up. A dependency that
+  would close a cycle is refused with the reason. The key can be changed as `depend` under
+  `[keys]`.
 - `P` in the TUI moves all marked items into the active sprint, or back to the backlog if
   they are all in it. It says how many were moved, and how many were skipped and why. As
   before archiving, items that already entered the flow only leave the sprint after a
@@ -273,6 +275,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 - The selected card is highlighted as a whole, from one border of its column to the other.
   Only the text had the background, so its edge was ragged.
+- The lists in overlays highlight the selected entry in the same way, in all of its lines:
+  the move menus, the boards, the sprint history, the dependencies, the choices in forms, the
+  follow-ups and the action items of the Retrospective. The text keeps its colours, such as
+  the yellow of `your turn`, and `▸` marks the entry in the last two as well, which had `›`
+  and no background.
 - `item list` says which items are in the start queue: the new column `START` has `queued`, or
   `starting` while the agent is being started, and every item in `--json` has the
   `queued_start` of `item show --json`. `item list --ready` leaves these items out, because an

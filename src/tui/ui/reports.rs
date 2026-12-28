@@ -15,6 +15,7 @@ use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
     centered_rect_fixed, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
+    selection_style,
 };
 use crate::service::StandupItem;
 use crate::service::increment::render_sprint_review;
@@ -104,6 +105,16 @@ pub(super) fn show_rows(scroll: &Cell<u16>, lines: &[Line<'_>], rows: &Range<usi
     scroll.set(scroll.get().max(last_visible).min(first));
 }
 
+/// Highlight the selected `rows` of a text that `area` shows from its line `offset` on.
+/// Those that are out of sight are left out.
+pub(super) fn highlight_rows(frame: &mut Frame, rows: &Range<usize>, offset: u16, area: Rect) {
+    for (line, row) in (usize::from(offset)..).zip(area.rows()) {
+        if rows.contains(&line) {
+            frame.buffer_mut().set_style(row, selection_style());
+        }
+    }
+}
+
 pub(super) fn draw_sprint_review(
     frame: &mut Frame,
     view: &SprintReviewView,
@@ -165,8 +176,7 @@ fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Option<Ra
     for (index, action) in actions.iter().enumerate() {
         let mark = if action.selected { "x" } else { " " };
         let (cursor, style) = if index == view.selected_action {
-            let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
-            ("›", style)
+            ("▸", Style::default().add_modifier(Modifier::BOLD))
         } else {
             (" ", Style::default())
         };
@@ -186,12 +196,17 @@ pub(super) fn draw_retro(frame: &mut Frame, view: &RetroView, area: Rect) -> boo
     let [content, status_area] = report_popup(frame, title, false, area);
 
     let (lines, selected) = retro_lines(view, usize::from(content.width));
-    if let Some(selected) = selected.filter(|_| view.show_action.take()) {
-        show_rows(&view.scroll, &lines, &selected, content.height);
+    if let Some(selected) = &selected
+        && view.show_action.take()
+    {
+        show_rows(&view.scroll, &lines, selected, content.height);
     }
     let max_scroll = max_scroll(&lines, content.height);
     let scroll = keep_in_range(&view.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), content);
+    if let Some(selected) = &selected {
+        highlight_rows(frame, selected, scroll, content);
+    }
 
     let status = if let Some(path) = &view.existing {
         existing_question(path)
@@ -412,14 +427,14 @@ mod tests {
         retro.selected_action = 8;
         retro.show_action.set(true);
         let contents = screen(&view, 80, 24);
-        assert!(contents.contains("› [x] action 9"), "{contents}");
+        assert!(contents.contains("▸ [x] action 9"), "{contents}");
         assert!(contents.contains("  [ ] action 8"), "{contents}");
 
         // Scrolling on is not undone by the next frame, and stops at the end.
         view.retro.as_ref().unwrap().scroll.set(0);
         assert!(screen(&view, 80, 24).contains("Goal: ship"));
         view.retro.as_ref().unwrap().scroll.set(u16::MAX);
-        assert!(screen(&view, 80, 24).contains("› [x] action 9"));
+        assert!(screen(&view, 80, 24).contains("▸ [x] action 9"));
         assert!(view.retro.as_ref().unwrap().scroll.get() < 100);
 
         view.retro.as_mut().unwrap().existing = Some("docs/retro/s1.md".to_string());

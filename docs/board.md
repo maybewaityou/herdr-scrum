@@ -90,7 +90,9 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   due 2026-12-31      checks, review, merge, due date
 ```
 
-The selected card has `▸` before its key and a background as wide as the column.
+The selected card has `▸` before its key and a background as wide as the column. The
+selected entry of a list in an overlay looks the same, with a background as wide as the
+overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
 `◎` for one that serves the Sprint Goal.

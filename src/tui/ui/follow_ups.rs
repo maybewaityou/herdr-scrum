@@ -9,8 +9,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::i18n::{WORDING, fill, tr};
-use super::reports::{report_popup, show_rows};
-use super::theme::{accent, muted_text, yellow};
+use super::reports::{highlight_rows, report_popup, show_rows};
+use super::theme::{muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{keep_in_range, max_scroll};
 use crate::domain::{FollowUp, FollowUpState};
@@ -65,8 +65,7 @@ fn list_lines(view: &BoardView, width: usize) -> (Vec<Line<'static>>, Option<Ran
     for (index, follow_up) in listed.into_iter().enumerate() {
         let is_selected = Some(index) == selected;
         let (cursor, style) = if is_selected {
-            let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
-            ("›", style)
+            ("▸", Style::default().add_modifier(Modifier::BOLD))
         } else {
             (" ", Style::default())
         };
@@ -104,12 +103,17 @@ pub(super) fn draw_follow_ups(
     let [content, footer] = report_popup(frame, title, false, area);
 
     let (lines, selected) = list_lines(view, usize::from(content.width));
-    if let Some(selected) = selected.filter(|_| list.show_selected.take()) {
-        show_rows(&list.scroll, &lines, &selected, content.height);
+    if let Some(selected) = &selected
+        && list.show_selected.take()
+    {
+        show_rows(&list.scroll, &lines, selected, content.height);
     }
     let max_scroll = max_scroll(&lines, content.height);
     let offset = keep_in_range(&list.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), content);
+    if let Some(selected) = &selected {
+        highlight_rows(frame, selected, offset, content);
+    }
 
     let message = list.message.as_deref().unwrap_or_default();
     let message = Span::styled(message.to_string(), Style::default().fg(yellow()));
@@ -173,7 +177,7 @@ mod tests {
             ),
         ] {
             TEST_LOCALE.set(Some(locale));
-            let texts = ["› #1 重试没有上限", "#2 没有记录大小", "#3 可以再快一点"];
+            let texts = ["▸ #1 重试没有上限", "#2 没有记录大小", "#3 可以再快一点"];
             for (all, count) in [(false, 1), (true, 3)] {
                 let view = list_view(all);
                 let rows = list_rows(&view, 40);
@@ -198,7 +202,7 @@ mod tests {
             list.selected = selected;
             list.show_selected.set(true);
             let rows = list_rows(&view, 20);
-            let row = format!("› #{selected} 慢");
+            let row = format!("▸ #{selected} 慢");
             assert!(rows.contains(&row), "{row} in {rows:?}");
         }
     }

@@ -42,6 +42,8 @@ mod frame_tests;
 #[cfg(test)]
 mod language_tests;
 #[cfg(test)]
+mod selection_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod wheel_tests;
@@ -73,7 +75,7 @@ use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
-use self::theme::{accent, on_accent, text, yellow};
+use self::theme::{accent, on_accent, selection_bg, text, yellow};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
     // For all that is drawn without a colour of its own.
@@ -380,6 +382,13 @@ fn discard_question(asks: bool) -> Line<'static> {
     Line::styled(format!(" {question} "), style)
 }
 
+/// Behind every line of the selected card or of the selected entry of a list, from one
+/// border to the other. The text on it keeps its colours.
+fn selection_style() -> Style {
+    Style::default().bg(selection_bg())
+}
+
+/// The field or the button of a form that the keys are for.
 fn active_style() -> Style {
     Style::default()
         .fg(on_accent())

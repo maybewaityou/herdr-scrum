@@ -13,7 +13,7 @@ use super::theme::{cyan, gray, green, muted_text};
 use super::wrap::wrapped;
 use super::{
     active_style, active_text, centered_rect_fixed, clear_popup, discard_question, fit_line,
-    keep_in_range, max_scroll, padded,
+    keep_in_range, max_scroll, padded, selection_style,
 };
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -169,12 +169,12 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
         .map(|(index, option)| {
             let cursor = index == dropdown.selected;
             let current = index == dropdown.current;
-            let style = if cursor {
-                active_style()
-            } else if current {
+            let style = if current {
                 // The value the form already holds stays marked while the
                 // cursor moves, so it is clear what Enter will change.
                 Style::default().fg(cyan()).add_modifier(Modifier::BOLD)
+            } else if cursor {
+                Style::default().add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
@@ -187,12 +187,13 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
         })
         .collect::<Vec<_>>();
 
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(" {} ", tr(dropdown.title))),
-    );
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr(dropdown.title)));
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(selection_style());
     let mut state = ListState::default().with_selected(Some(dropdown.selected));
     frame.render_stateful_widget(list, popup, &mut state);
 }
