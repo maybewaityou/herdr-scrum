@@ -298,7 +298,7 @@ item's branch has to be merged for real.
 
 `item move ... done --force` bypasses the gate, and bulk Done is rejected while the gate
 is enabled. The TUI `d` confirmation runs the same background flow; cards show
-`queued to be merged` / `finalizing` / `finalize failed` / `⚠ needs you`.
+`merge queue` / `finalizing` / `finalize failed` / `⚠ needs you`.
 
 A finalizer prefers a tab in the item's own dedicated workspace (per-item/worktree mode)
 and falls back to the board's shared workspace when that workspace is shared or already
@@ -313,10 +313,10 @@ difference whether you accepted it or [`auto_done`](#automatic-acceptance) did. 
 item is merged and tested on top of the ones before it, and does not have to start over
 because another one was faster.
 
-- The card, the details, `item show` and `item finalize show` say `queued to be merged · 2
-  ahead`, or `· next`. In `--json` the round has the `state` `queued`, and `ahead` is the
-  number of items before it. The item stays in Review, but it is not [your
-  turn](board.md#your-turn) and you are not notified.
+- The details, `item show` and `item finalize show` say `queued to be merged · 2 ahead`, or
+  `· next`. The card has less room and says `merge queue · 2 ahead`. In `--json` the round has
+  the `state` `queued`, and `ahead` is the number of items before it. The item stays in
+  Review, but it is not [your turn](board.md#your-turn) and you are not notified.
 - The next item follows when a merge is done, has failed or was cancelled. A merge that
   waits for you gives up its place as well: its finalizer has [stopped without a
   result](#when-a-finalizer-stops-without-a-result), waits for an approval or is gone. It

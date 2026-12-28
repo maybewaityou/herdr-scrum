@@ -87,7 +87,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   an agent change…
   ⚠ needs you         what needs you comes first
   ● working           status of its agent
-  due 2026-12-31      checks, review, merge, due date
+  due 12-31           checks, review, merge, due date
 ```
 
 The selected card has `▸` before its key and a background as wide as the column. The
@@ -96,6 +96,9 @@ overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
 `◎` for one that serves the Sprint Goal.
+
+The due date only has a year if that is not the current one. Once it is over it is yellow,
+as in `due 12-24 · overdue`.
 
 The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
 It says for how long the current step has gone on, so that an agent that may be stuck and

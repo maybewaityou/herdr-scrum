@@ -17,8 +17,8 @@ use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_acc
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, ReviewState, Sprint,
-    SprintProgress, SprintState, Status,
+    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, QueuedStart,
+    ReviewState, Sprint, SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -572,7 +572,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             FinalizeState::Failed => red(),
             FinalizeState::Cancelled => muted_text(),
         };
-        states.push(("", translate(&finalize.standing()), color));
+        states.push(("", merge_label(finalize), color));
     }
     // While this board starts it, the operation below says how far that is.
     let queued = view.queued_starts.get(&item.id);
@@ -582,7 +582,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         } else {
             gray()
         };
-        states.push(("", translate(&queued.standing()), color));
+        states.push(("", start_label(queued), color));
     }
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
@@ -600,15 +600,10 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         }
     }
     if let Some(due) = &item.due_on {
-        let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
-        let overdue = due.as_str() < today.as_str()
-            && item.archived_at.is_none()
-            && !matches!(item.status, Status::Done | Status::Cancelled);
-        states.push(if overdue {
-            ("", fill("due {} · overdue", &[due]), yellow())
-        } else {
-            ("", fill("due {}", &[due]), gray())
-        });
+        let is_open =
+            item.archived_at.is_none() && !matches!(item.status, Status::Done | Status::Cancelled);
+        let (text, color) = due_state(due, is_open, ZonedDateTime::now().date());
+        states.push(("", text, color));
     }
     if view.marks_sprint(item) {
         states.push(("", tr("this sprint").to_string(), accent()));
@@ -621,6 +616,45 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         states.push(("", tr(review.step.label()).to_string(), yellow()));
     }
     states
+}
+
+/// [`ItemFinalize::standing`] in fewer words. In a window that is 170 columns wide, a card
+/// has 22 of them for a state. This and the next two fit into one line there.
+fn merge_label(round: &ItemFinalize) -> String {
+    match round.ahead.filter(|_| !round.is_starting()) {
+        Some(0) => tr("merge queue · next").to_string(),
+        Some(ahead) => fill("merge queue · {} ahead", &[ahead.to_string()]),
+        None => tr(round.label()).to_string(),
+    }
+}
+
+/// [`QueuedStart::standing`] in fewer words.
+fn start_label(queued: &QueuedStart) -> String {
+    if !queued.is_open() || queued.is_starting() {
+        return translate(&queued.standing());
+    }
+    if queued.has_open_dependencies() {
+        return fill("starts after {}", &[queued.waits_for.join(", ")]);
+    }
+    match queued.ahead {
+        0 => tr("start queue · next").to_string(),
+        ahead => fill("start queue · {} ahead", &[ahead.to_string()]),
+    }
+}
+
+/// When an item is due, and whether that is over although it `is_open`. The year is only
+/// there if it is not that of `today`, and then takes the room of the dot.
+fn due_state(due: &str, is_open: bool, today: Date) -> (String, Color) {
+    let this_year = due.strip_prefix(&today.strftime("%Y-").to_string());
+    let date = this_year.unwrap_or(due);
+    if !is_open || due >= today.to_string().as_str() {
+        return (fill("due {}", &[date]), gray());
+    }
+    let template = match this_year {
+        Some(_) => "due {} · overdue",
+        None => "due {} overdue",
+    };
+    (fill(template, &[date]), yellow())
 }
 
 /// The cards of a column and which of them are on the screen.
@@ -1459,13 +1493,13 @@ pub(super) mod tests {
         for (round, english, chinese) in [
             (
                 queued_finalize(1, 2),
-                "queued to be merged · 2 ahead",
-                "排队等待合并 · 前面 2 项",
+                "merge queue · 2 ahead",
+                "排队合并 · 前面 2 项",
             ),
             (
                 queued_finalize(1, 0),
-                "queued to be merged · next",
-                "排队等待合并 · 下一项",
+                "merge queue · next",
+                "排队合并 · 下一项",
             ),
             (starting, "starting a Finalizer", "正在启动收尾 Agent"),
         ] {
@@ -1485,13 +1519,18 @@ pub(super) mod tests {
         for (queued, english, chinese) in [
             (
                 queued_start(1, &["S-2", "S-3"], 1),
-                "queued to start · waits for S-2, S-3",
-                "排队等待启动 · 等 S-2, S-3",
+                "starts after S-2, S-3",
+                "排队启动 · 等 S-2, S-3",
             ),
             (
                 queued_start(1, &[], 1),
-                "queued to start · waits for room, 1 ahead",
-                "排队等待启动 · 等空位，前面 1 项",
+                "start queue · 1 ahead",
+                "排队启动 · 前面 1 项",
+            ),
+            (
+                queued_start(1, &[], 0),
+                "start queue · next",
+                "排队启动 · 下一项",
             ),
             (starting(1), "starting its agent", "正在启动 Agent"),
         ] {
@@ -1506,6 +1545,80 @@ pub(super) mod tests {
         view.pending
             .insert("S-1".to_string(), SpawnKind::Start.into());
         assert_eq!(states(&view), ["    starting…"]);
+    }
+
+    #[test]
+    fn a_due_date_only_has_a_year_that_is_not_this_one() {
+        let today = Date::constant(2026, 12, 28);
+        for (due, is_open, english, chinese) in [
+            (
+                "2026-12-24",
+                true,
+                "due 12-24 · overdue",
+                "截止 12-24 · 已超期",
+            ),
+            ("2026-12-24", false, "due 12-24", "截止 12-24"),
+            ("2026-12-28", true, "due 12-28", "截止 12-28"),
+            ("2027-01-15", true, "due 2027-01-15", "截止 2027-01-15"),
+            (
+                "2025-12-31",
+                true,
+                "due 2025-12-31 overdue",
+                "截止 2025-12-31 已超期",
+            ),
+            ("2025-12-31", false, "due 2025-12-31", "截止 2025-12-31"),
+        ] {
+            let is_overdue = english.ends_with("overdue");
+            for (locale, expected) in [(Locale::En, english), (Locale::Zh, chinese)] {
+                TEST_LOCALE.set(Some(locale));
+                let (text, color) = due_state(due, is_open, today);
+                assert_eq!(text, expected);
+                assert_eq!(color, if is_overdue { yellow() } else { gray() }, "{due}");
+                assert!(Span::raw(&text).width() <= 22, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_queue_or_a_due_date_takes_one_line_of_22_columns() {
+        /// Every column has as many as the narrowest of a window with 170.
+        const WINDOW: u16 = 168;
+        let mut ready = sample_view();
+        ready.items[0].status = Status::Ready;
+        ready.items[0].due_on = Some("2020-12-24".to_string());
+        let mut review = sample_view();
+        review.items[0].status = Status::Review;
+        let columns = board_layout(&ready, Rect::new(0, 0, WINDOW, 40)).columns;
+        for column in [1, 4] {
+            let inner = Block::bordered().inner(columns[column]);
+            assert_eq!(usize::from(inner.width), CARD_INDENT.len() + 22);
+        }
+
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            let before = column_rows(&ready, WINDOW, 1).len();
+            for queued in [
+                queued_start(1, &["S-2"], 0),
+                queued_start(1, &["S-1234"], 0),
+                queued_start(1, &[], 0),
+                queued_start(1, &[], 12),
+                starting(1),
+            ] {
+                ready.queued_starts.insert(1, queued);
+                let rows = column_rows(&ready, WINDOW, 1);
+                assert_eq!(rows.len(), before + 1, "{rows:#?}");
+                assert!(rows[before].contains("2020-12-24"), "{rows:#?}");
+            }
+            ready.queued_starts.clear();
+
+            let before = column_rows(&review, WINDOW, 4).len();
+            for ahead in [0, 2, 12] {
+                review.finalizes.insert(1, queued_finalize(1, ahead));
+                let rows = column_rows(&review, WINDOW, 4);
+                assert_eq!(rows.len(), before + 1, "{rows:#?}");
+            }
+            review.finalizes.clear();
+        }
     }
 
     #[test]
@@ -1996,7 +2109,7 @@ pub(super) mod tests {
                 "    ● working",
                 "    agent rejected",
                 "    finalize failed",
-                "    due 2020-01-15 · overdue",
+                "    due 2020-01-15 overdue",
             ]
         );
     }

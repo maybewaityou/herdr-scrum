@@ -675,6 +675,12 @@ translations! {
         "filter: {}_" => "过滤：{}_",
         "due {}" => "截止 {}",
         "due {} · overdue" => "截止 {} · 已超期",
+        "due {} overdue" => "截止 {} 已超期",
+        "merge queue · next" => "排队合并 · 下一项",
+        "merge queue · {} ahead" => "排队合并 · 前面 {} 项",
+        "starts after {}" => "排队启动 · 等 {}",
+        "start queue · next" => "排队启动 · 下一项",
+        "start queue · {} ahead" => "排队启动 · 前面 {} 项",
         // Details
         "No item selected. Use h/l and j/k to navigate." => "未选择工作项。用 h/l 和 j/k 移动。",
         "unsaved" => "未保存",
