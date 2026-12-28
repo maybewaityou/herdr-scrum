@@ -774,6 +774,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   a new agent, as before, and no longer ask or close what has the same numbers here. A
   Finalizer or a tab for checks is not opened in somebody else's workspace. `item link` drops
   what the item had in the other session.
+- The card, the details and the standup (`standup`, its `--json` and `t` on the board) no
+  longer show how somebody else's agent is doing. For an item of another Herdr session, or
+  of one that has ended, they showed the status of whatever agent has the same pane number
+  in this session, such as `● blocked`. Now such an item has no agent status here, and
+  `agent_status` is `null`. Items that were started before sessions were recorded still
+  show the agent in their pane.
 - In `shared` mode a board has one workspace in each Herdr session. It used to take a
   workspace of another session with the same number for its own, renamed it, opened tabs
   in it and wrote its summary there. The database moves to schema v30, which records the

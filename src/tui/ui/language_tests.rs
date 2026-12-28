@@ -466,7 +466,7 @@ fn items(screens: &mut Screens) {
     });
     for status in ["working", "blocked", "done", "idle", "unknown"] {
         screens.item(format!("agent {status}"), |view| {
-            view.agent_status.insert("1:3".into(), status.to_string());
+            view.agent_status.insert(1, status.to_string());
         });
     }
     screens.item("unsaved", |view| {

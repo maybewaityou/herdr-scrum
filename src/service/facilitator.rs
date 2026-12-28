@@ -5,8 +5,6 @@
 //! the notices to send. Per ADR 0001 it never changes an item's status,
 //! order, points or Sprint scope, and never messages an agent.
 
-use std::collections::HashMap;
-
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -18,10 +16,12 @@ use crate::domain::facilitator::{
     approval_escalation_due, cadence_due, date_key, escalation_due, format_lasted, standup_due,
 };
 use crate::domain::{Board, EventKind, Item, Sprint, Status};
+use crate::herdr::Agent;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
 use super::flow::overdue_message;
 use super::standup::{StandupReport, attach_sprint_goal, build_standup_report};
+use super::sync::agent_statuses;
 
 /// One message for the human.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,8 +51,8 @@ impl NoticeKind {
 
 /// Run every Facilitator rule for `board` at `now` (local time in `tz`).
 ///
-/// `auto_close` is `[sprint] auto_close`. `agent_status` maps pane ids to Herdr
-/// agent statuses for the standup digest. Escalations are recorded before they are returned, so a failed
+/// `auto_close` is `[sprint] auto_close`. `agents` are those of this Herdr session, for
+/// the standup digest. Escalations are recorded before they are returned, so a failed
 /// notification is not retried; reminder marks likewise.
 ///
 /// The Background Timer, a `sync --watch` and a `sync` by hand can get here at
@@ -64,7 +64,7 @@ pub fn facilitate(
     auto_close: bool,
     now: Timestamp,
     tz: &TimeZone,
-    agent_status: &HashMap<String, String>,
+    agents: &[Agent],
 ) -> anyhow::Result<Vec<Notice>> {
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
@@ -80,7 +80,7 @@ pub fn facilitate(
         &marks,
         active.is_some(),
     ) {
-        let digest = standup_digest(store, board, active.as_ref(), now, agent_status)?;
+        let digest = standup_digest(store, board, active.as_ref(), now, agents)?;
         let today = date_key(local.date());
         store.set_facilitator_mark(board.id, STANDUP_MARK, &today)?;
         marks.insert(STANDUP_MARK.to_string(), today);
@@ -203,7 +203,7 @@ fn standup_digest(
     board: &Board,
     sprint: Option<&Sprint>,
     now: Timestamp,
-    agent_status: &HashMap<String, String>,
+    agents: &[Agent],
 ) -> anyhow::Result<String> {
     let items = store.list_items(
         board.id,
@@ -215,8 +215,9 @@ fn standup_digest(
     )?;
     let events = store.events_for_board(board.id)?;
     let cutoff = now.checked_sub(jiff::SignedDuration::from_hours(24))?;
-    let mut report = build_standup_report(&items, &events, agent_status, now, cutoff);
-    attach_sprint_goal(&mut report, sprint, &items, agent_status);
+    let agent_status = agent_statuses(store, board, agents)?;
+    let mut report = build_standup_report(&items, &events, &agent_status, now, cutoff);
+    attach_sprint_goal(&mut report, sprint, &items, &agent_status);
     let review = items
         .iter()
         .filter(|item| item.status == Status::Review)
@@ -365,16 +366,7 @@ mod tests {
     }
 
     fn run(store: &mut Store, board: &Board, now: Timestamp) -> Vec<Notice> {
-        facilitate(
-            store,
-            board,
-            &settings(),
-            false,
-            now,
-            &TimeZone::UTC,
-            &HashMap::new(),
-        )
-        .expect("facilitate")
+        facilitate(store, board, &settings(), false, now, &TimeZone::UTC, &[]).expect("facilitate")
     }
 
     fn kinds(notices: &[Notice]) -> Vec<NoticeKind> {

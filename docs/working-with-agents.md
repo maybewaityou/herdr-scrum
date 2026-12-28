@@ -376,7 +376,9 @@ A sync only judges the agents of the Herdr session it runs in. Items whose agent
 was started in another session stay as they are until something syncs there, and so
 does their Automatic Review. The same goes for a Reviewer or Finalizer, which can run in
 another session than the item's agent: it belongs to the session that you started it
-from. The board shows the state of all of them. Only when a session [has
+from. The board shows the state of all of them. What the item's agent is doing right now,
+such as `● working` on the card, is only known in its own session: in the others, the card,
+the details and the standup show no status for it. Only when a session [has
 ended](#when-a-session-has-ended) do the others look after its items.
 
 An item in the [merge queue](review-and-merge.md#one-merge-at-a-time) is merged in the

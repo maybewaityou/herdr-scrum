@@ -321,17 +321,18 @@ fn a_tab_in_the_same_session_is_closed() {
 }
 
 /// An older version did not record the session.
+fn forget_the_sessions(board: &Board) {
+    database(board)
+        .execute_batch(
+            "UPDATE item_event SET payload_json = NULL
+             WHERE kind IN ('created', 'started', 'linked')",
+        )
+        .expect("forget the sessions");
+}
+
 #[test]
 fn a_tab_from_before_the_sessions_were_recorded_is_closed() {
-    let forget = |board: &Board| {
-        database(board)
-            .execute_batch(
-                "UPDATE item_event SET payload_json = NULL
-                 WHERE kind IN ('created', 'started', 'linked')",
-            )
-            .expect("forget the sessions");
-    };
-    release(SHARED, forget, PLAY, is_released);
+    release(SHARED, forget_the_sessions, PLAY, is_released);
 }
 
 #[test]
@@ -604,6 +605,53 @@ fn an_item_in_another_session_does_not_get_the_focus() {
     let work = Session::work(&board);
     work.ok(&focus);
     assert_eq!(work.calls(&["tab focus w9:t1"]).len(), 1);
+}
+
+/// How the agents of S-1 and S-2 are doing according to `standup` in this session, which
+/// has both items.
+pub fn agent_states(session: &Session<'_>) -> [Value; 2] {
+    let report = session.ok(&["standup", "--json"]);
+    let report: Value = serde_json::from_str(&report).expect("json");
+    let markdown = session.ok(&["standup"]);
+    let sections = ["/yesterday", "/today", "/blockers", "/sprint_goal/open"];
+    let items = sections
+        .iter()
+        .filter_map(|section| report.pointer(section));
+    let items: Vec<&Value> = items.filter_map(Value::as_array).flatten().collect();
+    ["S-1", "S-2"].map(|key| {
+        let line = format!("- **{key}** ");
+        let mut lines = markdown.lines().filter(|it| it.starts_with(&line));
+        let found = items.iter().filter(|item| item["key"] == key);
+        let state = found.clone().next().expect("the item")["agent_status"].clone();
+        for item in found {
+            assert_eq!(item["agent_status"], state, "{report}");
+            let agent = item["agent"].as_str().expect("an agent");
+            let agent = match state.as_str() {
+                Some(state) => format!(" · {agent}:{state}"),
+                None => format!(" · {agent}"),
+            };
+            let line = lines.next().expect("a line for the item");
+            assert!(line.ends_with(&agent), "{line}");
+        }
+        assert_eq!(lines.next(), None, "{report}");
+        state
+    })
+}
+
+/// Both items have the same pane, each in its own session.
+#[test]
+fn a_standup_only_has_the_states_of_the_agents_in_its_session() {
+    let board = two_sessions(SHARED);
+    board.ok(&["item", "edit", "S-1", "--goal-item"]);
+    let [work, play] = [Session::work(&board), Session::play(&board)];
+    list_agent(&work.log, "dev", "w9:p1", "working");
+    list_agent(&play.log, "other", "w9:p1", "blocked");
+    assert_eq!(agent_states(&work), [json!("working"), Value::Null]);
+    assert_eq!(agent_states(&play), [Value::Null, json!("blocked")]);
+
+    forget_the_sessions(&board);
+    assert_eq!(agent_states(&work), [json!("working"), json!("working")]);
+    assert_eq!(agent_states(&play), [json!("blocked"), json!("blocked")]);
 }
 
 /// What the session `play` was told to show.

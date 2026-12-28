@@ -535,8 +535,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
     }
 
     // Its name is in the details: it repeats the board and the key.
-    let pane_id = item.pane_id.as_ref();
-    if let Some(status) = pane_id.and_then(|pane_id| view.agent_status.get(pane_id)) {
+    if let Some(status) = view.agent_status.get(&item.id) {
         let color = match AgentStatus::parse(status) {
             AgentStatus::Working => green(),
             AgentStatus::Blocked => yellow(),
@@ -1781,8 +1780,7 @@ pub(super) mod tests {
             item.goal_item = id == 1;
             item.agent_name = Some(format!("scrum-herdr-scrum-{}", key.to_lowercase()));
             item.pane_id = Some(format!("w1:p{id}"));
-            view.agent_status
-                .insert(format!("w1:p{id}"), status.to_string());
+            view.agent_status.insert(id, status.to_string());
             view.items.push(item);
         }
         view

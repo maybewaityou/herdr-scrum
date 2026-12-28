@@ -424,7 +424,9 @@ pub struct BoardView {
     /// Per-item event cache; holds the selected item (and items selected
     /// since the last reload), not the whole board history.
     pub events: HashMap<i64, Vec<ItemEvent>>,
-    pub agent_status: HashMap<String, String>,
+    /// How the agent of an item is doing, per item id. Only those that have an agent in
+    /// this Herdr session have it, see [`agent_statuses`](crate::service::agent_statuses).
+    pub agent_status: HashMap<i64, String>,
     /// Since when an item has had its status, per item id. Only those that are In
     /// Progress, Blocked or in Review have it; see [`Self::lasted`].
     pub status_since: HashMap<i64, Timestamp>,

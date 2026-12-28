@@ -582,8 +582,7 @@ fn detail_field(label: &'static str, value: &str, width: usize) -> Vec<Line<'sta
 
 /// Where the agent of an item is, and how it is doing.
 fn link_text(view: &BoardView, item: &Item) -> String {
-    let status = item.pane_id.as_ref();
-    let status = status.and_then(|pane_id| view.agent_status.get(pane_id));
+    let status = view.agent_status.get(&item.id);
     let part = |id: &Option<String>| id.clone().unwrap_or_else(|| "-".to_string());
     fill(
         "workspace={} tab={} pane={} agent={} ({})",

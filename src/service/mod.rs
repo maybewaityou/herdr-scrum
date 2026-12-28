@@ -97,8 +97,7 @@ pub use start_queue::{
     QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts, start_claimed,
 };
 pub use sync::{
-    AgentChanges, AgentSync, agent_status_by_pane, boards_of_agent, refresh_changed_badges,
-    sync_agents,
+    AgentChanges, AgentSync, agent_statuses, boards_of_agent, refresh_changed_badges, sync_agents,
 };
 pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,

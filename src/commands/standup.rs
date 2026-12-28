@@ -1,12 +1,12 @@
-use std::collections::HashMap;
-
 use anyhow::{Context, anyhow};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::cli::StandupArgs;
 use crate::commands::context::{Ctx, look_up_board};
 use crate::herdr::Herdr;
-use crate::service::{attach_sprint_goal, build_standup_report, render_standup_markdown};
+use crate::service::{
+    agent_statuses, attach_sprint_goal, build_standup_report, render_standup_markdown,
+};
 use crate::store::{ItemFilter, SprintFilter};
 
 pub fn run(args: StandupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -27,7 +27,9 @@ pub fn run(args: StandupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         },
     )?;
     let events = store.events_for_board(board.id)?;
-    let agent_status = agent_status_by_pane();
+    // Without Herdr, the report has no states of agents.
+    let agents = Herdr::new().agents().map(|list| list.agents);
+    let agent_status = agent_statuses(&store, &board, &agents.unwrap_or_default())?;
 
     let mut report = build_standup_report(&items, &events, &agent_status, now, cutoff);
     let sprint = store.current_sprint(board.id)?;
@@ -75,20 +77,4 @@ fn parse_cutoff(value: &str, now: Timestamp) -> anyhow::Result<Timestamp> {
     };
 
     Ok(now.checked_sub(duration)?)
-}
-
-fn agent_status_by_pane() -> HashMap<String, String> {
-    Herdr::new()
-        .agents()
-        .map(|list| {
-            list.agents
-                .into_iter()
-                .filter_map(|agent| {
-                    let pane_id = agent.pane_id?;
-                    let status = agent.agent_status?;
-                    Some((pane_id, status))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }

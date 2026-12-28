@@ -57,6 +57,17 @@ pub(in crate::tui) fn turn_wheel(
     app.handle_mouse(mouse, came, SCREEN)
 }
 
+/// What the board shows on [`SCREEN`], row by row.
+pub(super) fn shown(app: &App) -> String {
+    let backend = TestBackend::new(SCREEN.width, SCREEN.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let frame = terminal.draw(|frame| ui::draw(frame, &app.view));
+    let buffer = frame.expect("draw").buffer;
+    let cells = buffer.content.chunks(usize::from(SCREEN.width));
+    let rows = cells.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>());
+    rows.collect::<Vec<_>>().join("\n")
+}
+
 /// The board draws before it waits for the next event.
 fn draw(app: &App, screen: Rect) {
     let backend = TestBackend::new(screen.width, screen.height);
