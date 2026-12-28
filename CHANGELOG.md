@@ -493,6 +493,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The end of a merge no longer closes the workspace of the board together with every tab in
   it. That happened if the Finalizer was the first to need that workspace, because the one of
   the item had been closed: Herdr then takes it for the workspace of the item's worktree.
+- `item review cancel` on an item that you accepted and that waits in the merge queue says
+  so, and that `item finalize cancel` takes it out of the queue. It said `has no pending
+  review`, which did not help. The item keeps its place, as before. For an item that
+  `auto_done` accepted the command still works.
 - Long lines of the help are no longer cut off, such as the one for `d`.
 - While you type a filter, the footer shows how to clear it and how to end the input. It
   showed the keys of the board, which were typed into the filter.

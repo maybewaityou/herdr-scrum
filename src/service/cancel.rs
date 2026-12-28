@@ -24,7 +24,9 @@ pub enum CancelledReview {
 }
 
 /// Cancel the review of an item, or what is about to follow from its approval.
-/// `caller_pane` is the Herdr pane the request comes from: the Reviewer may give up.
+/// An item that the human has accepted keeps its place in the Merge Queue: that is for
+/// [`cancel_merge`]. `caller_pane` is the Herdr pane the request comes from: the Reviewer
+/// may give up.
 pub fn cancel_review(
     store: &mut Store,
     board: &Board,
@@ -33,8 +35,10 @@ pub fn cancel_review(
     note: Option<&str>,
     caller_pane: Option<&str>,
 ) -> anyhow::Result<(CancelledReview, Progress)> {
-    if let Some(item) = store.get_item(board.id, key)?
-        && let Some(approved) = store.current_review(item.id)?
+    let item = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    if let Some(approved) = store.current_review(item.id)?
         && approved.state == ReviewState::Approved
     {
         let kept = auto_review::cancel_after_approval(store, &item)?;
@@ -45,6 +49,8 @@ pub fn cancel_review(
             return Ok((kept, next));
         }
     }
+    // What is still in the Merge Queue was accepted by the human, which this does not undo.
+    store.guard_not_queued(&item)?;
     let review = store.cancel_review(board.id, key, note, caller_pane)?;
     let progress = settle_review(store, board, config, key, &review, caller_pane)?;
     Ok((CancelledReview::Round(review), progress))
