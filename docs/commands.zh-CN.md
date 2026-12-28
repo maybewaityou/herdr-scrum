@@ -62,7 +62,7 @@ herdr-scrum item move S-1 done --force  # 跳过合并/清理,立即接受
 # 依赖:S-2 等待 S-1
 herdr-scrum item depend S-2 --on S-1
 herdr-scrum item undepend S-2 --on S-1
-herdr-scrum item list --ready            # 阻塞项都已完成、可开始的 Ready 项
+herdr-scrum item list --ready            # 可以着手做的 Ready 项
 herdr-scrum item move S-2 in-progress --force   # 绕过依赖检查
 
 # 批量移动(单事务)与同一优先级组内的手动排序
@@ -234,9 +234,11 @@ herdr-scrum doctor
 
 `item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
+`item list --ready` 列出可以着手做的 Ready 项:[阻塞项](#依赖)都已完成,而且不在[启动队列](working-with-agents.zh-CN.md#排队启动)里。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。
+
 ### 依赖
 
-`item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。`item list --ready` 列出阻塞项都已完成、可以开始的 Ready 项。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
+`item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
 
 在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
 
