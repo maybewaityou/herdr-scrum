@@ -390,11 +390,14 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use crossterm::event::KeyModifiers;
 
     use super::*;
     use crate::service::EditedText;
     use crate::service::retro::{ProposedAction, improvement_items};
+    use crate::tui::app::targets::Target;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
 
@@ -612,6 +615,93 @@ mod tests {
             }]
         );
         assert!(app.reload_requested);
+    }
+
+    /// The mark of each action, and which one is selected.
+    fn marks(app: &App) -> (Vec<bool>, usize) {
+        let actions = work(app).notes.actions.iter();
+        let marks = actions.map(|action| action.selected).collect();
+        (marks, app.view.retro.as_ref().unwrap().selected_action)
+    }
+
+    #[test]
+    fn two_clicks_choose_an_action_for_the_backlog_and_two_more_take_it_back() {
+        let (mut app, sprint, repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        app.view.retro.as_mut().unwrap().work.unedited_draft = false;
+        press(&mut app, KeyCode::End);
+        let at = cells_of(&app, Target::Entry(1), 80)[0];
+        let start = Instant::now();
+        for (time, is_marked) in [(0, true), (1000, false), (2000, true)] {
+            let start = start + Duration::from_millis(time);
+            click_on(&mut app, SCREEN, at, start);
+            assert_eq!(marks(&app), (vec![false, !is_marked], 1), "{time}");
+            click_on(&mut app, SCREEN, at, start + Duration::from_millis(100));
+            assert_eq!(marks(&app), (vec![false, is_marked], 1), "{time}");
+        }
+        press(&mut app, KeyCode::Char('w'));
+        let backlog = improvement_items(&app.store, app.board.id).unwrap();
+        let titles: Vec<_> = backlog.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["Ask early"]);
+
+        // The document exists now, so the next time it asks before anything else.
+        let before = work(&app).notes.actions.clone();
+        press(&mut app, KeyCode::Char('w'));
+        assert!(app.view.retro.as_ref().unwrap().existing.is_some());
+        for time in [3000, 3100] {
+            let time = start + Duration::from_millis(time);
+            assert!(!click_on(&mut app, SCREEN, at, time), "it asks first");
+        }
+        assert!(app.view.retro.as_ref().unwrap().existing.is_some());
+        assert_eq!(work(&app).notes.actions, before);
+        assert!(repo.path().join("docs/retro/s1.md").exists());
+    }
+
+    /// The planner takes its time, so a draft can come in at any moment.
+    #[test]
+    fn a_draft_between_two_clicks_does_not_have_the_second_one_mark_another_action() {
+        let action = |text: &str, selected| ProposedAction {
+            text: text.to_string(),
+            selected,
+        };
+        let (mut app, sprint, _repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        press(&mut app, KeyCode::End);
+        let at = cells_of(&app, Target::Entry(1), 80)[0];
+        let start = Instant::now();
+        let soon = start + Duration::from_millis(100);
+
+        // It adds to the actions, so the one that the human has clicked on is still there.
+        click_on(&mut app, SCREEN, at, start);
+        let more = RetroDraft {
+            actions: vec!["Write it down".to_string()],
+            ..sample_draft()
+        };
+        draft(&mut app, &sprint, Ok(more));
+        assert_eq!(marks(&app), (vec![false; 3], 1));
+        click_on(&mut app, SCREEN, at, soon);
+        assert_eq!(marks(&app), (vec![false, true, false], 1));
+
+        // Whatever else becomes of them, only that one could get a mark.
+        for (second, actions) in (1..).zip([
+            vec![action("Smaller items", false), action("Test more", false)],
+            vec![action("Ask early", false), action("Smaller items", false)],
+            vec![action("Smaller items", false), action("Ask early", true)],
+            vec![action("Test more", false)],
+            vec![],
+        ]) {
+            let later = Duration::from_secs(second);
+            app.view.retro.as_mut().unwrap().work.notes.actions =
+                vec![action("Smaller items", false), action("Ask early", false)];
+            press(&mut app, KeyCode::End);
+            let at = cells_of(&app, Target::Entry(1), 80)[0];
+            click_on(&mut app, SCREEN, at, start + later);
+            app.view.retro.as_mut().unwrap().work.notes.actions = actions.clone();
+            click_on(&mut app, SCREEN, at, soon + later);
+            assert_eq!(work(&app).notes.actions, actions);
+        }
     }
 
     #[test]

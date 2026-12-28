@@ -272,15 +272,18 @@ there:
 | A list in an overlay | selects the entry | moves the item, switches to the board, shows the sprint or takes the option |
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
+| An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
 | A button of a form | goes to it | submits the form |
 
 Clicks anywhere else change nothing: outside an overlay, on a question, a chart or a text.
-So a stray click never closes an overlay or loses what you have entered. For the second click
-of a double click you have 0.4 seconds, and it belongs to what the first one selected, even if
-that has scrolled away from under the pointer. A third click is a new one. While you type a
-filter, a click selects a card and you can go on typing; a double click ends the input and
-opens the card.
+Nor do those on the actions of the Retrospective while it asks about a document that exists
+already. So a stray click never closes an overlay or loses what you have entered. For the
+second click of a double click you have 0.4 seconds, and it belongs to what the first one
+selected, even if that has scrolled away from under the pointer. A third click is a new one,
+and so is one after you have turned the wheel or pressed a key. While you type a filter, a
+click selects a card and you can go on typing; a double click ends the input and opens the
+card.
 
 The wheel or a trackpad scrolls what is under the pointer:
 

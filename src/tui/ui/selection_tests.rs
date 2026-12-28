@@ -19,7 +19,7 @@ use crate::tui::app::{
 };
 
 /// One for each entry of a list. They take two columns each.
-const NAMES: [&str; 6] = ["甲", "乙", "丙", "丁", "戊", "己"];
+pub(super) const NAMES: [&str; 6] = ["甲", "乙", "丙", "丁", "戊", "己"];
 
 /// An overlay with a list. The first entry has text in every colour that the list knows.
 pub(super) struct SelectionList {
@@ -33,43 +33,51 @@ pub(super) struct SelectionList {
 
 impl SelectionList {
     pub(super) fn select(&mut self, index: usize) {
-        let view = &mut self.view;
-        match self.modal {
-            Modal::MovePicker => view.move_picker.as_mut().unwrap().selected = index,
-            Modal::BatchMove => view.batch_move.as_mut().unwrap().selected = index,
-            Modal::Boards => view.board_list.as_mut().unwrap().selected = view.boards[index].id(),
-            Modal::SprintHistory => {
-                let selected = view.sprint_views()[index];
-                view.sprint_history.as_mut().unwrap().selected = selected;
-            }
-            Modal::Dependencies => view.dependency_picker.as_mut().unwrap().selected = index,
-            Modal::Dropdown => view.dropdown.as_mut().unwrap().selected = index,
-            Modal::FollowUps => {
-                let list = view.follow_up_list.as_mut().unwrap();
-                list.selected = view.follow_ups[index].id;
-                list.show_selected.set(true);
-            }
-            Modal::Retro => {
-                let retro = view.retro.as_mut().unwrap();
-                retro.selected_action = index;
-                retro.show_action.set(true);
-            }
-            other => panic!("{other:?} has no list"),
-        }
+        select_entry(&mut self.view, self.modal, index);
     }
 
-    /// How far down it is scrolled, if that does not depend on the selected entry alone.
     fn scroll(&self) -> Option<&Cell<u16>> {
-        match self.modal {
-            Modal::FollowUps => self.view.follow_up_list.as_ref().map(|list| &list.scroll),
-            Modal::Retro => self.view.retro.as_ref().map(|retro| &retro.scroll),
-            _ => None,
-        }
+        list_scroll(&self.view, self.modal)
     }
 
     /// Only the overlay: the board below it has a selected card.
     fn drawn(&self, screen: Rect) -> Buffer {
         drawn(&self.view, self.modal, screen)
+    }
+}
+
+pub(super) fn select_entry(view: &mut BoardView, modal: Modal, index: usize) {
+    match modal {
+        Modal::MovePicker => view.move_picker.as_mut().unwrap().selected = index,
+        Modal::BatchMove => view.batch_move.as_mut().unwrap().selected = index,
+        Modal::Boards => view.board_list.as_mut().unwrap().selected = view.boards[index].id(),
+        Modal::SprintHistory => {
+            let selected = view.sprint_views()[index];
+            view.sprint_history.as_mut().unwrap().selected = selected;
+        }
+        Modal::Dependencies => view.dependency_picker.as_mut().unwrap().selected = index,
+        Modal::Dropdown => view.dropdown.as_mut().unwrap().selected = index,
+        Modal::FollowUps => {
+            let list = view.follow_up_list.as_mut().unwrap();
+            list.selected = view.follow_ups[index].id;
+            list.show_selected.set(true);
+        }
+        Modal::Retro => {
+            let retro = view.retro.as_mut().unwrap();
+            retro.selected_action = index;
+            retro.show_action.set(true);
+        }
+        other => panic!("{other:?} has no list"),
+    }
+}
+
+/// How far down a list is scrolled, if that does not depend on the selected entry alone: its
+/// entries are part of a text, and the first and the last one on the screen can be cut off.
+pub(super) fn list_scroll(view: &BoardView, modal: Modal) -> Option<&Cell<u16>> {
+    match modal {
+        Modal::FollowUps => view.follow_up_list.as_ref().map(|list| &list.scroll),
+        Modal::Retro => view.retro.as_ref().map(|retro| &retro.scroll),
+        _ => None,
     }
 }
 

@@ -1,17 +1,22 @@
 //! Clicks in every overlay: one selects an entry or a field, two do what Enter does there,
 //! and nothing else on the screen reacts.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Position, Rect};
 
+use super::language_tests::quiet_retro;
 use super::modal_hints::tests::{MODALS, open, opened};
-use super::selection_tests::{drawn, entry, inside_frame, selection_lists};
+use super::selection_tests::{
+    NAMES, drawn, entry, inside_frame, list_scroll, select_entry, selection_lists,
+};
 use super::test_support::*;
 use super::wheel_tests::{Content, content};
 use super::{draw, status_text};
+use crate::service::retro::ProposedAction;
 use crate::tui::app::test_support::{SCREEN, click_on, test_app, turn_wheel};
 use crate::tui::app::{App, BoardView, Modal};
 
@@ -65,8 +70,26 @@ impl Desk {
         drawn(&self.app.view, self.modal, area)
     }
 
+    /// How far down the list is scrolled, if it scrolls by lines. A click brings the whole
+    /// entry into view then, even if that is the selected one.
+    fn scroll(&self) -> Option<&Cell<u16>> {
+        list_scroll(&self.app.view, self.modal)
+    }
+
+    /// Have all entries on a [`SCREEN`]: in the Retrospective, they are at the end of a text.
+    fn show_all(&self) {
+        if let Some(retro) = &self.app.view.retro {
+            retro.show_action.set(false);
+            retro.scroll.set(u16::MAX);
+        }
+    }
+
     /// The selected entry of the list.
     fn selected(&self) -> usize {
+        // For the wheel, it is a text.
+        if let Some(retro) = &self.app.view.retro {
+            return retro.selected_action;
+        }
         match content(&self.app.view, self.modal) {
             Content::List(row, _) => row,
             other => panic!("{:?} has {other:?}", self.modal),
@@ -91,12 +114,9 @@ impl Desk {
     }
 }
 
-/// The lists that the keys choose an entry in for something. That of the Retrospective is
-/// part of a text.
+/// Every list, with the text of each entry.
 fn lists(screen: Rect, start: impl Fn(usize) -> usize) -> Vec<(Desk, Vec<String>)> {
-    let lists = selection_lists().into_iter();
-    let lists = lists.filter(|list| list.modal != Modal::Retro);
-    let desks = lists.map(|mut list| {
+    let desks = selection_lists().into_iter().map(|mut list| {
         list.select(start(list.texts.len()));
         (Desk::new(list.modal, list.view, screen), list.texts)
     });
@@ -133,7 +153,7 @@ fn a_click_selects_the_entry_under_the_pointer_wherever_that_is() {
                         };
                         clicked[under] += 1;
                         // It stays under the pointer. Only one that is cut off moves.
-                        if desk.modal != Modal::FollowUps {
+                        if desk.scroll().is_none() {
                             assert_eq!(changed, under != selected, "{case}");
                             let now = entry(&desk.overlay(), &texts[under]);
                             assert_eq!(now, rows_of(&texts[under]), "{case}");
@@ -145,10 +165,17 @@ fn a_click_selects_the_entry_under_the_pointer_wherever_that_is() {
                 let lines = match desk.modal {
                     Modal::Boards => 2,
                     Modal::FollowUps => 3,
+                    Modal::Retro => 4,
                     _ => 1,
                 };
                 assert!(clicked.iter().any(|clicks| *clicks >= 3 * lines), "{case}");
-                if screen == SCREEN && desk.modal != Modal::FollowUps {
+                // From the first action on, there is only the text above it.
+                let has_all = match desk.modal {
+                    Modal::FollowUps => false,
+                    Modal::Retro => start(texts.len()) > 0,
+                    _ => true,
+                };
+                if screen == SCREEN && has_all {
                     assert!(!clicked.contains(&0), "{case}");
                 }
                 if start(texts.len()) > 0 && clicked[0] == 0 {
@@ -164,23 +191,51 @@ fn a_click_selects_the_entry_under_the_pointer_wherever_that_is() {
 
 #[test]
 fn an_entry_that_is_cut_off_comes_into_view_as_a_whole() {
-    let mut lists = lists(Rect::new(0, 0, 80, 24), |_| 0).into_iter();
-    let list = lists.find(|(desk, _)| desk.modal == Modal::FollowUps);
-    let (mut desk, texts) = list.expect("the list of Follow-ups");
-    let whole = entry(&desk.overlay(), &texts[0]).len();
-    let cut = entry(&desk.overlay(), &texts[1]);
-    assert!((1..whole).contains(&cut.len()), "{cut:?} of {whole}");
-    assert!(desk.click(cut[0].as_position()));
-    assert_eq!(desk.selected(), 1);
-    assert_eq!(entry(&desk.overlay(), &texts[1]).len(), whole);
+    const MIDDLE: usize = 3;
+    let scrolling = lists(Rect::new(0, 0, 80, 24), |_| MIDDLE).into_iter();
+    let scrolling = scrolling.filter(|(desk, _)| desk.scroll().is_some());
+    let mut modals = Vec::new();
+    for (mut desk, texts) in scrolling {
+        let modal = desk.modal;
+        let rows = |desk: &Desk| entry(&desk.overlay(), &texts[MIDDLE]);
+        let whole = rows(&desk).len();
+        let top = inside_frame(&desk.overlay()).y;
+        let scroll_to = |desk: &Desk, offset: u16| {
+            let scroll = desk.scroll().expect("it scrolls");
+            scroll.set(offset);
+            let rows = rows(desk);
+            (scroll.get() == offset).then_some(rows)
+        };
 
-    // The wheel or a key can leave it cut off, and then it is selected already.
-    let list = desk.app.view.follow_up_list.as_ref().expect("the list");
-    list.scroll.set(0);
-    let cut = entry(&desk.overlay(), &texts[1]);
-    assert!((1..whole).contains(&cut.len()), "{cut:?} of {whole}");
-    assert!(desk.click(cut[0].as_position()));
-    assert_eq!(entry(&desk.overlay(), &texts[1]).len(), whole);
+        // How many of its lines are left at the top of the list, and at the bottom.
+        let mut parts = [Vec::new(), Vec::new()];
+        for offset in 0.. {
+            let Some(part) = scroll_to(&desk, offset) else {
+                break;
+            };
+            if part.is_empty() || part.len() == whole {
+                continue;
+            }
+            parts[usize::from(part[0].y != top)].push(part.len());
+            // The wheel or a key can leave it cut off, and then it is selected already.
+            for selected in [0, MIDDLE] {
+                for row in [part[0], part[part.len() - 1]] {
+                    let case = format!("{modal:?}, {} of {whole}, {selected}", part.len());
+                    select_entry(&mut desk.app.view, modal, selected);
+                    rows(&desk);
+                    assert_eq!(scroll_to(&desk, offset).as_ref(), Some(&part), "{case}");
+                    assert!(desk.click(row.as_position()), "{case}");
+                    assert_eq!(desk.selected(), MIDDLE, "{case}");
+                    assert_eq!(rows(&desk).len(), whole, "{case}");
+                }
+            }
+        }
+        parts[1].reverse();
+        let every: Vec<usize> = (1..whole).rev().collect();
+        assert_eq!(parts, [every.clone(), every], "{modal:?}");
+        modals.push(modal);
+    }
+    assert_eq!(modals, [Modal::FollowUps, Modal::Retro]);
 }
 
 #[test]
@@ -214,11 +269,13 @@ fn two_clicks_on_an_entry_do_what_its_key_does() {
         let by_mouse = lists(SCREEN, |_| start).into_iter();
         for ((mut mouse, texts), (mut keys, _)) in by_mouse.zip(lists(SCREEN, |_| 1)) {
             let modal = mouse.modal;
+            mouse.show_all();
+            keys.show_all();
             let rows = entry(&mouse.overlay(), &texts[1]);
             let (first, last) = (rows[0], rows[rows.len() - 1]);
             assert_eq!(
                 mouse.click(first.as_position()),
-                start != 1 || modal == Modal::FollowUps
+                start != 1 || mouse.scroll().is_some()
             );
             let selected = mouse.outcome();
             assert_eq!(selected, keys.outcome(), "{modal:?}");
@@ -228,14 +285,14 @@ fn two_clicks_on_an_entry_do_what_its_key_does() {
             let does_something = modal != Modal::FollowUps;
             assert_eq!(mouse.click_again(again), does_something, "{modal:?}");
             match modal {
-                Modal::Dependencies => keys.press(KeyCode::Char(' ')),
+                Modal::Dependencies | Modal::Retro => keys.press(KeyCode::Char(' ')),
                 Modal::FollowUps => {}
                 _ => keys.press(KeyCode::Enter),
             }
             let result = mouse.outcome();
             assert_eq!(result, keys.outcome(), "{modal:?}");
             assert_eq!(result != selected, does_something, "{modal:?}");
-            let stays = matches!(modal, Modal::Dependencies | Modal::FollowUps);
+            let stays = [Modal::Dependencies, Modal::FollowUps, Modal::Retro].contains(&modal);
             assert_eq!(mouse.app.view.open_modals().contains(&modal), stays);
         }
     }
@@ -244,6 +301,7 @@ fn two_clicks_on_an_entry_do_what_its_key_does() {
 #[test]
 fn two_clicks_on_two_entries_only_select() {
     for (mut desk, texts) in lists(SCREEN, |_| 3) {
+        desk.show_all();
         let overlay = desk.overlay();
         let place = |index: usize| entry(&overlay, &texts[index])[0].as_position();
         let modal = desk.modal;
@@ -255,6 +313,53 @@ fn two_clicks_on_two_entries_only_select() {
         assert_eq!(desk.selected(), 0, "{modal:?}");
         assert_eq!(desk.app.view.active_modal(), Some(modal));
     }
+}
+
+/// What the actions of the Retrospective are, and which of them the human wants.
+fn actions(desk: &Desk) -> Vec<ProposedAction> {
+    let retro = desk.app.view.retro.as_ref().expect("the retrospective");
+    retro.work.notes.actions.clone()
+}
+
+/// The Retrospective with all of its actions on the screen, and the rows of each.
+fn retro_desk() -> (Desk, Vec<Vec<Rect>>) {
+    let mut lists = lists(SCREEN, |_| 0).into_iter();
+    let list = lists.find(|(desk, _)| desk.modal == Modal::Retro);
+    let (desk, texts) = list.expect("the retrospective");
+    desk.show_all();
+    let overlay = desk.overlay();
+    let rows = texts.iter().map(|text| entry(&overlay, text)).collect();
+    (desk, rows)
+}
+
+/// Unlike other entries, they have several lines and no blank one between them.
+#[test]
+fn two_clicks_on_both_sides_of_the_border_between_two_actions_check_neither() {
+    let (mut desk, rows) = retro_desk();
+    let before = actions(&desk);
+    let (last, first) = (rows[0][rows[0].len() - 1], rows[1][0]);
+    assert_eq!(last.y + 1, first.y);
+    desk.click(last.as_position());
+    desk.click_again(first.as_position());
+    assert_eq!(desk.selected(), 1);
+    assert_eq!(actions(&desk), before);
+}
+
+/// The wheel leaves the selected action, but another one is under the pointer then.
+#[test]
+fn a_click_after_the_wheel_is_for_the_action_that_has_come_under_the_pointer() {
+    let (mut desk, rows) = retro_desk();
+    let before = actions(&desk);
+    let at = rows[1][0].as_position();
+    desk.click(at);
+    assert_eq!(desk.selected(), 1);
+    let up = MouseEventKind::ScrollUp;
+    assert!(turn_wheel(&mut desk.app, up, at.into(), desk.now));
+    let under = entry(&desk.overlay(), NAMES[1])[0].as_position();
+    assert_eq!(under.y, at.y + 1);
+    desk.click_again(at);
+    assert_eq!(desk.selected(), 0);
+    assert_eq!(actions(&desk), before);
 }
 
 /// What two clicks on a field do.
@@ -445,19 +550,52 @@ fn a_click_on_a_field_goes_on_with_a_form_that_asks_to_discard_it() {
     assert_eq!(form.title, "重试上传");
 }
 
-/// An overlay in which a click has to hit something for anything to happen.
-fn reacts(modal: Modal) -> bool {
-    FORMS.iter().any(|(form, _)| *form == modal)
-        || (selection_lists().iter()).any(|list| list.modal == modal && modal != Modal::Retro)
+/// Where something can happen. The tests above have what does.
+fn reacting(desk: &Desk) -> Vec<Rect> {
+    let modal = desk.modal;
+    if let Some(retro) = &desk.app.view.retro {
+        // The rest of the text has no list, and a question comes before that.
+        if retro.existing.is_some() {
+            return Vec::new();
+        }
+        let overlay = desk.overlay();
+        let rows = NAMES.iter().flat_map(|name| entry(&overlay, name));
+        return rows.collect();
+    }
+    let is_form = FORMS.iter().any(|(form, _)| *form == modal);
+    if !is_form && selection_lists().iter().all(|list| list.modal != modal) {
+        return Vec::new();
+    }
+    vec![inside_frame(&desk.overlay()).outer(Margin::new(1, 1))]
+}
+
+/// The Retrospective with the actions that a human can choose, and one that is a work item
+/// already.
+fn retro_with_actions(offset: u16, existing: Option<&str>) -> BoardView {
+    let mut lists = selection_lists().into_iter();
+    let list = lists.find(|list| list.modal == Modal::Retro);
+    let mut view = list.expect("the retrospective").view;
+    let retro = view.retro.as_mut().expect("the retrospective");
+    retro.retro = quiet_retro().retro;
+    retro.scroll.set(offset);
+    retro.existing = existing.map(str::to_string);
+    view
 }
 
 #[test]
 fn clicks_on_nothing_change_nothing() {
     let mut views: Vec<_> = MODALS.map(|modal| (modal, opened(modal))).into();
-    // The first one has no actions.
-    let retro = selection_lists().into_iter();
-    let retro = retro.filter(|list| list.modal == Modal::Retro);
-    views.extend(retro.map(|list| (list.modal, list.view)));
+    // The one above has no actions. These show the data, all actions, and all of them while
+    // the human is asked about the document.
+    let document = Some("docs/retro/2.md");
+    for (offset, existing, rows) in [(0, None, 0), (u16::MAX, None, 24), (u16::MAX, document, 0)] {
+        let view = retro_with_actions(offset, existing);
+        let desk = Desk::new(Modal::Retro, view, SCREEN);
+        assert_eq!(reacting(&desk).len(), rows, "{offset} {existing:?}");
+        let has_item = !entry(&desk.overlay(), "S-2 ").is_empty();
+        assert_eq!(has_item, offset > 0, "{offset} {existing:?}");
+        views.push((Modal::Retro, desk.app.view));
+    }
     let left = MouseEventKind::Down(MouseButton::Left);
     for (modal, view) in views {
         let mut desk = Desk::new(modal, view, SCREEN);
@@ -466,10 +604,10 @@ fn clicks_on_nothing_change_nothing() {
         desk.app.view.info(status_text!("no item selected"));
         desk.app.view.asks_to_discard = true;
         desk.outcome();
-        let overlay = reacts(modal).then(|| inside_frame(&desk.overlay()).outer(Margin::new(1, 1)));
+        let reacting = reacting(&desk);
         let before = format!("{:?}", desk.app.view);
         for at in SCREEN.positions() {
-            if overlay.is_some_and(|overlay| overlay.contains(at)) {
+            if reacting.iter().any(|area| area.contains(at)) {
                 continue;
             }
             desk.now += Duration::from_secs(1);

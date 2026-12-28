@@ -234,7 +234,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::Retro => {
             if let Some(retro) = &view.retro {
-                return draw_retro(frame, retro, area);
+                return draw_retro(frame, view, retro, area);
             }
         }
         Modal::FollowUps => {
