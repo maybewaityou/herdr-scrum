@@ -20,8 +20,7 @@ const READ_TIMEOUT: Duration = {
     let is_run_by_tests = cfg!(any(test, debug_assertions));
     Duration::from_secs(if is_run_by_tests { 30 } else { 3 })
 };
-/// Creating workspaces/tabs or starting an agent can legitimately take a
-/// while (the README documents up to 30 s for an agent start).
+/// Creating workspaces/tabs or starting an agent can legitimately take a while.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long the shell of a new pane may take to run its startup files.
 const SHELL_READY_TIMEOUT: Duration = Duration::from_secs(15);
