@@ -23,6 +23,11 @@ use crate::herdr::{Herdr, HerdrError, Pane, PaneLayout};
 /// then runs a plain shell. The token is gone by then.
 const BOARD_TOKEN: &str = "scrum_board";
 
+/// What [`BOARD_TOKEN`] holds in place of a slug once the board of the pane is deleted. No
+/// slug has a colon. Without the token, the pane would pass for one of the user's own: it
+/// would close with its tab, and no shortcut would find the next board in it.
+const NO_BOARD: &str = "board:deleted";
+
 /// Pane token that holds the [`Covered`] pane.
 const COVERED_TOKEN: &str = "scrum_board_over";
 
@@ -242,13 +247,24 @@ fn rezoom(herdr: &Herdr, tab: &PaneLayout) {
 ///
 /// A pane of the user's own, in which they ran `herdr-scrum board`, stays unmarked.
 pub fn change_board_in_pane(herdr: &Herdr, own_pane: &str, board: &Board) -> anyhow::Result<()> {
+    mark_again(herdr, own_pane, &board.slug)
+}
+
+/// Record that the board in the pane `own_pane` is deleted. The next one of the same
+/// repository gets its slug, and the shortcut must not take this pane for the window of
+/// that one.
+pub fn give_up_board_in_pane(herdr: &Herdr, own_pane: &str) -> anyhow::Result<()> {
+    mark_again(herdr, own_pane, NO_BOARD)
+}
+
+fn mark_again(herdr: &Herdr, own_pane: &str, mark: &str) -> anyhow::Result<()> {
     // A shortcut that has just opened the pane has yet to mark it.
     let _lock = lock_board_panes()?;
     // The id of a pane that has moved is an old one.
     let pane = herdr.pane(own_pane).context("look up the board pane")?;
     if pane.tokens.contains_key(BOARD_TOKEN) {
         herdr
-            .pane_set_token(&pane.pane_id, BOARD_TOKEN, &board.slug)
+            .pane_set_token(&pane.pane_id, BOARD_TOKEN, mark)
             .with_context(|| format!("mark {} as the board pane", pane.pane_id))?;
     }
     Ok(())
@@ -458,7 +474,7 @@ esac
     }
 
     #[test]
-    fn only_a_marked_pane_gets_the_mark_of_the_new_board() {
+    fn only_a_marked_pane_is_marked_again() {
         let board = Board {
             id: 2,
             slug: "web".to_string(),
@@ -468,26 +484,49 @@ esac
             created_at: "2026-12-10T00:00:00Z".to_string(),
             archived_at: None,
         };
-        let change = |tokens: &str| {
+        // The id that the pane had before it moved.
+        let own_pane = "w5:p9";
+        let change = |tokens: &str, to: Option<&Board>| {
             let dir = tempfile::tempdir().expect("tempdir");
             let pane = format!(r#"{{"pane_id":"w1:p2","tokens":{{{tokens}}}}}"#);
             let herdr = herdr(dir.path(), &pane, TAB, true);
-            // The id that the pane had before it moved.
-            change_board_in_pane(&herdr, "w5:p9", &board).expect("change");
+            let changed = match to {
+                Some(board) => change_board_in_pane(&herdr, own_pane, board),
+                None => give_up_board_in_pane(&herdr, own_pane),
+            };
+            changed.expect("change");
             changes(dir.path())
         };
-        let [mark] = &change(r#""scrum_board":"api""#)[..] else {
-            panic!("one change");
-        };
-        assert!(mark.starts_with("pane report-metadata w1:p2 "), "{mark}");
-        assert!(mark.contains("--token scrum_board=web"), "{mark}");
-        assert!(change("").is_empty());
+        let deleted = format!(r#""scrum_board":"{NO_BOARD}""#);
+        for (before, to, after) in [
+            (r#""scrum_board":"api""#, Some(&board), "web"),
+            (r#""scrum_board":"api""#, None, NO_BOARD),
+            (&deleted, Some(&board), "web"),
+        ] {
+            let [mark] = &change(before, to)[..] else {
+                panic!("one change");
+            };
+            assert!(mark.starts_with("pane report-metadata w1:p2 "), "{mark}");
+            let token = format!("--token scrum_board={after}");
+            assert!(mark.ends_with(&token), "{mark}");
+        }
+        for to in [Some(&board), None] {
+            assert!(change("", to).is_empty());
+        }
     }
 
     fn close(board_focused: bool, moved: bool) -> (Result<(), HerdrError>, Vec<String>) {
+        close_with("a", board_focused, moved)
+    }
+
+    fn close_with(
+        mark: &str,
+        board_focused: bool,
+        moved: bool,
+    ) -> (Result<(), HerdrError>, Vec<String>) {
         let dir = tempfile::tempdir().expect("tempdir");
         let panes = format!(
-            r#"{{"pane_id":"w1:p2","tab_id":"w1:t1","workspace_id":"w1","focused":{board_focused},"tokens":{{"scrum_board":"a"}}}},
+            r#"{{"pane_id":"w1:p2","tab_id":"w1:t1","workspace_id":"w1","focused":{board_focused},"tokens":{{"scrum_board":"{mark}"}}}},
                {{"pane_id":"w3:p1","tab_id":"w3:t1","workspace_id":"w3","focused":{}}}"#,
             !board_focused
         );
@@ -496,18 +535,21 @@ esac
         (result, changes(dir.path()))
     }
 
+    /// Also one whose own board is deleted: the user can go on with another one there.
     #[test]
     fn a_board_gets_out_of_a_tab_that_closes() {
-        let (result, calls) = close(true, true);
-        result.expect("closes");
-        assert_eq!(
-            calls,
-            [
-                "pane zoom w1:p2 --off",
-                "pane move w1:p2 --new-tab --workspace w1 --label Scrum --focus",
-                "tab close w1:t1",
-            ]
-        );
+        for mark in ["a", NO_BOARD] {
+            let (result, calls) = close_with(mark, true, true);
+            result.expect("closes");
+            assert_eq!(
+                calls,
+                [
+                    "pane zoom w1:p2 --off",
+                    "pane move w1:p2 --new-tab --workspace w1 --label Scrum --focus",
+                    "tab close w1:t1",
+                ]
+            );
+        }
     }
 
     #[test]

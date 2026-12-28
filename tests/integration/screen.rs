@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
@@ -35,6 +35,11 @@ pub struct Screen {
 
 impl Screen {
     pub fn open(config: &str) -> Self {
+        Self::open_in(None, config)
+    }
+
+    /// Open it in this pane of the fake herdr, or outside of Herdr.
+    pub fn open_in(pane: Option<&str>, config: &str) -> Self {
         let root = tempfile::tempdir().expect("tempdir");
         let path = |name: &str| root.path().join(name);
         let (herdr, log) = fake_herdr(root.path());
@@ -74,6 +79,9 @@ impl Screen {
             .stdin(end())
             .stdout(end())
             .stderr(end());
+        if let Some(pane) = pane {
+            board.env("HERDR_PANE_ID", pane);
+        }
         // The board takes its size from the terminal of its session, and from stdout only
         // if there is none. In the session of the tests, that would be the terminal they
         // run in. This one cannot take its place: it would end together with the board,
@@ -129,6 +137,11 @@ impl Screen {
         let path = self.root.path().join("state/scrum.db");
         let changed = rusqlite::Connection::open(path).and_then(|db| db.execute(statement, []));
         assert!(changed.expect("change the database") > 0, "{statement}");
+    }
+
+    /// The directory with the projects, the database and the fake herdr.
+    pub fn root(&self) -> &Path {
+        self.root.path()
     }
 
     pub fn herdr_log(&self) -> PathBuf {

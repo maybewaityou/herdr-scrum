@@ -51,7 +51,8 @@ pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
 pub use board_pane::{
-    BoardPane, change_board_in_pane, close_workspace, leave_board_pane, show_board_pane,
+    BoardPane, change_board_in_pane, close_workspace, give_up_board_in_pane, leave_board_pane,
+    show_board_pane,
 };
 pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round, cancel_start};
 pub use cleanup::cleanup_finished_rounds;

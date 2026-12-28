@@ -267,7 +267,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A window whose board is deleted says so. From there, `o` goes to another board and `q`
   quits. Without this it would look like an empty board, and later show and change the
   items of a new board that has got the same number in the database. To tell the two apart,
-  `created_at` of a new board has microseconds, also in `boards --json`.
+  `created_at` of a new board has microseconds, also in `boards --json`. The shortcut does
+  not bring such a window for the next board of the same repository, but opens another one,
+  until you go to another board in it.
+- `sync --watch` ends when its board is deleted: it says so at the next poll and exits with
+  status 1. It would go on with the new board that has got the same number, under the name
+  and with the settings of the old one. With `--all-boards` it goes on with the others.
 - Items can start by themselves. `item start S-1 S-2 S-3 --queue` starts what can start now
   and puts the rest into a start queue. Each of them starts once everything it depends on is
   Done and fewer items are In Progress than `[wip_limits] in_progress` allows; without that

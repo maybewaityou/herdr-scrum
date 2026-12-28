@@ -1065,7 +1065,8 @@ change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
 TUI applied first. `--capture` records recent agent output for every item whose
 status changed (`agent_output` event, 2 KB cap). It ends when nobody reads its output any
-more, also while idle. Agents should not run `--watch` and should not poll `sync` in a loop.
+more, also while idle, and with exit status 1 once its board is deleted; with `--all-boards`
+it goes on with the others. Agents should not run `--watch` and should not poll `sync` in a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
 them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the

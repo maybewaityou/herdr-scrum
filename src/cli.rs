@@ -1348,7 +1348,7 @@ pub struct WatchStatusArgs {
 
 #[derive(Debug, Default, Args)]
 pub struct SyncArgs {
-    /// Keep syncing on an interval until interrupted
+    /// Keep syncing on an interval until interrupted, or until the board is deleted
     #[arg(long)]
     pub watch: bool,
 

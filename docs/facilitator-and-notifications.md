@@ -138,4 +138,6 @@ that have it on. It reads the configuration each time, so changes apply at once.
 `--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
 agents caused since its previous poll, including those the hook or the TUI got to
 first. It ends when nobody reads its output any more, as with `sync --watch | head`,
-even if nothing happens on the board.
+even if nothing happens on the board. If the board is [deleted](commands.md#delete-a-board),
+it says so at the next poll and ends with exit status 1; a new board of the same repository
+needs a new `sync --watch`. With `--all-boards` it goes on with the boards that there are.

@@ -180,7 +180,9 @@ such as `other boards: 2 (o)`.
 - If somebody [deletes](commands.md#delete-a-board) the board that is open, the window says
   so within a moment. It shows nothing of the board any more, changes nothing and leaves its
   agents alone. `o` or Enter lists the other boards, `q` or Esc quits. Text in an open form
-  is gone as well.
+  is gone as well. The shortcut no longer brings this window: in the same repository it
+  opens another one, for the next board there. Once you go on with another board in the old
+  window, the shortcut in the repository of that board finds it as usual.
 
 ## Keys
 
