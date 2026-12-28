@@ -48,5 +48,5 @@ Both settings are off by default, and a board can turn either off for itself.
 - Outside of `worktree` mode items share a checkout, and uncommitted changes of another item stop the acceptance. Boards that want to run unattended should use `worktree` mode.
 - An item can wait in the queue for as long as all merges before it take. It is accepted during that time, does not count as **Your Turn** and can be taken out of the queue at any moment.
 - Items without a branch to merge, in `shared` and `per-item` mode, do not queue: nothing they do moves a Base Branch.
-- An item is started from the Herdr session that it belongs to. While that session exists but does not sync, the items behind it wait for two minutes and then go first.
+- An item is started from the Herdr session that it belongs to. While that session exists but does not sync, the items behind it wait for two minutes and then go first. If the session has ended, another one starts the Finalizer when it is the item's turn, as for the **Start Queue** ([ADR 0004](0004-queued-items-start-by-themselves.md)). The session may never come back, and nobody would be told that the item still waits.
 - The Sprint Review and `D` on a Done item are where a human sees the work for the first time.

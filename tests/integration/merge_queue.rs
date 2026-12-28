@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
@@ -751,102 +751,129 @@ fn items_without_a_branch_do_not_queue() {
     }
 }
 
+/// The Herdr session of S-1 and S-3, in which all items are accepted.
+const WORK: &str = "work.sock";
+/// That of S-2.
+const PLAY: &str = "play.sock";
+/// One that has no item.
+const REST: &str = "rest.sock";
+
+impl Queue {
+    /// S-1 to S-3 are accepted, and S-2 is in another Herdr session than the others.
+    fn in_two_sessions() -> Self {
+        let queue = Self::new(3, "");
+        for (at, session) in [(1, WORK), (2, PLAY), (3, WORK)] {
+            let (key, pane) = (format!("S-{at}"), developer_pane(at));
+            let link = ["item", "link", &key, "--pane", &pane, "--agent"];
+            queue.run_in(session, &[&link[..], &[&format!("dev-{at}")]].concat());
+            queue.run_in(WORK, &["item", "move", &key, "done"]);
+        }
+        assert_eq!(queue.states(), ["pending", "queued", "queued"]);
+        queue
+    }
+
+    fn socket(&self, session: &str) -> PathBuf {
+        self.board.temp.path().join(session)
+    }
+
+    /// The session exists until this is dropped.
+    fn open(&self, session: &str) -> UnixListener {
+        UnixListener::bind(self.socket(session)).expect("listen")
+    }
+
+    fn run_in(&self, session: &str, args: &[&str]) -> String {
+        self.finish_in(session, self.board.command(args))
+    }
+
+    fn finish_in(&self, session: &str, mut command: Command) -> String {
+        let command = command.env("HERDR_SOCKET_PATH", self.socket(session));
+        succeeded(command.output().expect("run"))
+    }
+}
+
 /// S-2 is in another Herdr session, whose tabs nobody can open from here.
 #[test]
 fn an_item_is_merged_in_the_herdr_session_that_it_is_in() {
-    let queue = Queue::new(3, "");
-    let socket = |name: &str| queue.board.temp.path().join(name);
-    let (work, play) = (socket("work.sock"), socket("play.sock"));
-    let _work = UnixListener::bind(&work).expect("listen");
-    let playing = UnixListener::bind(&play).expect("listen");
-    let run = |socket: &Path, args: &[&str]| {
-        let mut command = queue.board.command(args);
-        succeeded(
-            command
-                .env("HERDR_SOCKET_PATH", socket)
-                .output()
-                .expect("run"),
-        )
-    };
-    for (at, socket) in [(1, &work), (2, &play), (3, &work)] {
-        let (key, pane) = (format!("S-{at}"), developer_pane(at));
-        run(
-            socket,
-            &[
-                "item",
-                "link",
-                &key,
-                "--pane",
-                &pane,
-                "--agent",
-                &format!("dev-{at}"),
-            ],
-        );
-        run(&work, &["item", "move", &key, "done"]);
-    }
-    assert_eq!(queue.states(), ["pending", "queued", "queued"]);
-    run(&work, &["item", "finalize", "cancel", "S-1"]);
-    run(&work, &["sync"]);
+    let queue = Queue::in_two_sessions();
+    let (_work, playing) = (queue.open(WORK), queue.open(PLAY));
+    queue.run_in(WORK, &["item", "finalize", "cancel", "S-1"]);
+    queue.run_in(WORK, &["sync"]);
     assert_eq!(queue.turns(), Vec::<String>::new(), "S-2 is before S-3");
-    let said = run(&play, &["sync"]);
+    let said = queue.run_in(PLAY, &["sync"]);
     assert!(said.contains("S-2: its turn to be merged"), "{said}");
-    let mut tab = queue.board.tab();
-    succeeded(
-        tab.env("HERDR_SOCKET_PATH", &play)
-            .output()
-            .expect("the tab"),
-    );
+    queue.finish_in(PLAY, queue.board.tab());
     assert_eq!(queue.states(), ["cancelled", "pending", "queued"]);
-    run(&work, &["sync"]);
+    queue.run_in(WORK, &["sync"]);
     assert_eq!(queue.turns(), ["S-2"]);
 
     // That session ends, and its Finalizer with it.
     drop(playing);
-    let said = run(&work, &["sync"]);
+    let said = queue.run_in(WORK, &["sync"]);
     assert!(said.contains("S-3: its turn to be merged"), "{said}");
     assert_eq!(queue.events(2, "finalize_stopped").len(), 1);
     let news = queue.board.notifications();
     assert_eq!(news.lines().count(), 1, "{news}");
 }
 
+/// Nobody else would merge S-2, and two sessions find that out at the same moment.
+#[test]
+fn an_item_whose_herdr_session_has_ended_is_merged_by_another_one() {
+    let queue = Queue::in_two_sessions();
+    let (_work, playing, _rest) = (queue.open(WORK), queue.open(PLAY), queue.open(REST));
+    queue.run_in(WORK, &["item", "finalize", "cancel", "S-1"]);
+    queue.run_in(REST, &["sync"]);
+    assert_eq!(queue.turns(), Vec::<String>::new());
+
+    drop(playing);
+    let syncs = [WORK, REST, WORK, REST, WORK, REST].map(|session| {
+        let mut sync = queue.board.command(&["sync"]);
+        sync.env("HERDR_SOCKET_PATH", queue.socket(session));
+        let sync = sync.stdout(Stdio::piped()).stderr(Stdio::piped());
+        (session, sync.spawn().expect("start a sync"))
+    });
+    let said = syncs.map(|(session, sync)| {
+        let said = succeeded(sync.wait_with_output().expect("wait"));
+        (session, said)
+    });
+    assert_eq!(
+        queue.turns(),
+        ["S-2"],
+        "before S-3, and only once: {said:?}"
+    );
+    let first = said
+        .iter()
+        .find(|(_, said)| said.contains("S-2: its turn to be merged"));
+    let (here, _) = first.expect("one of them says so");
+    queue.finish_in(here, queue.board.tab());
+    assert_eq!(queue.states(), ["cancelled", "pending", "queued"]);
+    assert_eq!(queue.finalizers(), ["S-1", "S-2"]);
+
+    // It is like any other merge from here on.
+    queue.agents(&[(2, "working")]);
+    for session in [WORK, REST] {
+        queue.run_in(session, &["sync"]);
+    }
+    assert_eq!(queue.states(), ["cancelled", "pending", "queued"]);
+    git(&queue.checkout(2), &["merge", "--quiet", "main"]);
+    let finished = queue.finish_in(here, queue.result(2, "finish"));
+    assert!(finished.contains("S-2 merged and finalized"), "{finished}");
+    assert_eq!(queue.status(2), "done");
+    queue.run_in(WORK, &["sync"]);
+    assert_eq!(queue.turns(), ["S-2", "S-3"]);
+    assert_eq!(queue.board.notifications(), "");
+}
+
 /// A session in which nothing happens starts nothing.
 #[test]
 fn an_item_of_another_session_does_not_keep_the_others_waiting_forever() {
-    let queue = Queue::new(3, "");
-    let socket = |name: &str| queue.board.temp.path().join(name);
-    let (work, play) = (socket("work.sock"), socket("play.sock"));
-    let _playing = UnixListener::bind(&play).expect("listen");
-    let run = |socket: &Path, args: &[&str]| {
-        let mut command = queue.board.command(args);
-        succeeded(
-            command
-                .env("HERDR_SOCKET_PATH", socket)
-                .output()
-                .expect("run"),
-        )
-    };
-    for (at, socket) in [(1, &work), (2, &play), (3, &work)] {
-        let (key, pane) = (format!("S-{at}"), developer_pane(at));
-        run(
-            socket,
-            &[
-                "item",
-                "link",
-                &key,
-                "--pane",
-                &pane,
-                "--agent",
-                &format!("dev-{at}"),
-            ],
-        );
-        run(&work, &["item", "move", &key, "done"]);
-    }
-    run(&work, &["item", "finalize", "cancel", "S-1"]);
+    let queue = Queue::in_two_sessions();
+    let _playing = queue.open(PLAY);
+    queue.run_in(WORK, &["item", "finalize", "cancel", "S-1"]);
     queue.board.age("item_finalize", "due_at", 60);
-    run(&work, &["sync"]);
+    queue.run_in(WORK, &["sync"]);
     assert_eq!(queue.turns(), Vec::<String>::new());
     queue.board.age("item_finalize", "due_at", 60);
-    run(&work, &["sync"]);
+    queue.run_in(WORK, &["sync"]);
     assert_eq!(queue.turns(), ["S-3"]);
     assert_eq!(queue.states()[1], "queued", "its turn is still to come");
 }
