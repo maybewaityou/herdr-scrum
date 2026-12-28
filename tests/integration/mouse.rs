@@ -55,6 +55,14 @@ fn events_of_the_mouse_that_change_nothing_are_not_drawn() {
     assert!(frames < 10, "{frames} frames for 160 events");
 }
 
+/// The board does not get all of them from the terminal at once.
+#[test]
+fn a_key_after_many_events_of_the_mouse_does_not_wait_for_another_key() {
+    let mut board = quiet_board();
+    board.send(&format!("{}?", mouse(35, 'M').repeat(300)));
+    board.wait_to_see("Overlays");
+}
+
 /// The other board is there only after a while, and what came meanwhile is still the end
 /// of the scroll in the list.
 #[test]

@@ -11,14 +11,14 @@ clap = { version = "4.6.10", features = ["derive"] }
 crossterm = "0.29.0"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
-rustix = { version = "1.1.6", features = ["process"] }
+rustix = { version = "1.1.6", features = ["process", "termios"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 toml = "1.2.3"
 
 [dev-dependencies]
-rustix = { version = "1.1.6", features = ["pty", "termios"] }
+rustix = { version = "1.1.6", features = ["pty"] }
 tempfile = "3.27.0"
 
 # The tests draw thousands of screens, which takes most of their time without this. Only

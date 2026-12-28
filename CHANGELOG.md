@@ -521,6 +521,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   another field; now it does nothing there. It also leaves the result of the last action and
   the question whether to discard what you entered on the screen.
 - The board is no longer drawn again for every move of the pointer.
+- On Linux, a key right after a long scroll or many moves of the pointer works at once. The
+  board could leave it unread until the next key.
 - A command whose output is cut off, as with `herdr-scrum doctor | head -1`, no longer crashes
   with `failed printing to stdout: Broken pipe` and exit status 101. It prints nothing more,
   but finishes its work, and its exit status only tells whether that was done. Before, an
