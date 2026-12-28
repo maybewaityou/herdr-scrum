@@ -547,13 +547,18 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let state = round.state.label().trim_start_matches("checks ");
         println!("  dod checks:  {state}{}", in_brackets(round.detail()));
     }
-    if let Some(review) = &auto_review {
+    let queued = finalize.as_ref().filter(|round| round.is_queued());
+    // The place in the queue says more than that the item is being accepted.
+    if let Some(review) = auto_review.as_ref().filter(|_| queued.is_none()) {
         let (step, detail) = (review.step.label(), review.detail());
         println!("  auto review: {step}{}", in_brackets(detail));
     }
     if let Some(event) = automatic_acceptance(&events) {
         let grounds = event.note.as_deref().unwrap_or("review approved");
         println!("  accepted:    automatically ({grounds})");
+    }
+    if let Some(queued) = queued {
+        println!("  finalize:    {}", queued.standing());
     }
     if let Some(finalize) = finalize.filter(ItemFinalize::has_stopped) {
         let why = finalize.stopped_because();
@@ -740,6 +745,21 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 println!("worktree:  {path}");
             }
         }
+        return Ok(());
+    }
+
+    if let (Some(queued), Some(key)) = (&outcome.merge_queued, &args.key) {
+        if args.json {
+            let item = store.get_item(board.id, key)?;
+            println!("{}", serde_json::to_string_pretty(&item)?);
+            eprintln!("{key} is accepted; {}", queued.standing());
+        } else {
+            println!("{key} is accepted; {}", queued.standing());
+            println!(
+                "its finalizer starts by itself; `item finalize cancel {key}` keeps it in Review"
+            );
+        }
+        print_notices(&outcome.review_notices, None, args.json);
         return Ok(());
     }
 

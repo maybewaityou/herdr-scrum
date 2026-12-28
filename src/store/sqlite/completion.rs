@@ -3,13 +3,15 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::is_own_agent;
+use super::auto_review::accept_again;
 use super::error::StoreError;
 use super::follow_ups::record_follow_ups;
 use super::items::query_item;
+use super::merge_queue::leave_queue;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
-use crate::domain::{Completion, EventKind, FollowUpSource, Item, Status};
+use crate::domain::{Completion, EventKind, FollowUpSource, Item, Status, event_note};
 
 /// What a Completion Report says. A summary alone is one as well.
 #[derive(Debug, Clone, Copy)]
@@ -77,6 +79,10 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.status != Status::Review {
             move_in_tx(&tx, board_id, key, Status::Review, EventKind::Moved)?;
+        }
+        // Whoever accepted it did not know of this report.
+        if leave_queue(&tx, item.id, event_note::REPORTED_AGAIN)? {
+            accept_again(&tx, item.id)?;
         }
         let corrects = latest_report(&tx, item.id)?.is_some();
         tx.execute(

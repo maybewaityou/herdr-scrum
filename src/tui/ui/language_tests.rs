@@ -251,6 +251,15 @@ fn finalize(state: FinalizeState) -> ItemFinalize {
     }
 }
 
+/// Every place in the Merge Queue: some items ahead, none, and its turn.
+fn in_the_queue() -> [ItemFinalize; 3] {
+    let starting = ItemFinalize {
+        opened_at: text("2026-12-10 08:00"),
+        ..queued_finalize(1, 0)
+    };
+    [queued_finalize(1, 2), queued_finalize(1, 0), starting]
+}
+
 fn check_round(state: CheckState) -> CheckRound {
     CheckRound {
         opened_at: text("2026-12-10 08:00"),
@@ -530,6 +539,13 @@ fn items_in_review(screens: &mut Screens) {
             view.finalizes.insert(1, finalize(state));
         });
     }
+    for round in in_the_queue() {
+        in_review(round.standing().to_string(), &|view| {
+            view.finalizes.insert(1, round.clone());
+            let accepting = auto_review(1, AutoReviewStep::Accepting);
+            view.auto_reviews.insert(1, accepting);
+        });
+    }
     in_review("stopped Finalizer".to_string(), &|view| {
         let stopped = ItemFinalize {
             stopped_at: text("2026-12-10 08:00"),
@@ -804,9 +820,12 @@ fn dialogs(screens: &mut Screens) {
         prompt.wrote = text("docs/review/1.md");
     });
     for confirms in [false, true] {
+        let [queued, _, starting] = in_the_queue();
         for (name, round) in [
             ("a review", Round::Review(review(ReviewState::Pending))),
             ("a merge", Round::Merge(finalize(FinalizeState::Pending))),
+            ("a wait", Round::Merge(queued)),
+            ("a start", Round::Merge(starting)),
         ] {
             let name = format!("{name} that goes on, asks: {confirms}");
             screens.overlay(Modal::Round, &name, |view| {
@@ -831,7 +850,7 @@ fn dialogs(screens: &mut Screens) {
     let reviews = reviews.map(|state| Round::Review(review(state)));
     let merges = merges.map(|state| Round::Merge(finalize(state)));
     for round in reviews.into_iter().chain(merges) {
-        let name = format!("over: {}", round.state_label());
+        let name = format!("over: {}", round.standing());
         screens.overlay(Modal::Round, &name, |view| {
             view.round_dialog.as_mut().unwrap().round = round;
         });

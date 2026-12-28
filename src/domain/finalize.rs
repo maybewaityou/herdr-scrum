@@ -1,16 +1,19 @@
 use serde::{Deserialize, Serialize};
 
-use super::{EventKind, ItemEvent};
+use super::{EventKind, ItemEvent, Message};
 
 /// Lifecycle of one finalize round (merge + cleanup before Done).
 ///
-/// A pending round belongs to a live finalizer agent, which may have stopped (see
-/// [`ItemFinalize::has_stopped`]). `completed` means the merge was verified and
-/// the implementation surfaces were cleaned up; the item has moved to Done in the
-/// same transaction. `failed` and `cancelled` rounds leave the item in Review.
+/// A queued round waits in the Merge Queue of its board and has no finalizer yet; it
+/// becomes the pending one when its turn comes. A pending round belongs to a live
+/// finalizer agent, which may have stopped (see [`ItemFinalize::has_stopped`]).
+/// `completed` means the merge was verified and the implementation surfaces were cleaned
+/// up; the item has moved to Done in the same transaction. `failed` and `cancelled`
+/// rounds leave the item in Review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FinalizeState {
+    Queued,
     Pending,
     Completed,
     Failed,
@@ -20,6 +23,7 @@ pub enum FinalizeState {
 impl FinalizeState {
     pub fn as_str(self) -> &'static str {
         match self {
+            FinalizeState::Queued => "queued",
             FinalizeState::Pending => "pending",
             FinalizeState::Completed => "completed",
             FinalizeState::Failed => "failed",
@@ -29,6 +33,7 @@ impl FinalizeState {
 
     pub fn label(self) -> &'static str {
         match self {
+            FinalizeState::Queued => "queued to be merged",
             FinalizeState::Pending => "finalizing",
             FinalizeState::Completed => "finalized",
             FinalizeState::Failed => "finalize failed",
@@ -38,6 +43,7 @@ impl FinalizeState {
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            "queued" => Some(FinalizeState::Queued),
             "pending" => Some(FinalizeState::Pending),
             "completed" => Some(FinalizeState::Completed),
             "failed" => Some(FinalizeState::Failed),
@@ -53,6 +59,13 @@ impl std::fmt::Display for FinalizeState {
     }
 }
 
+/// The agent that the human chose to merge an item, instead of the one in the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChosenAgent {
+    pub kind: String,
+    pub args: Vec<String>,
+}
+
 /// One merge + cleanup round requested before an item reaches Done.
 ///
 /// `token` is the capability handed to the finalizer agent in its prompt; it
@@ -61,6 +74,7 @@ impl std::fmt::Display for FinalizeState {
 pub struct ItemFinalize {
     pub id: i64,
     pub item_id: i64,
+    /// Empty until the finalizer is started.
     pub agent: String,
     #[serde(default)]
     pub pane_id: Option<String>,
@@ -78,11 +92,24 @@ pub struct ItemFinalize {
     pub worktree_path: Option<String>,
     #[serde(default)]
     pub source_checkout: Option<String>,
+    /// When the item was queued, or its finalizer was started.
     pub requested_at: String,
     /// When the finalizer had its brief; `None` while it is being started.
     #[serde(default)]
     pub briefed_at: Option<String>,
     pub state: FinalizeState,
+    /// How many items of the board are merged before this one. `None` unless it is
+    /// queued.
+    #[serde(default)]
+    pub ahead: Option<u32>,
+    /// When some process set out to start the finalizer: it is the item's turn.
+    #[serde(skip)]
+    pub opened_at: Option<String>,
+    /// Since when it could have been the item's turn, had its Herdr session looked.
+    #[serde(skip)]
+    pub due_at: Option<String>,
+    #[serde(skip)]
+    pub chosen_agent: Option<ChosenAgent>,
     /// When a pending round came to need the human, see [`Self::has_stopped`].
     #[serde(default)]
     pub stopped_at: Option<String>,
@@ -104,8 +131,26 @@ impl ItemFinalize {
     pub const STOPPED: &str = "{} stopped without a result; answer it in its tab, \
                                accept the item again, or return it";
 
+    /// What the human is told when nobody has got to starting the finalizer.
+    pub const NOT_STARTED: &str = "starting its Finalizer was interrupted";
+
     pub fn is_pending(&self) -> bool {
         self.state == FinalizeState::Pending
+    }
+
+    /// Whether the item waits in the Merge Queue, or its finalizer is being started.
+    pub fn is_queued(&self) -> bool {
+        self.state == FinalizeState::Queued
+    }
+
+    /// Whether it is the item's turn, and somebody is starting its finalizer.
+    pub fn is_starting(&self) -> bool {
+        self.is_queued() && self.opened_at.is_some()
+    }
+
+    /// Whether the item is still to be merged.
+    pub fn is_open(&self) -> bool {
+        self.is_queued() || self.is_pending()
     }
 
     /// Whether the finalizer has ended its turn without a result. That can still
@@ -127,8 +172,21 @@ impl ItemFinalize {
     pub fn label(&self) -> &'static str {
         if self.has_stopped() {
             "needs you"
+        } else if self.is_starting() {
+            "starting a Finalizer"
         } else {
             self.state.label()
+        }
+    }
+
+    /// The label, and for an item in the Merge Queue how long the queue is before it.
+    pub fn standing(&self) -> Message {
+        match self.ahead {
+            Some(0) if !self.is_starting() => Message::new("queued to be merged · next", []),
+            Some(ahead) if !self.is_starting() => {
+                Message::new("queued to be merged · {} ahead", [ahead.to_string()])
+            }
+            _ => Message::new(self.label(), []),
         }
     }
 

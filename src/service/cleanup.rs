@@ -1,9 +1,9 @@
 //! Release Herdr surfaces owned by finished review, finalize and check rounds.
 //!
 //! Review and finalize agents, the Definition of Done checks and the steps of
-//! Automatic Review run in their own tabs. Once a round reaches a terminal state
-//! (approved, completed, failed, cancelled, or aborted), the tab has no further
-//! use and would otherwise accumulate in the board workspace. Failed checks are
+//! Automatic Review and of the Merge Queue run in their own tabs. Once a round reaches
+//! a terminal state (approved, completed, failed, cancelled, or aborted), the tab has no
+//! further use and would otherwise accumulate in the board workspace. Failed checks are
 //! the exception: their output stays until the item leaves Review or is checked
 //! again. So does an Automatic Review that stopped.
 //!
@@ -18,7 +18,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
-use super::board_pane;
+use super::{board_pane, merge_queue};
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -73,6 +73,22 @@ pub fn cleanup_finished_rounds(
             store
                 .clear_finalize_tab(finalize.id)
                 .context("clear finalizer tab")?;
+            closed += 1;
+        }
+    }
+
+    for (round, workspace, tab) in store
+        .unused_start_tabs(board.id)
+        .context("list the tabs of the Merge Queue")?
+    {
+        if merge_queue::is_starting(store, round) {
+            continue;
+        }
+        touched_workspaces.extend(workspace);
+        if close_tab(herdr, Some(&tab)) {
+            store
+                .clear_start_tab(round)
+                .context("clear the tab of the Merge Queue")?;
             closed += 1;
         }
     }

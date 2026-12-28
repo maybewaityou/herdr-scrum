@@ -73,6 +73,10 @@ _Avoid_: Autopilot, auto-accept
 The acceptance of an item because a **Reviewer** approved it, without the human. It covers only the commit that was reviewed, and takes the same way to Done as an acceptance by the human.
 _Avoid_: Auto-merge, auto-done, autopilot
 
+**Merge Queue**:
+The accepted items of a **Board** that wait to be merged, in the order in which they were accepted, because the Board merges one item at a time. An item in it stays in Review, but it is not **Your Turn**: its **Finalizer** starts by itself when its turn comes. In Chinese it is 合并队列.
+_Avoid_: Merge train, merge lock, backlog of merges
+
 **Check Round**:
 One run of the commands in the Definition of Done for an item in Review, started by **Automatic Review** or by the human. Its results count for the commit that was checked.
 _Avoid_: CI run, build, test run

@@ -96,7 +96,9 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 The time, such as `12m`, `3h` or `2d`, is on the cards in In Progress, Blocked and Review.
 It says for how long the current step has gone on, so that an agent that may be stuck and
 an item that has waited for a day stand out. It counts from the last change of the status,
-or from the start of the checks, the review or the merge while one of them is under way.
+or from the start of the checks, the review or the merge while one of them is under way. For
+an item that [waits to be merged](review-and-merge.md#one-merge-at-a-time) it counts from
+when it was accepted.
 It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
@@ -130,10 +132,10 @@ work*. An item counts while
 - its agent, Reviewer or Finalizer is Waiting for Approval, from the first moment.
 
 These are the rules for [notifications](facilitator-and-notifications.md#notifications),
-but the number needs no setting, and an item counts until you have dealt with it, however
-long that takes. What somebody is at work on does not count, and neither does an item that
-you blocked or moved to Review yourself. If you cancel a review or a merge, the item waits
-for you as before.
+but the number needs no setting, and an item counts until you have dealt with it,
+however long that takes. What somebody is at work on does not count, and neither does an
+item that waits to be merged, or that you blocked or moved to Review yourself. If you
+cancel a review or a merge, the item waits for you as before.
 
 ## All boards
 
@@ -204,7 +206,7 @@ TUI item actions mirror the CLI:
 | `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
-| `item finalize cancel` | `d` while the merge goes on, then `c` |
+| `item finalize cancel` | `d` while the merge goes on or the item waits for it, then `c` |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |

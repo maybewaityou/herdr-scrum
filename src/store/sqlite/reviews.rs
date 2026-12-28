@@ -12,6 +12,7 @@ use super::error::StoreError;
 use super::finalize::{blocking_finalize, pending_finalize};
 use super::follow_ups::record_follow_ups;
 use super::items::query_item;
+use super::merge_queue::leave_queue;
 use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
@@ -82,7 +83,8 @@ pub struct ReviewOutcome {
 /// reaper for the same settle window used by agent sync.
 pub const REVIEW_SETTLE_GRACE_SECS: i64 = 20;
 
-/// End the item's Review visit: cancel open review, finalize and check rounds,
+/// End the item's Review visit: cancel open review, finalize and check rounds, which
+/// takes the item out of the Merge Queue,
 /// mark every round of the visit superseded, and end its Automatic Review.
 ///
 /// These rounds belong to the Review column, so any path that takes
@@ -101,7 +103,7 @@ pub(super) fn end_review_visit(
             &format!(
                 "UPDATE {table}
                  SET state = 'cancelled', finished_at = ?1, note = COALESCE(note, ?3)
-                 WHERE item_id = ?2 AND state IN ('pending', 'running')"
+                 WHERE item_id = ?2 AND state IN ('queued', 'pending', 'running')"
             ),
             params![now, item_id, note],
         )?;
@@ -259,6 +261,8 @@ impl Store {
         if pending_review(&tx, item.id)?.is_some() {
             return Err(StoreError::ReviewAlreadyPending(item.key.clone()));
         }
+        // Whoever wants to know more does not want it merged meanwhile.
+        leave_queue(&tx, item.id, event_note::UNQUEUED_BY_HUMAN)?;
 
         let now = now_rfc3339();
         tx.execute(

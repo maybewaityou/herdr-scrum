@@ -54,7 +54,9 @@ herdr-scrum follow-up dismiss 4
 
 # Review → Done 收尾(配置 [finalize] 时)
 herdr-scrum item move S-1 done          # 启动收尾 Agent,工作项仍在 Review
-herdr-scrum item finalize show S-1
+herdr-scrum item move S-2 done          # S-1 正在合并,它在合并队列里等候
+herdr-scrum item finalize show S-2      # 前面还有几项
+herdr-scrum item finalize cancel S-2    # 取消排队,或取消正在进行的合并
 herdr-scrum item move S-1 done --force  # 跳过合并/清理,立即接受
 
 # 依赖:S-2 等待 S-1

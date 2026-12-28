@@ -35,7 +35,7 @@ pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };
 pub use event::{EventKind, ItemEvent};
-pub use finalize::{FinalizeState, ItemFinalize};
+pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use message::{Message, Wording};

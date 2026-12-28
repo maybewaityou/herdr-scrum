@@ -294,7 +294,7 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 (
                     "{} / {}",
                     &[Review, Done],
-                    "while a review / merge goes on: see or cancel it",
+                    "once it is under way or queued: see or cancel it",
                 ),
                 (
                     "{} / {}",

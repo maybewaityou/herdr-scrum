@@ -201,10 +201,16 @@ pub(super) fn draw_round_dialog(
     let RoundDialog {
         item_key, round, ..
     } = dialog;
-    let is_pending = round.is_pending();
-    let (title, agent, question) = match (round, is_pending) {
+    let is_open = round.is_open();
+    let is_queued = round.is_queued();
+    let (title, agent, question) = match (round, is_open) {
         (Round::Review(_), true) => ("Review in progress", "Reviewer", "Cancel the review?"),
         (Round::Review(_), false) => ("Review is over", "Reviewer", ""),
+        (Round::Merge(_), true) if is_queued => (
+            "Waiting to be merged",
+            "Finalizer",
+            "Take it out of the queue?",
+        ),
         (Round::Merge(_), true) => ("Merge in progress", "Finalizer", "Cancel the merge?"),
         (Round::Merge(_), false) => ("Merge is over", "Finalizer", ""),
     };
@@ -223,14 +229,19 @@ pub(super) fn draw_round_dialog(
     );
     lines.push(Line::from(""));
 
-    let state = if is_pending {
-        ("Running for", time_since(round.requested_at()))
-    } else {
-        ("Outcome", tr(round.state_label()).to_string())
+    let since = || time_since(round.requested_at());
+    let standing = translate(&round.standing());
+    let mut fields = match (is_open, is_queued) {
+        (true, true) => vec![("Queue", standing), ("Waiting for", since())],
+        (true, false) => vec![("Running for", since())],
+        (false, _) => vec![("Outcome", standing)],
     };
-    let fields = [(agent, round.agent().to_string()), state];
-    let labels = fields.each_ref().map(|(label, _)| Span::raw(tr(label)));
-    let label_width = labels.iter().map(Span::width).max().unwrap_or_default();
+    // A merge has nobody before its turn.
+    if !round.agent().is_empty() {
+        fields.insert(0, (agent, round.agent().to_string()));
+    }
+    let widths = fields.iter().map(|(label, _)| Span::raw(tr(label)).width());
+    let label_width = widths.max().unwrap_or_default();
     for (label, value) in &fields {
         let label = Span::styled(
             format!("{}  ", padded(tr(label), label_width)),
@@ -242,7 +253,12 @@ pub(super) fn draw_round_dialog(
     }
     lines.push(Line::from(""));
 
-    if is_pending {
+    if is_open {
+        if is_queued {
+            lines.push(Line::from(tr(
+                "The board merges one item at a time. This one follows by itself when it is its turn.",
+            )));
+        }
         lines.push(Line::from(tr(
             "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it.",
         )));

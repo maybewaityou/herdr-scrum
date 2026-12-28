@@ -6,14 +6,16 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, FinalizeSettings};
+use crate::config::{AgentLanguage, Config, FinalizeSettings};
 use crate::domain::{
-    Assignment, AutoReview, Board, DodItem, Item, ItemFinalize, Status, short_commit,
+    Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, Status, short_commit,
 };
 use crate::herdr::{Herdr, WorktreeEntry};
+use crate::service::auto_review::{self, tab::Alive};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
+use crate::service::merge_queue;
 use crate::service::refusal::Refusal;
 use crate::service::release::LeftOpen;
 use crate::service::start::{
@@ -21,13 +23,16 @@ use crate::service::start::{
     unique_agent_name, worktree_branch,
 };
 use crate::service::worktree::started_base_branch;
-use crate::store::{NewFinalize, Store};
+use crate::store::{NewFinalize, NewMerge, Store, StoreError};
 
 /// Options for starting a finalizer agent.
 #[derive(Debug, Clone)]
 pub struct FinalizeOptions {
     pub agent_kind: String,
     pub agent_args: Vec<String>,
+    /// Whether the human chose this agent for this item. An item that has to wait for
+    /// its turn otherwise gets the one that the settings name by then.
+    pub is_chosen: bool,
     pub dry_run: bool,
     /// Language for the brief and the finalizer's replies.
     pub language: AgentLanguage,
@@ -38,6 +43,45 @@ pub struct FinalizeOptions {
     pub returns_unmerged: bool,
     /// The Definition of Done. What has passed its checks is not tested again.
     pub dod: Vec<DodItem>,
+}
+
+impl FinalizeOptions {
+    /// What the settings say, with the agent that the human `chose`, if they did. `None`
+    /// if nobody says which agent merges.
+    pub fn from_config(
+        config: &Config,
+        board: &Board,
+        chosen: Option<ChosenAgent>,
+    ) -> Option<Self> {
+        let is_chosen = chosen.is_some();
+        let agent = match chosen {
+            Some(agent) => agent,
+            None => {
+                let kind = config.finalize_for(&board.slug).agent?;
+                let args = config.agent_args_for(&kind);
+                ChosenAgent { kind, args }
+            }
+        };
+        Some(Self {
+            agent_kind: agent.kind,
+            agent_args: agent.args,
+            is_chosen,
+            dry_run: false,
+            language: config.agent_language(),
+            auto_review: None,
+            returns_unmerged: auto_review::is_on(config, board),
+            dod: config.dod_for(&board.slug).items.clone(),
+        })
+    }
+}
+
+/// What came of accepting an item that has something to merge or to close.
+#[derive(Debug)]
+pub enum Merge {
+    /// Its Finalizer is at work, or would be in a dry run.
+    Started(Box<StartOutcome>),
+    /// It waits in the Merge Queue.
+    Queued(Box<ItemFinalize>),
 }
 
 /// The worktree/source information collected before starting a finalizer.
@@ -128,7 +172,8 @@ pub fn finalize_target(
     }))
 }
 
-/// Start a finalizer agent for a Review item.
+/// Accept a Review item and start its finalizer agent, or put it into the Merge Queue
+/// if another item of the board is being merged.
 ///
 /// Returns `Ok(None)` when there is nothing to finalize; the caller should
 /// perform the ordinary Review -> Done move in that case. The item stays in
@@ -139,110 +184,226 @@ pub fn request_finalize(
     item: &Item,
     settings: &FinalizeSettings,
     options: &FinalizeOptions,
-) -> anyhow::Result<Option<StartOutcome>> {
+) -> anyhow::Result<Option<Merge>> {
+    let herdr = Herdr::new();
+    let Some(target) = target_to_merge(&herdr, board, item, settings, options)? else {
+        return Ok(None);
+    };
+    store.guard_unattended(item)?;
+    if options.dry_run {
+        let plan = Plan::new(store, &herdr, board, item, &target, options)?;
+        let outcome = plan.outcome(board, item, target, options);
+        return Ok(Some(Merge::Started(Box::new(outcome))));
+    }
+
+    store.guard_not_queued(item)?;
+    if options.auto_review.is_none() {
+        store.take_over_item(item.id)?;
+    }
+    let chosen = options.is_chosen.then(|| ChosenAgent {
+        kind: options.agent_kind.clone(),
+        args: options.agent_args.clone(),
+    });
+    let round = store.queue_finalize(NewMerge {
+        board_id: board.id,
+        key: &item.key,
+        base_ref: target.base_ref.as_deref(),
+        head_ref: target.branch.as_deref(),
+        worktree_path: target.worktree_path().as_deref(),
+        source_checkout: Some(&target.source.to_string_lossy()),
+        auto_review: options.auto_review,
+        chosen_agent: chosen.as_ref(),
+    })?;
+    if !round.is_starting() {
+        return Ok(Some(Merge::Queued(Box::new(round))));
+    }
+    let _alive = Alive::hold(store, &merge_queue::lock_name(round.id));
+    let started = start_finalizer(store, &herdr, board, item, target, &round, options, false)?;
+    Ok(Some(Merge::Started(Box::new(started))))
+}
+
+/// Start the Finalizer of an item that has waited in the Merge Queue, now that it is its
+/// turn. The caller has claimed the `round`.
+pub(super) fn start_queued(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    round: &ItemFinalize,
+    settings: &FinalizeSettings,
+    options: &FinalizeOptions,
+) -> anyhow::Result<StartOutcome> {
+    let herdr = Herdr::new();
+    let target = target_to_merge(&herdr, board, item, settings, options)?;
+    let target = target.filter(|it| it.branch.is_some() || round.head_ref.is_none());
+    // It would go to Done, and nobody is looking who could tell that nothing was merged.
+    let target = target.ok_or_else(|| {
+        let branch = round.head_ref.as_deref().unwrap_or("its branch");
+        anyhow!("the Worktree on {branch} is gone, so nothing would merge it")
+    })?;
+    store.guard_unattended(item)?;
+    start_finalizer(store, &herdr, board, item, target, round, options, true)
+}
+
+/// [`finalize_target`], for an item in Review.
+fn target_to_merge(
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    settings: &FinalizeSettings,
+    options: &FinalizeOptions,
+) -> anyhow::Result<Option<FinalizeTarget>> {
     if item.status != Status::Review {
         return Err(outside_review(item).into());
     }
-    let herdr = Herdr::new();
-    let target = finalize_target(&herdr, board, item, settings)?;
+    let target = finalize_target(herdr, board, item, settings)?;
     if options.auto_review.is_some() && target.as_ref().is_none_or(|it| it.branch.is_none()) {
         guard_unmerged_branch(board, item)?;
     }
-    let Some(target) = target else {
-        return Ok(None);
-    };
+    Ok(target)
+}
 
-    store.guard_unattended(item)?;
+/// What a Finalizer is called and told.
+struct Plan {
+    agent: String,
+    token: String,
+    tab_label: String,
+    prompt: String,
+}
 
-    let label = format!("{} · finalize", item_label(item));
-    let token = agent_token();
-    if !options.dry_run {
-        close_waiting(&herdr, board, item);
+impl Plan {
+    fn new(
+        store: &Store,
+        herdr: &Herdr,
+        board: &Board,
+        item: &Item,
+        target: &FinalizeTarget,
+        options: &FinalizeOptions,
+    ) -> anyhow::Result<Self> {
+        let token = agent_token();
+        let agent = unique_agent_name(&agent_name_base("finalize", board, item), herdr)?;
+        let approved = match options.auto_review {
+            Some(id) => store.current_auto_review(item.id)?.filter(|it| it.id == id),
+            None => None,
+        };
+        let checked = checked_commit(store, item, target, &options.dod)?;
+        let prompt = build_finalize_prompt(
+            board,
+            item,
+            target,
+            checked.as_deref(),
+            &token,
+            approved.as_ref(),
+            options.returns_unmerged,
+            &options.language,
+        );
+        Ok(Self {
+            agent,
+            token,
+            tab_label: format!("{} · finalize", item_label(item)),
+            prompt,
+        })
     }
-    let agent = unique_agent_name(&agent_name_base("finalize", board, item), &herdr)?;
-    let approved = match options.auto_review {
-        Some(id) => store.current_auto_review(item.id)?.filter(|it| it.id == id),
-        None => None,
-    };
-    let checked = checked_commit(store, item, &target, &options.dod)?;
-    let prompt = build_finalize_prompt(
-        board,
-        item,
-        &target,
-        checked.as_deref(),
-        &token,
-        approved.as_ref(),
-        options.returns_unmerged,
-        &options.language,
-    );
 
-    if options.dry_run {
-        return Ok(Some(StartOutcome {
+    /// What a dry run shows. Without the tab, that is also what a start has to say.
+    fn outcome(
+        self,
+        board: &Board,
+        item: &Item,
+        target: FinalizeTarget,
+        options: &FinalizeOptions,
+    ) -> StartOutcome {
+        StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
             tab_id: None,
             pane_id: None,
-            agent_name: agent,
+            agent_name: self.agent,
             workspace_label: format!("{} · scrum", board.name),
-            tab_label: label,
+            tab_label: self.tab_label,
             workspace_mode: "shared".to_string(),
-            branch: target.branch.clone(),
-            base_branch: target.base_ref.clone(),
             worktree_path: target.worktree_path(),
+            branch: target.branch,
+            base_branch: target.base_ref,
             setup: None,
-            prompt,
+            prompt: self.prompt,
             agent_args: options.agent_args.clone(),
-            dry_run: true,
+            dry_run: options.dry_run,
             prompt_error: None,
             warning: None,
             left_open: LeftOpen::default(),
-        }));
+        }
     }
+}
 
-    if options.auto_review.is_none() {
-        store.take_over_item(item.id)?;
-    }
-
+/// Start the Finalizer for the `round` that this process has claimed. If that fails, the
+/// round is over. `waited` says that it was in the Merge Queue before.
+#[allow(clippy::too_many_arguments)]
+fn start_finalizer(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    target: FinalizeTarget,
+    round: &ItemFinalize,
+    options: &FinalizeOptions,
+    waited: bool,
+) -> anyhow::Result<StartOutcome> {
+    let give_up = |store: &mut Store, error: &anyhow::Error| {
+        let note = format!("{error:#}");
+        // Whoever has accepted it a while ago does not see this error.
+        let _ = if waited && options.auto_review.is_none() {
+            store.fail_to_start(round.id, &note)
+        } else {
+            store.abandon_finalize(round.id, &note)
+        };
+    };
+    close_waiting(herdr, board, item);
     // A test command run without a path has to test the item's checkout.
     let worktree_path = target.worktree_path();
     let cwd = worktree_path.as_deref().map(Path::new);
     let cwd = cwd.unwrap_or(&target.source);
-    let spawn = create_side_tab(store, &herdr, board, item, cwd, &label)?;
+    let planned = Plan::new(store, herdr, board, item, &target, options).and_then(|plan| {
+        let spawn = create_side_tab(store, herdr, board, item, cwd, &plan.tab_label)?;
+        Ok((plan, spawn))
+    });
+    let (plan, spawn) = planned.inspect_err(|error| give_up(store, error))?;
 
-    // Write the pending row before booting the agent: the TUI can then show
-    // "finalizing…" as soon as the tab exists, instead of waiting for herdr to
-    // start the agent. Roll the row back if the agent cannot be started.
+    // The round is pending before the agent boots: the TUI can then show "finalizing…"
+    // as soon as the tab exists, instead of waiting for herdr to start the agent.
     let source = target.source.to_string_lossy().to_string();
-    let round = store.start_finalize(NewFinalize {
+    let pending = store.start_finalize(NewFinalize {
+        queued: Some(round.id),
         board_id: board.id,
         key: &item.key,
-        agent: &agent,
+        agent: &plan.agent,
         pane_id: Some(&spawn.pane_id),
         workspace_id: Some(&spawn.workspace_id),
         tab_id: spawn.tab_id.as_deref(),
-        token: &token,
+        token: &plan.token,
         base_ref: target.base_ref.as_deref(),
         head_ref: target.branch.as_deref(),
         worktree_path: worktree_path.as_deref(),
         source_checkout: Some(source.as_str()),
         auto_review: options.auto_review,
     });
-    let round = match round {
-        Ok(round) => round,
-        Err(error) => {
-            close_start_target(&herdr, &spawn);
-            return Err(error.into());
-        }
-    };
+    if let Err(error) = pending {
+        let error = match error {
+            StoreError::LeftMergeQueue(key) => Refusal::MergeCancelled { key }.into(),
+            error => anyhow::Error::from(error),
+        };
+        give_up(store, &error);
+        close_start_target(herdr, &spawn);
+        return Err(error);
+    }
 
     let boot = Boot {
-        herdr: &herdr,
+        herdr,
         board,
         item,
         assignment: Assignment::Finalize,
         kind: &options.agent_kind,
         args: &options.agent_args,
-        name: &agent,
+        name: &plan.agent,
         target: &spawn,
     };
     let started = boot.start();
@@ -251,42 +412,29 @@ pub fn request_finalize(
         .finalize_by_id(round.id)?
         .is_some_and(|it| it.is_pending())
     {
-        close_start_target(&herdr, &spawn);
+        close_start_target(herdr, &spawn);
         let key = item.key.clone();
         return Err(Refusal::MergeCancelled { key }.into());
     }
-    if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
+    if let Err(error) = started.and_then(|()| boot.brief(&plan.prompt)) {
         if is_waiting(&error) {
             // The tab of a finished round is closed.
             let _ = store.clear_finalize_tab(round.id);
         }
-        let _ = store.abandon_finalize(round.id, &error.to_string());
+        give_up(store, &error);
         boot.give_up(&error);
         return Err(error);
     }
     // It is at work. Without this the board only takes longer to notice that it stops.
     let _ = store.finalizer_is_briefed(round.id);
 
-    Ok(Some(StartOutcome {
-        key: item.key.clone(),
+    Ok(StartOutcome {
         workspace_id: Some(spawn.workspace_id),
         tab_id: spawn.tab_id,
         pane_id: Some(spawn.pane_id),
-        agent_name: agent,
-        workspace_label: format!("{} · scrum", board.name),
-        tab_label: label,
-        workspace_mode: "shared".to_string(),
-        branch: target.branch,
-        base_branch: target.base_ref,
-        worktree_path,
-        setup: None,
-        prompt,
-        agent_args: options.agent_args.clone(),
-        dry_run: false,
-        prompt_error: None,
-        warning: None,
         left_open: LeftOpen::of(store, item)?,
-    }))
+        ..plan.outcome(board, item, target, options)
+    })
 }
 
 fn outside_review(item: &Item) -> Refusal {
@@ -774,10 +922,13 @@ fn remove_worktree(
     } else {
         warnings.push(format!("worktree {} was already gone", entry.path));
     }
+    // Herdr takes the board's workspace for that of the worktree if it was made for the
+    // Finalizer. Others are at work in it, such as the one that starts the next merge.
+    let is_shared = |workspace: &String| Some(workspace) == board.workspace_id.as_ref();
     Ok(entry
         .open_workspace_id
         .clone()
-        .filter(|workspace| !workspace.is_empty()))
+        .filter(|workspace| !workspace.is_empty() && !is_shared(workspace)))
 }
 
 /// Close what `item` has in this Herdr session, except for what the Finalizer runs

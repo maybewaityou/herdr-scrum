@@ -13,6 +13,7 @@ use super::checks::{end_checks, request_check};
 use super::error::StoreError;
 use super::finalize::pending_finalize;
 use super::items::query_item;
+use super::merge_queue::{drop_from_queue, leave_queue};
 use super::relations::guard_dependencies;
 use super::reviews::{blocking_review, pending_review};
 use super::transitions::move_reviewed;
@@ -170,6 +171,13 @@ fn step(
             review.step.as_str(),
         ],
     )?;
+    if changed == 1 && review.step == AutoReviewStep::Accepting {
+        // It is not accepted any more, so it does not wait to be merged either.
+        match next {
+            NextStep::Stopped { .. } => drop_from_queue(tx, review.item_id, note)?,
+            _ => leave_queue(tx, review.item_id, event_note::UNQUEUED_BY_SETTINGS)?,
+        };
+    }
     if changed == 1
         && let Some(cause) = cause
     {
@@ -216,6 +224,28 @@ pub(super) fn accept_next(tx: &Transaction<'_>, review: &ItemReview) -> Result<(
         "INSERT INTO auto_review (item_id, requested_at, step, head_commit, review_id)
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![review.item_id, now, accepting, review.commit, review.id],
+    )?;
+    Ok(())
+}
+
+/// End the Automatic Review that has accepted an item without a human, now that it is
+/// not going to be merged.
+pub(super) fn forget_acceptance(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE auto_review SET superseded_at = ?1
+         WHERE item_id = ?2 AND step = 'accepting' AND superseded_at IS NULL",
+        params![now_rfc3339(), item_id],
+    )?;
+    Ok(())
+}
+
+/// Have an item that has just left the Merge Queue accepted once more, if no human had
+/// accepted it: what its Reviewer approved is still approved, unless it has changed.
+pub(super) fn accept_again(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE auto_review SET opened_at = NULL
+         WHERE item_id = ?1 AND step = 'accepting' AND superseded_at IS NULL",
+        [item_id],
     )?;
     Ok(())
 }
@@ -387,6 +417,7 @@ impl Store {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
         cancel_its_review(&tx, item_id, event_note::REPORTED_AGAIN)?;
+        leave_queue(&tx, item_id, event_note::REPORTED_AGAIN)?;
         // It was about something else.
         forget_approval(&tx, item_id)?;
         tx.execute(
@@ -543,6 +574,7 @@ impl Store {
             [item_id],
         )? == 1;
         if taken_over {
+            leave_queue(&tx, item_id, event_note::UNQUEUED_BY_HUMAN)?;
             // Otherwise they would be told to accept what they are dealing with.
             forget_approval(&tx, item_id)?;
         }
@@ -678,6 +710,9 @@ impl Store {
             Some(TAB_SERVER),
             "a.tab_id IS NOT NULL
              AND (a.step IN ('reviewing', 'approved')
+                  OR (a.step = 'accepting'
+                      AND EXISTS (SELECT 1 FROM item_finalize f
+                                  WHERE f.item_id = i.id AND f.state = 'queued'))
                   OR a.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL)",
         )?;
         Ok(reviews.into_iter().map(|(_, review)| review).collect())
@@ -994,6 +1029,7 @@ mod tests {
 
     fn finalize(store: &mut Store, board: &Board, item: &Item, id: i64) -> Result<i64, StoreError> {
         let request = NewFinalize {
+            queued: None,
             board_id: board.id,
             key: &item.key,
             agent: "finalize-s-1",

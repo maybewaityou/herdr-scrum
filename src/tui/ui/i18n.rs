@@ -110,6 +110,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::AutoDoneFailed => "自动接受失败",
         EventKind::ReworkRequested => "退回返工",
         EventKind::AutoReworkRequested => "自动退回返工",
+        EventKind::FinalizeQueued => "排队等待合并",
         EventKind::FinalizeRequested => "开始收尾",
         EventKind::FinalizeStopped => "收尾停下",
         EventKind::FinalizeCancelled => "收尾取消",
@@ -313,6 +314,7 @@ translations! {
         "Return for rework" => "退回返工",
         "Cancel the review" => "取消审核",
         "Cancel the merge" => "取消合并",
+        "Leave the queue" => "取消排队",
         // Help titles
         "Items" => "工作项",
         "Sprints & reports" => "冲刺与报告",
@@ -369,7 +371,7 @@ translations! {
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
         "request an independent agent review" => "请求独立的 Agent 审核",
-        "while a review / merge goes on: see or cancel it" => "审核 / 合并进行中时：查看或取消它",
+        "once it is under way or queued: see or cancel it" => "进行中或排队时：查看或取消它",
         "show the item's changes in a pane" => "在窗格中查看工作项的改动",
         "starting" => "启动中",
         "copying ignored files ({})" => "正在复制被忽略的文件（{}）",
@@ -528,6 +530,10 @@ translations! {
         "review cancelled" => "审核已取消",
         "review" => "审核",
         "finalizing" => "收尾中",
+        "queued to be merged" => "排队等待合并",
+        "queued to be merged · next" => "排队等待合并 · 下一项",
+        "queued to be merged · {} ahead" => "排队等待合并 · 前面 {} 项",
+        "starting a Finalizer" => "正在启动收尾 Agent",
         "finalized" => "已完成合并与清理",
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
@@ -696,6 +702,11 @@ translations! {
         "reviewer {}: {}" => "审核者 {}：{}",
         "reviewer {} exited without a verdict" => "审核者 {} 没有给出结论就退出了",
         "the item was reported again" => "工作项又报告了完工",
+        "{} ahead" => "前面 {} 项",
+        "taken out of the Merge Queue" => "已从合并队列中移出",
+        "a human went on with it before its turn" => "还没有轮到，人就继续处理了",
+        "it is not accepted automatically any more" => "不再自动接受它",
+        "starting its Finalizer was interrupted" => "启动收尾 Agent 时被中断",
         "a human went on without its verdict" => "人没有等它的结论就继续了",
         "reviewer {} approved it" => "审核者 {} 已通过",
         "reviewer {} approved commit {}" => "审核者 {} 已通过提交 {}",
@@ -830,6 +841,12 @@ translations! {
         "Confirm Done" => "确认完成",
         "Review in progress" => "审核进行中",
         "Merge in progress" => "合并进行中",
+        "Waiting to be merged" => "等待合并",
+        "Queue" => "队列",
+        "Waiting for" => "已等待",
+        "The board merges one item at a time. This one follows by itself when it is its turn." => {
+            "看板一次只合并一项。轮到这一项时会自动开始。"
+        }
         "Review is over" => "审核已结束",
         "Merge is over" => "合并已结束",
         "Reviewer" => "审核者",
@@ -845,6 +862,7 @@ translations! {
         "There is nothing to cancel any more." => "已经没有需要取消的操作。",
         "Cancel the review?" => "确定取消审核？",
         "Cancel the merge?" => "确定取消合并？",
+        "Take it out of the queue?" => "确定取消排队？",
         "Rename board" => "重命名看板",
         "Edit sprint" => "编辑冲刺",
         "Close sprint" => "关闭冲刺",
@@ -1108,6 +1126,9 @@ translations! {
         "{} is {}; only Review items can be reviewed" => "{} 处于“{}”状态；只有“评审”状态的工作项可以审核",
         "{}: the review goes on" => "{} 的审核继续进行",
         "{}: the merge goes on" => "{} 的合并继续进行",
+        "{}: it is still accepted" => "{} 仍在排队等待合并",
+        "{} is accepted; {}" => "已接受 {}：{}",
+        "{}: taken out of the queue; it stays in Review" => "已取消 {} 的排队；它留在“评审”",
         "{}: review cancelled; it stays in Review" => "已取消 {} 的审核；它留在“评审”",
         "{}: merge cancelled; it stays in Review" => "已取消 {} 的合并；它留在“评审”",
         "{}: nothing was cancelled, the review was over already ({})" => {
@@ -1237,6 +1258,10 @@ translations! {
         "{} is being reviewed already; wait for the verdict, \
          or press {} to cancel the review" => {
             "{} 已经在审核；请等待结论，或按 {} 取消审核"
+        }
+        "{} is accepted already and waits to be merged; \
+         press {} to take it out of the queue" => {
+            "{} 已被接受，正在排队等待合并；按 {} 可以取消排队"
         }
         "{} is being merged already; wait for the result, \
          or press {} to cancel the merge" => {

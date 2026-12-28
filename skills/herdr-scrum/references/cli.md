@@ -78,11 +78,11 @@ Consequences for agents:
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
-| `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn a finalizer for a Review item |
+| `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: accept a Review item and spawn its finalizer, or [queue](#merge-queue) it while another item is being merged |
 | `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: merge the tested work, clean up, move to Done |
 | `item finalize fail <key> --token T [--note TEXT] [--needs-rework] [--json]` | **Finalizer-only**: record a failure and stay in Review; with `--needs-rework` the item goes back to its agent if it was [accepted automatically](#automatic-acceptance) |
-| `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize |
-| `item finalize show <key> [--json]` | Finalize rounds, merge refs, worktree and notes |
+| `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize, or take the item out of the [merge queue](#merge-queue) |
+| `item finalize show <key> [--json]` | Finalize rounds, place in the merge queue, merge refs, worktree and notes |
 | `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
 | `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a message to the linked agent |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
@@ -800,6 +800,10 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   cancel` end it, also while an item waits to be returned after a failed merge. Once the
   finalizer has started, `item review cancel` fails, and `item finalize cancel` stops the
   merge. With `auto` on, a new report starts another review.
+- While another item is being merged, the accepted one waits in the [merge
+  queue](#merge-queue), with `auto_review.step` still `accepting`. When its turn comes, the
+  commit, the checkout and the dependencies are checked again. If something has changed, it
+  stays in Review like any other that cannot be accepted.
 - What was approved before `auto_done` was turned on stays with the human.
 - `item show` prints `accepted: automatically (...)`; with `--json`,
   `automatic_acceptance` is that event or `null`. The history has it as `auto_accepted`,
@@ -939,6 +943,29 @@ needs the human:
 - `finish` and `fail` still work. When the agent goes on, `stopped_at` is `null` again.
 - `item move <key> done`, `item rework` and `item review start`, which fail while the
   agent is at work, cancel the round and go on. `finish` and `fail` fail from then on.
+
+#### Merge queue
+
+A board merges one item at a time. `item move <key> done`, `item finalize start` and
+[Automatic Acceptance](#automatic-acceptance) put an item in the queue while another one of
+the same board is being merged. It has the order of the acceptances, and a restart does not
+change it. Items without a branch to merge (`shared` and `per-item` mode) do not queue.
+
+- `item move <key> done` prints `<key> is accepted; queued to be merged · 1 ahead`, with
+  `--json` on stderr. In `item show --json` → `finalize` and `item finalize show --json` →
+  `current` the round has the `state` `queued` and `ahead`, the number of items before it.
+  `item finalize start --json` prints `{"key", "finalize"}` with that round.
+- The next item gets its turn when a merge is done, has failed, was cancelled, or waits for
+  the human because its finalizer has stopped, is waiting for approval or is gone. `finish`,
+  `fail` and `cancel` start it from a Herdr tab of its own; if they cannot reach Herdr, the
+  next sync does. Do not wait for it and do not start it yourself.
+- `item finalize cancel` takes a queued item out; it stays in Review and the merge that is
+  under way goes on. The item also leaves the queue when it is returned, moved, archived,
+  reviewed again or reported again, and with `item move <key> done --force`. Without
+  `--force`, that command fails for an item that is queued already.
+- The history has `finalize_queued`, then `finalize_requested`, or `finalize_cancelled` with
+  the reason. If the finalizer does not start at its turn, that is `finalize_failed`, or
+  `auto_done_failed` if the item was accepted automatically.
 
 ### `sync`
 

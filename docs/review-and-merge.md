@@ -220,6 +220,7 @@ agent, and `c` cancels the review or merge once you have confirmed it with `y`, 
 `item review cancel` and `item finalize cancel` do. The item stays in Review, where you
 can have it reviewed again, accept it or return it right away; Automatic Review leaves
 it to you. If the review or merge ends while the dialog is open, nothing is cancelled.
+An item that [waits to be merged](#one-merge-at-a-time) leaves the queue in the same way.
 
 ## Rework
 
@@ -258,9 +259,10 @@ auto_done`](#automatic-acceptance) is on; the TUI `d` key opens a confirmation d
 which `j` / `k` scroll if it does not fit.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
-agent instead of moving it immediately. In the item's worktree, the agent merges
-the item's Base Branch into its branch and runs the tests, then calls `item
-finalize finish`. It does not test if the merge brings in nothing new and every
+agent instead of moving it immediately, or puts the item in the [merge
+queue](#one-merge-at-a-time) while another one is being merged. In the item's
+worktree, the agent merges the item's Base Branch into its branch and runs the
+tests, then calls `item finalize finish`. It does not test if the merge brings in nothing new and every
 Definition of Done check [has passed](#passed-checks) on the item's commit: that is
 exactly what gets merged. An item that an older version started has no recorded Base
 Branch and gets the one a start would use now. The finish command merges the
@@ -274,8 +276,8 @@ The Base Branch only moves in that command, after the tests:
   where it is. The item stays in Review with a `finalize failed` event that says why,
   and its workspace stays open. An item that was accepted automatically [goes back to its
   agent](#unmerged) if its code has to change.
-- If it got new commits since the agent merged it, for example from another
-  accepted item, `finish` changes nothing and has the agent merge and test again.
+- If it got new commits since the agent merged it, for example your own, `finish`
+  changes nothing and has the agent merge and test again.
 - A checkout that is on the Base Branch, usually the main one, is
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other
@@ -296,12 +298,45 @@ item's branch has to be merged for real.
 
 `item move ... done --force` bypasses the gate, and bulk Done is rejected while the gate
 is enabled. The TUI `d` confirmation runs the same background flow; cards show
-`finalizing` / `finalize failed` / `⚠ needs you`.
+`queued to be merged` / `finalizing` / `finalize failed` / `⚠ needs you`.
 
 A finalizer prefers a tab in the item's own dedicated workspace (per-item/worktree mode)
 and falls back to the board's shared workspace when that workspace is shared or already
 closed. A `worktree` item's workspace closes as soon as the item is Done, and a
 finalizer in it closes too; what it reported stays in the item's event history.
+
+### One merge at a time
+
+A board merges one item at a time. What is accepted in the meantime waits in the merge
+queue, in the order in which it was accepted, and follows by itself. It makes no
+difference whether you accepted it or [`auto_done`](#automatic-acceptance) did. So each
+item is merged and tested on top of the ones before it, and does not have to start over
+because another one was faster.
+
+- The card, the details, `item show` and `item finalize show` say `queued to be merged · 2
+  ahead`, or `· next`. In `--json` the round has the `state` `queued`, and `ahead` is the
+  number of items before it. The item stays in Review, but it is not [your
+  turn](board.md#your-turn) and you are not notified.
+- The next item follows when a merge is done, has failed or was cancelled. A merge that
+  waits for you gives up its place as well: its finalizer has [stopped without a
+  result](#when-a-finalizer-stops-without-a-result), waits for an approval or is gone. It
+  can go on later all the same; `finish` then checks for new commits as always.
+- To take an item out of the queue, press `d` on it, then `c` and `y`, or run `item finalize
+  cancel`. It stays in Review, and the merge that is under way goes on. An item also leaves
+  the queue when you return, move or archive it, when you ask for another review, and when
+  its agent reports again.
+- What you accepted is merged as it is when its turn comes. What `auto_done` accepted is
+  [checked again](#automatic-acceptance) first.
+- If its finalizer does not start, the item stays in Review with the reason in its history,
+  you are [told once](facilitator-and-notifications.md#notifications), and the one behind it
+  follows.
+- No board has to be open for this, and closing Herdr or restarting the computer does not
+  change the queue. The command that ends a merge starts the next one, in a Herdr tab next
+  to the item's work, which closes by itself. If the sandbox of the finalizer keeps that
+  command from Herdr, the next sync does it.
+- Boards do not wait for each other, and items without a branch to merge, in `shared` and
+  `per-item` mode, do not queue. With several Herdr sessions, see [where an item is
+  merged](working-with-agents.md#several-herdr-sessions).
 
 ### The item's branch
 
@@ -414,7 +449,9 @@ boards it is on.
   merges with the Base Branch. New files count as changes, whatever
   `status.showUntrackedFiles` says. In `shared` and `per-item` mode items share a
   checkout, so changes that belong to another item count too; `worktree` mode avoids
-  that. While the repository has no commit at all, every item waits for you.
+  that. While the repository has no commit at all, every item waits for you. An item in the
+  [merge queue](#one-merge-at-a-time) is checked once more when its turn comes, and stays in
+  Review with the reason if something has changed.
 - An item that depends on unfinished ones (`item depend`) waits for you as well. `d`
   does not check that; it is up to you whether to accept the item before them.
 - <a id="unmerged"></a>If the item cannot be merged without a change to its code, it goes
@@ -430,10 +467,10 @@ boards it is on.
   and you are [told once](facilitator-and-notifications.md#notifications) why. Nothing is
   tried again; go on with `d`, `w` or another review.
 - You come first. Until it is accepted you can accept or return the item yourself, or
-  keep it in Review with `item review cancel`. Once the finalizer has started, that
-  command refuses, and `item finalize cancel` stops the merge. After a failed merge you
-  can do the same until the item is back with its agent. With `auto` on, a new report
-  starts another review.
+  keep it in Review with `item review cancel`, also while it waits in the merge queue. Once
+  the finalizer has started, that command refuses, and `item finalize cancel` stops the
+  merge. After a failed merge you can do the same until the item is back with its agent.
+  With `auto` on, a new report starts another review.
 - What was approved before you turned `auto_done` on still waits for you.
 - With `auto` off it applies to the reviews that you start with `v` or `item review
   start`.

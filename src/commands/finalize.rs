@@ -3,19 +3,19 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
-    FinalizeCancelArgs, FinalizeCommand, FinalizeFailArgs, FinalizeFinishArgs, FinalizeShowArgs,
-    FinalizeStartArgs,
+    FinalizeCancelArgs, FinalizeCommand, FinalizeContinueArgs, FinalizeFailArgs,
+    FinalizeFinishArgs, FinalizeShowArgs, FinalizeStartArgs,
 };
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
 use crate::commands::sync::print_notices;
 use crate::config::Config;
-use crate::domain::{AutoReviewStep, Board, ItemFinalize};
+use crate::domain::{AutoReviewStep, Board, ChosenAgent, ItemFinalize};
 use crate::herdr::Herdr;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
-    FinalizeOptions, Undelivered, announce, cancel_merge, close_workspace, finish_finalize,
-    refresh_item_badges, refresh_workspace_summary, request_finalize,
+    FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
+    finish_finalize, merge_queue, refresh_item_badges, refresh_workspace_summary, request_merge,
 };
 use crate::store::Store;
 
@@ -26,6 +26,7 @@ pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<(
         FinalizeCommand::Fail(args) => fail(args, ctx),
         FinalizeCommand::Cancel(args) => cancel(args, ctx),
         FinalizeCommand::Show(args) => show(args, ctx),
+        FinalizeCommand::Continue(args) => go_on(args, ctx),
     }
 }
 
@@ -35,42 +36,47 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let config = ctx.config;
-    let settings = config.finalize_for(&board.slug);
-    let agent_kind = args
-        .agent
-        .or_else(|| settings.agent.clone())
-        .ok_or_else(|| {
-            anyhow!(
-                "finalize is disabled; set [finalize] agent in the plugin config, or pass --agent"
-            )
-        })?;
-    let agent_args = if args.agent_args.is_empty() {
-        config.agent_args_for(&agent_kind)
+    let disabled = || {
+        anyhow!("finalize is disabled; set [finalize] agent in the plugin config, or pass --agent")
+    };
+    let chosen = if args.agent.is_some() || !args.agent_args.is_empty() {
+        let kind = args.agent;
+        let kind = kind.or_else(|| config.finalize_for(&board.slug).agent);
+        let kind = kind.ok_or_else(disabled)?;
+        let args = if args.agent_args.is_empty() {
+            config.agent_args_for(&kind)
+        } else {
+            args.agent_args
+        };
+        Some(ChosenAgent { kind, args })
     } else {
-        args.agent_args.clone()
+        None
+    };
+    let options = FinalizeOptions::from_config(config, &board, chosen).ok_or_else(disabled)?;
+    let options = FinalizeOptions {
+        dry_run: args.dry_run,
+        ..options
     };
 
-    let mut outcome = request_finalize(
-        &mut store,
-        &board,
-        &item,
-        &settings,
-        &FinalizeOptions {
-            agent_kind,
-            agent_args,
-            dry_run: args.dry_run,
-            language: config.agent_language(),
-            auto_review: None,
-            returns_unmerged: false,
-            dod: config.dod_for(&board.slug).items.clone(),
-        },
-    )?
-    .ok_or_else(|| {
-        anyhow!(
-            "{} has no worktree or Herdr link to finalize; move it to Done directly",
-            item.key
-        )
-    })?;
+    let mut moved = MoveOutcome::default();
+    let merge = request_merge(&mut store, &board, config, &item, &options, &mut moved)?;
+    for warning in &moved.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let mut outcome = match merge {
+        Some(Merge::Started(outcome)) => outcome,
+        Some(Merge::Queued(queued)) => {
+            print_queued(&item.key, &queued, args.json)?;
+            print_notices(&moved.review_notices, None, args.json);
+            return Ok(());
+        }
+        None => {
+            return Err(anyhow!(
+                "{} has no worktree or Herdr link to finalize; move it to Done directly",
+                item.key
+            ));
+        }
+    };
 
     if !outcome.dry_run {
         outcome.prompt.clear();
@@ -111,6 +117,26 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Say that an accepted item waits for its turn to be merged.
+fn print_queued(key: &str, queued: &ItemFinalize, json: bool) -> anyhow::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "key": key, "finalize": queued });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    println!("{key} is accepted; {}", queued.standing());
+    println!("its finalizer starts by itself; `item finalize cancel {key}` keeps it in Review");
+    Ok(())
+}
+
+/// What the tab of an item in the Merge Queue runs once it is its turn.
+fn go_on(args: FinalizeContinueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let out = &mut std::io::stdout();
+    merge_queue::run_turn(&mut store, &board, ctx.config, &args.key, args.id, out)
+}
+
 fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
@@ -130,11 +156,16 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         args.note.as_deref(),
         &ctx.config.finalize_for(&board.slug).merge_args,
     );
-    let outcome = finished
-        // The merge may have been refused for good.
-        .inspect_err(|_| announce_failure(&store, &board, ctx.config))
-        .context("finish finalize")?;
     let herdr = Herdr::new();
+    let outcome = match finished {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            // The merge may have been refused for good.
+            merge_next(&mut store, &herdr, &board, ctx.config, args.json);
+            announce_failure(&store, &board, ctx.config);
+            return Err(error).context("finish finalize");
+        }
+    };
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
     refresh_workspace_summary(&herdr, &store, &board, mode);
@@ -151,6 +182,8 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
 
+    merge_next(&mut store, &herdr, &board, ctx.config, args.json);
+
     // Nothing may follow this: when the finalizer runs in that workspace, Herdr
     // kills it together with this command.
     if let Some(workspace) = &outcome.worktree_workspace
@@ -160,6 +193,16 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         eprintln!("warning: close workspace {workspace}: {error}");
     }
     Ok(())
+}
+
+/// This merge may be over, and the next item in the Merge Queue gets its turn. If the
+/// sandbox of the Finalizer keeps it from Herdr, that is up to the next sync.
+fn merge_next(store: &mut Store, herdr: &Herdr, board: &Board, config: &Config, json: bool) {
+    let next = merge_queue::advance(store, herdr, board, config);
+    for warning in &next.warnings {
+        eprintln!("warning: {warning}");
+    }
+    print_notices(&next.notices, None, json);
 }
 
 /// The sandbox of a Finalizer may not let it notify anybody.
@@ -217,15 +260,22 @@ fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn cancel(args: FinalizeCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let finalize = cancel_merge(&mut store, &board, &args.key, args.note.as_deref())?;
+    let note = args.note.as_deref();
+    let (finalize, next) = cancel_merge(&mut store, &board, ctx.config, &args.key, note)?;
+    for warning in &next.warnings {
+        eprintln!("warning: {warning}");
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&finalize)?);
-        return Ok(());
+    } else if finalize.agent.is_empty() {
+        println!("{} is out of the merge queue; it stays in Review", args.key);
+    } else {
+        println!("cancelled the pending finalize for {}", args.key);
     }
-    println!("cancelled the pending finalize for {}", args.key);
-    if let Some(note) = &finalize.note {
+    if let Some(note) = finalize.note.as_ref().filter(|_| !args.json) {
         println!("note: {note}");
     }
+    print_notices(&next.notices, None, args.json);
     Ok(())
 }
 
@@ -264,8 +314,11 @@ fn print_finalize(finalize: &ItemFinalize) {
     println!(
         "  #{} {} · {} · {}",
         finalize.id,
-        finalize.label(),
-        finalize.agent,
+        finalize.standing(),
+        // It has none before its turn.
+        Some(finalize.agent.as_str())
+            .filter(|agent| !agent.is_empty())
+            .unwrap_or("-"),
         finalize.requested_at
     );
     if let Some(branch) = &finalize.head_ref {

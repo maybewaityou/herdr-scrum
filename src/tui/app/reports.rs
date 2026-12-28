@@ -200,7 +200,8 @@ impl App {
                     .or(finalize.stopped_at.as_ref());
                 format!(
                     "{}:{}",
-                    finalize.state.as_str(),
+                    // Its place in the queue changes with the merges before it.
+                    finalize.standing(),
                     changed_at.map_or("", String::as_str)
                 )
             })

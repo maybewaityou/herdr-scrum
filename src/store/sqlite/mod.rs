@@ -25,6 +25,7 @@ mod finalize;
 mod follow_ups;
 mod goals;
 mod items;
+mod merge_queue;
 mod metrics;
 mod relations;
 mod restore;
@@ -47,6 +48,7 @@ pub use self::completion::NewReport;
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
+pub use self::merge_queue::NewMerge;
 pub use self::metrics::ItemTiming;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
@@ -236,6 +238,7 @@ mod tests {
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),
+            include_str!("merge_queue.rs"),
             include_str!("follow_ups.rs"),
             include_str!("goals.rs"),
             include_str!("items.rs"),

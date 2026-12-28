@@ -34,6 +34,7 @@ impl Automation {
             EventKind::ReviewAborted,
             EventKind::AutoReviewStopped,
             EventKind::AutoDoneFailed,
+            EventKind::FinalizeQueued,
             EventKind::FinalizeRequested,
             EventKind::FinalizeStopped,
             EventKind::FinalizeCancelled,
@@ -58,6 +59,7 @@ impl Automation {
             !matches!(
                 kind,
                 EventKind::ReviewRequested
+                    | EventKind::FinalizeQueued
                     | EventKind::FinalizeRequested
                     | EventKind::FinalizeCancelled
             )
@@ -269,6 +271,7 @@ mod tests {
             EventKind::Moved,
             EventKind::MoveUndone,
             EventKind::ReviewRequested,
+            EventKind::FinalizeQueued,
             EventKind::FinalizeRequested,
             EventKind::FinalizeCancelled,
         ] {
@@ -308,6 +311,7 @@ mod tests {
                     | EventKind::MoveUndone
                     | EventKind::AgentSync
                     | EventKind::ReviewRequested
+                    | EventKind::FinalizeQueued
                     | EventKind::FinalizeRequested
                     | EventKind::FinalizeCancelled
             );

@@ -536,16 +536,20 @@ pub struct ItemFinalizeArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum FinalizeCommand {
-    /// Start a finalizer agent for an item in Review
+    /// Accept an item in Review and start its finalizer agent, or queue it if another
+    /// item of the board is being merged
     Start(FinalizeStartArgs),
     /// Merge the tested work, clean up, and move the item to Done
     Finish(FinalizeFinishArgs),
     /// Record a failed finalize and leave the item in Review
     Fail(FinalizeFailArgs),
-    /// Cancel the pending finalize
+    /// Cancel the pending finalize, or take a queued item out of the merge queue
     Cancel(FinalizeCancelArgs),
-    /// Show finalize rounds for an item
+    /// Show finalize rounds for an item, and its place in the merge queue
     Show(FinalizeShowArgs),
+    /// Start the finalizer of an item whose turn it is; run by the tab opened for it
+    #[command(hide = true)]
+    Continue(FinalizeContinueArgs),
 }
 
 #[derive(Debug, Args)]
@@ -628,6 +632,16 @@ pub struct FinalizeShowArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeContinueArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// The finalize round the tab was opened for
+    #[arg(long)]
+    pub id: i64,
 }
 
 #[derive(Debug, Args)]

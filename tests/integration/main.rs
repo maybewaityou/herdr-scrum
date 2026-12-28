@@ -27,6 +27,7 @@ mod import_export;
 mod increment;
 mod items;
 mod live_board;
+mod merge_queue;
 mod notifications;
 mod passed_checks;
 mod paste;

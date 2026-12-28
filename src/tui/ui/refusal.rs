@@ -53,6 +53,12 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             agent,
             keymap.label(KeyAction::Done)
         ),
+        StoreError::WaitsToBeMerged { key, .. } => status_text!(
+            "{} is accepted already and waits to be merged; \
+             press {} to take it out of the queue",
+            key,
+            keymap.label(KeyAction::Done)
+        ),
         StoreError::ReviewAlreadyPending(key) | StoreError::PendingReviewBlocksFinalize(key) => {
             status_text!(
                 "{} is being reviewed already; wait for the verdict, \
@@ -95,6 +101,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
 
         // Only Automatic Review comes across these two.
         StoreError::AutoReviewOver(_) | StoreError::OpenDependencies(_) => return None,
+        // `Refusal::MergeCancelled` says it.
+        StoreError::LeftMergeQueue(_) => return None,
         // The verdict of a Reviewer or the result of a Finalizer.
         StoreError::ReviewNotFound(_)
         | StoreError::ReviewTokenMismatch(_)

@@ -133,6 +133,12 @@ pub enum Refusal {
     },
 }
 
+/// Whether a merge did not start because the item is not to be merged any more: somebody
+/// has seen to it, and has nothing to be told.
+pub(super) fn is_cancelled_merge(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(Refusal::MergeCancelled { .. }))
+}
+
 /// Refuse what has to reach the agent of `item` if that is in another Herdr session.
 pub(super) fn guard_this_session(store: &Store, item: &Item) -> anyhow::Result<()> {
     match store.other_session_of_item(item.id)? {

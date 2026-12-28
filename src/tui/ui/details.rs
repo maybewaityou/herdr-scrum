@@ -128,9 +128,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(pending) = view.pending.get(&item.key) {
             let already_shown = match pending.kind {
-                SpawnKind::Finalize => view
-                    .finalize(item.id)
-                    .is_some_and(|finalize| finalize.state == FinalizeState::Pending),
+                SpawnKind::Finalize => view.finalize(item.id).is_some_and(ItemFinalize::is_open),
                 SpawnKind::Review => view
                     .review(item.id)
                     .is_some_and(|review| review.state == ReviewState::Pending),
@@ -506,8 +504,11 @@ fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)>
 fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
     let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
-    let state = tr(finalize.state.label());
-    let outcome = format!("{state} · {}", finalize.agent);
+    let mut outcome = translate(&finalize.standing());
+    // It has none before its turn, or if that did not come to anything.
+    if !finalize.agent.is_empty() {
+        outcome.push_str(&format!(" · {}", finalize.agent));
+    }
     Some((outcome, finalize.note.as_deref()))
 }
 
@@ -1026,6 +1027,34 @@ mod tests {
             for shown in [&rows.concat(), &overlay] {
                 assert!(!shown.contains("finalizing"), "{shown}");
                 assert!(!squeeze(shown).contains("收尾中"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_place_in_the_merge_queue_is_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.finalizes.insert(1, queued_finalize(1, 2));
+        for (locale, text) in [
+            (Locale::En, "queued to be merged · 2 ahead"),
+            (Locale::Zh, "排队等待合并 · 前面 2 项"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.item_detail = None;
+            let rows = panel(&view);
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            let squeeze = |text: &str| text.replace(' ', "");
+            for shown in [&rows.concat(), &overlay] {
+                assert!(squeeze(shown).contains(&squeeze(text)), "{shown}");
+                // It has no Finalizer yet.
+                let nobody = squeeze(&format!("{text} · "));
+                assert!(!squeeze(shown).contains(&nobody), "{shown}");
             }
         }
     }

@@ -12,15 +12,15 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 
 use super::boards::work_elsewhere;
 use super::help::key_label;
-use super::i18n::{agent_status_label, fill, lasted_label, tr};
+use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
 use super::theme::{
     accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, selection_bg, yellow,
 };
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, step_label};
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ReviewState, Sprint, SprintProgress,
-    SprintState, Status,
+    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, ReviewState, Sprint,
+    SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -568,23 +568,22 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         && finalize.state != FinalizeState::Cancelled
     {
         let color = match finalize.state {
+            FinalizeState::Queued => gray(),
             FinalizeState::Pending => yellow(),
             FinalizeState::Completed => green(),
             FinalizeState::Failed => red(),
             FinalizeState::Cancelled => muted_text(),
         };
-        states.push(("", tr(finalize.state.label()).to_string(), color));
+        states.push(("", translate(&finalize.standing()), color));
     }
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
     if let Some(pending) = view.pending.get(&item.key) {
-        // Once SQLite records the pending review/finalize round, its own badge
-        // already says the same thing. Keep the optimistic line only until
+        // Once SQLite records the open review/finalize round, its own badge
+        // already says the same thing, or more. Keep the optimistic line only until
         // then, so the card never shows "finalizing" twice.
         let already_shown = match pending.kind {
-            SpawnKind::Finalize => {
-                finalize.is_some_and(|finalize| finalize.state == FinalizeState::Pending)
-            }
+            SpawnKind::Finalize => finalize.is_some_and(ItemFinalize::is_open),
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
             SpawnKind::Start | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
@@ -1398,6 +1397,41 @@ pub(super) mod tests {
         assert_eq!(states(&view), ["    finalizing…"]);
         view.finalizes.insert(1, pending_finalize(1));
         assert_eq!(states(&view), ["    finalizing"]);
+    }
+
+    #[test]
+    fn a_card_says_how_many_items_are_merged_before_it() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.pending
+            .insert("S-1".to_string(), SpawnKind::Finalize.into());
+        // Automatic Review is accepting it, which is not all there is to say.
+        let accepting = auto_review(1, AutoReviewStep::Accepting);
+        view.auto_reviews.insert(1, accepting);
+        let starting = ItemFinalize {
+            opened_at: Some("2026-12-10T00:05:00Z".to_string()),
+            ..queued_finalize(1, 0)
+        };
+        for (round, english, chinese) in [
+            (
+                queued_finalize(1, 2),
+                "queued to be merged · 2 ahead",
+                "排队等待合并 · 前面 2 项",
+            ),
+            (
+                queued_finalize(1, 0),
+                "queued to be merged · next",
+                "排队等待合并 · 下一项",
+            ),
+            (starting, "starting a Finalizer", "正在启动收尾 Agent"),
+        ] {
+            view.finalizes.insert(1, round);
+            assert_eq!(states(&view), [format!("    {english}")]);
+            TEST_LOCALE.set(Some(Locale::Zh));
+            let translated = states(&view).concat().replace(' ', "");
+            assert_eq!(translated, chinese.replace(' ', ""));
+            TEST_LOCALE.set(Some(Locale::En));
+        }
     }
 
     #[test]

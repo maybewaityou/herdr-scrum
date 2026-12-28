@@ -34,6 +34,11 @@ fn explained(error: &anyhow::Error) -> Option<String> {
                 "{busy}; wait for the result, or run `item finalize cancel {key}` first"
             ));
         }
+        Some(queued @ StoreError::WaitsToBeMerged { key, .. }) => {
+            return Some(format!(
+                "{queued}; `item finalize cancel {key}` takes it out of the merge queue"
+            ));
+        }
         Some(in_use @ StoreError::BoardInUse { .. }) => {
             return Some(format!(
                 "{in_use}\nwait until that is over, or end it first with `item unlink`, \

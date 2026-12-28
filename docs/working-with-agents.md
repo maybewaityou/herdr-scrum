@@ -316,6 +316,11 @@ does their Automatic Review. The same goes for a Reviewer or Finalizer, which ca
 another session than the item's agent: it belongs to the session that you started it
 from. The board shows the state of all of them.
 
+An item in the [merge queue](review-and-merge.md#one-merge-at-a-time) is merged in the
+session that it belongs to, by the next sync there. If that takes longer than two minutes,
+or the session has ended, the items behind it go first; it keeps its place and follows once
+something syncs in its session.
+
 Every session numbers its workspaces, tabs and panes from 1. What an item has in another
 session is therefore left alone: when you finish, cancel, archive, unlink or transfer the
 item, or close its sprint, its tab stays open and gets no badges, and a line such as

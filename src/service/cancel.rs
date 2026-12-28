@@ -1,9 +1,10 @@
 //! Cancelling the review or the merge that goes on for an item, which stays in Review.
 
 use super::auto_review::{self, Progress};
+use super::merge_queue;
 use super::notify::{Undelivered, announce};
 use crate::config::Config;
-use crate::domain::{Board, ItemFinalize, ItemReview, ReviewState};
+use crate::domain::{Board, ItemFinalize, ItemReview, Message, ReviewState};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError, TakeOver};
 
@@ -37,7 +38,9 @@ pub fn cancel_review(
         let kept = auto_review::cancel_after_approval(store, &item)?;
         if kept != TakeOver::Nothing {
             let kept = CancelledReview::Kept { kept, approved };
-            return Ok((kept, Progress::default()));
+            // It may just have been its turn to be merged.
+            let next = merge_queue::advance(store, &Herdr::new(), board, config);
+            return Ok((kept, next));
         }
     }
     let review = store.cancel_review(board.id, key, note, caller_pane)?;
@@ -45,14 +48,18 @@ pub fn cancel_review(
     Ok((CancelledReview::Round(review), progress))
 }
 
-/// Cancel the merge of an item.
+/// Cancel the merge of an item, or take it out of the Merge Queue. The next one gets its
+/// turn if the item was being merged.
 pub fn cancel_merge(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     key: &str,
     note: Option<&str>,
-) -> Result<ItemFinalize, StoreError> {
-    store.cancel_finalize(board.id, key, note)
+) -> anyhow::Result<(ItemFinalize, Progress)> {
+    let cancelled = store.cancel_finalize(board.id, key, note)?;
+    let next = merge_queue::advance(store, &Herdr::new(), board, config);
+    Ok((cancelled, next))
 }
 
 /// What follows once a review is cancelled.
@@ -87,7 +94,7 @@ pub enum Round {
 }
 
 impl Round {
-    /// Who does it.
+    /// Who does it. Empty for a merge whose turn has not come.
     pub fn agent(&self) -> &str {
         match self {
             Self::Review(review) => &review.reviewer_agent,
@@ -102,18 +109,25 @@ impl Round {
         }
     }
 
-    pub fn is_pending(&self) -> bool {
+    /// Whether there is something to cancel: also a merge that waits for its turn.
+    pub fn is_open(&self) -> bool {
         match self {
             Self::Review(review) => review.is_pending(),
-            Self::Merge(finalize) => finalize.is_pending(),
+            Self::Merge(finalize) => finalize.is_open(),
         }
     }
 
+    /// Whether it is a merge that has no Finalizer yet.
+    pub fn is_queued(&self) -> bool {
+        matches!(self, Self::Merge(finalize) if finalize.is_queued())
+    }
+
     /// How it stands. The UI translates it.
-    pub fn state_label(&self) -> &'static str {
+    pub fn standing(&self) -> Message {
         match self {
-            Self::Review(review) => review.state.label(),
-            Self::Merge(finalize) => finalize.state.label(),
+            Self::Review(review) => Message::new(review.state.label(), []),
+            Self::Merge(finalize) if finalize.is_queued() => finalize.standing(),
+            Self::Merge(finalize) => Message::new(finalize.state.label(), []),
         }
     }
 
@@ -165,7 +179,12 @@ pub fn cancel_round(
             }
             cancelled
         }
-        Round::Merge(finalize) => store.cancel_finalize_round(finalize.id, None)?,
+        Round::Merge(finalize) => {
+            let cancelled = store.cancel_finalize_round(finalize.id, None)?;
+            let next = merge_queue::advance(store, &Herdr::new(), board, config);
+            warnings = next.warnings;
+            cancelled
+        }
     };
     round.reload(store)?;
     Ok(CancelledRound {

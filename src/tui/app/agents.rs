@@ -99,6 +99,14 @@ pub(super) fn accepted(
             let left_open = moved.left_open.messages();
             let left_open = left_open.iter().map(ui::translate);
             let warnings = moved.warnings.into_iter().chain(left_open).collect();
+            if let Some(queued) = moved.merge_queued {
+                let standing = queued.standing();
+                return WorkerUpdate::Queued {
+                    key,
+                    standing,
+                    warnings,
+                };
+            }
             (Ok(moved.finalize_started), warnings)
         }
         Err(error) => (Err(ui::explain(&error, keymap)), Vec::new()),
@@ -163,6 +171,22 @@ impl App {
                 Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
                 Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
                     self.finish_retro_draft(sprint_id, result);
+                }
+                Ok(WorkerUpdate::Queued {
+                    key,
+                    standing,
+                    warnings,
+                }) => {
+                    self.starting.remove(&key);
+                    self.view.pending.remove(&key);
+                    let mut status =
+                        status_text!("{} is accepted; {}", key, ui::translate(&standing));
+                    for warning in warnings {
+                        status.push(StatusText::verbatim(warning.replace('\n', " ")));
+                    }
+                    self.report(status, false);
+                    self.pending_select = Some(key);
+                    self.reload_requested = true;
                 }
                 Ok(WorkerUpdate::Finished(result)) => {
                     self.starting.remove(&result.key);

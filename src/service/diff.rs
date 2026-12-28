@@ -263,6 +263,7 @@ mod tests {
             let tip = git(&self.repo(), &["rev-parse", "main"]).expect("tip");
             let tip = String::from_utf8(tip).expect("utf-8");
             let round = NewFinalize {
+                queued: None,
                 board_id: self.board.id,
                 key: "S-1",
                 agent: "finalize-s-1",

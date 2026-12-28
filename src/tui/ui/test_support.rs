@@ -155,11 +155,25 @@ pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {
         requested_at: "2026-12-10T00:00:00Z".to_string(),
         briefed_at: None,
         state: FinalizeState::Pending,
+        ahead: None,
+        opened_at: None,
+        due_at: None,
+        chosen_agent: None,
         stopped_at: None,
         note: None,
         finished_at: None,
         reviewed_commit: None,
         merge_commit: None,
+    }
+}
+
+/// The place of an item in the Merge Queue.
+pub(super) fn queued_finalize(item_id: i64, ahead: u32) -> ItemFinalize {
+    ItemFinalize {
+        agent: String::new(),
+        state: FinalizeState::Queued,
+        ahead: Some(ahead),
+        ..pending_finalize(item_id)
     }
 }
 

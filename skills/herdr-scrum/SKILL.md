@@ -467,8 +467,10 @@ Approval, tell the user: only they can answer it. Do not start another agent.
 ### Finalize an item (finalizer role)
 
 When the board configures `[finalize] agent`, a Review → Done move starts you
-instead of moving the item. Your brief names the item's worktree and branch, its
-Base Branch, and the exact commands to call. Use that Base Branch even if the
+instead of moving the item. A board merges one item at a time: while you are at work,
+other accepted items wait in the merge queue, and your `finish` or `fail` starts the next
+one. Your brief names the item's worktree and branch, its Base Branch, and the exact
+commands to call. Use that Base Branch even if the
 configuration names another one by now: the work was cut from it.
 
 Work only in the item's worktree: merge the Base Branch into the item's branch
@@ -514,11 +516,12 @@ commands still work with the same token. If one of them says that there is no pe
 finalize or that the token does not match, the human went on without you. Then there is
 nothing left to do; do not merge anything.
 
-Humans can inspect or bypass the gate:
+Humans can inspect or bypass the gate. An item in the merge queue has the `state` `queued`
+and the number of items before it in `ahead`; it needs nobody, and its turn comes by itself:
 
 ```bash
 herdr-scrum item finalize show S-12 --json
-herdr-scrum item finalize cancel S-12
+herdr-scrum item finalize cancel S-12     # also takes a queued item out of the queue
 herdr-scrum item move S-12 done --force   # skip merge/cleanup
 ```
 

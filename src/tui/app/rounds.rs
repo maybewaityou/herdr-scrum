@@ -1,4 +1,4 @@
-//! The review or merge that goes on for an item: what the board says about it, and
+//! The review or merge that goes on for an item, or that it waits for: what the board says about it, and
 //! cancelling it or going to whoever does it.
 
 use crossterm::event::KeyCode;
@@ -22,9 +22,14 @@ impl App {
         }
     }
 
-    /// The same for its merge.
+    /// The same for its merge, also while it waits for its turn.
     pub(super) fn show_merge(&mut self, item: &Item) -> bool {
-        match self.store.blocking_finalize(item.id) {
+        let queued = self.store.queued_finalize(item.id);
+        let merge = queued.and_then(|queued| match queued {
+            Some(queued) => Ok(Some(queued)),
+            None => self.store.blocking_finalize(item.id),
+        });
+        match merge {
             Ok(finalize) => self.show_round(item, finalize.map(Round::Merge)),
             Err(error) => {
                 self.view.error(status_text!("finalize: {}", error));
@@ -48,13 +53,15 @@ impl App {
     /// is meant for it, and `Esc` on the board would quit.
     pub(super) fn refresh_round_dialog(&mut self) -> Option<StatusText> {
         let dialog = self.view.round_dialog.as_mut()?;
+        let was_queued = dialog.round.is_queued();
         if let Err(error) = dialog.round.reload(&self.store) {
             return Some(match &dialog.round {
                 Round::Review(_) => status_text!("reviews: {}", error),
                 Round::Merge(_) => status_text!("finalizes: {}", error),
             });
         }
-        dialog.confirms &= dialog.round.is_pending();
+        // They were asked about something else.
+        dialog.confirms &= dialog.round.is_open() && dialog.round.is_queued() == was_queued;
         None
     }
 
@@ -62,15 +69,15 @@ impl App {
         let Some(dialog) = &mut self.view.round_dialog else {
             return;
         };
-        let is_pending = dialog.round.is_pending();
+        let is_open = dialog.round.is_open();
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') if dialog.confirms => self.cancel_shown_round(),
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc if dialog.confirms => {
                 dialog.confirms = false;
             }
             _ if dialog.confirms => {}
-            KeyCode::Char('c') if is_pending => dialog.confirms = true,
-            KeyCode::Char('f') if is_pending => self.focus_shown_round(),
+            KeyCode::Char('c') if is_open => dialog.confirms = true,
+            KeyCode::Char('f') if is_open && !dialog.round.is_queued() => self.focus_shown_round(),
             KeyCode::Esc | KeyCode::Char('q') => {
                 let Some(RoundDialog {
                     item_key, round, ..
@@ -79,10 +86,13 @@ impl App {
                     return;
                 };
                 match round {
-                    _ if !is_pending => {}
+                    _ if !is_open => {}
                     Round::Review(_) => self
                         .view
                         .info(status_text!("{}: the review goes on", item_key)),
+                    Round::Merge(merge) if merge.is_queued() => self
+                        .view
+                        .info(status_text!("{}: it is still accepted", item_key)),
                     Round::Merge(_) => self
                         .view
                         .info(status_text!("{}: the merge goes on", item_key)),
@@ -112,10 +122,14 @@ impl App {
                 return;
             }
         };
-        let state = ui::tr(done.round.state_label());
+        let state = ui::translate(&done.round.standing());
         let mut status = match (&done.round, done.cancelled) {
             (Round::Review(_), true) => {
                 status_text!("{}: review cancelled; it stays in Review", key)
+            }
+            // Its turn had not come.
+            (Round::Merge(merge), true) if merge.agent.is_empty() => {
+                status_text!("{}: taken out of the queue; it stays in Review", key)
             }
             (Round::Merge(_), true) => {
                 status_text!("{}: merge cancelled; it stays in Review", key)
@@ -141,8 +155,8 @@ impl App {
     /// Developer Agent, so the dialog says that it is over instead.
     fn focus_shown_round(&mut self) {
         let problem = self.refresh_round_dialog();
-        let is_pending = |dialog: &mut RoundDialog| dialog.round.is_pending();
-        let Some(dialog) = self.view.round_dialog.take_if(is_pending) else {
+        let is_open = |dialog: &mut RoundDialog| dialog.round.is_open();
+        let Some(dialog) = self.view.round_dialog.take_if(is_open) else {
             return;
         };
         match problem {

@@ -21,7 +21,9 @@ use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
 use super::dod::{check_dir, head};
 use super::finalize::own_command;
-use super::moves::{MoveOptions, MoveOutcome, guard_blockers, push_flow_warnings, settle_move};
+use super::moves::{
+    MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
+};
 use super::prepare::PreparationStep;
 use super::refusal::Refusal;
 use super::start::{StartOptions, StartOutcome, start_rework, worktree_commit_instruction};
@@ -163,6 +165,7 @@ pub fn rework_item(
                 Status::InProgress,
                 &mut outcome,
             );
+            merge_next(store, board, config, &mut outcome);
             let item = store
                 .get_item(board.id, key)?
                 .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
@@ -225,6 +228,7 @@ fn tell_linked_agent(
         MoveOptions::default(),
         &mut outcome,
     );
+    merge_next(store, board, config, &mut outcome);
     Ok(ReworkOutcome {
         item: after,
         agent,
@@ -658,6 +662,7 @@ mod tests {
             let (board, key) = (self.board.id, self.item.key.as_str());
             self.store
                 .start_finalize(NewFinalize {
+                    queued: None,
                     board_id: board,
                     key,
                     agent: "finalize-demo-s-1",

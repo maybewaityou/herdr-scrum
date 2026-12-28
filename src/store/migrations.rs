@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 31;
+pub const SCHEMA_VERSION: i64 = 32;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -190,6 +190,18 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 31 {
         conn.execute_batch(SCHEMA_V31)?;
+        conn.pragma_update(None, "user_version", 31)?;
+    }
+
+    if version < 32 {
+        widen_check(
+            conn,
+            "item_finalize",
+            "CHECK(state IN ('pending','completed','failed','cancelled'))",
+            "CHECK(state IN ('queued','pending','completed','failed','cancelled'))",
+        )?;
+        add_columns(conn, SCHEMA_V32_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V32)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -841,4 +853,32 @@ CREATE TABLE IF NOT EXISTS follow_up (
 );
 CREATE INDEX IF NOT EXISTS idx_follow_up_item ON follow_up(item_id, id);
 CREATE INDEX IF NOT EXISTS idx_follow_up_filed ON follow_up(filed_id);
+"#;
+
+/// v32 (M15) adds the Merge Queue: a round of `item_finalize` can be `queued`, which
+/// means that the item is accepted and waits for its turn to be merged. The queue has
+/// the order of the ids. When its turn comes, the same row becomes the pending round.
+/// Like that one, a queued round is the only open one of its item.
+///
+/// `opened_at` is when a process set out to start the Finalizer, in the tab
+/// `start_tab_id` unless it does that itself. `due_at` is since when the round could have
+/// been started in the Herdr session of its item. `agent_kind` and `agent_args` are the
+/// agent that the human chose, if it is not the one in the settings.
+///
+/// Merges that are under way during the upgrade stay as they are, also if there are
+/// several. Like the rest of these rounds, none of this is backed up or restored: a
+/// restored item is in Review and can be accepted again.
+const SCHEMA_V32_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_finalize", "opened_at", "TEXT"),
+    ("item_finalize", "due_at", "TEXT"),
+    ("item_finalize", "agent_kind", "TEXT"),
+    ("item_finalize", "agent_args", "TEXT"),
+    ("item_finalize", "start_workspace_id", "TEXT"),
+    ("item_finalize", "start_tab_id", "TEXT"),
+];
+
+const SCHEMA_V32: &str = r#"
+DROP INDEX IF EXISTS one_pending_finalize;
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_finalize
+  ON item_finalize(item_id) WHERE state IN ('queued','pending');
 "#;
