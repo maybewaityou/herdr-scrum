@@ -685,14 +685,15 @@ fn band_heights(tops: &Bands<u32>, max: u32, rows: u16) -> Bands<u16> {
 pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) {
     let popup = centered_rect(95, 85, area);
     clear_popup(frame, popup);
+    let mut title = format!(" {} · {} ", tr("Swimlanes"), tr(lane.group_by.label()));
+    if !lane.filter.is_empty() {
+        title += &format!("· {} ", fill("filter: {}", &[&lane.filter]));
+    }
+    let room = usize::from(popup.width.saturating_sub(2));
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(
-            " {} · {} ",
-            tr("Swimlanes"),
-            tr(lane.group_by.label())
-        ));
+        .title(fit_line(Line::from(title), room));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     if inner.width < 24 || inner.height < 3 {
@@ -701,7 +702,12 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
 
     let groups = swimlane_groups(&lane.items, lane.group_by);
     if groups.is_empty() {
-        frame.render_widget(Paragraph::new(tr("No items to show.")), inner);
+        let reason = if lane.hidden > 0 {
+            tr("No items here match the filter.")
+        } else {
+            tr("No items to show.")
+        };
+        frame.render_widget(Paragraph::new(reason), inner);
         return;
     }
 
@@ -797,7 +803,7 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
 
     let mut grouped: BTreeMap<String, Vec<Vec<&Item>>> = BTreeMap::new();
     for item in items {
-        if item.archived_at.is_some() || !Status::BOARD.contains(&item.status) {
+        if !SwimlaneView::has_column_for(item) {
             continue;
         }
         let keys: Vec<String> = match group_by {
@@ -855,7 +861,7 @@ mod tests {
         draw_burndown, draw_cfd, draw_swimlane, fit_keys, fit_width, point_steps, stacked,
     };
     use crate::domain::{CfdPoint, Item, Sprint, SprintSnapshot, SprintState, Status};
-    use crate::tui::app::{BoardView, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
+    use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
@@ -1517,6 +1523,8 @@ mod tests {
         let mut view = sample_view();
         view.swimlane = Some(SwimlaneView {
             items: view.items.clone(),
+            filter: String::new(),
+            hidden: 0,
             group_by: SwimlaneGroup::Kind,
         });
         terminal
@@ -1575,6 +1583,8 @@ mod tests {
     fn swimlane_rows(width: u16, items: Vec<Item>) -> Vec<Vec<String>> {
         let lane = SwimlaneView {
             items,
+            filter: String::new(),
+            hidden: 0,
             group_by: SwimlaneGroup::Label,
         };
         let cells = screen_cells(width, 40, |frame| draw_swimlane(frame, &lane, frame.area()));
@@ -1697,30 +1707,75 @@ mod tests {
         }
     }
 
+    /// The title of the swimlanes and the first row below it, without the frame.
+    fn swimlane_top(width: u16, lane: SwimlaneView) -> [String; 2] {
+        let cells = screen_cells(width, 40, |frame| draw_swimlane(frame, &lane, frame.area()));
+        let is_top = |row: &Vec<String>| row.concat().contains(tr("Swimlanes"));
+        let top = cells.iter().position(is_top).expect("the title");
+        [&cells[top], &cells[top + 1]].map(|row| {
+            let frame = ['│', '╭', '╮', '─', ' '];
+            row.concat().trim_matches(frame).to_string()
+        })
+    }
+
     #[test]
-    fn renders_empty_swimlane() {
-        let backend = TestBackend::new(120, 40);
-        let mut terminal = Terminal::new(backend).expect("terminal");
-        let view = BoardView {
-            swimlane: Some(SwimlaneView {
-                items: Vec::new(),
-                group_by: SwimlaneGroup::Kind,
-            }),
-            ..BoardView::default()
+    fn an_empty_swimlane_says_whether_that_is_due_to_the_filter() {
+        for (locale, nothing, filtered) in [
+            (
+                Locale::En,
+                ["Swimlanes · by kind", "No items to show."],
+                [
+                    "Swimlanes · by kind · filter: 重试 api",
+                    "No items here match the filter.",
+                ],
+            ),
+            (
+                Locale::Zh,
+                ["泳道图 · 按类型", "没有可显示的工作项。"],
+                [
+                    "泳道图 · 按类型 · 过滤：重试 api",
+                    "这里没有匹配过滤条件的工作项。",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let top = |filter: &str, hidden| {
+                let lane = SwimlaneView {
+                    items: Vec::new(),
+                    filter: filter.to_string(),
+                    hidden,
+                    group_by: SwimlaneGroup::Kind,
+                };
+                swimlane_top(80, lane)
+            };
+            assert_eq!(top("", 0), nothing);
+            assert_eq!(top("重试 api", 3), filtered);
+            // Without the filter there would be nothing either.
+            assert_eq!(top("重试 api", 0), [filtered[0], nothing[1]]);
+        }
+    }
+
+    #[test]
+    fn the_swimlanes_name_the_filter_as_far_as_there_is_room() {
+        let title = |width, filter: &str| {
+            let lane = SwimlaneView {
+                items: labelled("a", 1..3),
+                filter: filter.to_string(),
+                hidden: 1,
+                group_by: SwimlaneGroup::Label,
+            };
+            swimlane_top(width, lane)[0].clone()
         };
-        terminal
-            .draw(|frame| draw(frame, &view))
-            .expect("draw should succeed");
-        let contents: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-        assert!(
-            contents.contains("No items to show"),
-            "contents: {contents}"
-        );
+        assert_eq!(title(80, ""), "Swimlanes · by label");
+        assert_eq!(title(80, "retry"), "Swimlanes · by label · filter: retry");
+        let long = "retry uploads and downloads ".repeat(9);
+        for width in [80, 120, 200] {
+            let title = title(width, &long);
+            assert!(
+                title.starts_with("Swimlanes · by label · filter: retry uploads"),
+                "{title}"
+            );
+            assert!(title.ends_with('…'), "{title}");
+        }
     }
 }
