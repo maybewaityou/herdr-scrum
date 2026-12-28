@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -93,15 +94,11 @@ pub fn auto_backup(
     board: &Board,
     config: &BackupConfig,
 ) -> anyhow::Result<Option<PathBuf>> {
-    let Some(dir) = config.dir.as_deref() else {
-        return Ok(None);
-    };
-    let dir = PathBuf::from(dir);
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("create backup dir {}", dir.display()))?;
-
-    let prefix = format!("board-{}-", board.slug);
-    if let Some((_, modified)) = newest_backup(&dir, &prefix)? {
+    let newest = automatic_backups(board, config)?
+        .into_iter()
+        .map(|(_, modified)| modified)
+        .max();
+    if let Some(modified) = newest {
         let interval = Duration::from_secs(config.interval_hours().saturating_mul(3600));
         if modified
             .elapsed()
@@ -111,12 +108,49 @@ pub fn auto_backup(
             return Ok(None);
         }
     }
+    // Another process may have deleted the board that this one still works on.
+    let found = store.board_by_slug(&board.slug)?;
+    if found.is_none_or(|found| found.id != board.id) {
+        return Ok(None);
+    }
+    back_up_now(store, board, config)
+}
 
+/// Write an automatic backup however recent the last one is, and prune the old ones.
+/// `None` when backups are disabled.
+pub(super) fn back_up_now(
+    store: &Store,
+    board: &Board,
+    config: &BackupConfig,
+) -> anyhow::Result<Option<PathBuf>> {
+    let Some(dir) = config.dir.as_deref().map(Path::new) else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(dir).with_context(|| format!("create backup dir {}", dir.display()))?;
+    let prefix = prefix(board);
     let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S");
     let path = dir.join(format!("{prefix}{stamp}.json"));
     write_backup(store, board, &path)?;
-    prune_backups(&dir, &prefix, config.keep())?;
+    prune_backups(dir, &prefix, config.keep())?;
     Ok(Some(path))
+}
+
+/// The automatic backups of a board and when they were written, in no order.
+pub fn automatic_backups(
+    board: &Board,
+    config: &BackupConfig,
+) -> anyhow::Result<Vec<(PathBuf, SystemTime)>> {
+    let Some(dir) = config.dir.as_deref().map(Path::new) else {
+        return Ok(Vec::new());
+    };
+    match matching_backups(dir, &prefix(board)) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        found => found.with_context(|| format!("read backup dir {}", dir.display())),
+    }
+}
+
+fn prefix(board: &Board) -> String {
+    format!("board-{}-", board.slug)
 }
 
 /// Whether `name` is `prefix` and a time, as [`auto_backup`] writes it. More than that
@@ -146,11 +180,6 @@ fn matching_backups(dir: &Path, prefix: &str) -> std::io::Result<Vec<(PathBuf, S
         files.push((path, modified));
     }
     Ok(files)
-}
-
-fn newest_backup(dir: &Path, prefix: &str) -> anyhow::Result<Option<(PathBuf, SystemTime)>> {
-    let files = matching_backups(dir, prefix)?;
-    Ok(files.into_iter().max_by_key(|(_, modified)| *modified))
 }
 
 fn prune_backups(dir: &Path, prefix: &str, keep: usize) -> anyhow::Result<()> {
@@ -226,6 +255,29 @@ mod tests {
                 .expect("second")
                 .is_none(),
             "the interval has not elapsed"
+        );
+    }
+
+    #[test]
+    fn a_deleted_board_is_not_backed_up_any_more() {
+        let (mut store, board) = fixture();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = BackupConfig {
+            dir: Some(dir.path().display().to_string()),
+            ..BackupConfig::default()
+        };
+        let version = store.data_version().expect("version");
+        assert!(store.delete_board(&board, version).expect("delete"));
+        assert_eq!(auto_backup(&store, &board, &config).expect("gone"), None);
+
+        // The new one has the id of the old one.
+        let new = store.get_or_create_board("new", "New", None).expect("new");
+        assert_eq!(new.id, board.id);
+        assert_eq!(auto_backup(&store, &board, &config).expect("gone"), None);
+        assert!(
+            auto_backup(&store, &new, &config)
+                .expect("backup")
+                .is_some()
         );
     }
 

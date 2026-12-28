@@ -46,6 +46,10 @@ pub enum StoreError {
     #[error("board not found: {0}")]
     BoardNotFound(String),
 
+    /// Each entry is the key of an item and what goes on with it.
+    #[error("board {board} is in use:\n  - {}", .items.join("\n  - "))]
+    BoardInUse { board: String, items: Vec<String> },
+
     #[error(
         "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"
     )]
@@ -62,9 +66,6 @@ pub enum StoreError {
 
     #[error("backup version {0} is not supported (expected 1)")]
     UnsupportedBackupVersion(u32),
-
-    #[error("backup contains no items")]
-    EmptyBackup,
 
     #[error("duplicate item key in backup: {0}")]
     DuplicateItemKey(String),

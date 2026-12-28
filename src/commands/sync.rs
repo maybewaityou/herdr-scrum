@@ -307,6 +307,8 @@ fn poll(
     last_event: &mut i64,
 ) -> anyhow::Result<(AgentSync, Vec<BoardPoll>)> {
     let boards = target.boards(store)?;
+    // A deleted board takes its events along, and their ids are given out again.
+    *last_event = store.last_event_id()?.min(*last_event);
     let mut sync = sync_agents(store, herdr, &boards)?;
     let recorded = store.agent_changes_after(*last_event)?;
     if let Some(newest) = recorded.last() {
@@ -570,6 +572,76 @@ fn format_interval(interval: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::TEST_HERDR_BIN;
+    use crate::domain::{AgentStatus, ItemKind, NewItem};
+    use crate::test_script::write_script;
+
+    /// Have an agent stop at an approval, and end its link, so that a poll finds nothing
+    /// to change itself.
+    fn agent_blocks(store: &mut Store, board: &Board) -> String {
+        let new = NewItem {
+            kind: ItemKind::Task,
+            title: "work".to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+        };
+        let key = store.create_item(board.id, &new, None).expect("item").key;
+        store
+            .move_item(board.id, &key, Status::Ready)
+            .expect("ready");
+        store
+            .start_item_link(board.id, &key, "w9", "w9:p1", None, "agent")
+            .expect("start");
+        let blocked = AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: None,
+            status: AgentStatus::Blocked,
+        };
+        let changes = store.apply_agent_states(board.id, &[blocked]);
+        assert_eq!(changes.expect("sync").len(), 1);
+        store.unlink_item(board.id, &key).expect("unlink");
+        key
+    }
+
+    #[test]
+    fn a_watcher_goes_on_reporting_after_a_board_is_deleted() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let script = temp.path().join("herdr");
+        write_script(&script, "#!/bin/sh\necho '{\"result\":{\"agents\":[]}}'\n");
+        TEST_HERDR_BIN.set(script.to_string_lossy().into_owned());
+        let mut store = Store::open_in_memory().expect("store");
+        let watched = store.get_or_create_board("watched", "Watched", None);
+        let watched = watched.expect("board");
+        let deleted = store.get_or_create_board("deleted", "Deleted", None);
+        let deleted = deleted.expect("board");
+        for _ in 0..3 {
+            agent_blocks(&mut store, &deleted);
+        }
+        let target = Target::Board(Box::new(watched.clone()));
+        let herdr = Herdr::new();
+        let mut last_event = store.last_event_id().expect("events");
+        let version = store.data_version().expect("version");
+        assert!(store.delete_board(&deleted, version).expect("delete"));
+        poll(&mut store, &herdr, &target, &mut last_event).expect("poll");
+
+        let key = agent_blocks(&mut store, &watched);
+
+        let (_, boards) = poll(&mut store, &herdr, &target, &mut last_event).expect("poll");
+        let recorded: Vec<_> = boards[0].recorded.iter().map(|it| &it.key).collect();
+        assert_eq!(recorded, [&key]);
+    }
 
     #[test]
     fn parses_seconds_milliseconds_minutes_and_hours() {

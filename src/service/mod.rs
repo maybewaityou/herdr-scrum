@@ -7,6 +7,7 @@ pub mod cancel;
 pub mod cleanup;
 mod command_path;
 mod completion;
+mod delete_board;
 pub mod diff;
 pub mod dod;
 pub mod edit;
@@ -41,7 +42,7 @@ mod unsaved;
 pub mod watch;
 pub mod worktree;
 
-pub use backup::{auto_backup, build_backup};
+pub use backup::{auto_backup, automatic_backups, build_backup};
 pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,
 };
@@ -50,9 +51,10 @@ pub use board_pane::{
 };
 pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round};
 pub use cleanup::cleanup_finished_rounds;
+pub use delete_board::{Backups, delete_board};
 pub use diff::show_diff;
 pub use edit::edit_item_interactive;
-pub use finalize::{FinalizeOptions, finish_finalize, request_finalize};
+pub use finalize::{FinalizeOptions, finish_finalize, request_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
 pub use follow_up::file_follow_up;
 pub use moves::{MoveOptions, MoveOutcome, move_many, move_one, report_completion, unblock_item};

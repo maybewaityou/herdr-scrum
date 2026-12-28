@@ -846,7 +846,7 @@ pub(super) fn own_command() -> String {
     shell_quote(&exe.to_string_lossy())
 }
 
-pub(super) fn shell_quote(text: &str) -> String {
+pub fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

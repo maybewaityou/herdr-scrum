@@ -4,7 +4,8 @@ use crate::service::{NotStartable, Refusal, Unsaved};
 use crate::store::StoreError;
 
 /// Add the way out to a [`Refusal`] that does not say it itself, to an item that somebody
-/// is reviewing or merging, or to one that is [`Unsaved`]. Other errors stay as they are.
+/// is reviewing or merging, to a board with such items, or to an item that is [`Unsaved`].
+/// Other errors stay as they are.
 pub fn with_advice(error: anyhow::Error) -> anyhow::Error {
     match explained(&error) {
         Some(text) => anyhow::Error::msg(text),
@@ -31,6 +32,12 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(busy @ StoreError::BeingMerged { key, .. }) => {
             return Some(format!(
                 "{busy}; wait for the result, or run `item finalize cancel {key}` first"
+            ));
+        }
+        Some(in_use @ StoreError::BoardInUse { .. }) => {
+            return Some(format!(
+                "{in_use}\nwait until that is over, or end it first with `item unlink`, \
+                 `item review cancel` or `item finalize cancel`"
             ));
         }
         _ => {}

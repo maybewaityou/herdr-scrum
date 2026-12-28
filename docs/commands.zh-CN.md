@@ -209,6 +209,7 @@ herdr-scrum boards --archived
 herdr-scrum boards rename "我的新项目"          # 或 --board demo
 herdr-scrum boards archive demo                 # 不再参与仓库自动解析
 herdr-scrum boards unarchive demo
+herdr-scrum boards delete demo                  # 连同全部数据删除;会先询问
 herdr-scrum doctor
 ```
 
@@ -240,7 +241,7 @@ herdr-scrum doctor
 
 ### 归档
 
-`item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。
+`item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。要彻底去掉一个看板和它的数据,请[删除它](#删除看板)。
 
 ### 转移到另一个看板
 
@@ -268,3 +269,17 @@ dir = "/path/to/backups"   # 省略则关闭自动备份
 interval_hours = 24        # 1..=720
 keep = 7                   # 1..=100
 ```
+
+## 删除看板
+
+`boards delete <slug|编号>` 删除一个看板和属于它的全部数据:工作项、历史、冲刺、Product Goal、审核和遗留事项。看板必须写明,在它自己的仓库里也一样。已归档的看板和目录已不存在的看板都能删除。
+
+命令先显示看板、它的仓库以及工作项数和冲刺数,再要求输入 slug。`--yes` 跳过询问;不在终端里运行时必须带上它。
+
+- 设置了 `[backup] dir` 时,会先在那里写一份最后的备份,并打印它的路径和恢复看板的 `restore` 命令;[恢复](#备份与恢复)时不包含的内容除外。
+- 没有设置时没有备份,看板无法恢复。命令会在询问之前说明。
+- `--with-backups` 不写备份,并把这个看板的自动备份一起删掉。你用 `backup --out` 写的文件会保留;[升级之前](updating.zh-CN.md#退回旧版本)整个数据库的备份也会保留,其中仍有这个看板。
+
+有工作项关联着 Agent,或者正在校验、审核、合并时,命令会拒绝并列出这些工作项。配置文件无法读取时也会拒绝,因为这时不知道备份目录在哪里。
+
+仓库里的文件、分支和 worktree 都会保留,Herdr 中打开的工作区和 `[boards.<slug>]` 配置也会保留,后者由 `doctor` 指出。之后在该仓库里运行需要看板的命令,会新建一个空看板;如果不希望这样,请改用[归档](#归档)。
