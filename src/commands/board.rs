@@ -19,6 +19,7 @@ use crate::cli::BoardArgs;
 use crate::commands::context::{Ctx, current_cwd, resolve_board_silently, resolve_board_unseen};
 use crate::config::home_dir;
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
+use crate::output;
 use crate::service::{
     BoardPane, RepoBoard, change_board_in_pane, edit_item_interactive, edit_text_interactive,
     leave_board_pane, show_board_pane,
@@ -32,7 +33,7 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.overlay {
         return show_overlay(ctx);
     }
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+    if !std::io::stdin().is_terminal() || !output::stdout().is_terminal() {
         anyhow::bail!("the board requires an interactive terminal");
     }
 
@@ -62,7 +63,7 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     enable_raw_mode().context("failed to enable raw mode")?;
-    let mut stdout = std::io::stdout();
+    let mut stdout = screen();
     enter_screen(&mut stdout, mouse).context("failed to enter alternate screen")?;
     restore_terminal_on_panic();
     let mut input = Input::default();
@@ -80,6 +81,15 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     suspend_terminal(&mut terminal, &mut input)?;
 
     result
+}
+
+/// What the board draws on. Unlike a command, it has nothing left to do without that.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the board stops if it cannot draw"
+)]
+fn screen() -> Stdout {
+    std::io::stdout()
 }
 
 /// Switch on all that the board needs from the terminal. [`leave_screen`] switches
@@ -105,7 +115,7 @@ fn restore_terminal_on_panic() {
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        let _ = leave_screen(&mut std::io::stdout());
+        let _ = leave_screen(&mut screen());
         original_hook(info);
     }));
 }
@@ -299,7 +309,7 @@ mod tests {
     #[test]
     fn crash_with_the_screen_on() {
         if std::env::var_os("HERDR_SCRUM_TEST_CRASH").is_some() {
-            enter_screen(&mut std::io::stdout(), true).expect("enter");
+            enter_screen(&mut screen(), true).expect("enter");
             restore_terminal_on_panic();
             panic!("the board crashed");
         }

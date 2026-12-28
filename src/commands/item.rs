@@ -22,6 +22,7 @@ use crate::domain::{
     short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
+use crate::output;
 use crate::service::auto_review::{self, CheckRun, check_item};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
@@ -166,11 +167,12 @@ fn confirm(question: &str, refinement: &refine::Refinement, item: &Item) -> anyh
         println!("  notes:       {notes}");
     }
     use std::io::{BufRead, IsTerminal, Write};
-    if !std::io::stdin().is_terminal() {
+    // Without a reader the human would never see what they are asked.
+    if !std::io::stdin().is_terminal() || output::stdout().is_lost() {
         return Ok(false);
     }
     print!("{question}");
-    std::io::stdout().flush()?;
+    output::stdout().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
@@ -844,10 +846,10 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let key = &args.key;
-    let mut out: Box<dyn std::io::Write> = if args.json {
-        Box::new(std::io::stderr())
+    let mut out = if args.json {
+        output::stderr()
     } else {
-        Box::new(std::io::stdout())
+        output::stdout()
     };
     let run = check_item(&mut store, &board, ctx.config, key, args.round, &mut out);
     let run = match (run, args.round) {

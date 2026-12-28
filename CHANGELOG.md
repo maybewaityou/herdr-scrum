@@ -491,6 +491,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command whose output is cut off, as with `herdr-scrum doctor | head -1`, no longer crashes
+  with `failed printing to stdout: Broken pipe` and exit status 101. It prints nothing more,
+  but finishes its work, and its exit status only tells whether that was done. Before, an
+  `item finalize finish` that nobody read merged the item, but left its workspace open and did
+  not start the next merge. `sync --watch` ends after the poll in which it notices. If the
+  output cannot be written for another reason, such as a full disk, the command also finishes
+  its work first, and then reports an error and fails.
 - Items that are started at the same time no longer fail now and then with `failed to read
   .git/worktrees/.../commondir`. Git can stumble over a worktree that another start has only
   half created, so one worktree of a repository is created at a time, also by different
@@ -498,6 +505,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The end of a merge no longer closes the workspace of the board together with every tab in
   it. That happened if the Finalizer was the first to need that workspace, because the one of
   the item had been closed: Herdr then takes it for the workspace of the item's worktree.
+- `item review cancel` on an item that you accepted and that waits in the merge queue says
+  so, and that `item finalize cancel` takes it out of the queue. It said `has no pending
+  review`, which did not help. The item keeps its place, as before. For an item that
+  `auto_done` accepted the command still works.
 - Long lines of the help are no longer cut off, such as the one for `d`.
 - While you type a filter, the footer shows how to clear it and how to end the input. It
   showed the keys of the board, which were typed into the filter.

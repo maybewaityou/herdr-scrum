@@ -1,4 +1,5 @@
 //! Puts the commit into the version that `--version` and `doctor` show.
+#![allow(clippy::disallowed_macros, reason = "Cargo reads all of this output")]
 
 use std::env;
 use std::process::Command;
