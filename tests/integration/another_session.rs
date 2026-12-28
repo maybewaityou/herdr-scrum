@@ -1,21 +1,25 @@
-//! An item whose agent is in another Herdr session. Every session numbers its
-//! workspaces, tabs and panes from 1, so over here the ids of the item are those of
-//! somebody else: nothing of them may be closed, marked, told or shown.
+//! An item whose agent is in another Herdr session, or was in one that has ended. Every
+//! session numbers its workspaces, tabs and panes from 1, so over here the ids of the item
+//! are those of somebody else: nothing of them may be closed, marked, told or shown.
 
+use std::cell::Cell;
 use std::fs;
+use std::ops::Deref;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::auto_accept::ACCEPT;
-use crate::auto_review::{Board, succeeded};
+use crate::auto_review::{self, succeeded};
 use crate::common::{finalize_token_from_log, list_agent, review_token_from_log};
 use crate::notifications::finalizer;
 
-const WORK: &str = "/sessions/work/herdr.sock";
-const PLAY: &str = "/sessions/play/herdr.sock";
+/// The names of the two Herdr sessions.
+const WORK: &str = "work";
+const PLAY: &str = "play";
 
 const SHARED: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n";
 const PER_ITEM: &str = "[boards.demo]\nworkspace_mode = \"per-item\"\n";
@@ -33,19 +37,63 @@ const AUTO_CLOSE: &str = "[sprint]\nauto_close = true\n";
 
 const HINT: &str = "warning: the tab of S-1 stays open in the Herdr session work\n";
 
+/// A board that is used in both sessions.
+struct Board {
+    board: auto_review::Board,
+    /// `work` exists until this is taken, and `play` as long as the board.
+    work: Cell<Option<UnixListener>>,
+    _play: UnixListener,
+}
+
+impl Deref for Board {
+    type Target = auto_review::Board;
+
+    fn deref(&self) -> &Self::Target {
+        &self.board
+    }
+}
+
+impl Board {
+    fn with_an_item(config: &str) -> Self {
+        let board = auto_review::Board::with_an_item(config);
+        let open = |session| {
+            let socket = socket(&board, session);
+            fs::create_dir_all(socket.parent().expect("a directory")).expect("mkdir");
+            UnixListener::bind(socket).expect("listen")
+        };
+        let (work, play) = (Cell::new(Some(open(WORK))), open(PLAY));
+        Self {
+            board,
+            work,
+            _play: play,
+        }
+    }
+
+    /// The session `work` ends, and everything that was in it is gone.
+    fn end_work(&self) {
+        self.work.take().expect("it has not ended yet");
+    }
+}
+
+fn socket(board: &auto_review::Board, session: &str) -> PathBuf {
+    let sessions = board.temp.path().join("sessions");
+    sessions.join(session).join("herdr.sock")
+}
+
 /// A Herdr session, which is a server of its own.
 struct Session<'a> {
     board: &'a Board,
-    socket: &'static str,
+    socket: PathBuf,
     log: PathBuf,
 }
 
 impl<'a> Session<'a> {
-    fn of(board: &'a Board, socket: &'static str) -> Self {
-        let log = match socket {
+    fn of(board: &'a Board, name: &'static str) -> Self {
+        let log = match name {
             WORK => board.log.clone(),
             _ => board.temp.path().join("play.log"),
         };
+        let socket = socket(board, name);
         Self { board, socket, log }
     }
 
@@ -85,7 +133,7 @@ impl<'a> Session<'a> {
     /// `command` in this session.
     fn here(&self, mut command: Command) -> Command {
         command
-            .env("HERDR_SOCKET_PATH", self.socket)
+            .env("HERDR_SOCKET_PATH", &self.socket)
             .env("FAKE_HERDR_LOG", &self.log);
         command
     }
@@ -165,12 +213,12 @@ const RELEASES: [(&str, &[&str]); 10] = [
     (AUTO_CLOSE, &["sync"]),
 ];
 
-/// Run each of [`RELEASES`] in the session `socket`, on a board of its own that
-/// `prepare` gets first. `check` gets that session, what was said, and the command.
+/// Run each of [`RELEASES`] in `session`, on a board of its own that `prepare` gets first.
+/// `check` gets that session, what was said, and the command.
 fn release(
     mode: &str,
     prepare: impl Fn(&Board),
-    socket: &'static str,
+    session: &'static str,
     check: impl Fn(&Session<'_>, &str, &str),
 ) {
     for (settings, args) in RELEASES {
@@ -186,7 +234,7 @@ fn release(
         }
         prepare(&board);
         Session::work(&board).forget_calls();
-        let session = Session::of(&board, socket);
+        let session = Session::of(&board, session);
         let said = session.ok(args);
         check(&session, &said, &args.join(" "));
     }
@@ -214,6 +262,35 @@ fn a_tab_in_another_session_stays_open() {
 #[test]
 fn a_workspace_in_another_session_keeps_its_badges() {
     is_left_alone(PER_ITEM);
+}
+
+/// The tab went with the session, so nobody can close it.
+#[test]
+fn nothing_is_said_about_a_tab_in_a_session_that_has_ended() {
+    release(SHARED, Board::end_work, PLAY, |play, said, how| {
+        assert_eq!(play.closed(), [""; 0], "{how}");
+        assert_eq!(play.marked(), [""; 0], "{how}");
+        has_no_hint(play.board, &format!("{how}: {said}"));
+    });
+}
+
+/// A session counts as one that exists if nobody can say otherwise, as in a sandbox that
+/// hides every socket and with it this session as well.
+#[test]
+fn a_session_that_may_have_ended_is_named_all_the_same() {
+    let board = two_sessions(SHARED);
+    board.end_work();
+    let play = Session::play(&board);
+    let run = |args: &[&str]| {
+        let mut command = play.here(board.command(args));
+        let command = command.env("HERDR_BIN_PATH", "/nonexistent/herdr");
+        String::from_utf8(command.output().expect("run").stderr).expect("UTF-8")
+    };
+    let refused = run(&["item", "prompt", "S-1", "go on"]);
+    assert!(refused.contains("in the Herdr session work; run this command there"));
+    let refused = run(&["item", "focus", "S-1"]);
+    assert!(refused.contains("S-1 is worked on in the Herdr session work"));
+    assert_eq!(run(&["item", "unlink", "S-1"]), HINT);
 }
 
 fn is_released(session: &Session<'_>, said: &str, how: &str) {
@@ -276,6 +353,40 @@ fn one_hint_names_all_the_tabs_of_a_session() {
     assert_eq!(closed["carryover_count"], 2);
 }
 
+/// Many items can come from a session that has ended, and Herdr answers for all of them
+/// at once.
+#[test]
+fn herdr_is_asked_once_about_a_session_that_has_ended() {
+    for args in [
+        &["sprint", "close"][..],
+        &[
+            "item",
+            "move",
+            "--to",
+            "cancelled",
+            "--key",
+            "S-1",
+            "--key",
+            "S-3",
+            "--key",
+            "S-4",
+        ],
+    ] {
+        let board = two_sessions(SHARED);
+        let work = Session::work(&board);
+        for key in ["S-3", "S-4"] {
+            board.ok(&["item", "new", "one more", "--sprint", "current"]);
+            board.ok(&["item", "move", key, "ready"]);
+            work.ok(&["item", "start", key]);
+        }
+        board.end_work();
+        let play = Session::play(&board);
+        let said = play.ok(args);
+        has_no_hint(&board, &said);
+        assert_eq!(play.calls(&["workspace list"]).len(), 1, "{args:?}");
+    }
+}
+
 /// S-1 is accepted in `session`, whose Finalizer then reports that it is merged.
 /// Returns what the human and the Finalizer are told.
 fn finalize(session: &Session<'_>) -> [String; 2] {
@@ -302,6 +413,18 @@ fn a_merge_closes_nothing_that_is_in_another_session() {
         for said in texts {
             assert_eq!(said.matches(HINT).count(), 1, "{mode}: {said}");
         }
+    }
+}
+
+#[test]
+fn a_merge_says_nothing_about_a_session_that_has_ended() {
+    for mode in [SHARED, WORKTREE] {
+        let board = two_sessions(&format!("{mode}{FINALIZE}"));
+        board.end_work();
+        let play = Session::play(&board);
+        let texts = finalize(&play);
+        assert_eq!(play.closed(), [""; 0], "{mode}");
+        has_no_hint(&board, &texts.concat());
     }
 }
 
@@ -416,6 +539,41 @@ fn an_agent_in_another_session_is_not_prompted() {
     assert!(refused.contains("no linked agent"), "{refused}");
 }
 
+/// Whatever the status of the item is, the commands that the refusal names bring it a new
+/// agent in this session.
+#[test]
+fn a_prompt_to_a_session_that_has_ended_says_how_to_go_on_here() {
+    let ready = ["item move S-1 ready", "item start S-1"];
+    for (status, named) in [
+        ("in-progress", &ready[..]),
+        ("blocked", &[&["item unblock S-1"][..], &ready].concat()),
+        ("review", &["item rework S-1 \"...\""]),
+    ] {
+        let board = two_sessions(SHARED);
+        match status {
+            "blocked" => drop(board.ok(&["item", "block", "S-1", "--reason", "which?"])),
+            "review" => drop(board.ok(&["item", "move", "S-1", "review"])),
+            _ => {}
+        }
+        board.end_work();
+        let play = Session::play(&board);
+
+        let refused = play.fails(&["item", "prompt", "S-1", "go on"]);
+
+        let reason = "Error: the agent of S-1 is gone: its Herdr session work has ended\n";
+        let (_, advice) = refused.split_once(reason).expect("the reason");
+        let commands: Vec<&str> = advice.split('`').skip(1).step_by(2).collect();
+        assert_eq!(commands, named, "{refused}");
+        assert_eq!(play.calls(&["agent"]), [""; 0]);
+        assert_eq!(board.events("prompted"), 0);
+        for command in commands {
+            play.ok(&command.split(' ').collect::<Vec<_>>());
+        }
+        assert_eq!(self::status(&board), "in_progress", "{status}");
+        play.ok(&["item", "prompt", "S-1", "go on"]);
+    }
+}
+
 #[test]
 fn an_item_in_another_session_does_not_get_the_focus() {
     let board = two_sessions(SHARED);
@@ -432,6 +590,69 @@ fn an_item_in_another_session_does_not_get_the_focus() {
     let work = Session::work(&board);
     work.ok(&focus);
     assert_eq!(work.calls(&["tab focus w9:t1"]).len(), 1);
+}
+
+/// What the session `play` was told to show.
+fn shown(play: &Session<'_>) -> Vec<String> {
+    let calls = play.calls(&[
+        "agent focus",
+        "tab focus",
+        "workspace focus",
+        "worktree open",
+    ]);
+    play.forget_calls();
+    calls
+}
+
+/// S-2 has the same workspace, tab and pane in `play` as S-1 had in `work`.
+#[test]
+fn without_a_worktree_an_item_of_an_ended_session_has_nowhere_to_go() {
+    for mode in [SHARED, PER_ITEM] {
+        let board = two_sessions(mode);
+        board.end_work();
+        let play = Session::play(&board);
+        // Somebody else's, with the name and the pane of the one that is gone.
+        let agent = board.show()["item"]["agent_name"].clone();
+        list_agent(&play.log, agent.as_str().expect("a name"), "w9:p1", "idle");
+        let refused = play.fails(&["item", "focus", "S-1"]);
+        let reason = "S-1: its Herdr session work has ended, and it has no worktree";
+        assert!(refused.contains(reason), "{refused}");
+        assert_eq!(shown(&play), [""; 0], "{mode}");
+    }
+}
+
+#[test]
+fn an_item_of_an_ended_session_is_found_by_its_worktree() {
+    let board = two_sessions(WORKTREE);
+    let play = Session::play(&board);
+    // The Worktrees of a repository are the same in every session. The workspaces are not.
+    let state = board.temp.path().join("play.log.state");
+    let worktree_is_open_in = |workspace: Value| {
+        let worktree = json!({
+            "path": "/wt", "branch": "scrum/demo/s-1", "label": "S-1",
+            "open_workspace_id": workspace, "is_linked_worktree": true,
+        });
+        let listed = format!("{worktree},");
+        fs::write(state.join("earlier_worktrees"), listed).expect("list the worktree");
+    };
+    worktree_is_open_in(Value::Null);
+    let focus = ["item", "focus", "S-1", "--json"];
+    play.fails(&focus);
+    assert_eq!(shown(&play), [""; 0], "it is still worked on over there");
+
+    board.end_work();
+    let place = |said: &str| {
+        let focused: Value = serde_json::from_str(said).expect("json");
+        json!([focused["place"], focused["target"]])
+    };
+    assert_eq!(place(&play.ok(&focus)), json!(["worktree", "/wt"]));
+    let opened = shown(&play);
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert!(opened[0].contains(" --path /wt "), "{opened:?}");
+
+    worktree_is_open_in(json!("w5"));
+    assert_eq!(place(&play.ok(&focus)), json!(["workspace", "w5"]));
+    assert_eq!(shown(&play), ["workspace focus w5"]);
 }
 
 /// The human goes on with an item in this session, where its old agent cannot be
@@ -466,8 +687,9 @@ fn a_rework_starts_a_new_agent_instead_of_telling_somebody_else() {
 /// fail and it returns the item.
 ///
 /// The tab is opened in the session of the item. With `relinked`, somebody links the
-/// item to an agent in `work` before the tab gets to its step.
-fn automatic_step(config: &str, approved: bool, relinked: bool) -> (Board, String) {
+/// item to an agent in `work` before the tab gets to its step. With `ended`, that session
+/// ends in the meantime.
+fn automatic_step(config: &str, approved: bool, relinked: bool, ended: bool) -> (Board, String) {
     let settings = if approved { ACCEPT } else { FAILING };
     let board = two_sessions(&format!("{settings}{config}"));
     let [work, play] = [Session::work(&board), Session::play(&board)];
@@ -486,6 +708,9 @@ fn automatic_step(config: &str, approved: bool, relinked: bool) -> (Board, Strin
     let step = play.newest_tab();
     if relinked {
         link(&work, "w9:t1", "w9:p1");
+    }
+    if ended {
+        board.end_work();
     }
     work.forget_calls();
     play.forget_calls();
@@ -513,7 +738,7 @@ fn has_no_hint(board: &Board, transcript: &str) {
 }
 
 fn an_automatic_rework_leaves_it_alone(mode: &str) {
-    let (board, transcript) = automatic_step(mode, false, true);
+    let (board, transcript) = automatic_step(mode, false, true, false);
     assert_eq!(status(&board), "in_progress", "{transcript}");
     assert_eq!(board.events("auto_rework_requested"), 1);
     has_the_hint(&board, &transcript);
@@ -548,7 +773,7 @@ fn an_automatic_rework_leaves_the_badges_of_a_workspace_in_another_session() {
 }
 
 fn an_automatic_acceptance_leaves_it_alone(config: &str) {
-    let (board, transcript) = automatic_step(config, true, true);
+    let (board, transcript) = automatic_step(config, true, true, false);
     // With a Finalizer, the merge comes next.
     let merges = config.contains("[finalize]");
     let expected = if merges { "review" } else { "done" };
@@ -587,7 +812,7 @@ fn an_automatic_merge_leaves_a_tab_in_another_session_open() {
 #[test]
 fn an_automatic_step_closes_a_tab_in_the_same_session() {
     for approved in [true, false] {
-        let (board, transcript) = automatic_step(SHARED, approved, false);
+        let (board, transcript) = automatic_step(SHARED, approved, false, false);
         let expected = if approved { "done" } else { "in_progress" };
         assert_eq!(status(&board), expected, "{transcript}");
         has_no_hint(&board, &transcript);
@@ -596,6 +821,17 @@ fn an_automatic_step_closes_a_tab_in_the_same_session() {
         let marked = play.marked().join("\n");
         let cleared = "pane report-metadata w9:p7 --source maybewaityou.scrum --clear-token";
         assert!(marked.contains(cleared), "{marked}");
+    }
+}
+
+#[test]
+fn an_automatic_step_says_nothing_about_a_session_that_has_ended() {
+    for approved in [true, false] {
+        let (board, transcript) = automatic_step(SHARED, approved, true, true);
+        let expected = if approved { "done" } else { "in_progress" };
+        assert_eq!(status(&board), expected, "{transcript}");
+        has_no_hint(&board, &transcript);
+        assert_eq!(Session::play(&board).closed(), [""; 0]);
     }
 }
 
@@ -621,10 +857,10 @@ fn starting_a_linked_item_again_only_closes_its_tab_in_the_same_session() {
 
 #[test]
 fn a_finalizer_gets_no_tab_in_somebody_elses_workspace() {
-    let accept = |socket: &'static str| {
+    let accept = |session: &'static str| {
         let board = two_sessions(&format!("{PER_ITEM}{FINALIZE}"));
         board.ok(&["item", "move", "S-1", "review"]);
-        let session = Session::of(&board, socket);
+        let session = Session::of(&board, session);
         session.ok(&["item", "move", "S-1", "done"]);
         session.calls(&["workspace create", "tab create"])
     };

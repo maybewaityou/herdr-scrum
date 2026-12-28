@@ -10,7 +10,10 @@
 
 use crate::config::session_name;
 use crate::domain::{Item, Message, Status};
+use crate::herdr::Herdr;
 use crate::store::Store;
+
+use super::queue::has_ended;
 
 /// What a guard refused. [`force`](super::MoveOptions::force) would have skipped it,
 /// except where nobody could do it anyway.
@@ -37,6 +40,14 @@ pub enum Refusal {
     /// It cannot be reached from here, where its name and pane are somebody else's.
     #[error("the agent of {key} is in the Herdr session {session}")]
     InAnotherSession { key: String, session: String },
+
+    /// What can be done instead depends on the status of the item.
+    #[error("the agent of {key} is gone: its Herdr session {session} has ended")]
+    SessionEnded {
+        key: String,
+        session: String,
+        status: Status,
+    },
 
     #[error("{key} is archived; restore it first")]
     StartArchived { key: String },
@@ -154,16 +165,23 @@ pub fn is_cancelled_start(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref(), Some(Refusal::StartCancelled { .. }))
 }
 
-/// Refuse what has to reach the agent of `item` if that is in another Herdr session.
-pub(super) fn guard_this_session(store: &Store, item: &Item) -> anyhow::Result<()> {
-    match store.other_session_of_item(item.id)? {
-        Some(socket) => Err(Refusal::InAnotherSession {
-            key: item.key.clone(),
-            session: session_name(&socket),
+/// Refuse what has to reach the agent of `item` if that is in another Herdr session, or
+/// was in one that has ended.
+pub(super) fn guard_this_session(herdr: &Herdr, store: &Store, item: &Item) -> anyhow::Result<()> {
+    let Some(socket) = store.other_session_of_item(item.id)? else {
+        return Ok(());
+    };
+    let (key, session) = (item.key.clone(), session_name(&socket));
+    if has_ended(herdr, &socket) {
+        let status = item.status;
+        return Err(Refusal::SessionEnded {
+            key,
+            session,
+            status,
         }
-        .into()),
-        None => Ok(()),
+        .into());
     }
+    Err(Refusal::InAnotherSession { key, session }.into())
 }
 
 fn in_tab(tab: Option<&str>) -> String {

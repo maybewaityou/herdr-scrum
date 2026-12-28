@@ -755,12 +755,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   where; on the command line it is a warning on stderr. When Automatic Review accepts or
   returns such an item, the history (`tab_left_open`) and the details keep the line. Within
   one session, and for items that were started before sessions were recorded, nothing
-  changes.
+  changes. If the other session has ended, its tabs are gone with it, so neither the line
+  nor the event appears.
 - From another session, `item prompt` and `p` refuse to send a message, which could reach
-  somebody else's agent, and `item focus` and `f` say in which session the item is. Start
-  and Rework begin with a new agent, as before, and no longer ask or close what has the
-  same numbers here. A Finalizer or a tab for checks is not opened in somebody else's
-  workspace. `item link` drops what the item had in the other session.
+  somebody else's agent, and `item focus` and `f` say in which session the item is. If that
+  session has ended, the former say how the item gets a new agent in this one, and the
+  latter open the worktree of the item, or say that it has none. Start and Rework begin with
+  a new agent, as before, and no longer ask or close what has the same numbers here. A
+  Finalizer or a tab for checks is not opened in somebody else's workspace. `item link` drops
+  what the item had in the other session.
 - In `shared` mode a board has one workspace in each Herdr session. It used to take a
   workspace of another session with the same number for its own, renamed it, opened tabs
   in it and wrote its summary there. The database moves to schema v30, which records the

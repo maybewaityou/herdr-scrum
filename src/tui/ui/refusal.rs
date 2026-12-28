@@ -2,7 +2,7 @@
 
 use super::i18n::{status_label, translate};
 use super::status_text::{StatusText, status_text};
-use crate::domain::{Message, TransitionError, Waiting};
+use crate::domain::{Message, Status, TransitionError, Waiting};
 use crate::service::{NotStartable, Refusal};
 use crate::store::StoreError;
 use crate::tui::app::{KeyAction, Keymap};
@@ -227,6 +227,16 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             session
         ),
+        Refusal::SessionEnded {
+            key,
+            session,
+            status,
+        } => status_text!(
+            "the agent of {} is gone: its Herdr session {} has ended; {}",
+            key,
+            session,
+            another_agent(*status, keymap)
+        ),
         Refusal::StartArchived { key } | Refusal::ReviewArchived { key } => archived(key),
         Refusal::StartOutsideReady { key, status } => status_text!(
             "{} is {}; move it to Ready before starting",
@@ -338,6 +348,31 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
     }
 }
 
+/// How an item with this status gets another agent, in the Herdr session of the board.
+fn another_agent(status: Status, keymap: &Keymap) -> StatusText {
+    let key = |action| keymap.label(action);
+    match status {
+        Status::Review => {
+            status_text!("{} returns the item to a new one", key(KeyAction::Rework))
+        }
+        Status::Ready => status_text!("{} starts a new one", key(KeyAction::Start)),
+        Status::Backlog | Status::InProgress => status_text!(
+            "move it to Ready ({}), then {} starts a new one",
+            key(KeyAction::Move),
+            key(KeyAction::Start)
+        ),
+        Status::Blocked => status_text!(
+            "unblock it ({}) and move it to Ready ({}), then {} starts a new one",
+            key(KeyAction::Unblock),
+            key(KeyAction::Move),
+            key(KeyAction::Start)
+        ),
+        Status::Done | Status::Cancelled => {
+            status_text!("{} links it to one here", key(KeyAction::Link))
+        }
+    }
+}
+
 /// Several messages in the language of the TUI.
 pub(super) fn joined(messages: &[Message], separator: &str) -> String {
     let texts: Vec<String> = messages.iter().map(translate).collect();
@@ -347,7 +382,7 @@ pub(super) fn joined(messages: &[Message], separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Assignment, Status};
+    use crate::domain::Assignment;
     use crate::tui::ui::in_chinese;
 
     /// What the board says about each error, in English and in Chinese.
@@ -372,7 +407,38 @@ mod tests {
             "S-1 is archived; restore it first (Space · A)",
             "S-1 已归档；请先恢复它（Space · A）",
         ];
+        let ended = |status| Refusal::SessionEnded {
+            key: key(),
+            session: "work".to_string(),
+            status,
+        };
         let cases = [
+            (
+                ended(Status::Review),
+                "the agent of S-1 is gone: its Herdr session work has ended; \
+                 w returns the item to a new one",
+                "S-1 的 Agent 已经不在：它所在的 Herdr 会话 work 已结束；\
+                 按 w 把工作项退回给新的 Agent",
+            ),
+            (
+                ended(Status::Ready),
+                "the agent of S-1 is gone: its Herdr session work has ended; s starts a new one",
+                "S-1 的 Agent 已经不在：它所在的 Herdr 会话 work 已结束；按 s 启动新的 Agent",
+            ),
+            (
+                ended(Status::Blocked),
+                "the agent of S-1 is gone: its Herdr session work has ended; \
+                 unblock it (u) and move it to Ready (m), then s starts a new one",
+                "S-1 的 Agent 已经不在：它所在的 Herdr 会话 work 已结束；\
+                 请先解除阻塞（u）并移到“就绪”（m），再按 s 启动新的 Agent",
+            ),
+            (
+                ended(Status::Done),
+                "the agent of S-1 is gone: its Herdr session work has ended; \
+                 L links it to one here",
+                "S-1 的 Agent 已经不在：它所在的 Herdr 会话 work 已结束；\
+                 按 L 关联当前会话里的 Agent",
+            ),
             (
                 Refusal::StartArchived { key: key() },
                 archived[0],

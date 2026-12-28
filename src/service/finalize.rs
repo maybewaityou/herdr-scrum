@@ -444,7 +444,7 @@ fn start_finalizer(
         workspace_id: Some(spawn.workspace_id),
         tab_id: spawn.tab_id,
         pane_id: Some(spawn.pane_id),
-        left_open: LeftOpen::of(store, item)?,
+        left_open: LeftOpen::of(herdr, store, item)?,
         ..plan.outcome(board, item, target, options)
     })
 }
@@ -563,7 +563,7 @@ pub fn finish_finalize(
     }
     if elsewhere.is_some() {
         // The ids of the item are those of somebody else here.
-        let left_open = LeftOpen::of(store, item)?.messages();
+        let left_open = LeftOpen::of(&herdr, store, item)?.messages();
         warnings.extend(left_open.iter().map(ToString::to_string));
     } else {
         close_implementation_surfaces(

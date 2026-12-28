@@ -962,6 +962,7 @@ translations! {
         "You can go on with another board." => "你可以打开别的看板。",
         "There is no other board." => "没有别的看板。",
         "the shortcut may not find this board: {}" => "快捷键可能找不到这个看板：{}",
+        "the shortcut may still lead here: {}" => "快捷键可能仍会带来这个窗口：{}",
         "backup: {}" => "备份：{}",
         "this sprint" => "本次冲刺",
         "velocity" => "速率",
@@ -1007,6 +1008,9 @@ translations! {
             "{} 的 Agent 已退出，标签页和工作区也已关闭"
         }
         "{} is worked on in the Herdr session {}" => "{} 的 Agent 在 Herdr 会话 {} 里",
+        "{}: its Herdr session {} has ended, and it has no worktree" => {
+            "{} 所在的 Herdr 会话 {} 已结束，它也没有 worktree"
+        }
         "the tab of {} stays open in the Herdr session {}"
         | "the tabs of {} stay open in the Herdr session {}" => {
             "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
@@ -1328,6 +1332,18 @@ translations! {
         "the agent of {} is in the Herdr session {}; go on there" => {
             "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"
         }
+        "the agent of {} is gone: its Herdr session {} has ended; {}" => {
+            "{} 的 Agent 已经不在：它所在的 Herdr 会话 {} 已结束；{}"
+        }
+        "{} returns the item to a new one" => "按 {} 把工作项退回给新的 Agent",
+        "{} starts a new one" => "按 {} 启动新的 Agent",
+        "move it to Ready ({}), then {} starts a new one" => {
+            "请先把它移到“就绪”（{}），再按 {} 启动新的 Agent"
+        }
+        "unblock it ({}) and move it to Ready ({}), then {} starts a new one" => {
+            "请先解除阻塞（{}）并移到“就绪”（{}），再按 {} 启动新的 Agent"
+        }
+        "{} links it to one here" => "按 {} 关联当前会话里的 Agent",
         "{} is being reviewed by {}; wait for the verdict, or press {} to cancel the review" => {
             "{} 正由审核者 {} 审核；请等待结论，或按 {} 取消审核"
         }

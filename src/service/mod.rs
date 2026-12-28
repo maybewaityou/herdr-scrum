@@ -74,7 +74,7 @@ pub use planner::{
 pub use prepare::PreparationStep;
 pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
 pub use refusal::{NotStartable, Refusal, is_cancelled_start};
-pub use release::{LeftOpen, release_items};
+pub use release::{LeftOpen, release_item, release_items};
 pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
     repo_root, unsaved_repo_board,
