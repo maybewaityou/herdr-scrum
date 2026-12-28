@@ -30,6 +30,7 @@ mod live_board;
 mod merge_queue;
 mod mouse;
 mod notifications;
+mod own_checks;
 mod passed_checks;
 mod paste;
 mod planning;

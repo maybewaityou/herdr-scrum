@@ -94,6 +94,9 @@ pub enum StoreError {
     #[error("item must be in Review before reviewing (currently {0})")]
     ItemNotInReview(Status),
 
+    #[error("{key} is {}; only In Progress and Review items can be checked", .status.label())]
+    ItemNotCheckable { key: String, status: Status },
+
     #[error("item {0} has a pending finalize; finish or cancel it before starting a review")]
     PendingFinalizeBlocksReview(String),
 

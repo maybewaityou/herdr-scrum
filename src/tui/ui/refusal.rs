@@ -111,6 +111,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
 
         // Only Automatic Review comes across these two.
         StoreError::AutoReviewOver(_) | StoreError::OpenDependencies(_) => return None,
+        // Only `item check` does.
+        StoreError::ItemNotCheckable { .. } => return None,
         // `Refusal::MergeCancelled` says it.
         StoreError::LeftMergeQueue(_) => return None,
         // `Refusal::StartCancelled` says it.

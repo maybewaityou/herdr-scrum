@@ -4,6 +4,7 @@
 //! The CLI and the TUI both call [`rework_item`], so the status, the message to
 //! the agent and the record in the history cannot come apart.
 
+use std::path::Path;
 use std::slice;
 
 use anyhow::{Context, anyhow};
@@ -26,9 +27,9 @@ use super::moves::{
 };
 use super::prepare::PreparationStep;
 use super::refusal::Refusal;
-use super::start::{StartOptions, StartOutcome, start_rework, worktree_commit_instruction};
+use super::start::{StartOptions, StartOutcome, finish_steps, start_rework};
 use super::sync::HandBack;
-use super::worktree::item_worktree_path;
+use super::worktree::{item_worktree_path, started_base_branch};
 
 /// Who will do the Rework of an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,7 +193,11 @@ fn tell_linked_agent(
 ) -> anyhow::Result<ReworkOutcome> {
     let key = before.key.clone();
     let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
-    let message = message(&before, &board.slug, rework, mode, &options.language);
+    let base = board.repo_root.as_deref().and_then(|repo| {
+        started_base_branch(Path::new(repo), &before, options.base_branch.as_deref()).ok()
+    });
+    let steps = finish_steps(board, &before, mode, base.as_deref(), options).concat();
+    let message = message(&before, &board.slug, rework, &steps, &options.language);
     let herdr = Herdr::new();
     if let Err(error) = herdr.agent_prompt(&agent, &message) {
         // It may have asked something since the check.
@@ -411,12 +416,13 @@ merge and your changes.\n"
 }
 
 /// What an agent that is still running is told. It knows the item, so this is
-/// much shorter than a brief.
+/// much shorter than a brief. `finish_steps` are those of
+/// [`Finish`](super::finish_steps::Finish).
 fn message(
     item: &Item,
     board_slug: &str,
     rework: NewRework<'_>,
-    mode: WorkspaceMode,
+    finish_steps: &str,
     language: &AgentLanguage,
 ) -> String {
     let Item { key, title, .. } = item;
@@ -446,10 +452,6 @@ fn message(
         ),
     };
     let scrum = own_command();
-    let commit = match mode {
-        WorkspaceMode::Worktree => worktree_commit_instruction(language),
-        WorkspaceMode::Shared | WorkspaceMode::PerItem => "",
-    };
     let report = report_instructions(&scrum, board_slug, key, language);
     let mut message = if language.is_chinese() {
         format!(
@@ -460,7 +462,7 @@ fn message(
 - 在已有工作的基础上继续，逐条解决上面的问题。\n\
 - 需要重看工作项、验收标准和历史时，运行 `{scrum} --board {board_slug} item show {key}`。\n\
 - 运行相关测试。\n\
-{commit}- 不要自行把工作项标记为完成；{acceptance}\n\
+{finish_steps}- 不要自行把工作项标记为完成；{acceptance}\n\
 {report}"
         )
     } else {
@@ -472,7 +474,7 @@ Instructions:\n\
 - Continue from the work that is already there, and address every point above.\n\
 - To see the item, its acceptance criteria and its history again, run `{scrum} --board {board_slug} item show {key}`.\n\
 - Run the relevant tests.\n\
-{commit}- Do not mark the item done yourself; {acceptance}\n\
+{finish_steps}- Do not mark the item done yourself; {acceptance}\n\
 {report}"
         )
     };
@@ -595,6 +597,7 @@ fn push_reasons(section: &mut String, reworks: &[Rework], zh: bool) {
 mod tests {
     use super::*;
     use crate::domain::{EntryVerdict, ItemKind, NewItem, ReviewVerdict};
+    use crate::service::finish_steps::Finish;
     use crate::store::{EntryVerdicts, NewFinalize, NewReview};
 
     struct Demo {
@@ -685,6 +688,18 @@ mod tests {
         fn suggestion(&self, language: AgentLanguage) -> Option<String> {
             suggested_reason(&self.store, &self.item, &language).expect("suggestion")
         }
+    }
+
+    /// The end of the work in this `mode`, without any checks.
+    fn steps(mode: WorkspaceMode, language: &AgentLanguage) -> String {
+        let finish = Finish {
+            mode,
+            dod: &[],
+            merged_into: Some("main"),
+        };
+        finish
+            .steps("herdr-scrum", "demo", "S-1", language)
+            .concat()
     }
 
     fn verdict(text: &str, met: bool, note: Option<&str>) -> EntryVerdict {
@@ -868,7 +883,7 @@ mod tests {
                 commit: None,
                 unmerged_base: None,
             };
-            let text = |mode| message(&item, "demo", rework, mode, &language);
+            let text = |mode| message(&item, "demo", rework, &steps(mode, &language), &language);
 
             let worktree = text(WorkspaceMode::Worktree);
             assert!(worktree.contains("S-1"), "{worktree}");
@@ -929,8 +944,8 @@ mod tests {
                 ],
             ),
         ] {
-            let mode = WorkspaceMode::Worktree;
-            let told = message(&item, "demo", rework, mode, &language);
+            let steps = steps(WorkspaceMode::Worktree, &language);
+            let told = message(&item, "demo", rework, &steps, &language);
             let brief = brief_section(slice::from_ref(&recorded), Some("main"), &language);
             for text in [&told, &brief] {
                 let merge = text.find("`git merge main`").expect("the first step");

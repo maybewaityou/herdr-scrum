@@ -179,8 +179,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for a Rework. The Done dialog lists the criteria without a review as well, and
   scrolls with `j` / `k` if it does not fit. Long criteria, DoD entries and notes are
   wrapped by display width and aligned with their text, in Chinese too.
-- `item check KEY` runs the Definition of Done checks of an item in Review by hand,
-  whether or not Automatic Review is on.
+- `item check KEY` runs the Definition of Done checks of an item that is In Progress or in
+  Review by hand, whether or not Automatic Review is on. Before the report it says so if the
+  results will not count, because the checkout has uncommitted changes.
 - `item show --json` has the state of the checks in `check_round`, the commit they
   ran on in `dod.checked_commit`, and for each failed entry `check_failure` with
   the command, its exit code and the end of its output.
@@ -397,6 +398,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `--dod-json`: they are filled in from the results, marked with `checked_commit`. An entry
   that it reports as unmet stays unmet. The Finalizer goes straight to `item finalize
   finish` if the Base Branch has no new commits, and tests as before if it has.
+- In `worktree` mode the task brief and the message about a Rework have the agent run the
+  checks once per item instead of twice or more, if the Definition of Done has any: only the
+  tests of its changes while it works, then a merge of the Base Branch if a Finalizer is
+  set, and `item check` on the last commit. Automatic Review runs only what has not passed
+  on that commit, and asks a Reviewer at once if nothing is left. If the agent reports while
+  `item check` still runs, that run counts and no second one starts next to it.
 - The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in

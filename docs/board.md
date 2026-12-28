@@ -210,7 +210,7 @@ TUI item actions mirror the CLI:
 | `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
 | `item review cancel` | `v` while the review goes on, then `c` |
 | — | `D` (the item's changes; see [Looking at the changes](review-and-merge.md#looking-at-the-changes)) |
-| `item check` | — (Automatic Review runs the checks, and so does accepting with `d`) |
+| `item check` | — (agents run it before they report; Automatic Review and accepting with `d` run what has not passed yet) |
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item finalize cancel` | `d` while the merge goes on or the item waits for it, then `c` |

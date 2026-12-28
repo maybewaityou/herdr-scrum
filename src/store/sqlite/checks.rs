@@ -1,4 +1,5 @@
-//! Check rounds: runs of the Definition of Done checks of items in Review.
+//! Check rounds: runs of the Definition of Done checks of items that are In Progress or
+//! in Review.
 //!
 //! Several processes work on a round: the one that moves the item, whichever
 //! sync gets to open its tab, and the one in that tab. Every step therefore
@@ -9,12 +10,15 @@ use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use super::agents::{round_on_this_server, this_server};
+use super::agents::{is_own_agent, round_on_this_server, this_server};
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
+use super::transitions::apply_transition;
 use super::{Store, now_rfc3339};
-use crate::domain::{CheckRound, CheckState, DodCheckResult, EventKind, Status};
+use crate::domain::{
+    AGENT_WORKING, BlockedBy, CheckRound, CheckState, DodCheckResult, EventKind, Item, Status,
+};
 
 const CHECK_COLUMNS: &str = "c.id, c.item_id, c.state, c.requested_at, c.opened_at, \
                              c.workspace_id, c.tab_id, c.head_commit, c.note, c.finished_at";
@@ -58,7 +62,7 @@ pub(super) fn request_check(
         return Ok(open);
     }
 
-    end_checks(tx, item_id)?;
+    end_checks(tx, item_id, "replaced by a new request")?;
     tx.execute(
         "INSERT INTO item_check (item_id, requested_at) VALUES (?1, ?2)",
         params![item_id, now_rfc3339()],
@@ -71,19 +75,41 @@ pub(super) fn request_check(
     )?)
 }
 
-/// Let the check rounds so far count no longer.
-pub(super) fn end_checks(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
-    let now = now_rfc3339();
+/// Only what is In Progress or in Review can be checked.
+fn guard_checkable(item: &Item, caller_pane: Option<&str>) -> Result<(), StoreError> {
+    // An agent may need approval to run `item check`, and has it by the time the
+    // command runs, as in `block_item`.
+    let was_approved = item.status == Status::Blocked
+        && item.blocked_by == Some(BlockedBy::Agent)
+        && is_own_agent(item, caller_pane);
+    if was_approved || matches!(item.status, Status::InProgress | Status::Review) {
+        return Ok(());
+    }
+    Err(StoreError::ItemNotCheckable {
+        key: item.key.clone(),
+        status: item.status,
+    })
+}
+
+/// Let the check rounds so far count no longer, and end the open one for the reason in
+/// `note`.
+pub(super) fn end_checks(tx: &Transaction<'_>, item_id: i64, note: &str) -> Result<(), StoreError> {
     tx.execute(
-        "UPDATE item_check
-         SET state = 'cancelled', finished_at = ?1, note = 'replaced by a new request'
-         WHERE item_id = ?2 AND state IN ('pending', 'running')",
-        params![now, item_id],
+        "UPDATE item_check SET state = 'cancelled', finished_at = ?1, note = ?2
+         WHERE item_id = ?3 AND state IN ('pending', 'running')",
+        params![now_rfc3339(), note, item_id],
     )?;
+    end_finished_checks(tx, item_id)
+}
+
+/// Let the finished check rounds count no longer, now that the item comes to Review: a
+/// new commit may have followed them. An open one goes along, so that nobody runs the
+/// same checks next to it.
+pub(super) fn end_finished_checks(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE item_check SET superseded_at = ?1
-         WHERE item_id = ?2 AND superseded_at IS NULL",
-        params![now, item_id],
+         WHERE item_id = ?2 AND superseded_at IS NULL AND state NOT IN ('pending', 'running')",
+        params![now_rfc3339(), item_id],
     )?;
     Ok(())
 }
@@ -109,6 +135,41 @@ impl Store {
             return Err(StoreError::ItemNotInReview(item.status));
         }
         let round = request_check(&tx, item.id, commit)?;
+        tx.commit()?;
+        Ok(round)
+    }
+
+    /// Refuse to have `item` checked as it is now, for whoever asks from `caller_pane`.
+    pub fn guard_checkable(
+        &self,
+        item: &Item,
+        caller_pane: Option<&str>,
+    ) -> Result<(), StoreError> {
+        guard_checkable(item, caller_pane)
+    }
+
+    /// Ask for the checks of an item that is In Progress or in Review, for whoever runs
+    /// them at once. `caller_pane` is the Herdr pane the request comes from.
+    ///
+    /// The new round takes the place of the earlier ones, also of one that still runs.
+    pub fn request_check_by_hand(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        caller_pane: Option<&str>,
+    ) -> Result<CheckRound, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if item.archived_at.is_some() {
+            return Err(StoreError::ItemArchived(item.key));
+        }
+        guard_checkable(&item, caller_pane)?;
+        if item.status == Status::Blocked {
+            let (to, kind) = (Status::InProgress, EventKind::AgentSync);
+            apply_transition(&tx, &item, to, None, kind, Some(AGENT_WORKING))?;
+        }
+        let round = request_check(&tx, item.id, None)?;
         tx.commit()?;
         Ok(round)
     }
@@ -236,7 +297,8 @@ impl Store {
     }
 
     /// The round that is about the item as it is now, open or finished. Leaving
-    /// Review ends that, like for a review round.
+    /// Review ends that, like for a review round. So does the way back from In Progress
+    /// and, unless the round is still open, that to Review.
     pub fn current_check(&self, item_id: i64) -> Result<Option<CheckRound>, StoreError> {
         Ok(self
             .conn
@@ -433,6 +495,66 @@ mod tests {
         store.move_item(board.id, &item.key, Status::Done).unwrap();
         assert!(!store.begin_check(round.id).unwrap(), "nobody waits for it");
         assert!(store.open_checks(board.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_open_round_goes_along_to_review_and_a_finished_one_does_not() {
+        for finished in [false, true] {
+            let (mut store, board, item) = in_review();
+            let go = |store: &mut Store, to| store.move_item(board.id, &item.key, to).unwrap();
+            go(&mut store, Status::InProgress);
+            let request = store.request_check_by_hand(board.id, &item.key, None);
+            let round = request.expect("round");
+            store.begin_check(round.id).unwrap();
+            if finished {
+                let passed = [result("a", true, Some("abc"))];
+                store.finish_check(&round, &passed).unwrap();
+            }
+            // Its agent has a question in between.
+            go(&mut store, Status::Blocked);
+            assert!(
+                state(&store, &item).is_some(),
+                "it is still about this work"
+            );
+            go(&mut store, Status::InProgress);
+            go(&mut store, Status::Review);
+            let expected = (!finished).then_some(CheckState::Running);
+            assert_eq!(state(&store, &item), expected);
+            assert_eq!(
+                store.passed_checks(item.id, "abc").unwrap().len(),
+                usize::from(finished),
+                "the result is kept"
+            );
+        }
+    }
+
+    #[test]
+    fn a_round_ends_when_the_work_on_its_item_does() {
+        for to in [Status::Backlog, Status::Ready, Status::Cancelled] {
+            let mut store = store();
+            let board = board(&mut store);
+            let sprint = store.start_sprint(board.id, "sprint-1", 7, None).unwrap();
+            let item = store
+                .create_item(board.id, &new_item("work", None), Some(sprint.id))
+                .unwrap();
+            for status in [Status::Ready, Status::InProgress] {
+                store.move_item(board.id, &item.key, status).unwrap();
+            }
+            let request = store.request_check_by_hand(board.id, &item.key, None);
+            let round = request.expect("round");
+            store.begin_check(round.id).unwrap();
+            // Only the end of its Sprint takes it straight there.
+            if to == Status::Backlog {
+                store.close_sprint(board.id).unwrap();
+            } else {
+                store.move_item(board.id, &item.key, to).unwrap();
+            }
+            assert!(!store.check_is_running(round.id).unwrap(), "{to:?}");
+            assert_eq!(state(&store, &item), None, "{to:?}");
+            let refused = store.request_check_by_hand(board.id, &item.key, None);
+            let refused = refused.expect_err("nobody works on it").to_string();
+            assert!(refused.contains("only In Progress and Review"), "{refused}");
+        }
     }
 
     #[test]

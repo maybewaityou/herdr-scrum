@@ -851,7 +851,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         output::stdout()
     };
-    let run = check_item(&mut store, &board, ctx.config, key, args.round, &mut out);
+    let caller = own_pane_id();
+    let run = check_item(
+        &mut store,
+        &board,
+        ctx.config,
+        key,
+        args.round,
+        caller.as_deref(),
+        &mut out,
+    );
     let run = match (run, args.round) {
         (Err(error), Some(_)) => {
             // Automatic Review stops then, and tells the human.
@@ -860,7 +869,12 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
         (run, _) => run?,
     };
-    let CheckRun::Finished { results, alive } = run else {
+    let CheckRun::Finished {
+        results,
+        void,
+        alive,
+    } = run
+    else {
         eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
         return Ok(());
     };
@@ -899,7 +913,19 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         eprintln!("warning: {warning}");
     }
     if failed == 0 {
+        if let Some(why) = void {
+            eprintln!("warning: {why}");
+        }
         return Ok(());
+    }
+    // The agent may have reported it meanwhile.
+    let item = store.get_item(board.id, key)?;
+    if item.is_some_and(|item| item.status != Status::Review) {
+        return Err(anyhow!(
+            "{key} fails {failed} of {} DoD checks; fix that, commit, and run \
+             `item check {key}` again",
+            results.len()
+        ));
     }
     // Automatic Review may have waited for these very results.
     if !progress.notices.is_empty() {

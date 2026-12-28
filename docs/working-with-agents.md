@@ -253,13 +253,20 @@ Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`, `{repo_roo
 `{description}`, `{acceptance}`, `{rework_reasons}` (why the item was returned from Review
 so far, empty if it never was, see [Rework](review-and-merge.md#rework)),
 `{definition_of_done}` (see [Definition of Done](review-and-merge.md#definition-of-done)),
-`{commit_instructions}` (a commit step in `worktree` mode, empty in `shared` and
-`per-item`), and `{report_instructions}` (the commands to report completion or a blocker,
-see [Completion Report](review-and-merge.md#completion-report)). A custom `worktree` brief
-that omits `{commit_instructions}` still gets the commit step appended, so the finalize
-merge cannot silently miss uncommitted work; `{rework_reasons}` and
+`{commit_instructions}` (the steps before the report in `worktree` mode, empty in `shared`
+and `per-item`), and `{report_instructions}` (the commands to report completion or a
+blocker, see [Completion Report](review-and-merge.md#completion-report)). A custom
+`worktree` brief that omits `{commit_instructions}` still gets these steps appended, so the
+finalize merge cannot silently miss uncommitted work; `{rework_reasons}` and
 `{report_instructions}` are appended to every brief that omits them. Unset fields render
 as `(none)`. The built-in template is used when neither field is set.
+
+The steps before the report are to commit the work and, if the Definition of Done has an
+entry with a `check`, to get by with one full run of the checks per item: the agent runs
+only the tests of its changes while it works, merges the [Base Branch](#base-branch) if a
+[Finalizer](review-and-merge.md#accept-and-merge) is set, so that the final merge seldom needs
+another test, and then runs [`item check`](review-and-merge.md#item-check) once. A Rework
+message has the same steps.
 
 Agent briefs call `herdr-scrum` by name if that leads to the running build, and by its
 full path otherwise.
