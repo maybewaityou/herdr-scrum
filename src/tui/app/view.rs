@@ -1217,6 +1217,21 @@ impl BoardView {
         }
     }
 
+    /// Go `step` cards down in a column, from the one that is or was selected there, and
+    /// not past its ends. Returns whether that selects another card. An empty column has
+    /// none, so the selection stays where it is.
+    pub fn step_in_column(&mut self, column: usize, step: isize) -> bool {
+        let cards = self.items_in_column(column).len();
+        if cards == 0 {
+            return false;
+        }
+        let before = (self.selected_col, self.selected_row);
+        self.select_column(column);
+        let row = self.selected_row.saturating_add_signed(step);
+        self.select(column, row.min(cards - 1));
+        before != (self.selected_col, self.selected_row)
+    }
+
     /// Without a selected item, the filter hides the whole column, and what was
     /// selected before is still remembered.
     fn remember_selected(&mut self) {

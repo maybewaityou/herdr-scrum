@@ -2,6 +2,10 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Instant;
+
+use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
 
 use super::App;
 use super::view::{BoardColumn, BoardView};
@@ -11,6 +15,7 @@ use crate::herdr::Herdr;
 use crate::service::{EditedText, StartOutcome};
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::test_script::write_script;
+use crate::tui::input::Came;
 
 pub(super) fn status_columns(statuses: &[Status]) -> Vec<BoardColumn> {
     statuses.iter().copied().map(BoardColumn::Status).collect()
@@ -22,6 +27,30 @@ pub(in crate::tui) fn test_app() -> App {
         .get_or_create_board("demo", "Demo", None)
         .expect("board");
     App::for_board(store, board, Config::default())
+}
+
+/// How large the board is for [`turn_wheel`].
+pub(in crate::tui) const SCREEN: Rect = Rect::new(0, 0, 170, 40);
+
+/// One event of the mouse that reaches the board at once. Returns whether it has to be
+/// drawn.
+pub(in crate::tui) fn turn_wheel(
+    app: &mut App,
+    kind: MouseEventKind,
+    (column, row): (u16, u16),
+    at: Instant,
+) -> bool {
+    let mouse = MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    let came = Came {
+        after: at,
+        read: at,
+    };
+    app.handle_mouse(mouse, came, SCREEN)
 }
 
 /// A Herdr whose only agent, in `pane`, has this status. The current thread uses

@@ -131,6 +131,7 @@ impl App {
         next.view.show_details = self.view.show_details;
         next.view.new_version = self.view.new_version;
         next.view.herdr_version = self.view.herdr_version.clone();
+        next.scroll = self.scroll.take();
 
         next.left = std::mem::take(&mut self.left);
         let mut left = std::mem::replace(self, next);

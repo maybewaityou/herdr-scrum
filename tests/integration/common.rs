@@ -372,6 +372,7 @@ case "$1" in
   agent)
     case "$2" in
       list)
+        if [ -f "$state/list_slow" ]; then sleep 1; fi
         if [ -f "$state/agents.json" ]; then
           cat "$state/agents.json"
         elif [ -n "${FAKE_AGENT_STATUS:-}" ]; then

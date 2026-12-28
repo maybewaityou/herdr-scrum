@@ -28,6 +28,7 @@ mod increment;
 mod items;
 mod live_board;
 mod merge_queue;
+mod mouse;
 mod notifications;
 mod passed_checks;
 mod paste;

@@ -257,11 +257,27 @@ one at a time, and only quits when there is neither.
 
 ### Mouse, undo and refresh
 
-Mouse capture is enabled by default: the wheel moves the selection (or scrolls
-a modal), and a left click selects the card under the cursor. Set
-`[ui] mouse = false` to restore terminal text selection. `Ctrl-Z` undoes the
-last single-item move while its state has not changed (batch moves are not
-undone); the item's history records that as a `move_undone` event. The board also asks
+Mouse capture is enabled by default: a left click selects the card under the pointer, and
+the wheel or a trackpad scrolls what is under it. Set `[ui] mouse = false` to restore
+terminal text selection.
+
+- **A column**: the selection goes to it, to the card you had selected there, and up or down
+  from there. It stops at the ends of the column and never goes on to another one. Over the
+  header and the footer, the wheel moves the selection in the current column; over an empty
+  column it does nothing.
+- **The Details panel**: its text scrolls, and the selection stays.
+- **An overlay**, wherever the pointer is: a text scrolls by one line for each event, and in
+  a list the selected row moves and stops at the ends. Fields, questions and charts take no
+  notice, so the wheel never changes what you have entered.
+
+One notch of a wheel moves the selection by about one card, and it stops when your hand
+does. A scroll belongs to the place where it began, until the wheel has been still for 0.3
+seconds: if the pointer gets over another column or an overlay opens meanwhile, the rest does
+nothing there. Scrolling sideways has no effect. The wheel also works while you type a
+filter, and unlike a key it leaves the message above the columns on the screen.
+
+`Ctrl-Z` undoes the last single-item move while its state has not changed (batch moves are
+not undone); the item's history records that as a `move_undone` event. The board also asks
 SQLite whether another process (for example the CLI) has written, and then reloads
 within about 250 ms. What is written while it reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).

@@ -26,25 +26,48 @@ const PATIENCE: Duration = Duration::from_millis(120);
 /// it would end up in whatever runs there next.
 const HANDOVER: Duration = Duration::from_secs(1);
 
+/// When an event came, as far as the board can tell. The terminal keeps what comes while
+/// the board is busy, for example with a reload.
+#[derive(Debug, Clone, Copy)]
+pub struct Came {
+    /// It did not come before this.
+    pub after: Instant,
+    /// When the board got it.
+    pub read: Instant,
+}
+
 /// What the user does in the terminal.
 #[derive(Default)]
 pub struct Input {
     ready: VecDeque<Event>,
+    /// When there was last nothing to read. All that has been waiting since came later.
+    empty_at: Option<Instant>,
     /// Set until the terminal has answered, which some never do.
     question: Option<Question>,
 }
 
 impl Input {
     /// The next event, if there is one within `timeout`.
-    pub fn next(&mut self, timeout: Duration) -> io::Result<Option<Event>> {
-        let deadline = Instant::now() + timeout;
+    pub fn next(&mut self, timeout: Duration) -> io::Result<Option<(Event, Came)>> {
+        self.wait_until(Instant::now())?;
+        if self.ready.is_empty() {
+            self.wait_until(Instant::now() + timeout)?;
+            self.empty_at = Some(Instant::now());
+        }
+        let read = Instant::now();
+        let after = self.empty_at.unwrap_or(read);
+        let event = self.ready.pop_front();
+        Ok(event.map(|event| (event, Came { after, read })))
+    }
+
+    fn wait_until(&mut self, deadline: Instant) -> io::Result<()> {
         while self.ready.is_empty() {
             self.read(deadline)?;
             if Instant::now() >= deadline {
                 break;
             }
         }
-        Ok(self.ready.pop_front())
+        Ok(())
     }
 
     /// Ask the terminal for its background. `None` if it does not say in time. Raw
