@@ -192,13 +192,17 @@ fn an_item_starts_by_itself_once_what_it_builds_on_is_done() {
     assert_eq!(queue.show(2)["queued_start"], Value::Null);
     assert_eq!(queue.board.prompts("scrum-demo-s-2").len(), 1);
 
-    // The tab has done its work, and nobody does it again.
-    let tab = queue.board.closed();
+    // The tab has done its work, and nobody does it again. Only this tab counts: that of
+    // the finalizer is closed by the first sync two seconds after the merge.
+    let (_, tab) = finished.split_once(next).expect("its tab");
+    let tab = tab.split_whitespace().next().expect("its tab");
+    let times_closed = || {
+        let closed = queue.board.closed();
+        closed.lines().filter(|closed| *closed == tab).count()
+    };
+    assert_eq!(times_closed(), 0, "{tab}");
     queue.board.ok(&["sync"]);
-    assert_eq!(
-        queue.board.closed().lines().count(),
-        tab.lines().count() + 1
-    );
+    assert_eq!(times_closed(), 1, "{tab}");
     let again = text(queue.board.shell(&command).output().expect("run"));
     assert!(
         again.contains("S-2 is not to be started any more"),
