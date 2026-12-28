@@ -692,10 +692,8 @@ mod tests {
     #[test]
     fn run_output_times_out_a_hung_command() {
         let temp = tempfile::tempdir().expect("tempdir");
-        // Not much longer than the limit below: on macOS this child can inherit
-        // the pipe of a test that runs next to it, which then waits just as long.
         let herdr = Herdr {
-            bin: script(temp.path(), "#!/bin/sh\nsleep 6\n"),
+            bin: script(temp.path(), "#!/bin/sh\nexec sleep 60\n"),
             ..Herdr::new()
         };
 
@@ -704,7 +702,7 @@ mod tests {
             .run_output(&["agent", "list"], Duration::from_millis(200))
             .expect_err("must time out");
         assert!(matches!(error, HerdrError::Timeout { .. }));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(60), "it waited");
     }
 
     #[test]

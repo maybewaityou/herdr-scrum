@@ -7,8 +7,8 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::common::{
-    PATIENCE, fake_herdr, git, git_init, git_run, scrum, scrum_json, scrum_json_with_fake,
-    scrum_with_fake, write_config,
+    fake_herdr, git, git_init, git_run, is_running, scrum, scrum_json, scrum_json_with_fake,
+    scrum_with_fake, wait_until, write_config,
 };
 
 #[test]
@@ -1150,7 +1150,27 @@ impl PreparedBoard {
     fn worktree(&self) -> PathBuf {
         self.temp.path().join("herdr.log.state/wt-checkout")
     }
+
+    /// The files in which the processes of [`TWO_PROCESSES`] have left their ids.
+    fn pid_files(&self) -> [PathBuf; 2] {
+        ["shell", "child"].map(|name| self.worktree().join(name))
+    }
+
+    fn has_two_processes(&self) -> bool {
+        self.pid_files()
+            .iter()
+            .all(|file| fs::read_to_string(file).is_ok_and(|pid| pid.ends_with('\n')))
+    }
+
+    fn wait_until_both_are_gone(&self) {
+        for file in self.pid_files() {
+            wait_until("it is stopped", || !is_running(&file));
+        }
+    }
 }
+
+/// A setup that goes on for longer than any test, in its shell and in a child of that.
+const TWO_PROCESSES: &str = "echo $$ >shell; sleep 300 & echo $! >child; sleep 300; true";
 
 /// The setup sees the log of the fake herdr, so it can tell that the worktree
 /// is open and the agent has not started.
@@ -1222,29 +1242,28 @@ fn a_failed_setup_starts_no_agent_and_the_next_start_tries_again() {
 fn a_setup_that_takes_too_long_is_stopped() {
     // On a busy machine the setup can take longer than a second to begin.
     let stopped_after = |limit: u64| {
-        let late = limit + 2;
         let board = PreparedBoard::new(&format!(
-            "[worktree]\nsetup = \"echo resolving; (sleep {late}; touch late) & sleep 60; true\"\n\
+            "[worktree]\nsetup = \"echo resolving; {TWO_PROCESSES}\"\n\
              setup_timeout_secs = {limit}\n"
         ));
         let stderr = board.failed_start();
         let why = format!("timed out after {limit}s");
         assert!(stderr.contains(&why), "{stderr}");
-        stderr.contains("resolving").then_some(board)
+        let resolving = stderr.contains("resolving");
+        (resolving && board.has_two_processes()).then_some(board)
     };
     let board = [1, 2, 4, 8, 16].into_iter().find_map(stopped_after);
     let board = board.expect("the setup began");
 
     assert_eq!(board.shown()["item"]["status"], "ready");
-    std::thread::sleep(std::time::Duration::from_millis(2500));
-    assert!(!board.worktree().join("late").exists(), "it went on");
+    board.wait_until_both_are_gone();
 }
 
 /// Ctrl-C and quitting the TUI end herdr-scrum in the middle of a setup. If that
 /// went on, the next start would run a second one in the same worktree.
 #[test]
 fn a_setup_does_not_outlive_the_start() {
-    let board = PreparedBoard::new("[worktree]\nsetup = \"touch begun; sleep 2; touch late\"\n");
+    let board = PreparedBoard::new(&format!("[worktree]\nsetup = \"{TWO_PROCESSES}\"\n"));
     let mut start = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"))
         .args(["item", "start", "S-1"])
         .current_dir(&board.project)
@@ -1255,17 +1274,12 @@ fn a_setup_does_not_outlive_the_start() {
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
         .spawn()
         .expect("run herdr-scrum");
-    let deadline = std::time::Instant::now() + PATIENCE;
-    while !board.worktree().join("begun").exists() {
-        assert!(std::time::Instant::now() < deadline, "no setup");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    wait_until("the setup runs", || board.has_two_processes());
 
     start.kill().expect("kill");
     start.wait().expect("wait");
 
-    std::thread::sleep(std::time::Duration::from_millis(2500));
-    assert!(!board.worktree().join("late").exists(), "it went on");
+    board.wait_until_both_are_gone();
     assert_eq!(board.shown()["item"]["status"], "ready");
 }
 

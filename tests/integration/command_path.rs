@@ -3,16 +3,16 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rustix::process::{Pid, setsid, test_kill_process};
+use rustix::process::setsid;
 use serde_json::Value;
 
 use crate::common::{
-    PATIENCE, fake_herdr, git_init, in_terminal, open_terminal, scrum_json, walk_to_review,
-    write_config, write_script,
+    fake_herdr, git_init, in_terminal, is_running, open_terminal, scrum_json, wait_until,
+    walk_to_review, write_config, write_script,
 };
 
 /// The setup and the check run `probe`, which only the user's shell finds.
@@ -146,20 +146,6 @@ fn from_herdr(command: Command) -> Command {
         command.pre_exec(|| Ok(setsid().map(|_| ())?));
     }
     command
-}
-
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while !done() {
-        assert!(Instant::now() < deadline, "waited in vain: {what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn is_running(pid_file: &Path) -> bool {
-    let pid = fs::read_to_string(pid_file).expect("a pid file");
-    let pid = pid.lines().next().and_then(|pid| pid.parse().ok());
-    test_kill_process(pid.and_then(Pid::from_raw).expect("a pid")).is_ok()
 }
 
 fn stderr(output: &Output) -> String {

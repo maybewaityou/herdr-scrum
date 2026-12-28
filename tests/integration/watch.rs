@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use crate::common::{PATIENCE, fake_herdr, write_config, write_script};
+use crate::common::{fake_herdr, wait_until, write_config, write_script};
 
 /// Stands in for `launchctl` and `systemctl`: remembers whether the timer is
 /// loaded, and refuses what the real ones refuse.
@@ -303,15 +303,9 @@ fn doctor_warns_when_nothing_runs_the_facilitator() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("watch");
-    let lock = home.path("state").join("scrum.watch-1.lock");
-    let started = std::time::Instant::now();
-    while !lock.exists() && started.elapsed() < PATIENCE {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let watched = doctor();
+    wait_until("doctor sees the watcher", || !doctor().contains(warning));
     watcher.kill().expect("stop the watcher");
     watcher.wait().expect("wait");
-    assert!(!watched.contains(warning), "{watched}");
     assert!(doctor().contains(warning), "the watcher is gone");
 
     home.ok(&["watch", "install"]);

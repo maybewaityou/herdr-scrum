@@ -8,9 +8,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus, Output, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
-use rustix::process::{ioctl_tiocsctty, setsid};
+use rustix::process::{Pid, ioctl_tiocsctty, setsid, test_kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::Value;
@@ -455,7 +456,10 @@ pub fn list_agents(log: &Path, agents: &[(&str, &str, &str)]) {
     let list = serde_json::json!({ "result": { "agents": agents }});
     let state = PathBuf::from(format!("{}.state", log.display()));
     fs::create_dir_all(&state).expect("fake herdr state dir");
-    fs::write(state.join("agents.json"), list.to_string()).expect("write agent list");
+    // At once, because something may be reading the old one.
+    let new = state.join("agents.json.new");
+    fs::write(&new, list.to_string()).expect("write agent list");
+    fs::rename(&new, state.join("agents.json")).expect("replace the agent list");
 }
 
 /// Give the fake herdr a pane with these tokens, `"name":"value"` each.
@@ -736,6 +740,22 @@ pub fn fake_planner(dir: &Path, reply: &str) -> PathBuf {
 /// How long a test waits for something that has to happen. On a busy machine it can take
 /// many times as long as it usually does.
 pub const PATIENCE: Duration = Duration::from_secs(60);
+
+#[track_caller]
+pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < deadline, "waited in vain: {what}");
+        sleep(Duration::from_millis(10));
+    }
+}
+
+/// Whether the process runs whose id a script has written to `pid_file`.
+pub fn is_running(pid_file: &Path) -> bool {
+    let pid = fs::read_to_string(pid_file).expect("a pid file");
+    let pid = pid.lines().next().and_then(|pid| pid.parse().ok());
+    test_kill_process(pid.and_then(Pid::from_raw).expect("a pid")).is_ok()
+}
 
 /// A terminal: the end of the user, who presses keys and reads the screen, and the
 /// end of the program in it.

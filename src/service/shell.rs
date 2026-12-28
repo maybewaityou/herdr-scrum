@@ -189,7 +189,7 @@ fn tail(text: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
 
-    use crate::process::with_enough_time;
+    use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::test_script::write_script;
 
     const LONG: Duration = Duration::from_secs(30);
@@ -207,28 +207,20 @@ mod tests {
 
     #[test]
     fn a_timeout_ends_everything_the_command_started() {
-        let (dir, started, late) = with_enough_time(|limit| {
+        let command = "echo begun; sleep 60 & echo $! >child; sleep 60; true";
+        let child = with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
-            let late = limit + Duration::from_secs(2);
-            let command = format!(
-                "echo begun; (sleep {}; touch late) & sleep 60; true",
-                late.as_secs()
-            );
             let started = Instant::now();
-            let run = run(&command, dir.path(), limit, &mut io::sink()).expect("run");
+            let run = run(command, dir.path(), limit, &mut io::sink()).expect("run");
 
             assert!(run.status.is_none());
             assert!(started.elapsed() < limit + LONG, "it waited");
-            if run.output.is_empty() {
-                return None;
-            }
+            let child = pid_in(&dir.path().join("child"))?;
             assert_eq!(run.output, "begun");
-            Some((dir, started, late))
+            Some(child)
         });
 
-        let late = late + Duration::from_millis(500);
-        std::thread::sleep(late.saturating_sub(started.elapsed()));
-        assert!(!dir.path().join("late").exists(), "a child went on");
+        assert_gone(child);
     }
 
     #[test]

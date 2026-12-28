@@ -129,7 +129,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
-    use crate::process::with_enough_time;
+    use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::test_script::write_script;
 
     const LONG: Duration = Duration::from_secs(30);
@@ -173,18 +173,6 @@ mod tests {
     /// Ask bash, which every machine has.
     fn ask_bash(home: &Path, startup: &str, limit: Duration) -> Result<OsString, String> {
         ask(&shell_of_user(home, Path::new("bash"), startup), limit)
-    }
-
-    fn assert_gone(pid_file: &Path) {
-        let pid = fs::read_to_string(pid_file).expect("it ran");
-        let pid = pid.trim().parse().expect("a pid");
-        let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
-        // A killed process exists until somebody has asked for its exit status.
-        let deadline = Instant::now() + LONG;
-        while rustix::process::test_kill_process(pid).is_ok() {
-            assert!(Instant::now() < deadline, "it is still running");
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 
     #[test]
@@ -234,7 +222,7 @@ mod tests {
     #[test]
     fn a_shell_that_does_not_come_to_an_end_is_stopped() {
         let startup = "echo $$ >~/pid; sleep 60 & echo $! >~/child; sleep 60";
-        let home = with_enough_time(|limit| {
+        let pids = with_enough_time(|limit| {
             let home = tempfile::tempdir().expect("tempdir");
             let started = Instant::now();
 
@@ -244,12 +232,13 @@ mod tests {
             let expected = format!("/shell was not ready after {limit:?}");
             assert!(why.ends_with(&expected), "{why}");
             assert!(started.elapsed() < limit + LONG, "it waited");
-            let child = fs::read_to_string(home.path().join("child"));
-            child.is_ok_and(|pid| pid.ends_with('\n')).then_some(home)
+            Some([
+                pid_in(&home.path().join("pid"))?,
+                pid_in(&home.path().join("child"))?,
+            ])
         });
 
-        assert_gone(&home.path().join("pid"));
-        assert_gone(&home.path().join("child"));
+        pids.into_iter().for_each(assert_gone);
     }
 
     #[test]
@@ -260,7 +249,7 @@ mod tests {
         let path = ask_bash(home.path(), startup, LONG).expect("a PATH");
 
         assert!(path.to_string_lossy().starts_with("/mine:"), "{path:?}");
-        assert_gone(&home.path().join("child"));
+        assert_gone(pid_in(&home.path().join("child")).expect("it ran"));
     }
 
     #[test]
