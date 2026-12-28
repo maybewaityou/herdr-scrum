@@ -13,8 +13,8 @@ use super::i18n::{WORDING, fill, status_label, tr, translate};
 use super::theme::{accent, cyan, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, clamped, hanging, wrapped};
 use super::{
-    active_style, centered_rect, centered_rect_fixed, clear_popup, keep_in_range, max_scroll,
-    padded,
+    centered_rect, centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded,
+    selection_style,
 };
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
@@ -569,11 +569,7 @@ pub(super) fn draw_sprint_history(
         };
         ListItem::new(Line::from(Span::styled(
             format!("{marker}{}{current}", label(*entry)),
-            if selected {
-                active_style()
-            } else {
-                Style::default()
-            },
+            selected_text(selected),
         )))
     });
 
@@ -584,93 +580,71 @@ pub(super) fn draw_sprint_history(
         .position(|entry| *entry == history.selected)
         .unwrap_or(0);
     let mut state = ListState::default().with_selected(Some(selected));
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(
-                " {} · {}/{} ",
-                tr("Sprint history"),
-                selected + 1,
-                count
-            )),
-    );
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(
+            " {} · {}/{} ",
+            tr("Sprint history"),
+            selected + 1,
+            count
+        ));
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(selection_style());
     frame.render_stateful_widget(list, popup, &mut state);
 }
 
+/// Text without a colour of its own in an entry of a list.
+fn selected_text(is_selected: bool) -> Style {
+    if is_selected {
+        Style::default().add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    }
+}
+
 pub(super) fn draw_move_picker(frame: &mut Frame, picker: &MovePicker, area: Rect) {
-    let height = picker.options.len() as u16 + 2;
-    let popup = centered_rect_fixed(36, height, area);
-    clear_popup(frame, popup);
-
-    let items = picker
-        .options
-        .iter()
-        .enumerate()
-        .map(|(index, status)| {
-            let selected = index == picker.selected;
-            let style = if selected {
-                active_style()
-            } else {
-                Style::default()
-            };
-            let prefix = if selected { "▸ " } else { "  " };
-            ListItem::new(Line::from(Span::styled(
-                format!("{prefix}{}", tr(status.label())),
-                style,
-            )))
-        })
-        .collect::<Vec<_>>();
-
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(fill(
-                " Move {} · from {} ",
-                &[picker.item_key.as_str(), tr(picker.from.label())],
-            )),
+    let title = fill(
+        " Move {} · from {} ",
+        &[picker.item_key.as_str(), tr(picker.from.label())],
     );
-    frame.render_widget(list, popup);
+    draw_statuses(frame, &picker.options, picker.selected, title, 36, area);
 }
 
 pub(super) fn draw_batch_move_picker(frame: &mut Frame, picker: &BatchMovePicker, area: Rect) {
-    let height = picker.options.len() as u16 + 2;
-    let popup = centered_rect_fixed(46, height, area);
+    let count = picker.item_keys.len().to_string();
+    let title = format!(" {} ", fill("Move {} marked item(s)", &[count]));
+    draw_statuses(frame, &picker.options, picker.selected, title, 46, area);
+}
+
+/// The statuses that items can move to, in a popup of `width` columns.
+fn draw_statuses(
+    frame: &mut Frame,
+    options: &[Status],
+    selected: usize,
+    title: String,
+    width: u16,
+    area: Rect,
+) {
+    let popup = centered_rect_fixed(width, options.len() as u16 + 2, area);
     clear_popup(frame, popup);
 
-    let items = picker
-        .options
-        .iter()
-        .enumerate()
-        .map(|(index, status)| {
-            let selected = index == picker.selected;
-            let style = if selected {
-                active_style()
-            } else {
-                Style::default()
-            };
-            let prefix = if selected { "▸ " } else { "  " };
-            ListItem::new(Line::from(Span::styled(
-                format!("{prefix}{}", tr(status.label())),
-                style,
-            )))
-        })
-        .collect::<Vec<_>>();
-
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(
-                " {} ",
-                fill(
-                    "Move {} marked item(s)",
-                    &[picker.item_keys.len().to_string()]
-                )
-            )),
-    );
-    frame.render_widget(list, popup);
+    let items = options.iter().enumerate().map(|(index, status)| {
+        let is_selected = index == selected;
+        let marker = if is_selected { "▸ " } else { "  " };
+        let text = format!("{marker}{}", tr(status.label()));
+        ListItem::new(Line::from(Span::styled(text, selected_text(is_selected))))
+    });
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(title);
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(selection_style());
+    let mut state = ListState::default().with_selected(Some(selected));
+    frame.render_stateful_widget(list, popup, &mut state);
 }
 
 pub(super) fn draw_dependencies(
@@ -738,13 +712,12 @@ pub(super) fn draw_dependencies(
     let state_width = widest(&|item| Span::raw(state_of(item)).width());
     let rows = shown.iter().enumerate().map(|(row, item)| {
         let is_chosen = view.depends_on(picker.item_id, item.id);
-        let (cursor, style) = if row == picker.selected {
-            ("▸", active_style())
-        } else if is_chosen {
-            let style = Style::default().fg(cyan()).add_modifier(Modifier::BOLD);
-            (" ", style)
+        let is_selected = row == picker.selected;
+        let cursor = if is_selected { "▸" } else { " " };
+        let style = if is_chosen {
+            Style::default().fg(cyan()).add_modifier(Modifier::BOLD)
         } else {
-            (" ", Style::default())
+            selected_text(is_selected)
         };
         let mark = if is_chosen { "x" } else { " " };
         let before = format!(
@@ -763,7 +736,8 @@ pub(super) fn draw_dependencies(
     let mut state = ListState::default()
         .with_offset(picker.top.get())
         .with_selected(Some(picker.selected));
-    frame.render_stateful_widget(List::new(rows), list, &mut state);
+    let rows = List::new(rows).highlight_style(selection_style());
+    frame.render_stateful_widget(rows, list, &mut state);
     picker.top.set(state.offset());
 }
 

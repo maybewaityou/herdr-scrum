@@ -4,7 +4,8 @@ use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::layout::Rect;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::Span;
 
 use crate::domain::ItemKind;
@@ -18,6 +19,7 @@ use crate::service::retro::build_retro;
 use crate::store::Store;
 use crate::tui::app::{BoardView, ListedBoard, PlannedStart, RetroView};
 use crate::tui::ui::StatusText;
+use crate::tui::ui::theme::selection_bg;
 
 pub(super) fn sample_view() -> BoardView {
     let item = Item {
@@ -379,6 +381,20 @@ pub(super) fn screen_cells(
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal.draw(draw).expect("draw");
     terminal_cells(&terminal)
+}
+
+/// All that `draw` puts into the frame, with the second halves of wide characters, which
+/// the backend does not get.
+pub(super) fn frame_buffer(screen: Rect, draw: impl FnOnce(&mut Frame<'_>)) -> Buffer {
+    let backend = TestBackend::new(screen.width, screen.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal.draw(draw).expect("draw").buffer.clone()
+}
+
+/// The cells with the background of what is selected.
+pub(super) fn highlighted_cells(buffer: &Buffer) -> Vec<Position> {
+    let is_highlighted = |at: &Position| buffer[*at].bg == selection_bg();
+    buffer.area.positions().filter(is_highlighted).collect()
 }
 
 /// What the terminal shows after the frames drawn so far, as in [`screen_cells`].

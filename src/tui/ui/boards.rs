@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState};
 use super::board::{operations, progress_label, sprint_days};
 use super::i18n::{fill, status_label, tr};
 use super::theme::{gray, yellow};
-use super::{active_style, centered_rect_fixed, clear_popup, fit_line};
+use super::{centered_rect_fixed, clear_popup, fit_line, selection_style};
 use crate::domain::Status;
 use crate::tui::app::{BoardView, ListedBoard};
 
@@ -40,22 +40,20 @@ pub(super) fn draw_boards(frame: &mut Frame, view: &BoardView, area: Rect) {
     });
     // It keeps the selected board on the screen when there are more than fit.
     let mut state = ListState::default().with_selected(selected);
-    frame.render_stateful_widget(List::new(items).block(block), popup, &mut state);
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(selection_style());
+    frame.render_stateful_widget(list, popup, &mut state);
 }
 
 /// The name of a board, and how many items wait for the human there. A long name is cut.
 fn heading(board: &ListedBoard, is_selected: bool, width: usize) -> Line<'static> {
-    let style = if is_selected {
-        active_style()
-    } else {
-        Style::default().add_modifier(Modifier::BOLD)
-    };
+    let style = Style::default().add_modifier(Modifier::BOLD);
     let turns = match board.turns() {
         0 => String::new(),
         turns => format!("  ⚠ {}", fill("your turn: {}", &[turns.to_string()])),
     };
-    // Yellow is hard to read on the colour of the selection.
-    let turns = Span::styled(turns, if is_selected { style } else { warning() });
+    let turns = Span::styled(turns, warning());
     let marker = if is_selected { "▸ " } else { "  " };
     let open = if board.is_open { "  •" } else { "" };
     let room = width.saturating_sub(turns.width() + Span::raw(open).width());

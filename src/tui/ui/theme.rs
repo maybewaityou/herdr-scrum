@@ -239,6 +239,7 @@ mod tests {
     use crate::tui::app::{BoardView, ItemDetailView, Modal, NewItemForm, SprintForm, SprintMode};
     use crate::tui::ui::board::tests::busy_card;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
+    use crate::tui::ui::selection_tests::selection_lists;
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
@@ -395,6 +396,13 @@ mod tests {
         }
         for modal in MODALS {
             assert_readable(&format!("{modal:?}"), &opened(modal));
+        }
+        // The texts of a selected entry keep their colours, on another background.
+        for mut list in selection_lists() {
+            for index in 0..list.texts.len() {
+                list.select(index);
+                assert_readable(&format!("{:?}, entry {index}", list.modal), &list.view);
+            }
         }
         TEST_THEME.set(None);
     }
