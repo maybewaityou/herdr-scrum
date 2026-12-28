@@ -10,6 +10,7 @@ use super::test_support::*;
 use super::{App, Keymap};
 use crate::config::Config;
 use crate::domain::{EntryVerdict, ReviewVerdict, Status};
+use crate::process;
 use crate::service::{MoveOptions, move_one};
 use crate::store::{EntryVerdicts, NewQueuedStart, NewReview};
 use crate::tui::ui;
@@ -489,10 +490,11 @@ fn a_repository_that_nothing_can_start_from() {
     let worktrees = "workspace_mode = \"worktree\"\n[worktree]\nbase_branch = \"develop\"\n";
     let mut app = board(worktrees, &[Status::Ready]);
     let repo = tempfile::tempdir().expect("tempdir");
-    let init = Command::new("git")
-        .args(["init", "--quiet"])
-        .arg(repo.path())
-        .status();
+    let init = process::status(
+        Command::new("git")
+            .args(["init", "--quiet"])
+            .arg(repo.path()),
+    );
     assert!(init.expect("git").success());
     app.board.repo_root = Some(repo.path().display().to_string());
     let path = repo.path().display();

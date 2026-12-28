@@ -8,6 +8,7 @@ use anyhow::{Context, bail};
 
 use super::{Job, call};
 use crate::config;
+use crate::process;
 
 /// launchd kills a job that ignores the request to end after 20 seconds.
 const UNLOAD_TIMEOUT: Duration = Duration::from_secs(25);
@@ -96,19 +97,20 @@ pub(super) fn unload(name: &str) -> anyhow::Result<()> {
 
 pub(super) fn is_loaded(name: &str) -> bool {
     domain().is_ok_and(|domain| {
-        Command::new("launchctl")
-            .args(["print", &format!("{domain}/{name}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        process::status(
+            Command::new("launchctl")
+                .args(["print", &format!("{domain}/{name}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .is_ok_and(|status| status.success())
     })
 }
 
 /// Agents that can show notifications live in the domain of the login session.
 fn domain() -> anyhow::Result<String> {
-    let output = Command::new("id").arg("-u").output().context("run id")?;
+    let output = process::output(Command::new("id").arg("-u")).context("run id")?;
     let uid = String::from_utf8_lossy(&output.stdout);
     Ok(format!("gui/{}", uid.trim()))
 }
