@@ -249,6 +249,7 @@ translations! {
         "Your turn" => "轮到你",
         "Boards" => "看板",
         "Switch" => "切换",
+        "Other boards" => "其他看板",
         "New item from it" => "转为工作项",
         "Dismiss" => "不处理",
         "Show all" => "显示全部",
@@ -947,6 +948,13 @@ translations! {
         "viewing: {}" => "正在查看：{}",
         "switched to {}" => "已切换到 {}",
         "switch to {}: {}" => "切换到 {}：{}",
+        "Board deleted" => "看板已删除",
+        "{} has been deleted, with all its items." => "{} 已被删除，工作项也一起删除了。",
+        "This window does not show or change anything for it any more." => {
+            "这个窗口不再显示或修改它的内容。"
+        }
+        "You can go on with another board." => "你可以打开别的看板。",
+        "There is no other board." => "没有别的看板。",
         "the shortcut may not find this board: {}" => "快捷键可能找不到这个看板：{}",
         "backup: {}" => "备份：{}",
         "this sprint" => "本次冲刺",

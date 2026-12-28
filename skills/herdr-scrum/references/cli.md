@@ -403,13 +403,18 @@ that; archiving is the way to merely hide a board.
   and the `restore` command for it. Otherwise the board cannot be restored: tell the user
   before you run it.
 - `--with-backups` writes no backup and deletes the automatic backups of the board too.
-- It fails while an item is linked to an agent, or is being checked, reviewed or merged,
-  and names the items. Report them; do not unlink items or cancel rounds to get past it.
+- It also deletes what the user wrote about the board in their editor and could not save.
+  It lists these texts with their files on stderr, also with `--yes`. No backup has them:
+  run it without `--yes` first, and tell the user if there are any.
+- It fails while an item is linked to an agent, is being checked, reviewed or merged, or
+  waits in the [merge queue](#merge-queue), and while one of the texts is open in an editor.
+  It names them all. Report them; do not unlink items or cancel rounds to get past it.
 - It fails if `config.toml` cannot be read.
 - The repository with its branches and worktrees stays. The next command there that needs
   a board creates a new one.
 - `--json` returns `board`, `items` and `sprints` (how many there were), `backup` (its
-  path or `null`) and `deleted_backups` (paths).
+  path or `null`), `deleted_backups` (paths) and `deleted_texts` (what they were about,
+  such as `S-1`).
 
 ### `item list` filters
 

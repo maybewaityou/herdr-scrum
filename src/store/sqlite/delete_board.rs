@@ -1,8 +1,9 @@
 //! Deleting a board with all that belongs to it alone.
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
 use super::Store;
+use super::boards::is_there;
 use super::error::StoreError;
 use crate::domain::Board;
 
@@ -37,9 +38,7 @@ const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
 
 /// Refuse to delete a board while somebody works on its items, or if it is gone.
 fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
-    // Ids are given out again, so the id alone could be that of a newer board.
-    let mut found = conn.prepare("SELECT 1 FROM board WHERE id = ?1 AND slug = ?2")?;
-    if !found.exists(params![board.id, board.slug])? {
+    if !is_there(conn, board)? {
         return Err(StoreError::BoardNotFound(board.slug.clone()));
     }
     // A step of Automatic Review is named only if no round says more about it.
@@ -53,6 +52,9 @@ fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
            UNION ALL
            SELECT item_id, 'being merged by ' || agent
            FROM item_finalize WHERE state = 'pending'
+           UNION ALL
+           SELECT item_id, 'accepted and waits to be merged'
+           FROM item_finalize WHERE state = 'queued'
            UNION ALL
            SELECT item_id, 'its agent is being started'
            FROM queued_start WHERE state = 'queued' AND opened_at IS NOT NULL
@@ -93,7 +95,8 @@ impl Store {
     }
 
     /// Delete a board with all that belongs to it alone, in one transaction. Refused
-    /// while an item is linked to an agent, or is being checked, reviewed or merged.
+    /// while an item is linked to an agent, is being checked, reviewed or merged, or
+    /// waits to be merged.
     ///
     /// Returns `false` and deletes nothing if another process has written anything since
     /// the store was at `version` (see [`Self::data_version`]). What the caller has read
@@ -121,7 +124,7 @@ mod tests {
     use super::*;
     use crate::domain::Status;
     use crate::store::sqlite::test_support::*;
-    use crate::store::{FirstStep, NewQueuedStart, NewReport};
+    use crate::store::{FirstStep, NewMerge, NewQueuedStart, NewReport};
 
     /// A board with at least one row in every table. The foreign keys show which rows
     /// belong to it, so the ids need not be told from those of other boards.
@@ -261,6 +264,19 @@ mod tests {
             limit: Some(1),
         };
         store.queue_starts(id, &queued, request).expect("queue");
+        let accepted = unlinked(&mut store);
+        let merge = NewMerge {
+            board_id: id,
+            key: &accepted.key,
+            base_ref: Some("main"),
+            head_ref: Some("scrum/demo/s-10"),
+            worktree_path: Some("/tmp/wt-s-10"),
+            source_checkout: Some("/tmp/repo"),
+            auto_review: None,
+            chosen_agent: None,
+        };
+        let round = store.queue_finalize(merge).expect("accept");
+        assert_eq!(round.ahead, Some(1), "S-6 is before it");
         let before = contents(&store);
 
         let expected = [
@@ -270,6 +286,7 @@ mod tests {
             "S-6: being merged by finalize-s-1",
             "S-7: in Automatic Review",
             "S-8: its agent is being started",
+            "S-10: accepted and waits to be merged",
         ];
         for refused in [
             store.guard_board_unused(&board),
@@ -289,7 +306,7 @@ mod tests {
         let other = board_with_everything(&mut store, "other");
         assert!(delete(&mut store, &other).expect("delete"));
         // Once the work is over, the board can go as well.
-        for key in ["S-3", "S-4", "S-5", "S-6", "S-7"] {
+        for key in ["S-3", "S-4", "S-5", "S-6", "S-7", "S-10"] {
             store.unlink_item(id, key).expect("unlink");
             store.move_item(id, key, Status::InProgress).expect("move");
         }
@@ -340,6 +357,33 @@ mod tests {
         let error = delete(&mut store, &board).expect_err("it is gone");
 
         assert!(matches!(error, StoreError::BoardNotFound(slug) if slug == "demo"));
-        assert!(store.board_by_slug("new").expect("look up").is_some());
+        assert!(store.has_board(&new).expect("look up"));
+    }
+
+    #[test]
+    fn a_board_is_told_from_a_newer_one_in_its_place_but_not_by_its_name() {
+        let mut store = store();
+        let board = board(&mut store);
+        store.rename_board(board.id, "Renamed").expect("rename");
+        let renamed = store.archive_board(board.id).expect("archive");
+        assert!(store.has_board(&board).expect("look up") && renamed.is_same(&board));
+
+        assert!(delete(&mut store, &board).expect("delete"));
+        assert!(!store.has_board(&board).expect("look up"));
+        // The repository gets a new board at once, with the same id and slug, again and
+        // again. Most of them are from the same second.
+        let mut gone = vec![board];
+        for _ in 0..20 {
+            let new = store.get_or_create_board("demo", "Demo", None);
+            let new = new.expect("new");
+            for old in &gone {
+                assert_eq!((new.id, &new.slug), (old.id, &old.slug));
+                assert!(!store.has_board(old).expect("look up") && !new.is_same(old));
+                assert!(delete(&mut store, old).is_err());
+            }
+            assert!(store.has_board(&new).expect("look up"));
+            assert!(delete(&mut store, &new).expect("delete"));
+            gone.push(new);
+        }
     }
 }

@@ -5,11 +5,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, ListItem};
+use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::board::{operations, progress_label, sprint_days};
 use super::i18n::{fill, status_label, tr};
 use super::theme::{gray, yellow};
+use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, draw_popup_list, fit_line};
 use crate::domain::Status;
 use crate::tui::app::{BoardView, ListedBoard, Modal};
@@ -40,6 +41,39 @@ pub(super) fn draw_boards(frame: &mut Frame, view: &BoardView, area: Rect) {
     });
     let items = items.collect();
     draw_popup_list(frame, view, Modal::Boards, block, items, selected, popup);
+}
+
+/// In place of the board that was open here until somebody deleted it.
+pub(super) fn draw_deleted(frame: &mut Frame, view: &BoardView, area: Rect) {
+    let name = std::slice::from_ref(&view.board_name);
+    let next = if view.boards.is_empty() {
+        "There is no other board."
+    } else {
+        "You can go on with another board."
+    };
+    let mut lines = vec![
+        Line::from(fill("{} has been deleted, with all its items.", name)),
+        Line::from(tr(
+            "This window does not show or change anything for it any more.",
+        )),
+        Line::from(tr(next)),
+    ];
+    // Why that did not work. The header, where it stands otherwise, is not there.
+    if !view.status.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::styled(view.status.to_string(), warning()));
+    }
+
+    let width = area.width.saturating_sub(4).min(76);
+    let lines = wrapped(lines, usize::from(width.saturating_sub(2)));
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
+    clear_popup(frame, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr("Board deleted")));
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 /// The name of a board, and how many items wait for the human there. A long name is cut.
@@ -124,6 +158,7 @@ mod tests {
 
     use super::super::draw;
     use super::super::i18n::{Locale, TEST_LOCALE};
+    use super::super::status_text;
     use super::super::test_support::*;
     use super::*;
     use crate::domain::SprintProgress;
@@ -257,6 +292,34 @@ mod tests {
         let view = view((1..=3).map(|id| listed_board(id, "api")).collect(), 3);
         for (width, height) in [(1, 1), (6, 3), (20, 5), (30, 12)] {
             screen_cells(width, height, |frame| draw(frame, &view));
+        }
+    }
+
+    #[test]
+    fn a_deleted_board_is_not_shown_as_an_empty_one() {
+        let mut view = sample_view();
+        view.board_name = "demo".to_string();
+        view.is_deleted = true;
+        let screen = |view: &BoardView| rows(view, 120, 20).join("\n");
+        let shown = screen(&view);
+        for text in ["demo has been deleted", "There is no other board."] {
+            assert!(shown.contains(text), "{shown}");
+        }
+        let all = screen_cells(120, 20, |frame| draw(frame, &view));
+        let all: Vec<String> = all.iter().map(|row| row.concat()).collect();
+        let all = all.join("\n");
+        for column in ["Backlog", "Ready", "In Progress"] {
+            assert!(!all.contains(column), "{all}");
+        }
+
+        view.boards = vec![listed_board(2, "web")];
+        view.error(status_text!("switch to {}: {}", "web", "the disk is gone"));
+        let shown = screen(&view);
+        for text in [
+            "You can go on with another board.",
+            "switch to web: the disk is gone",
+        ] {
+            assert!(shown.contains(text), "{shown}");
         }
     }
 }

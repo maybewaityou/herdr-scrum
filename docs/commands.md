@@ -367,12 +367,14 @@ keep = 7                   # 1..=100
 ## Delete a board
 
 `boards delete <slug|id>` deletes a board with everything that belongs to it: items,
-history, sprints, Product Goals, reviews and follow-ups. The board has to be named, also
-in its own repository. An archived board can be deleted, and so can one whose directory
-no longer exists.
+history, sprints, Product Goals, reviews, follow-ups and what you wrote in [your
+editor](board.md#your-editor) but could not save. The board has to be named, also in its
+own repository. An archived board can be deleted, and so can one whose directory no longer
+exists.
 
-The command shows the board, its repository and how many items and sprints it has, and
-then asks for the slug. `--yes` skips the question; without a terminal it is required.
+The command shows the board, its repository, how many items and sprints it has, and each
+text that was never saved with its file: no backup has these texts. Then it asks for the
+slug. `--yes` skips the question; without a terminal it is required.
 
 - With `[backup] dir` set, a last backup is written there first. The command prints its
   path and the `restore` command that brings the board back, without what a
@@ -384,9 +386,12 @@ then asks for the slug. `--yes` skips the question; without a terminal it is req
   database from [before an upgrade](updating.md#go-back-to-an-older-version), which still
   have the board in them.
 
-It is refused while an item is linked to an agent, or is being checked, reviewed or
-merged, and names these items. It is also refused if the configuration file cannot be
-read, because the directory for backups is not known then.
+It is refused while an item is linked to an agent, is being checked, reviewed or merged,
+or waits in the [merge queue](review-and-merge.md#one-merge-at-a-time), and while one of
+the texts is open in an editor. The command names them all. It is also refused if the
+configuration file cannot be read, because the directory for backups is not known then.
+
+A window that has the board open [says that it is deleted](board.md#all-boards).
 
 The files, branches and worktrees of the repository stay, and so do workspaces that are
 open in Herdr and the `[boards.<slug>]` settings, which `doctor` points out. The next

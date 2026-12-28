@@ -14,8 +14,8 @@ use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
 use crate::output;
 use crate::service::{
-    Backups, BoardOverview, automatic_backups, board_overview, delete_board, missing_repo,
-    shell_quote,
+    Backups, BoardOverview, automatic_backups, board_overview, delete_board, guard_unused,
+    missing_repo, shell_quote,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::tui::ui::padded;
@@ -195,7 +195,11 @@ fn delete(args: BoardsDeleteArgs) -> anyhow::Result<()> {
         .backup;
     let mut store = Store::open_default().context("open scrum database")?;
     let board = board_to_delete(&store, &args.board)?;
-    store.guard_board_unused(&board)?;
+    // Only to show them: the human may still go on with one before they answer.
+    let texts: Vec<String> = guard_unused(&store, &board)?
+        .iter()
+        .filter_map(|text| Some(format!("{}: {}", text.what, text.shown_path()?)))
+        .collect();
 
     let everything = ItemFilter {
         status: None,
@@ -216,6 +220,13 @@ fn delete(args: BoardsDeleteArgs) -> anyhow::Result<()> {
     eprintln!("board:      {} ({})", board.slug, board.name);
     eprintln!("repository: {repo}{missing}; its files and branches stay");
     eprintln!("contents:   {contents}");
+    if !texts.is_empty() {
+        let count = counted(texts.len(), "text");
+        eprintln!("unsaved:    {count} that you wrote; deleted as well, and in no backup:");
+        for text in texts {
+            eprintln!("  - {text}");
+        }
+    }
     eprintln!("backup:     {}", backup_plan(&board, &config, backups)?);
     if !args.yes {
         confirm(&board)?;
@@ -229,6 +240,7 @@ fn delete(args: BoardsDeleteArgs) -> anyhow::Result<()> {
             "sprints": sprints,
             "backup": deleted.backup,
             "deleted_backups": deleted.deleted_backups,
+            "deleted_texts": deleted.deleted_texts,
         });
         println!("{}", serde_json::to_string_pretty(&summary)?);
         return Ok(());
@@ -241,6 +253,10 @@ fn delete(args: BoardsDeleteArgs) -> anyhow::Result<()> {
             shell_quote(&path.to_string_lossy()),
             board.slug
         );
+    }
+    if !deleted.deleted_texts.is_empty() {
+        let count = counted(deleted.deleted_texts.len(), "unsaved text");
+        println!("deleted {count}: {}", deleted.deleted_texts.join(", "));
     }
     if !deleted.deleted_backups.is_empty() {
         let count = counted(deleted.deleted_backups.len(), "automatic backup");

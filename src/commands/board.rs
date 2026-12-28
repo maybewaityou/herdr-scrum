@@ -154,6 +154,8 @@ fn run_loop(
     // Where the mouse is means something only on what was drawn last.
     let mut screen = Rect::default();
     loop {
+        // First, because the results are about boards as well.
+        changed |= app.notice_deleted_boards();
         // Fold in any background start results before drawing: the form was
         // closed when the start began, so the user sees progress instead of a
         // modal frozen behind a blocking `herdr agent start`.
