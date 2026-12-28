@@ -19,20 +19,51 @@ use crate::domain::{
     ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
 };
 
-/// The items of a board that the agent states of this Herdr server can move.
-fn linked_items(conn: &Connection, board_id: i64) -> Result<Vec<Item>, StoreError> {
-    let here = on_this_server();
+/// The agents of one Herdr session.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Agents<'a> {
+    /// Those of this session, as Herdr lists them.
+    Here(&'a [AgentStateUpdate]),
+    /// None: the session with this socket is gone, and all of its agents with it. Those
+    /// that are listed here can have the same panes and names.
+    Gone(&'a str),
+}
+
+impl<'a> Agents<'a> {
+    pub(super) fn listed(self) -> &'a [AgentStateUpdate] {
+        match self {
+            Self::Here(agents) => agents,
+            Self::Gone(_) => &[],
+        }
+    }
+
+    /// The socket of the session, for [`in_session`].
+    pub(super) fn server(self) -> String {
+        match self {
+            Self::Here(_) => this_server(),
+            Self::Gone(socket) => socket.to_string(),
+        }
+    }
+}
+
+/// The items of a board that the states of these agents can move.
+fn linked_items(
+    conn: &Connection,
+    board_id: i64,
+    agents: Agents<'_>,
+) -> Result<Vec<Item>, StoreError> {
+    let theirs = in_session(LINK_SERVER);
     let mut stmt = conn.prepare(&format!(
         "SELECT {ITEM_COLUMNS} FROM item i
          WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
-           AND archived_at IS NULL AND {here}"
+           AND archived_at IS NULL AND {theirs}"
     ))?;
-    let rows = stmt.query_map(params![board_id, this_server()], map_item)?;
+    let rows = stmt.query_map(params![board_id, agents.server(), this_server()], map_item)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// SQL: the Herdr server that the link of the item `i` is about, if it says so.
-const LINK_SERVER: &str = "(SELECT json_extract(e.payload_json, '$.herdr_socket')
+pub(super) const LINK_SERVER: &str = "(SELECT json_extract(e.payload_json, '$.herdr_socket')
                             FROM item_event e
                             WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
                             ORDER BY e.id DESC LIMIT 1)";
@@ -61,7 +92,25 @@ pub(super) fn on_this_server() -> String {
 /// Without one, the round is taken to be where the item is: it is from an older
 /// version, or nothing was started for it yet, which is then up to that server.
 pub(super) fn round_on_this_server(socket: &str) -> String {
-    format!("?2 = COALESCE({socket}, {LINK_SERVER}, ?2)")
+    format!("?2 = COALESCE({}, ?2)", round_server(socket))
+}
+
+/// SQL: the Herdr server that a round of the item `i` is on, if anything says so. `socket`
+/// is as for [`round_on_this_server`].
+pub(super) fn round_server(socket: &str) -> String {
+    format!("COALESCE({socket}, {LINK_SERVER})")
+}
+
+/// SQL condition: `server` is the Herdr server `?2`, which need not be this one. What does
+/// not say where it is counts as here, so the caller passes [`this_server`] as `?3`.
+pub(super) fn in_session(server: &str) -> String {
+    format!("?2 = COALESCE({server}, ?3)")
+}
+
+/// The Herdr session in the column `server` of a row, if that is another one than this.
+pub(super) fn other_server(row: &Row<'_>) -> rusqlite::Result<Option<String>> {
+    let server: Option<String> = row.get("server")?;
+    Ok(server.filter(|server| *server != this_server()))
 }
 
 /// The payload of an event that links an item, for `LINK_SERVER`.
@@ -456,7 +505,17 @@ impl Store {
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, updates, |_| true)
+        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true)
+    }
+
+    /// The same for the items whose agents were in the Herdr session `socket`, which is
+    /// gone: what a sync over there would have done once they had exited.
+    pub fn apply_gone_session(
+        &mut self,
+        board_id: i64,
+        socket: &str,
+    ) -> Result<Vec<AgentSyncChange>, StoreError> {
+        self.apply_agent_states_where(board_id, Agents::Gone(socket), |_| true)
     }
 
     /// Like `apply_agent_states`, but only for those of the items `keys` that
@@ -467,7 +526,7 @@ impl Store {
         keys: &[&str],
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, updates, |item| {
+        self.apply_agent_states_where(board_id, Agents::Here(updates), |item| {
             item.awaiting_agent_work && keys.contains(&item.key.as_str())
         })
     }
@@ -475,17 +534,17 @@ impl Store {
     fn apply_agent_states_where(
         &mut self,
         board_id: i64,
-        updates: &[AgentStateUpdate],
+        agents: Agents<'_>,
         included: impl Fn(&Item) -> bool,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
         let now = Timestamp::now();
         let mut changes = Vec::new();
-        for item in linked_items(&tx, board_id)? {
+        for item in linked_items(&tx, board_id, agents)? {
             if !included(&item) {
                 continue;
             }
-            let agent = find_agent_update(&item, updates).map(|update| &update.status);
+            let agent = find_agent_update(&item, agents.listed()).map(|update| &update.status);
             let decision = agent_sync_transition(&item, agent, now);
             if decision.resume_work {
                 tx.execute(
@@ -612,7 +671,7 @@ impl Store {
     ) -> Result<Option<SignedDuration>, StoreError> {
         let now = Timestamp::now();
         let pane_id = Some(pane_id);
-        Ok(linked_items(&self.conn, board_id)?
+        Ok(linked_items(&self.conn, board_id, Agents::Here(updates))?
             .iter()
             .filter_map(|item| {
                 let agent = find_agent_update(item, updates);

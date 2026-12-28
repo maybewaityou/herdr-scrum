@@ -35,6 +35,7 @@ pub mod retro;
 pub mod rework;
 mod running_build;
 mod scope;
+mod sessions;
 mod shell;
 pub mod skills;
 pub mod sprint_events;

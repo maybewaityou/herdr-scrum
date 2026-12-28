@@ -80,7 +80,7 @@ command = "my-notifier"
 
 ## 后台定时任务
 
-不由 Agent 触发的事需要定期同步:Facilitator、自动备份,以及因为 Agent 悄悄消失而可以启动的排队工作项。后台定时任务每分钟做一次:
+不由 Agent 触发的事需要定期同步:Facilitator、自动备份、所在 Herdr 会话[已经结束](working-with-agents.zh-CN.md#会话结束以后)的工作项,以及因为 Agent 悄悄消失而可以启动的排队工作项。后台定时任务每分钟做一次:
 
 ```bash
 herdr-scrum watch install

@@ -32,6 +32,7 @@ use super::queue;
 use super::refusal::{Refusal, is_cancelled_merge};
 use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
+use super::sessions::{OtherSessions, has_ended};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
@@ -426,7 +427,8 @@ pub(super) fn start_requested(
 }
 
 /// Every sync calls this: go on with everything that waits for a process, and
-/// notice those that are gone. `agents` is what the sync has read from Herdr.
+/// notice those that are gone. What is up to another Herdr session is left to that one,
+/// unless it has ended. `agents` is what the sync has read from Herdr.
 pub fn advance(
     store: &mut Store,
     herdr: &Herdr,
@@ -437,9 +439,12 @@ pub fn advance(
     let mut progress = Progress::default();
     checks::advance(store, herdr, board, config, &mut progress)?;
     let reviews = store.open_auto_reviews(board.id)?;
+    let sessions = OtherSessions::new(herdr);
     let mut conductor = Conductor::new(store, board, config);
-    for (key, _) in &reviews {
-        conductor.go_on(herdr, key, agents, &mut progress);
+    for (key, _, session) in &reviews {
+        if sessions.is_ours(session.as_deref()) {
+            conductor.go_on(herdr, key, agents, &mut progress);
+        }
     }
     Ok(progress)
 }
@@ -872,7 +877,11 @@ impl<'a> Conductor<'a> {
         let agent = &round.reviewer_agent;
         match round.state {
             ReviewState::Pending => match caller {
-                Caller::Passing(agents) if has_stopped(&round, review, agents) => {
+                // An agent here can have the pane of a Reviewer in another session.
+                Caller::Passing(agents)
+                    if has_stopped(&round, review, agents)
+                        && self.store.other_session_of_review(round.id)?.is_none() =>
+                {
                     self.stop(review, StopCause::NoVerdict, Some(agent))
                 }
                 _ => Ok(false),
@@ -950,9 +959,11 @@ impl<'a> Conductor<'a> {
             _ => ("accepts it", "accept"),
         };
         let waiting = |key, reason| Notice::Waiting { key, what, reason };
-        // A human can move the item from any session. A tab here would be out of
-        // place, and the sync over there would close one of its own instead.
-        if !self.store.is_in_this_session(item.id)? {
+        // A human can move the item from any session. While its own exists, a tab here
+        // would be out of place.
+        if let Some(socket) = self.store.other_session_of_item(item.id)?
+            && !has_ended(herdr, &socket)
+        {
             let reason = "its agent runs in another Herdr session".to_string();
             return Ok(Some(waiting(key, reason)));
         }
@@ -1235,8 +1246,8 @@ pub fn reviewer_settles_in(
         return Ok(None);
     }
     let mut longest = None;
-    for (_, review) in store.open_auto_reviews(board.id)? {
-        if review.step != AutoReviewStep::Reviewing {
+    for (_, review, session) in store.open_auto_reviews(board.id)? {
+        if review.step != AutoReviewStep::Reviewing || session.is_some() {
             continue;
         }
         let round = match review.review_id {

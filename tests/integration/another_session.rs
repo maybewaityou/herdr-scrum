@@ -17,14 +17,14 @@ use crate::auto_review::{self, succeeded};
 use crate::common::{finalize_token_from_log, list_agent, review_token_from_log};
 use crate::notifications::finalizer;
 
-/// The names of the two Herdr sessions.
-const WORK: &str = "work";
-const PLAY: &str = "play";
+/// The names of the two Herdr sessions that have an item.
+pub const WORK: &str = "work";
+pub const PLAY: &str = "play";
 
-const SHARED: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n";
+pub const SHARED: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n";
 const PER_ITEM: &str = "[boards.demo]\nworkspace_mode = \"per-item\"\n";
-const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
-const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
+pub const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
 /// Automatic Review returns what is reported.
 const FAILING: &str = r#"
 [review]
@@ -38,7 +38,7 @@ const AUTO_CLOSE: &str = "[sprint]\nauto_close = true\n";
 const HINT: &str = "warning: the tab of S-1 stays open in the Herdr session work\n";
 
 /// A board that is used in both sessions.
-struct Board {
+pub struct Board {
     board: auto_review::Board,
     /// `work` exists until this is taken, and `play` as long as the board.
     work: Cell<Option<UnixListener>>,
@@ -70,8 +70,19 @@ impl Board {
     }
 
     /// The session `work` ends, and everything that was in it is gone.
-    fn end_work(&self) {
+    pub fn end_work(&self) {
         self.work.take().expect("it has not ended yet");
+    }
+
+    /// A server listens on the socket of `work` again.
+    pub fn resume_work(&self) {
+        let socket = socket(self, WORK);
+        fs::remove_file(&socket).expect("what the old one left");
+        let server = UnixListener::bind(socket).expect("listen");
+        assert!(
+            self.work.replace(Some(server)).is_none(),
+            "it has not ended"
+        );
     }
 }
 
@@ -81,57 +92,60 @@ fn socket(board: &auto_review::Board, session: &str) -> PathBuf {
 }
 
 /// A Herdr session, which is a server of its own.
-struct Session<'a> {
+pub struct Session<'a> {
     board: &'a Board,
     socket: PathBuf,
-    log: PathBuf,
+    pub log: PathBuf,
 }
 
 impl<'a> Session<'a> {
-    fn of(board: &'a Board, name: &'static str) -> Self {
+    pub fn of(board: &'a Board, name: &'static str) -> Self {
         let log = match name {
             WORK => board.log.clone(),
-            _ => board.temp.path().join("play.log"),
+            _ => board.temp.path().join(format!("{name}.log")),
         };
         let socket = socket(board, name);
         Self { board, socket, log }
     }
 
-    fn work(board: &'a Board) -> Self {
+    pub fn work(board: &'a Board) -> Self {
         Self::of(board, WORK)
     }
 
-    fn play(board: &'a Board) -> Self {
+    pub fn play(board: &'a Board) -> Self {
         Self::of(board, PLAY)
     }
 
-    fn run(&self, args: &[&str]) -> Output {
-        let mut command = self.here(self.board.command(args));
-        command.output().expect("run herdr-scrum")
+    pub fn command(&self, args: &[&str]) -> Command {
+        self.here(self.board.command(args))
+    }
+
+    pub fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run herdr-scrum")
     }
 
     /// What a command that succeeds says, with its warnings.
-    fn ok(&self, args: &[&str]) -> String {
+    pub fn ok(&self, args: &[&str]) -> String {
         let output = self.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
         let text = [output.stdout, output.stderr].concat();
         String::from_utf8(text).expect("UTF-8")
     }
 
-    fn fails(&self, args: &[&str]) -> String {
+    pub fn fails(&self, args: &[&str]) -> String {
         let output = self.run(args);
         assert!(!output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stderr).expect("UTF-8")
     }
 
     /// What the newest tab was told to run.
-    fn newest_tab(&self) -> String {
+    pub fn newest_tab(&self) -> String {
         let told = self.calls(&["pane run "]).pop().expect("a tab");
         told.splitn(4, ' ').last().expect("a command").to_string()
     }
 
     /// `command` in this session.
-    fn here(&self, mut command: Command) -> Command {
+    pub fn here(&self, mut command: Command) -> Command {
         command
             .env("HERDR_SOCKET_PATH", &self.socket)
             .env("FAKE_HERDR_LOG", &self.log);
@@ -139,7 +153,7 @@ impl<'a> Session<'a> {
     }
 
     /// What was asked of this session that begins with one of `kinds`.
-    fn calls(&self, kinds: &[&str]) -> Vec<String> {
+    pub fn calls(&self, kinds: &[&str]) -> Vec<String> {
         let log = fs::read_to_string(&self.log).unwrap_or_default();
         log.lines()
             .filter(|line| kinds.iter().any(|kind| line.starts_with(kind)))
@@ -148,34 +162,34 @@ impl<'a> Session<'a> {
     }
 
     /// The tabs and workspaces that were closed.
-    fn closed(&self) -> Vec<String> {
+    pub fn closed(&self) -> Vec<String> {
         self.calls(&["tab close", "workspace close", "pane close"])
     }
 
     /// The badges of S-1 that were written, and all that were removed.
-    fn marked(&self) -> Vec<String> {
+    pub fn marked(&self) -> Vec<String> {
         let mut marked = self.calls(&["pane report-metadata", "workspace report-metadata"]);
         marked.retain(|call| !call.contains("scrum_key=S-2") && !call.contains("scrum_items="));
         marked
     }
 
-    fn forget_calls(&self) {
+    pub fn forget_calls(&self) {
         fs::write(&self.log, "").expect("empty the log");
     }
 }
 
-fn database(board: &Board) -> Connection {
+pub fn database(board: &Board) -> Connection {
     Connection::open(board.temp.path().join("state/scrum.db")).expect("open the database")
 }
 
-fn status(board: &Board) -> String {
+pub fn status(board: &Board) -> String {
     let shown = board.show();
     shown["item"]["status"].as_str().expect("status").into()
 }
 
 /// S-1 was started in the session `work` and S-2 in `play`, where the ids of its
 /// workspace, tab and pane are the same. S-1 belongs to an overdue sprint.
-fn two_sessions(config: &str) -> Board {
+pub fn two_sessions(config: &str) -> Board {
     let board = Board::with_an_item(config);
     board.ok(&["sprint", "start", "--name", "s1", "--days", "1"]);
     let join = "UPDATE item SET sprint_id = (SELECT id FROM sprint)";
@@ -732,7 +746,7 @@ fn has_the_hint(board: &Board, transcript: &str) {
     assert!(left_open.next().is_none(), "{events:?}");
 }
 
-fn has_no_hint(board: &Board, transcript: &str) {
+pub fn has_no_hint(board: &Board, transcript: &str) {
     assert!(!transcript.contains("stays open"), "{transcript}");
     assert_eq!(board.events("tab_left_open"), 0);
 }

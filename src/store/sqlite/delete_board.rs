@@ -126,7 +126,10 @@ mod tests {
     use crate::store::sqlite::test_support::*;
     use crate::store::{FirstStep, NewMerge, NewQueuedStart, NewReport};
 
-    /// A board with at least one row in every table. The foreign keys show which rows
+    /// The tables whose rows are not those of a board. Deleting one leaves them alone.
+    const OF_NO_BOARD: [&str; 1] = ["unreachable_session"];
+
+    /// A board with at least one row in every table that has any. The foreign keys show which rows
     /// belong to it, so the ids need not be told from those of other boards.
     fn board_with_everything(store: &mut Store, slug: &str) -> Board {
         let board = store
@@ -212,9 +215,10 @@ mod tests {
         let board = board_with_everything(&mut store, "demo");
         for (table, rows) in contents(&store) {
             assert!(
-                rows.len() > before[&table].len(),
-                "`board_with_everything` has no row in the table {table}: add one, and if \
-                 the table has rows of a board, add it to `ROWS_OF_A_BOARD`"
+                rows.len() > before[&table].len() || OF_NO_BOARD.contains(&table.as_str()),
+                "`board_with_everything` has no row in the table {table}: add one, and add \
+                 the table to `ROWS_OF_A_BOARD`; if it has no rows of a board, add it to \
+                 `OF_NO_BOARD` instead"
             );
         }
 

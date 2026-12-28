@@ -6,9 +6,6 @@
 //! while, and the process that comes across it often runs in a tab that is about to be
 //! closed, so a tab of its own does it.
 
-use std::io::ErrorKind;
-use std::os::unix::net::UnixStream;
-
 use super::auto_review::Progress;
 use super::auto_review::tab::{self, Alive};
 use super::notify::{Undelivered, announce};
@@ -56,16 +53,4 @@ pub(super) fn is_awaited(
         return Ok(true);
     }
     Ok(!tab::is_overdue(due_at))
-}
-
-/// Whether nothing listens on `socket` any more, so that the agents of that Herdr session
-/// are gone. A sandbox may hide the socket; it also hides the one of this session then.
-pub(super) fn has_ended(herdr: &Herdr, socket: &str) -> bool {
-    let refused = UnixStream::connect(socket).err().is_some_and(|error| {
-        matches!(
-            error.kind(),
-            ErrorKind::NotFound | ErrorKind::ConnectionRefused
-        )
-    });
-    refused && herdr.workspaces().is_ok()
 }

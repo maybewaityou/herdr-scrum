@@ -106,8 +106,10 @@ command = "my-notifier"
 
 ## Background timer
 
-What no agent triggers needs a regular sync: the Facilitator, automatic backups, and
-queued items that can start because an agent disappeared unnoticed. The background timer does that every minute:
+What no agent triggers needs a regular sync: the Facilitator, automatic backups, items
+whose Herdr session [has ended](working-with-agents.md#when-a-session-has-ended), and
+queued items that can start because an agent disappeared unnoticed. The background timer
+does that every minute:
 
 ```bash
 herdr-scrum watch install

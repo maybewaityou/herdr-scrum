@@ -6,7 +6,10 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
-use super::agents::{AgentStateUpdate, clear_link, round_on_this_server, this_server};
+use super::agents::{
+    AgentStateUpdate, Agents, clear_link, in_session, round_on_this_server, round_server,
+    this_server,
+};
 use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
 use super::events::events_of;
@@ -630,21 +633,21 @@ impl Store {
         Ok(())
     }
 
-    /// The pending rounds with a Finalizer in this Herdr session, with the keys of
-    /// their items.
-    fn pending_finalizes_here(
+    /// The pending rounds with a Finalizer in the Herdr session of these agents, with the
+    /// keys of their items.
+    fn pending_finalizes(
         &self,
         board_id: i64,
+        agents: Agents<'_>,
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
-        let here = round_on_this_server("f.herdr_socket");
+        let theirs = in_session(&round_server("f.herdr_socket"));
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.key, {FINALIZE_COLUMNS} FROM item_finalize f
              JOIN item i ON i.id = f.item_id
-             WHERE i.board_id = ?1 AND f.state = 'pending' AND {here}"
+             WHERE i.board_id = ?1 AND f.state = 'pending' AND {theirs}"
         ))?;
-        let rows = stmt.query_map(params![board_id, this_server()], |row| {
-            Ok((row.get("key")?, map_finalize(row)?))
-        })?;
+        let session = params![board_id, agents.server(), this_server()];
+        let rows = stmt.query_map(session, |row| Ok((row.get("key")?, map_finalize(row)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -654,16 +657,34 @@ impl Store {
         board_id: i64,
         live: &[AgentStateUpdate],
     ) -> Result<Vec<String>, StoreError> {
+        self.abort_finalizes_without(board_id, Agents::Here(live))
+    }
+
+    /// The same for the Finalizers that were in the Herdr session `socket`, which is gone.
+    pub fn abort_finalizes_of_gone_session(
+        &mut self,
+        board_id: i64,
+        socket: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        self.abort_finalizes_without(board_id, Agents::Gone(socket))
+    }
+
+    fn abort_finalizes_without(
+        &mut self,
+        board_id: i64,
+        agents: Agents<'_>,
+    ) -> Result<Vec<String>, StoreError> {
         let now = Timestamp::now();
         let now_text = now_rfc3339();
         let mut aborted = Vec::new();
-        for (key, finalize) in self.pending_finalizes_here(board_id)? {
+        for (key, finalize) in self.pending_finalizes(board_id, agents)? {
             let fresh = finalize
                 .requested_at
                 .parse::<Timestamp>()
                 .map(|at| now.duration_since(at).as_secs() < REVIEW_SETTLE_GRACE_SECS)
                 .unwrap_or(true);
-            if fresh || live.iter().any(|agent| agent.is_finalizer_of(&finalize)) {
+            let mut listed = agents.listed().iter();
+            if fresh || listed.any(|agent| agent.is_finalizer_of(&finalize)) {
                 continue;
             }
 
@@ -714,7 +735,7 @@ impl Store {
         live: &[AgentStateUpdate],
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let mut stopped = Vec::new();
-        for (key, finalize) in self.pending_finalizes_here(board_id)? {
+        for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
                 continue;
             };
@@ -732,10 +753,9 @@ impl Store {
         Ok(stopped)
     }
 
-    /// Leave a merge to the human: its Finalizer has ended its turn, or the Herdr session
-    /// that it was in has. `false` when it has recorded a result, or another process was
-    /// faster.
-    pub fn finalizer_stops(&mut self, finalize: &ItemFinalize) -> Result<bool, StoreError> {
+    /// Leave a merge to the human: its Finalizer has ended its turn. `false` when it has
+    /// recorded a result, or another process was faster.
+    pub(super) fn finalizer_stops(&mut self, finalize: &ItemFinalize) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
         let changed = tx.execute(
@@ -786,7 +806,7 @@ impl Store {
             })
         };
         let longest = self
-            .pending_finalizes_here(board_id)?
+            .pending_finalizes(board_id, Agents::Here(live))?
             .iter()
             .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
             .filter_map(|(_, finalize)| settles_in(finalize))

@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::boot::waiting_agent;
-use super::queue::has_ended;
+use super::sessions::has_ended;
 use super::start::{item_label, worktree_branch};
 use crate::config::session_name;
 use crate::domain::{Board, FinalizeState, Item, ItemFinalize, ItemReview, Message, Status};

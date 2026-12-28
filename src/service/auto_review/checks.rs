@@ -21,6 +21,7 @@ use crate::config::Config;
 use crate::domain::{Board, CheckRound, CheckState, DodCheckResult, Item, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::dod::{Checks, changes, head};
+use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
 use crate::store::Store;
 
@@ -38,8 +39,9 @@ pub(super) fn start_requested(
     keys: &[String],
     progress: &mut Progress,
 ) -> anyhow::Result<()> {
-    for (key, round) in store.open_checks(board.id)? {
-        if keys.contains(&key) && is_unopened(&round) {
+    let sessions = OtherSessions::new(herdr);
+    for (key, round, session) in store.open_checks(board.id)? {
+        if keys.contains(&key) && is_unopened(&round) && sessions.is_ours(session.as_deref()) {
             let notice = launch(store, herdr, board, config, &key, &round);
             progress.add(&key, notice);
         }
@@ -48,7 +50,8 @@ pub(super) fn start_requested(
 }
 
 /// Start the checks that nobody could start so far, and give up those whose
-/// process is gone.
+/// process is gone. Those of another Herdr session are left to that one, unless it has
+/// ended.
 pub(super) fn advance(
     store: &mut Store,
     herdr: &Herdr,
@@ -56,14 +59,13 @@ pub(super) fn advance(
     config: &Config,
     progress: &mut Progress,
 ) -> anyhow::Result<()> {
-    for (key, round) in store.open_checks(board.id)? {
+    let sessions = OtherSessions::new(herdr);
+    for (key, round, session) in store.open_checks(board.id)? {
+        if is_unopened(&round) && !is_on(config, board) || !sessions.is_ours(session.as_deref()) {
+            continue;
+        }
         let notice = match round.state {
-            _ if is_unopened(&round) => {
-                if !is_on(config, board) {
-                    continue;
-                }
-                launch(store, herdr, board, config, &key, &round)
-            }
+            _ if is_unopened(&round) => launch(store, herdr, board, config, &key, &round),
             CheckState::Running if !is_running(store, round.id) => {
                 // Without a tab, the agent has run them itself. It reported meanwhile, and
                 // the run was stopped with it.
@@ -71,7 +73,9 @@ pub(super) fn advance(
                     && is_on(config, board)
                     && super::waits_for_checks(store, round.item_id)?
                 {
-                    let round = store.request_check(board.id, &key, None)?;
+                    let Some(round) = store.request_stopped_check(&round)? else {
+                        continue;
+                    };
                     launch(store, herdr, board, config, &key, &round)
                 } else {
                     interrupt(store, board, &key, &round, CheckRound::STOPPED)

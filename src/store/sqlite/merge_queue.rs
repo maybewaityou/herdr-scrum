@@ -284,25 +284,6 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-
-    /// The merges on a board that keep the queue waiting and have their Finalizer in
-    /// another Herdr session, with the socket of that session.
-    pub fn merges_elsewhere(
-        &self,
-        board_id: i64,
-    ) -> Result<Vec<(ItemFinalize, String)>, StoreError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {FINALIZE_COLUMNS}, m.herdr_socket AS socket
-             FROM item_finalize f JOIN item_finalize m ON m.id = f.id
-             JOIN item i ON i.id = f.item_id
-             WHERE i.board_id = ?1 AND f.state = 'pending' AND m.herdr_socket <> ?2
-               AND {MERGES}"
-        ))?;
-        let rows = stmt.query_map(params![board_id, this_server()], |row| {
-            Ok((map_finalize(row)?, row.get("socket")?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
 }
 
 #[cfg(test)]
@@ -764,14 +745,9 @@ mod tests {
         assert_eq!(store.unused_start_tabs(board.id).unwrap(), [tab]);
         rounds_in_session(&store, item.id, ELSEWHERE);
         assert_eq!(store.unused_start_tabs(board.id).unwrap(), []);
-        assert_eq!(
-            store.merges_elsewhere(board.id).unwrap()[0].1,
-            ELSEWHERE.unwrap()
-        );
         rounds_in_session(&store, item.id, Some(&this_server()));
         store.clear_start_tab(waiting.id).unwrap();
         assert_eq!(store.unused_start_tabs(board.id).unwrap(), []);
-        assert!(store.merges_elsewhere(board.id).unwrap().is_empty());
     }
 
     #[test]

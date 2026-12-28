@@ -746,6 +746,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item. Now each records the session that it was started in, and only a sync there says
   that it has exited or closes its tab. The database moves to schema v28. What was
   started before the upgrade is treated as before.
+- When a Herdr session has ended, the other sessions look after its items. Nobody did: an
+  item stayed In Progress although its agent was gone and kept its place in `[wip_limits]
+  in_progress`, a review or merge stayed pending, and Automatic Review never took its next
+  step. Now whichever session notices first starts the checks and the next step of an
+  Automatic Review at once. After nobody could reach the session for about two minutes, its
+  agents count as exited, with the same result and notifications as for an agent of this
+  session. An update of Herdr also interrupts a session for a moment; if it is back before
+  that, nothing changes. A merge in such a session also keeps the ones behind it waiting for
+  those two minutes. The database moves to schema v34, which records since when a session
+  cannot be reached.
 - What you do with an item no longer closes or marks what belongs to somebody else in this
   Herdr session. Every session numbers its workspaces, tabs and panes from 1, so the tab
   of an item that was started in another session has the number of some other tab here.

@@ -15,8 +15,9 @@ use super::auto_review::tab::{self, Alive};
 use super::auto_review::{self, Notice, Progress};
 use super::finalize::{FinalizeOptions, start_queued};
 use super::notify::{Undelivered, announce};
-use super::queue::{self, has_ended, is_awaited, is_gone};
+use super::queue::{self, is_awaited, is_gone};
 use super::refusal::{Refusal, is_cancelled_merge};
+use super::sessions::has_ended;
 use super::start::{create_side_tab, item_label};
 use crate::config::Config;
 use crate::domain::{AutoReview, Board, Item, ItemFinalize};
@@ -60,11 +61,6 @@ fn try_advance(
     }
     for (key, round) in &queue {
         end_interrupted(store, board, key, round)?;
-    }
-    for (round, socket) in store.merges_elsewhere(board.id)? {
-        if has_ended(herdr, &socket) {
-            store.finalizer_stops(&round)?;
-        }
     }
     for (key, round) in &queue {
         if round.is_starting() {

@@ -12,7 +12,7 @@ use crate::store::{Store, StoreError};
 
 use super::badges::{clear_item_badges, item_workspace_mode};
 use super::board_pane::close_tab;
-use super::queue::has_ended;
+use super::sessions::has_ended;
 
 /// The items whose tabs stay open because they are in another Herdr session.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

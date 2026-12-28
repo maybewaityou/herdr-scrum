@@ -31,6 +31,7 @@ mod relations;
 mod restore;
 mod reviews;
 mod rework;
+mod sessions;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;

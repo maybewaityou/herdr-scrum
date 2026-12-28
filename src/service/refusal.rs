@@ -13,7 +13,7 @@ use crate::domain::{Item, Message, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
-use super::queue::has_ended;
+use super::sessions::has_ended;
 
 /// What a guard refused. [`force`](super::MoveOptions::force) would have skipped it,
 /// except where nobody could do it anyway.

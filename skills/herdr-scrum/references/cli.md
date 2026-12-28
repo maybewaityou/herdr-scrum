@@ -794,8 +794,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `running the DoD checks in tab ID`, `starting a Reviewer from tab ID`, `returning it
   for Rework from tab ID` or `accepting it from tab ID`. `the next sync ... (REASON)`
   means that Herdr cannot be reached, for example from a sandbox, or that the item's
-  agent runs in another Herdr session, whose sync does it. `<key> needs you: ...` means
-  that it is the human's turn. With `--json` that goes to stderr.
+  agent runs in another Herdr session, whose sync does it. If that session has ended, any
+  other one goes on at once. `<key> needs you: ...` means that it is the human's turn. With
+  `--json` that goes to stderr.
 - A move that `sync` makes because the agent stopped does not start it. Nothing follows
   from a review that a human starts, nor from `item check`, unless Automatic Review is
   waiting for those checks.
@@ -1063,7 +1064,11 @@ and `item rework` begin with a new agent in this session and give the same warni
 Automatic Review accepts or returns such an item, nobody may see what it prints, so the
 history has the warning too, as a `tab_left_open` event (`item show --json` → `.events`).
 Once the other session has ended, nothing is open there any more, so there is neither a
-warning nor an event.
+warning nor an event, and a sync in any session looks after its items. It starts the checks
+and the next step of an Automatic Review at once. After nobody could reach that session for
+about two minutes, its agents count as exited: `sync` reports `In Progress -> Review (agent
+gone)`, `review aborted (reviewer exited)` or `finalize aborted (finalizer exited)`, as for
+an agent of its own session. A block by the human stays.
 
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
