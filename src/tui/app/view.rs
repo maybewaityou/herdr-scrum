@@ -17,8 +17,8 @@ use super::forms::{
 use super::keymap::Keymap;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
-    DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, ReviewState,
-    ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
+    DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, QueuedStart,
+    ReviewState, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
@@ -426,6 +426,8 @@ pub struct BoardView {
     pub reviews: HashMap<i64, ItemReview>,
     /// Latest finalize round per item id, shown while merging/cleaning up.
     pub finalizes: HashMap<i64, ItemFinalize>,
+    /// The place in the Start Queue per item id, also while the agent is being started.
+    pub queued_starts: HashMap<i64, QueuedStart>,
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,

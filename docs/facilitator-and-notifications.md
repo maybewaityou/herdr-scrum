@@ -78,6 +78,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
 | The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
+| An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 
@@ -105,8 +106,8 @@ command = "my-notifier"
 
 ## Background timer
 
-What no agent triggers needs a regular sync: the Facilitator and automatic
-backups. The background timer does that every minute:
+What no agent triggers needs a regular sync: the Facilitator, automatic backups, and
+queued items that can start because an agent disappeared unnoticed. The background timer does that every minute:
 
 ```bash
 herdr-scrum watch install

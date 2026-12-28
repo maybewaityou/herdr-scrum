@@ -1,5 +1,5 @@
-//! The review or merge that goes on for an item, or that it waits for: what the board says about it, and
-//! cancelling it or going to whoever does it.
+//! The review, the merge or the start of an agent that goes on for an item, or that it
+//! waits for: what the board says about it, and cancelling it or going to whoever does it.
 
 use crossterm::event::KeyCode;
 
@@ -38,6 +38,17 @@ impl App {
         }
     }
 
+    /// The same for the start of its agent, also while it waits for its turn.
+    pub(super) fn show_start(&mut self, item: &Item) -> bool {
+        match self.store.queued_start(item) {
+            Ok(queued) => self.show_round(item, queued.map(Round::Start)),
+            Err(error) => {
+                self.view.error(status_text!("start: {}", error));
+                true
+            }
+        }
+    }
+
     fn show_round(&mut self, item: &Item, round: Option<Round>) -> bool {
         let dialog = round.map(|round| RoundDialog {
             item_key: item.key.clone(),
@@ -58,6 +69,7 @@ impl App {
             return Some(match &dialog.round {
                 Round::Review(_) => status_text!("reviews: {}", error),
                 Round::Merge(_) => status_text!("finalizes: {}", error),
+                Round::Start(_) => status_text!("start queue: {}", error),
             });
         }
         // They were asked about something else.
@@ -77,7 +89,7 @@ impl App {
             }
             _ if dialog.confirms => {}
             KeyCode::Char('c') if is_open => dialog.confirms = true,
-            KeyCode::Char('f') if is_open && !dialog.round.is_queued() => self.focus_shown_round(),
+            KeyCode::Char('f') if dialog.round.has_agent() => self.focus_shown_round(),
             KeyCode::Esc | KeyCode::Char('q') => {
                 let Some(RoundDialog {
                     item_key, round, ..
@@ -96,6 +108,12 @@ impl App {
                     Round::Merge(_) => self
                         .view
                         .info(status_text!("{}: the merge goes on", item_key)),
+                    Round::Start(queued) if queued.is_starting() => self
+                        .view
+                        .info(status_text!("{}: the start goes on", item_key)),
+                    Round::Start(_) => self
+                        .view
+                        .info(status_text!("{}: it stays in the queue", item_key)),
                 }
             }
             _ => {}
@@ -134,6 +152,9 @@ impl App {
             (Round::Merge(_), true) => {
                 status_text!("{}: merge cancelled; it stays in Review", key)
             }
+            (Round::Start(_), true) => {
+                status_text!("{}: taken out of the queue; it stays Ready", key)
+            }
             (Round::Review(_), false) => status_text!(
                 "{}: nothing was cancelled, the review was over already ({})",
                 key,
@@ -141,6 +162,11 @@ impl App {
             ),
             (Round::Merge(_), false) => status_text!(
                 "{}: nothing was cancelled, the merge was over already ({})",
+                key,
+                state
+            ),
+            (Round::Start(_), false) => status_text!(
+                "{}: nothing was cancelled, it had left the queue already ({})",
                 key,
                 state
             ),
@@ -155,8 +181,8 @@ impl App {
     /// Developer Agent, so the dialog says that it is over instead.
     fn focus_shown_round(&mut self) {
         let problem = self.refresh_round_dialog();
-        let is_open = |dialog: &mut RoundDialog| dialog.round.is_open();
-        let Some(dialog) = self.view.round_dialog.take_if(is_open) else {
+        let has_agent = |dialog: &mut RoundDialog| dialog.round.has_agent();
+        let Some(dialog) = self.view.round_dialog.take_if(has_agent) else {
             return;
         };
         match problem {

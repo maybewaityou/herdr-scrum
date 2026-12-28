@@ -213,6 +213,13 @@ pub(super) fn draw_round_dialog(
         ),
         (Round::Merge(_), true) => ("Merge in progress", "Finalizer", "Cancel the merge?"),
         (Round::Merge(_), false) => ("Merge is over", "Finalizer", ""),
+        (Round::Start(_), true) if is_queued => (
+            "Waiting to be started",
+            "Agent",
+            "Take it out of the queue?",
+        ),
+        (Round::Start(_), true) => ("Starting its agent", "Agent", "Cancel the start?"),
+        (Round::Start(_), false) => ("Not in the start queue any more", "Agent", ""),
     };
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2));
@@ -254,14 +261,19 @@ pub(super) fn draw_round_dialog(
     lines.push(Line::from(""));
 
     if is_open {
+        let is_start = matches!(round, Round::Start(_));
         if is_queued {
-            lines.push(Line::from(tr(
-                "The board merges one item at a time. This one follows by itself when it is its turn.",
-            )));
+            lines.push(Line::from(tr(if is_start {
+                "Its agent starts by itself once every dependency is Done and In Progress has room."
+            } else {
+                "The board merges one item at a time. This one follows by itself when it is its turn."
+            })));
         }
-        lines.push(Line::from(tr(
-            "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it.",
-        )));
+        lines.push(Line::from(tr(if is_start {
+            "If you cancel it, the item stays Ready. You can start or queue it again."
+        } else {
+            "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it."
+        })));
         let automatic = item.and_then(|item| view.auto_reviews.get(&item.id));
         if let Round::Review(review) = round
             && automatic.is_some_and(|it| it.review_id == Some(review.id))

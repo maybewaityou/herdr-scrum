@@ -38,7 +38,7 @@ Both settings are off by default, and a board can turn either off for itself.
 - **Leave every failed merge to the human**: rejected. Several agents work at the same time, so an item often passes its review and then fails together with what was merged in the meantime. The human could only pass the Finalizer's note on to the agent, which takes no judgement.
 - **Return an item after every failed merge**: rejected. No change to the item helps against a missing permission or a Base Branch whose own tests fail, and a round of Rework would hide that from the human.
 - **Let the Finalizer change the code**: rejected. That change would enter the Base Branch without a review.
-- **Start the next Ready item as well**: still rejected. What to work on next is the Product Owner's decision.
+- **Start the next Ready item as well**: still rejected. What to work on next is the Product Owner's decision. [ADR 0004](0004-queued-items-start-by-themselves.md) keeps to that: it starts only items that the human has queued.
 
 ## Consequences
 

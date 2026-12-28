@@ -50,6 +50,14 @@ pub enum EventKind {
     /// No Developer Agent has begun with the item, although its worktree was ready;
     /// the note says why.
     StartFailed,
+    /// A human wants the item started once that is possible; the note says what it waits
+    /// for. An item whose turn it is at once has no such event.
+    StartQueued,
+    /// A human took the item out of the Start Queue.
+    StartUnqueued,
+    /// The item left the Start Queue because its agent did not start, or because an item
+    /// that it waited for will not be Done; the note says why.
+    QueuedStartFailed,
     Linked,
     Unlinked,
     Ranked,
@@ -123,6 +131,9 @@ impl EventKind {
         EventKind::Started,
         EventKind::PreparationFailed,
         EventKind::StartFailed,
+        EventKind::StartQueued,
+        EventKind::StartUnqueued,
+        EventKind::QueuedStartFailed,
         EventKind::Linked,
         EventKind::Unlinked,
         EventKind::Ranked,
@@ -178,6 +189,9 @@ impl EventKind {
             EventKind::Started => "started",
             EventKind::PreparationFailed => "preparation_failed",
             EventKind::StartFailed => "start_failed",
+            EventKind::StartQueued => "start_queued",
+            EventKind::StartUnqueued => "start_unqueued",
+            EventKind::QueuedStartFailed => "queued_start_failed",
             EventKind::Linked => "linked",
             EventKind::Unlinked => "unlinked",
             EventKind::Ranked => "ranked",

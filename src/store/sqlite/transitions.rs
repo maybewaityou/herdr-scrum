@@ -9,7 +9,8 @@ use super::items::query_item;
 use super::now_rfc3339;
 use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
-use crate::domain::{BlockedBy, EventKind, Item, Status, ensure_transition};
+use super::start_queue::{fail_dependents, leave_start_queue};
+use crate::domain::{BlockedBy, EventKind, Item, QueuedStart, Status, ensure_transition};
 
 /// One human-initiated move inside an open transaction, which the history has as `kind`.
 pub(super) fn move_in_tx(
@@ -117,6 +118,13 @@ pub(super) fn apply_transition(
     // cancel) ends the visit's review and finalize rounds.
     if item.status == Status::Review && to != Status::Review {
         end_review_visit(tx, item.id, &now, "closed by item move")?;
+    }
+
+    if item.status == Status::Ready && to != Status::Ready {
+        leave_start_queue(tx, item.id)?;
+    }
+    if to == Status::Cancelled {
+        fail_dependents(tx, item, QueuedStart::CANCELLED)?;
     }
 
     Ok(event_id)

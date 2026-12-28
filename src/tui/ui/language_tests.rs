@@ -16,8 +16,8 @@ use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
     FollowUpState, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
-    Message, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot,
-    SprintState, Status, StopCause,
+    Message, QueuedStart, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress,
+    SprintSnapshot, SprintState, StartState, Status, StopCause,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -260,6 +260,16 @@ fn in_the_queue() -> [ItemFinalize; 3] {
     [queued_finalize(1, 2), queued_finalize(1, 0), starting]
 }
 
+/// Every place in the Start Queue: it waits for items, for room, or is next, and its turn.
+fn waiting_to_start() -> [QueuedStart; 4] {
+    [
+        queued_start(1, &["S-2"], 0),
+        queued_start(1, &[], 2),
+        queued_start(1, &[], 0),
+        starting(1),
+    ]
+}
+
 fn check_round(state: CheckState) -> CheckRound {
     CheckRound {
         opened_at: text("2026-12-10 08:00"),
@@ -465,6 +475,11 @@ fn items(screens: &mut Screens) {
         };
         view.unsaved.insert(1, kept);
     });
+    for queued in waiting_to_start() {
+        screens.item(queued.standing().to_string(), |view| {
+            view.queued_starts.insert(1, queued);
+        });
+    }
     screens.item("not ready", |view| {
         let problems = [
             "no acceptance criteria",
@@ -716,6 +731,11 @@ fn forms(screens: &mut Screens) {
             let form = view.start_form.as_mut().unwrap();
             form.mode = mode;
             form.dry_run = count == 1;
+            if mode == StartMode::Start {
+                let plan = waiting_to_start().into_iter().enumerate();
+                let plan = plan.skip(if count == 1 { 3 } else { 0 });
+                form.plan = plan.map(|(id, it)| (format!("S-{id}"), it)).collect();
+            }
             form.item_keys = (1..=count).map(|id| format!("S-{id}")).collect();
         });
     }
@@ -730,6 +750,12 @@ fn forms(screens: &mut Screens) {
             view.start_form.as_mut().unwrap().field = field;
         });
     }
+    screens.overlay(Modal::StartForm, "only waits", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        form.field = StartField::Start;
+        let [queued, ..] = waiting_to_start();
+        form.plan = vec![("S-1".to_string(), queued)];
+    });
     screens.overlay(Modal::LinkForm, "Link", |view| {
         view.link_form.as_mut().unwrap().field = LinkField::Link;
     });
@@ -820,12 +846,15 @@ fn dialogs(screens: &mut Screens) {
         prompt.wrote = text("docs/review/1.md");
     });
     for confirms in [false, true] {
-        let [queued, _, starting] = in_the_queue();
+        let [queued, _, starting_merge] = in_the_queue();
+        let [waits, .., starts] = waiting_to_start();
         for (name, round) in [
             ("a review", Round::Review(review(ReviewState::Pending))),
             ("a merge", Round::Merge(finalize(FinalizeState::Pending))),
             ("a wait", Round::Merge(queued)),
-            ("a start", Round::Merge(starting)),
+            ("a start", Round::Merge(starting_merge)),
+            ("a wait to start", Round::Start(waits)),
+            ("the start of an agent", Round::Start(starts)),
         ] {
             let name = format!("{name} that goes on, asks: {confirms}");
             screens.overlay(Modal::Round, &name, |view| {
@@ -849,7 +878,18 @@ fn dialogs(screens: &mut Screens) {
     ];
     let reviews = reviews.map(|state| Round::Review(review(state)));
     let merges = merges.map(|state| Round::Merge(finalize(state)));
-    for round in reviews.into_iter().chain(merges) {
+    let starts = [
+        StartState::Started,
+        StartState::Failed,
+        StartState::Cancelled,
+    ];
+    let starts = starts.map(|state| {
+        Round::Start(QueuedStart {
+            state,
+            ..starting(1)
+        })
+    });
+    for round in reviews.into_iter().chain(merges).chain(starts) {
         let name = format!("over: {}", round.standing());
         screens.overlay(Modal::Round, &name, |view| {
             view.round_dialog.as_mut().unwrap().round = round;

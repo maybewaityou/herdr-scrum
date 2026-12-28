@@ -4,7 +4,8 @@
 
 use super::auto_review::values_in;
 use super::{
-    Assignment, AutoReview, CheckRound, EventKind, ItemFinalize, Message, StopCause, agent_sync,
+    Assignment, AutoReview, CheckRound, EventKind, ItemFinalize, Message, QueuedStart, StopCause,
+    agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
@@ -23,6 +24,9 @@ pub const QUEUED: &str = "{} ahead";
 pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
 pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any more";
+pub const WAITS_FOR_ITEMS: &str = "waits for {}";
+pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
+pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -47,6 +51,15 @@ impl EventKind {
                 let causes = causes.into_iter().filter(|template| *template != "{}");
                 causes.chain(AutoReview::NOTES.iter().copied()).collect()
             }
+            Self::StartQueued => vec![WAITS_FOR_ITEMS, WAITS_FOR_ROOM],
+            Self::StartUnqueued => vec![STARTED_BY_HUMAN],
+            Self::QueuedStartFailed => vec![
+                Assignment::Start.waiting(),
+                QueuedStart::INTERRUPTED,
+                QueuedStart::CANCELLED,
+                QueuedStart::ARCHIVED,
+                QueuedStart::TRANSFERRED,
+            ],
             Self::FinalizeQueued => vec![QUEUED],
             Self::FinalizeStopped => vec![ItemFinalize::STOPPED],
             Self::FinalizeCancelled => vec![

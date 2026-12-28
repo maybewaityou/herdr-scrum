@@ -29,10 +29,58 @@ agent starts.
 To start several items at once, mark them with `Space` and press `s`, or pass
 several keys to `item start`. The agents start in parallel and get the same agent
 kind; use `worktree` mode so that they do not edit the same checkout. Every item
-must be Ready with its dependencies finished: otherwise nothing starts and the
-error names each item in the way. After that the starts are independent. A
-failed one stays in Ready while the others run, the TUI lists it in the status
-line, and the CLI exits non-zero.
+must be Ready, and for `item start` its dependencies must be finished: otherwise
+nothing starts and the error names each item in the way. What has to wait can
+[start later by itself](#items-that-start-by-themselves); on the board, `s` always
+offers that. After that the starts are independent. A failed one stays in Ready while
+the others run, the TUI lists it in the status line, and the CLI exits non-zero.
+
+One worktree of a repository is created at a time, because Git can fail otherwise. So the
+starts wait for each other for a moment, also those of different commands. The
+[preparation](#prepare-a-worktree) runs in parallel.
+
+### Items that start by themselves
+
+You choose what is to be done, and the board starts each item once that is possible:
+
+```bash
+herdr-scrum item start S-1 S-2 S-3 --queue
+```
+
+What can start now does so at once. The rest waits in the start queue. On the board, mark
+the items and press `s`: the dialog says which of them start now and what each of the others
+waits for, and confirming it queues those. Nothing is ever started that you have not chosen
+([ADR 0004](adr/0004-queued-items-start-by-themselves.md)).
+
+- An item starts when everything it [depends on](commands.md#dependencies) is Done and fewer
+  items are In Progress than [`[wip_limits] in_progress`](sprints.md#capacity-and-wip-limits)
+  allows. Without that limit only the dependencies count. In `worktree` mode the item's
+  worktree has the work it depends on, which is merged by then. To start an item past the
+  limit, run `item start` without `--queue`.
+- The first in the queue starts first: in the order of the command, or on the board from top
+  to bottom. One that still waits for a dependency lets later ones pass.
+- The card, the details and `item show` say `queued to start · waits for S-1`, `· waits for
+  room, 2 ahead` or `· next once In Progress has room`. In `item show --json` that is
+  `queued_start`. The item stays Ready, and it is not [your turn](board.md#your-turn).
+- To take an item out of the queue, press `s` on it, then `c` and `y`, or run `item unqueue
+  S-2`. That also works while its agent is being started. An item leaves the queue by itself
+  when it leaves Ready or is archived. A plain `item start` starts it without waiting.
+- If the start fails, for example because `setup` fails or the agent [asks
+  something](#when-an-agent-asks-something-at-its-start), it is not tried again. The item
+  stays Ready, leaves the queue and is your turn, and you are [told
+  once](facilitator-and-notifications.md#notifications) why. The same happens when something
+  it waits for is cancelled or archived. The others go on. It is no longer your turn once you
+  start it, queue it again or move it.
+- The agent is the one you chose when you queued the item. The brief and all other settings
+  are those of the moment it starts, so you can still edit a queued item.
+- No board has to be open, and closing Herdr or restarting the computer does not change the
+  queue. The command that makes room starts the next item, in a Herdr tab next to the item's
+  work, which closes by itself. What no command notices, such as an agent whose pane was
+  closed, the next sync does, for example that of the [background
+  timer](facilitator-and-notifications.md#background-timer). With several Herdr sessions, see
+  [where an item starts](#several-herdr-sessions).
+- `item start --queue --dry-run` shows the prompts of what would start now and what the
+  others would wait for.
 
 ## Workspace modes
 
@@ -245,14 +293,14 @@ answer that: the brief is not sent, and the board stops with a message such as:
 | Who asked | The item stays in | Start it again |
 |---|---|---|
 | The Reviewer, also that of [Automatic Review](review-and-merge.md#automatic-review) | Review | `v`, or `item review start S-1` |
-| The Developer Agent of an item you started | Ready | `s`, or `item start S-1` |
+| The Developer Agent of an item you started or queued | Ready | `s`, or `item start S-1` |
 | A new Developer Agent for a [Rework](review-and-merge.md#rework) | Review | `w`, or `item rework S-1 "reason"` |
 | The Finalizer | Review | `d`, or `item move S-1 done` |
 
 Codex remembers its answer for the whole repository, including the worktrees of all its
 items, so this happens once per repository. The item's history keeps the message. You are
 only [notified](facilitator-and-notifications.md#notifications) when nobody had asked for
-the agent just then, as with Automatic Review; otherwise the command or the board shows
+the agent just then, as with Automatic Review or a queued item; otherwise the command or the board shows
 it.
 
 To notice such a question, every start watches a new agent for five more seconds before
@@ -319,7 +367,9 @@ from. The board shows the state of all of them.
 An item in the [merge queue](review-and-merge.md#one-merge-at-a-time) is merged in the
 session that it belongs to, by the next sync there. If that takes longer than two minutes,
 or the session has ended, the items behind it go first; it keeps its place and follows once
-something syncs in its session.
+something syncs in its session. An item in the [start
+queue](#items-that-start-by-themselves) starts in the session in which you queued it, by the
+same rule, but if that session has ended, another one starts it.
 
 Every session numbers its workspaces, tabs and panes from 1. What an item has in another
 session is therefore left alone: when you finish, cancel, archive, unlink or transfer the

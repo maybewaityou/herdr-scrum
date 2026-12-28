@@ -15,7 +15,8 @@ use crate::herdr::Herdr;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
-    finish_finalize, merge_queue, refresh_item_badges, refresh_workspace_summary, request_merge,
+    finish_finalize, merge_queue, queue, refresh_item_badges, refresh_workspace_summary,
+    request_merge,
 };
 use crate::store::Store;
 
@@ -198,7 +199,7 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 /// This merge may be over, and the next item in the Merge Queue gets its turn. If the
 /// sandbox of the Finalizer keeps it from Herdr, that is up to the next sync.
 fn merge_next(store: &mut Store, herdr: &Herdr, board: &Board, config: &Config, json: bool) {
-    let next = merge_queue::advance(store, herdr, board, config);
+    let next = queue::advance(store, herdr, board, config);
     for warning in &next.warnings {
         eprintln!("warning: {warning}");
     }

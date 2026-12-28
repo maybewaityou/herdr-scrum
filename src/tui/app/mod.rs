@@ -15,8 +15,8 @@ use crate::config::{Config, WorkspaceMode, unsaved_dir};
 use crate::domain::{Board, Message, Status};
 use crate::herdr::Herdr;
 use crate::service::auto_review::{self, Progress};
-use crate::service::merge_queue;
 use crate::service::moves;
+use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
@@ -457,7 +457,7 @@ impl App {
                         format_args!("{error:#}")
                     )),
                 }
-                progress.append(merge_queue::advance(store, &herdr, board, config));
+                progress.append(queue::advance(store, &herdr, board, config));
                 // The cards show what goes well.
                 let notices = progress.notices.iter().filter(|it| it.is_problem());
                 problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
@@ -528,7 +528,17 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
+        match self.store.start_queue(self.board.id) {
+            Ok(queue) => {
+                let queue = queue
+                    .into_iter()
+                    .map(|(_, queued)| (queued.item_id, queued));
+                self.view.queued_starts = queue.collect();
+            }
+            Err(error) => problems.push(status_text!("start queue: {}", error)),
+        }
         problems.extend(self.refresh_round_dialog());
+        self.refresh_start_form();
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
             Err(error) => problems.push(status_text!("check rounds: {}", error)),

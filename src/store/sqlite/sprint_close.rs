@@ -9,6 +9,7 @@ use super::items::{ITEM_COLUMNS, map_item};
 use super::metrics::SprintWork;
 use super::reviews::end_review_visit;
 use super::sprints::map_sprint;
+use super::start_queue::leave_start_queue;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{EventKind, GoalOutcome, Item, Sprint, SprintState, Status};
 
@@ -245,6 +246,7 @@ impl Store {
             if status == Status::Review {
                 end_review_visit(&tx, item_id, &now, "closed by sprint close")?;
             }
+            leave_start_queue(&tx, item_id)?;
             carryover_keys.push(key);
         }
 

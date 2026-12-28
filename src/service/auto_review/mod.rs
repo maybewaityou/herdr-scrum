@@ -26,9 +26,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::boot::is_waiting;
 use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
-use super::merge_queue;
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
+use super::queue;
 use super::refusal::{Refusal, is_cancelled_merge};
 use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
@@ -70,6 +70,8 @@ pub enum Notice {
     Accepting { key: String, tab: String },
     /// Its turn in the Merge Queue has come, and a tab starts its Finalizer.
     Merging { key: String, tab: String },
+    /// Its turn in the Start Queue has come, and a tab starts its agent.
+    Starting { key: String, tab: String },
     /// No tab could be opened. The next sync tries again.
     Waiting {
         key: String,
@@ -127,6 +129,12 @@ impl fmt::Display for Notice {
                     "{key}: its turn to be merged; starting a Finalizer from tab {tab}"
                 )
             }
+            Notice::Starting { key, tab } => {
+                write!(
+                    f,
+                    "{key}: its turn to be started; starting it from tab {tab}"
+                )
+            }
             Notice::Waiting { key, what, reason } => {
                 write!(f, "{key}: the next sync {what} ({reason})")
             }
@@ -135,8 +143,8 @@ impl fmt::Display for Notice {
     }
 }
 
-/// What a sync, a move or a verdict did for the Automatic Reviews and the Merge Queue of
-/// a board. None of them fails because of that.
+/// What a sync, a move or a verdict did for the Automatic Reviews and the queues of a
+/// board. None of them fails because of that.
 #[derive(Debug, Default)]
 pub struct Progress {
     pub notices: Vec<Notice>,
@@ -518,7 +526,7 @@ pub fn fail_merge(
 ) -> anyhow::Result<FailedMerge> {
     let failed = record_failed_merge(store, herdr, board, config, item, token, note, needs_rework);
     let mut failed = failed?;
-    let next = merge_queue::advance(store, herdr, board, config);
+    let next = queue::advance(store, herdr, board, config);
     failed.progress.append(next);
     Ok(failed)
 }
@@ -730,8 +738,9 @@ impl<'a> Conductor<'a> {
     }
 
     /// Whether an accepted item is in the Merge Queue, which takes it from here (see
-    /// [`merge_queue`]), or checks that a human runs have to end first: the Done gate
-    /// would refuse, and what they leave in the checkout may be gone in a moment.
+    /// [`merge_queue`](super::merge_queue)), or checks that a human runs have to end
+    /// first: the Done gate would refuse, and what they leave in the checkout may be gone
+    /// in a moment.
     fn has_to_wait(&self, item: &Item, review: &AutoReview) -> anyhow::Result<bool> {
         if review.step != AutoReviewStep::Accepting {
             return Ok(false);

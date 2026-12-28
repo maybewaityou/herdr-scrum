@@ -84,6 +84,16 @@ pub enum Refusal {
     #[error("the merge of {key} was cancelled while its finalizer started")]
     MergeCancelled { key: String },
 
+    #[error("{key} is not in the start queue")]
+    NotInStartQueue { key: String },
+
+    #[error("the start of {key} was cancelled while its agent started")]
+    StartCancelled { key: String },
+
+    /// One worktree of a repository is created at a time.
+    #[error("another worktree of {repo} is still being created; start the item again later")]
+    WorktreesBusy { repo: String },
+
     #[error("another start is preparing {worktree} at the moment")]
     BeingPrepared { worktree: String },
 
@@ -137,6 +147,11 @@ pub enum Refusal {
 /// has seen to it, and has nothing to be told.
 pub(super) fn is_cancelled_merge(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref(), Some(Refusal::MergeCancelled { .. }))
+}
+
+/// Whether an agent did not start because a human does not want it any more.
+pub fn is_cancelled_start(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(Refusal::StartCancelled { .. }))
 }
 
 /// Refuse what has to reach the agent of `item` if that is in another Herdr session.

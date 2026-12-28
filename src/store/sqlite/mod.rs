@@ -34,6 +34,7 @@ mod rework;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;
+mod start_queue;
 mod transitions;
 mod turns;
 mod upgrade_backup;
@@ -56,6 +57,7 @@ pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprints::{SprintEdit, SprintFilter};
+pub use self::start_queue::NewQueuedStart;
 #[cfg(test)]
 pub use self::test_support::link_in_session;
 
@@ -250,6 +252,7 @@ mod tests {
             include_str!("sprint_close.rs"),
             include_str!("sprint_plan.rs"),
             include_str!("sprints.rs"),
+            include_str!("start_queue.rs"),
             include_str!("transitions.rs"),
             include_str!("turns.rs"),
             include_str!("upgrade_backup.rs"),

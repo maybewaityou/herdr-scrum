@@ -12,7 +12,8 @@ use crate::cli::{
 };
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::follow_up::{print_follow_up, print_recorded};
-use crate::commands::refusal::with_advice;
+use crate::commands::refusal::{with_advice, with_start_advice};
+use crate::commands::start_queue;
 use crate::commands::sync::print_notices;
 use crate::domain::{
     Acceptance, AcceptancePart, Completion, Item, ItemEvent, ItemFinalize, ItemKind, Message,
@@ -37,7 +38,10 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::List(args) => list_items(args, ctx),
         ItemCommand::Show(args) => show_item(args, ctx),
         ItemCommand::Move(args) => move_item(args, ctx),
+        ItemCommand::Start(args) if args.queue => start_queue::queue(args, ctx),
         ItemCommand::Start(args) => start(args, ctx),
+        ItemCommand::Unqueue(args) => start_queue::unqueue(args, ctx),
+        ItemCommand::StartQueued(args) => start_queue::start_queued(args, ctx),
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
         ItemCommand::Check(args) => check(args, ctx),
         ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
@@ -420,6 +424,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let check_round = store.current_check(item.id)?;
     let auto_review = auto_review::current(&store, ctx.config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
+    let queued_start = store.queued_start(&item)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
@@ -445,6 +450,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "auto_review": auto_review,
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
+            "queued_start": queued_start,
             "follow_ups": follow_ups,
             "follow_up_of": origin,
             "dor": dor,
@@ -479,6 +485,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
+    }
+    if let Some(queued) = &queued_start {
+        println!("  start:       {} ({})", queued.standing(), queued.agent);
     }
     if let Some(base) = &item.base_branch {
         println!("  base branch: {base}");
@@ -870,7 +879,8 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (store, board) = open_board(ctx, args.dry_run)?;
-    let items = startable_items(&store, &board, &args.keys, args.force)?;
+    let items =
+        startable_items(&store, &board, &args.keys, args.force).map_err(with_start_advice)?;
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
     options.dry_run = args.dry_run;
     options.force = args.force;
@@ -934,7 +944,7 @@ fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 }
 
-fn print_start(outcome: &StartOutcome) {
+pub(super) fn print_start(outcome: &StartOutcome) {
     if outcome.dry_run {
         println!("dry run for {} (no changes)", outcome.key);
         println!("agent: {}", outcome.agent_name);
@@ -1310,9 +1320,8 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         args.reason.as_deref(),
         own_pane_id().as_deref(),
     )?;
-    for warning in announce(&store, &board, ctx.config, Undelivered::LeaveToSync) {
-        eprintln!("warning: {warning}");
-    }
+    // It makes room for another one.
+    start_queue::go_on(&mut store, &board, ctx.config, args.json);
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, &store, &item, mode);
@@ -1347,6 +1356,7 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let mode = ctx.config.workspace_mode_for(&source_board.slug);
         warn_left_open(&release_items(&herdr, &store, &[source_item], mode));
         refresh_workspace_summary(&herdr, &store, &source_board, mode);
+        start_queue::go_on(&mut store, &source_board, ctx.config, args.json);
     }
 
     if args.json {
@@ -1428,6 +1438,7 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
             item = store.unlink_item(board.id, &item.key)?;
         }
         refresh_workspace_summary(&herdr, &store, &board, mode);
+        start_queue::go_on(&mut store, &board, ctx.config, args.json);
     }
 
     if args.json {
@@ -1448,6 +1459,7 @@ fn depend(args: ItemDependArgs, ctx: Ctx<'_>, add: bool) -> anyhow::Result<()> {
         store.add_dependency(board.id, &args.key, &args.on)?;
     } else {
         store.remove_dependency(board.id, &args.key, &args.on)?;
+        start_queue::go_on(&mut store, &board, ctx.config, args.json);
     }
 
     if args.json {

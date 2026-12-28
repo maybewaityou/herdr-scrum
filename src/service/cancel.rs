@@ -1,10 +1,12 @@
-//! Cancelling the review or the merge that goes on for an item, which stays in Review.
+//! Cancelling what goes on for an item, or waits for its turn: the review or the merge of
+//! one that stays in Review, or the start of one that stays Ready.
 
 use super::auto_review::{self, Progress};
-use super::merge_queue;
 use super::notify::{Undelivered, announce};
+use super::queue;
+use super::refusal::Refusal;
 use crate::config::Config;
-use crate::domain::{Board, ItemFinalize, ItemReview, Message, ReviewState};
+use crate::domain::{Board, ItemFinalize, ItemReview, Message, QueuedStart, ReviewState};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError, TakeOver};
 
@@ -39,7 +41,7 @@ pub fn cancel_review(
         if kept != TakeOver::Nothing {
             let kept = CancelledReview::Kept { kept, approved };
             // It may just have been its turn to be merged.
-            let next = merge_queue::advance(store, &Herdr::new(), board, config);
+            let next = queue::advance(store, &Herdr::new(), board, config);
             return Ok((kept, next));
         }
     }
@@ -58,8 +60,30 @@ pub fn cancel_merge(
     note: Option<&str>,
 ) -> anyhow::Result<(ItemFinalize, Progress)> {
     let cancelled = store.cancel_finalize(board.id, key, note)?;
-    let next = merge_queue::advance(store, &Herdr::new(), board, config);
+    let next = queue::advance(store, &Herdr::new(), board, config);
     Ok((cancelled, next))
+}
+
+/// Take an item out of the Start Queue, also while its agent is being started. It stays
+/// Ready, and the next one gets its place.
+pub fn cancel_start(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+) -> anyhow::Result<(QueuedStart, Progress)> {
+    let item = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    let not_queued = || Refusal::NotInStartQueue {
+        key: item.key.clone(),
+    };
+    let queued = store.queued_start(&item)?.ok_or_else(not_queued)?;
+    if !store.unqueue_start(queued.id, None)? {
+        return Err(not_queued().into());
+    }
+    let next = queue::advance(store, &Herdr::new(), board, config);
+    Ok((queued, next))
 }
 
 /// What follows once a review is cancelled.
@@ -86,19 +110,31 @@ fn settle_review(
     Ok(progress)
 }
 
-/// One review or merge of an item, which the board shows before it is cancelled.
+/// One review or merge of an item, or the start of its agent, which the board shows before
+/// it is cancelled.
 #[derive(Debug, Clone)]
 pub enum Round {
     Review(ItemReview),
     Merge(ItemFinalize),
+    Start(QueuedStart),
 }
 
 impl Round {
-    /// Who does it. Empty for a merge whose turn has not come.
+    /// Who does it, or will. Empty for a merge whose turn has not come.
     pub fn agent(&self) -> &str {
         match self {
             Self::Review(review) => &review.reviewer_agent,
             Self::Merge(finalize) => &finalize.agent,
+            Self::Start(queued) => &queued.agent,
+        }
+    }
+
+    /// Whether the human can go to that agent.
+    pub fn has_agent(&self) -> bool {
+        match self {
+            Self::Review(_) => self.is_open(),
+            Self::Merge(finalize) => finalize.is_pending(),
+            Self::Start(_) => false,
         }
     }
 
@@ -106,20 +142,26 @@ impl Round {
         match self {
             Self::Review(review) => &review.requested_at,
             Self::Merge(finalize) => &finalize.requested_at,
+            Self::Start(queued) => queued.starting_since.as_ref().unwrap_or(&queued.queued_at),
         }
     }
 
-    /// Whether there is something to cancel: also a merge that waits for its turn.
+    /// Whether there is something to cancel: also what waits for its turn.
     pub fn is_open(&self) -> bool {
         match self {
             Self::Review(review) => review.is_pending(),
             Self::Merge(finalize) => finalize.is_open(),
+            Self::Start(queued) => queued.is_open(),
         }
     }
 
-    /// Whether it is a merge that has no Finalizer yet.
+    /// Whether it is a merge that has no Finalizer yet, or a start that waits.
     pub fn is_queued(&self) -> bool {
-        matches!(self, Self::Merge(finalize) if finalize.is_queued())
+        match self {
+            Self::Review(_) => false,
+            Self::Merge(finalize) => finalize.is_queued(),
+            Self::Start(queued) => queued.is_open() && !queued.is_starting(),
+        }
     }
 
     /// How it stands. The UI translates it.
@@ -128,6 +170,7 @@ impl Round {
             Self::Review(review) => Message::new(review.state.label(), []),
             Self::Merge(finalize) if finalize.is_queued() => finalize.standing(),
             Self::Merge(finalize) => Message::new(finalize.state.label(), []),
+            Self::Start(queued) => queued.standing(),
         }
     }
 
@@ -142,6 +185,11 @@ impl Round {
             Self::Merge(finalize) => {
                 if let Some(now) = store.finalize_by_id(finalize.id)? {
                     *finalize = now;
+                }
+            }
+            Self::Start(queued) => {
+                if let Some(now) = store.queued_start_by_id(queued.id)? {
+                    *queued = now;
                 }
             }
         }
@@ -181,7 +229,13 @@ pub fn cancel_round(
         }
         Round::Merge(finalize) => {
             let cancelled = store.cancel_finalize_round(finalize.id, None)?;
-            let next = merge_queue::advance(store, &Herdr::new(), board, config);
+            let next = queue::advance(store, &Herdr::new(), board, config);
+            warnings = next.warnings;
+            cancelled
+        }
+        Round::Start(queued) => {
+            let cancelled = store.unqueue_start(queued.id, None)?;
+            let next = queue::advance(store, &Herdr::new(), board, config);
             warnings = next.warnings;
             cancelled
         }

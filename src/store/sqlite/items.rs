@@ -12,9 +12,12 @@ use super::merge_queue::archive_queued;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
 use super::sprints::SprintFilter;
+use super::start_queue::{fail_dependents, leave_start_queue};
 use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{BlockedBy, DomainError, EventKind, Item, ItemKind, NewItem, Status};
+use crate::domain::{
+    BlockedBy, DomainError, EventKind, Item, ItemKind, NewItem, QueuedStart, Status,
+};
 
 pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
@@ -582,6 +585,8 @@ impl Store {
                 ],
             )?;
             archive_queued(&tx, source.id)?;
+            leave_start_queue(&tx, source.id)?;
+            fail_dependents(&tx, &source, QueuedStart::TRANSFERRED)?;
         }
         tx.commit()?;
 
@@ -712,6 +717,8 @@ impl Store {
             params![item.id, now, format!("from {}", item.status.as_str())],
         )?;
         archive_queued(&tx, item.id)?;
+        leave_start_queue(&tx, item.id)?;
+        fail_dependents(&tx, &item, QueuedStart::ARCHIVED)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))

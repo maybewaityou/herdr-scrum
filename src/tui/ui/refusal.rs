@@ -59,6 +59,16 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             key,
             keymap.label(KeyAction::Done)
         ),
+        StoreError::WaitsToBeStarted { key, .. } => status_text!(
+            "{} is in the start queue already; press {} to take it out of the queue",
+            key,
+            keymap.label(KeyAction::Start)
+        ),
+        StoreError::BeingStarted(key) => status_text!(
+            "another process is starting the agent of {}; press {} to cancel that",
+            key,
+            keymap.label(KeyAction::Start)
+        ),
         StoreError::ReviewAlreadyPending(key) | StoreError::PendingReviewBlocksFinalize(key) => {
             status_text!(
                 "{} is being reviewed already; wait for the verdict, \
@@ -103,6 +113,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::AutoReviewOver(_) | StoreError::OpenDependencies(_) => return None,
         // `Refusal::MergeCancelled` says it.
         StoreError::LeftMergeQueue(_) => return None,
+        // `Refusal::StartCancelled` says it.
+        StoreError::LeftStartQueue(_) => return None,
         // The verdict of a Reviewer or the result of a Finalizer.
         StoreError::ReviewNotFound(_)
         | StoreError::ReviewTokenMismatch(_)
@@ -267,6 +279,16 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             "the merge of {} was cancelled while its finalizer started",
             key
         ),
+        Refusal::NotInStartQueue { key } => {
+            status_text!("{} is not in the start queue any more", key)
+        }
+        Refusal::StartCancelled { key } => {
+            status_text!("the start of {} was cancelled while its agent started", key)
+        }
+        Refusal::WorktreesBusy { repo } => status_text!(
+            "another worktree is still being created; start the item again later: {}",
+            repo
+        ),
         Refusal::BeingPrepared { worktree } => {
             status_text!("another start is preparing the worktree now: {}", worktree)
         }
@@ -423,6 +445,21 @@ mod tests {
                 Refusal::MergeCancelled { key: key() },
                 "the merge of S-1 was cancelled while its finalizer started",
                 "S-1 的合并在收尾 Agent 启动期间被取消",
+            ),
+            (
+                Refusal::NotInStartQueue { key: key() },
+                "S-1 is not in the start queue any more",
+                "S-1 已经不在启动队列里",
+            ),
+            (
+                Refusal::StartCancelled { key: key() },
+                "the start of S-1 was cancelled while its agent started",
+                "S-1 的启动在 Agent 启动期间被取消",
+            ),
+            (
+                Refusal::WorktreesBusy { repo: repo() },
+                "another worktree is still being created; start the item again later: /demo",
+                "另一个 worktree 还在创建；请稍后重新启动这个工作项：/demo",
             ),
             (
                 Refusal::BeingPrepared { worktree: repo() },

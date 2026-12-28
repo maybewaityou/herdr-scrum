@@ -1,15 +1,12 @@
 //! The Merge Queue: a board merges one item at a time (ADR 0003).
 //!
 //! An item that was accepted while another one is merged waits in the database
-//! ([`Store::queue_finalize`]). No process watches over the queue. Whoever ends a merge,
-//! moves an item or syncs calls [`advance`], which finds out whose turn it is. Starting a
-//! Finalizer takes a while, and the process that has ended the last merge often runs in a
-//! tab that is about to be closed, so a tab of its own does that, by `item finalize
-//! continue` ([`run_turn`]). As with Automatic Review, an agent's sandbox may keep it from
-//! Herdr, and the next sync goes on then.
+//! ([`Store::queue_finalize`]). [`advance`] finds out whose turn it is, see
+//! [`queue`](super::queue). A tab then starts the Finalizer, by `item finalize continue`
+//! ([`run_turn`]). As with Automatic Review, an agent's sandbox may keep it from Herdr, and
+//! the next sync goes on then.
 
-use std::io::{ErrorKind, Write};
-use std::os::unix::net::UnixStream;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::anyhow;
@@ -18,6 +15,7 @@ use super::auto_review::tab::{self, Alive};
 use super::auto_review::{self, Notice, Progress};
 use super::finalize::{FinalizeOptions, start_queued};
 use super::notify::{Undelivered, announce};
+use super::queue::{self, has_ended, is_awaited, is_gone};
 use super::refusal::{Refusal, is_cancelled_merge};
 use super::start::{create_side_tab, item_label};
 use crate::config::Config;
@@ -35,10 +33,13 @@ pub(super) fn is_starting(store: &Store, round: i64) -> bool {
     Alive::is_held(store, &lock_name(round))
 }
 
-/// Have the next item merged, if it is anybody's turn. Everything that may have ended a
-/// merge calls this, and so does every sync, after it has taken down which Finalizers
-/// have stopped.
-pub fn advance(store: &mut Store, herdr: &Herdr, board: &Board, config: &Config) -> Progress {
+/// Have the next item merged, if it is anybody's turn.
+pub(super) fn advance(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+) -> Progress {
     let mut progress = Progress::default();
     if let Err(error) = try_advance(store, herdr, board, config, &mut progress) {
         progress.warnings.push(format!("Merge Queue: {error:#}"));
@@ -73,7 +74,8 @@ fn try_advance(
             return Ok(());
         }
         if let Some(socket) = store.other_session_of_item(round.item_id)? {
-            if is_left_to(store, herdr, round, &socket)? {
+            let is_due = || store.merge_is_due(round.id);
+            if !has_ended(herdr, &socket) && is_awaited(round.due_at.as_deref(), is_due)? {
                 return Ok(());
             }
             continue;
@@ -103,9 +105,7 @@ fn end_interrupted(
     round: &ItemFinalize,
 ) -> anyhow::Result<()> {
     let lock = lock_name(round.id);
-    let is_gone = round.is_starting()
-        && (Alive::was_killed(store, &lock)
-            || (tab::is_overdue(round.opened_at.as_deref()) && !Alive::is_held(store, &lock)));
+    let is_gone = round.is_starting() && is_gone(store, &lock, round.opened_at.as_deref());
     // It may have ended just now, and well: the Finalizer is at work then.
     let round = store.finalize_by_id(round.id)?;
     let Some(round) = round.filter(|round| is_gone && round.is_starting()) else {
@@ -125,37 +125,6 @@ fn end_interrupted(
         None => store.fail_to_start(round.id, ItemFinalize::NOT_STARTED)?,
     }
     Ok(())
-}
-
-/// Whether to wait until the Herdr session on `socket` starts the Finalizer of one of its
-/// items, whose turn it is. It does so with its next sync. That may take long if nothing
-/// happens over there, so it does not keep the others waiting forever.
-fn is_left_to(
-    store: &Store,
-    herdr: &Herdr,
-    round: &ItemFinalize,
-    socket: &str,
-) -> anyhow::Result<bool> {
-    if has_ended(herdr, socket) {
-        return Ok(false);
-    }
-    if round.due_at.is_none() {
-        store.merge_is_due(round.id)?;
-        return Ok(true);
-    }
-    Ok(!tab::is_overdue(round.due_at.as_deref()))
-}
-
-/// Whether nothing listens on `socket` any more, so that the agents of that Herdr session
-/// are gone. A sandbox may hide the socket; it also hides the one of this session then.
-fn has_ended(herdr: &Herdr, socket: &str) -> bool {
-    let refused = UnixStream::connect(socket).err().is_some_and(|error| {
-        matches!(
-            error.kind(),
-            ErrorKind::NotFound | ErrorKind::ConnectionRefused
-        )
-    });
-    refused && herdr.workspaces().is_ok()
 }
 
 /// Open a tab that starts the Finalizer of an item whose turn it is. `None` when another
@@ -223,7 +192,7 @@ pub fn run_turn(
     if let Err(error) = take_turn(store, board, config, key, id, out) {
         let _ = writeln!(out, "{key} is not being merged: {error:#}");
     }
-    let next = advance(store, &Herdr::new(), board, config);
+    let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
         let _ = writeln!(out, "{notice}");
     }

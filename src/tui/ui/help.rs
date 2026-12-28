@@ -275,7 +275,7 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 (
                     "{}",
                     &[Start],
-                    "start Ready item (or marked items), one agent each",
+                    "start Ready item (or marked items) or queue it",
                 ),
                 ("{}", &[Prompt], "prompt the item's linked agent"),
                 ("{}", &[Focus], "jump to the item's agent, tab or worktree"),
@@ -292,8 +292,8 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "mark Done (human confirm; runs finalize when configured)",
                 ),
                 (
-                    "{} / {}",
-                    &[Review, Done],
+                    "{} / {} / {}",
+                    &[Start, Review, Done],
                     "once it is under way or queued: see or cancel it",
                 ),
                 (

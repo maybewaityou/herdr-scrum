@@ -8,12 +8,12 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Cell, List, ListItem, ListState, Padding, Paragraph, Row, Table,
 };
 
-use super::i18n::{fill, tr};
-use super::theme::{cyan, gray, muted_text};
+use super::i18n::{fill, tr, translate};
+use super::theme::{cyan, gray, green, muted_text};
 use super::wrap::wrapped;
 use super::{
-    active_style, active_text, centered_rect_fixed, clear_popup, discard_question, keep_in_range,
-    max_scroll,
+    active_style, active_text, centered_rect_fixed, clear_popup, discard_question, fit_line,
+    keep_in_range, max_scroll, padded,
 };
 use crate::tui::app::{
     Dropdown, LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
@@ -198,8 +198,24 @@ pub(super) fn draw_dropdown(frame: &mut Frame, dropdown: &Dropdown, area: Rect) 
 }
 
 pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
-    let width = area.width.saturating_sub(40).min(70);
-    let popup = centered_rect_fixed(width, 7, area);
+    const FIELDS: u16 = 4;
+    // What the items wait for needs more room than the fields.
+    let margin = if form.plan.len() > 1 || form.only_queues() {
+        4
+    } else {
+        40
+    };
+    let width = area.width.saturating_sub(margin).min(70);
+    let plan = start_plan_lines(
+        form,
+        usize::from(width.saturating_sub(2)),
+        // With the frame, the button and a blank line.
+        usize::from(area.height.saturating_sub(FIELDS + 4)),
+    );
+    let plan_height = u16::try_from(plan.len()).unwrap_or(u16::MAX);
+    let gap = u16::from(plan_height > 0);
+    let height = plan_height.saturating_add(gap + FIELDS + 3);
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
     let keys = form.item_keys.join(", ");
     let block = Block::default()
         .borders(Borders::ALL)
@@ -221,8 +237,14 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(4), Constraint::Length(1)])
+        .constraints([
+            Constraint::Length(plan_height),
+            Constraint::Length(gap),
+            Constraint::Length(FIELDS),
+            Constraint::Length(1),
+        ])
         .split(inner);
+    frame.render_widget(Paragraph::new(plan), chunks[0]);
 
     let agent_value = if form.field == StartField::Agent {
         format!("{} ▾", form.agent_kind)
@@ -244,14 +266,49 @@ pub(super) fn draw_start_form(frame: &mut Frame, form: &StartForm, area: Rect) {
     let table = Table::new(rows, [Constraint::Length(10), Constraint::Min(0)])
         .header(form_header())
         .column_spacing(2);
-    frame.render_widget(table, chunks[0]);
+    frame.render_widget(table, chunks[2]);
 
     let button_style = if form.field == StartField::Start {
         active_style()
     } else {
         Style::default().fg(gray())
     };
-    draw_button(frame, tr("[ Start ]"), button_style, chunks[1]);
+    let button = if form.only_queues() {
+        "[ Queue ]"
+    } else {
+        "[ Start ]"
+    };
+    draw_button(frame, tr(button), button_style, chunks[3]);
+}
+
+/// Which items start now and what the others wait for, in at most `room` lines. A single
+/// item that just starts needs no explanation.
+fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'static>> {
+    if let [(_, only)] = &form.plan[..]
+        && only.is_starting()
+    {
+        return Vec::new();
+    }
+    let key_width = form.plan.iter().map(|(key, _)| key.len()).max();
+    let mut lines = Vec::with_capacity(form.plan.len());
+    for (key, queued) in &form.plan {
+        let key = padded(key, key_width.unwrap_or_default());
+        let color = if queued.is_starting() {
+            green()
+        } else {
+            gray()
+        };
+        let outlook = Span::styled(translate(&queued.outlook()), Style::default().fg(color));
+        let line = Line::from(vec![Span::raw(format!("{key}  ")), outlook]);
+        lines.push(fit_line(line, width));
+    }
+    if lines.len() > room {
+        let shown = room.saturating_sub(1);
+        let more = (lines.len() - shown).to_string();
+        lines.truncate(shown);
+        lines.push(Line::from(fill("… {} more", &[more])));
+    }
+    lines
 }
 
 pub(super) fn draw_link_form(frame: &mut Frame, form: &LinkForm, asks: bool, area: Rect) {
@@ -571,12 +628,11 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::tui::app::DropdownTarget;
-
+    use crate::domain::QueuedStart;
     use crate::tui::app::{
-        BoardView, Dropdown, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm,
-        RenameForm, ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm,
-        SprintMode, StartField, StartForm, StartMode,
+        BoardView, Dropdown, DropdownTarget, LinkForm, NewItemField, NewItemForm, NoteAction,
+        NoteForm, PromptForm, RenameForm, ReworkForm, SprintEditField, SprintEditForm, SprintField,
+        SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::ui::draw;
     use crate::tui::ui::test_support::*;
@@ -608,11 +664,71 @@ mod tests {
             dry_run: true,
             field: StartField::DryRun,
             mode: StartMode::Start,
+            plan: Vec::new(),
         });
 
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn the_start_form_says_what_starts_now_and_what_waits() {
+        const WIDTH: u16 = 80;
+        let screen = |plan: Vec<(String, QueuedStart)>, height| {
+            let backend = TestBackend::new(WIDTH, height);
+            let mut terminal = Terminal::new(backend).expect("terminal");
+            let mut view = sample_view();
+            view.start_form = Some(StartForm {
+                item_keys: plan.iter().map(|(key, _)| key.clone()).collect(),
+                agent_kind: "claude".to_string(),
+                dry_run: false,
+                field: StartField::Start,
+                mode: StartMode::Start,
+                plan,
+            });
+            terminal.draw(|frame| draw(frame, &view)).expect("draw");
+            let cells = terminal.backend().buffer().content();
+            let rows = cells.chunks(usize::from(WIDTH));
+            rows.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        let plan = |key: &str, queued| (key.to_string(), queued);
+
+        let mixed = screen(
+            vec![
+                plan("S-1", starting(1)),
+                plan("S-12", queued_start(2, &["S-1", "S-3"], 0)),
+                plan("S-4", queued_start(3, &[], 1)),
+            ],
+            40,
+        );
+        let at = mixed
+            .iter()
+            .position(|row| row.contains("S-1   starts now"));
+        let at = at.unwrap_or_else(|| panic!("{mixed:#?}"));
+        assert!(
+            mixed[at + 1].contains("S-12  waits for S-1, S-3"),
+            "{mixed:#?}"
+        );
+        let last = "S-4   waits until In Progress has room, 1 ahead";
+        assert!(mixed[at + 2].contains(last), "{mixed:#?}");
+        assert!(mixed.concat().contains("[ Start ]"), "{mixed:#?}");
+
+        // A single item that just starts needs no explanation.
+        let single = screen(vec![plan("S-1", starting(1))], 40).concat();
+        assert!(!single.contains("starts now"), "{single}");
+        assert!(single.contains("[ Start ]"), "{single}");
+
+        let waits = screen(vec![plan("S-1", queued_start(1, &["S-2"], 0))], 40).concat();
+        assert!(waits.contains("waits for S-2"), "{waits}");
+        assert!(waits.contains("[ Queue ]"), "{waits}");
+
+        // More than fit leave the form usable.
+        let many = (1..=30).map(|id| plan(&format!("S-{id}"), queued_start(id, &["S-99"], 0)));
+        let many = screen(many.collect(), 24).concat();
+        assert!(many.contains("more"), "{many}");
+        assert!(many.contains("[ Queue ]"), "{many}");
     }
 
     #[test]
@@ -827,6 +943,7 @@ mod tests {
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,
+            plan: Vec::new(),
         });
         // The form holds `claude` while the cursor sits on another kind, so
         // the current value needs its own marker.

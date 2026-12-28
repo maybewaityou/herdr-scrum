@@ -114,6 +114,9 @@ herdr-scrum item start S-1 --agent claude --dry-run
 herdr-scrum item start S-1 --agent claude
 # Start several items at once, one agent each
 herdr-scrum item start S-1 S-2 S-3
+# Start now what can start, and the rest once its dependencies are Done and there is room
+herdr-scrum item start S-1 S-2 S-3 --queue
+herdr-scrum item unqueue S-3            # it stays Ready
 # Native agent args go after `--`; repeat --agent-arg for more than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
@@ -252,7 +255,9 @@ same, except in Done, which the board sorts by completion time.
 
 `item depend` records a static blocker relationship between two items. Moving an item to
 In Progress or starting it is refused while any blocker is not Done or Cancelled;
-`--force` overrides the guard in the CLI. You can still accept such an item;
+`--force` overrides the guard in the CLI, and a [queued
+start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done. You
+can still accept such an item;
 [Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you. `item
 list --ready` shows Ready items whose blockers are all finished. Self-dependencies,
 duplicate edges and cycles are rejected. This is separate from the runtime `Blocked`

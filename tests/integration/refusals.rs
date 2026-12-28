@@ -38,16 +38,22 @@ fn open_dependencies() {
     board.ok(&["item", "depend", "S-1", "--on", "S-2"]);
     let error = "S-1 is blocked by S-2; finish those first or pass --force";
 
+    let hint = "`item start --queue` starts an item with open dependencies by itself once \
+                they are Done";
+
     for args in [
         &["item", "move", "S-1", "in-progress"][..],
         &["item", "move", "--to", "in-progress", "--key", "S-1"],
-        &["item", "start", "S-1"],
     ] {
         assert_eq!(refused(&board, args), error);
     }
     assert_eq!(
+        refused(&board, &["item", "start", "S-1"]),
+        format!("{error}\n{hint}")
+    );
+    assert_eq!(
         refused(&board, &["item", "start", "S-1", "S-2"]),
-        format!("{error}\nS-2 is Backlog; move it to Ready before starting")
+        format!("{error}\nS-2 is Backlog; move it to Ready before starting\n{hint}")
     );
 
     board.ok(&["item", "move", "S-1", "in-progress", "--force"]);

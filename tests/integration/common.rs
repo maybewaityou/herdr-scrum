@@ -107,6 +107,41 @@ focus() {
   printf '{"id":"cli:%s:focus","result":{"type":"%s_info"}}\n' "$1" "$1"
 }
 
+# With the directory $state/checkouts, every branch has a checkout of its own. A file in
+# there has the path, the branch, the workspace and the label of each. While one is being
+# created, Git may fail to create or to read another one, and here it always does.
+checkout_json() { # WORKSPACE PATH BRANCH LABEL
+  printf '{"path":"%s","branch":"%s","label":"%s","open_workspace_id":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}' "$2" "$3" "$4" "$1"
+}
+if [ "$1" = worktree ] && [ -d "$state/checkouts" ]; then
+  if [ "$2" = create ] && ! mkdir "$state/creating" 2>/dev/null; then
+    echo '{"error":{"code":"worktree_failed","message":"fatal: failed to read .git/worktrees/other/commondir: Undefined error: 0"}}' >&2
+    exit 1
+  fi
+  if [ "$2" = create ]; then
+    sleep 0.1
+    branch=$(flag_value --branch "$@")
+    number=$(($(ls "$state/checkouts" | wc -l) + 1))
+    base=$(flag_value --base "$@")
+    git -C "$(flag_value --cwd "$@")" worktree add --quiet -b "$branch" "$state/wt/$number" "${base:-HEAD}" >&2 || exit 1
+    printf '%s\n' "$state/wt/$number" "$branch" "w1$number" "$(flag_value --label "$@")" > "$state/checkouts/$number"
+    rmdir "$state/creating"
+  fi
+  all=""
+  for file in "$state"/checkouts/*; do
+    [ -f "$file" ] || continue
+    { read -r path; read -r known; read -r ws; read -r label; } < "$file"
+    entry=$(checkout_json "$ws" "$path" "$known" "$label")
+    all="${all:+$all,}$entry"
+    if [ "$known" = "$(flag_value --branch "$@")" ] || [ "$path" = "$(flag_value --path "$@")" ]; then
+      printf '{"id":"cli:worktree","result":{"type":"worktree_created","workspace":{"workspace_id":"%s","label":"demo"},"tab":{"tab_id":"%s:t1","workspace_id":"%s"},"root_pane":{"pane_id":"%s:p1","tab_id":"%s:t1"},"worktree":%s}}\n' "$ws" "$ws" "$ws" "$ws" "$ws" "$entry"
+      exit 0
+    fi
+  done
+  printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s]}}\n' "$all"
+  exit 0
+fi
+
 case "$1" in
   --version)
     echo 'herdr 0.9.5'

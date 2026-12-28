@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::herdr::{Herdr, PluginEvent};
 use crate::service::auto_review;
 use crate::service::{
-    Undelivered, announce, boards_of_agent, merge_queue, refresh_changed_badges,
+    Undelivered, announce, boards_of_agent, queue, refresh_changed_badges,
     refresh_workspace_summary, sync_agents,
 };
 use crate::store::Store;
@@ -52,7 +52,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
             // sandbox that keeps it from Herdr.
             let mut progress =
                 auto_review::advance(&mut store, &herdr, board, config, &sync.updates)?;
-            progress.append(merge_queue::advance(&mut store, &herdr, board, config));
+            progress.append(queue::advance(&mut store, &herdr, board, config));
             print_notices(&progress.notices, label, false);
             let undelivered = announce(&store, board, config, Undelivered::Drop);
             for warning in progress.warnings.iter().chain(&undelivered) {

@@ -1,6 +1,6 @@
 # Automation runs between start and acceptance
 
-> **Superseded in part by [ADR 0003](0003-an-approval-can-accept-and-merge.md)** (2026-12-27). A board can now accept what the Reviewer approves without a human. That replaces the second half of the rejected "Full autopilot" and the first consequence below, and acceptance is a human decision only where `review.auto_done` is off. Everything else still holds, above all that nothing starts the next Ready item.
+> **Superseded in part by [ADR 0003](0003-an-approval-can-accept-and-merge.md)** (2026-12-27). A board can now accept what the Reviewer approves without a human. That replaces the second half of the rejected "Full autopilot" and the first consequence below, and acceptance is a human decision only where `review.auto_done` is off. Everything else still holds, above all that nothing starts the next Ready item. [ADR 0004](0004-queued-items-start-by-themselves.md) (also 2026-12-27) does not change that: it starts only items that a human has queued, once their dependencies are Done and there is room.
 
 Once a human has started an item, the board may act on its own until a human accepts it. **Automatic Review** checks an item that reaches Review, has a **Reviewer** judge it, and returns it for **Rework** a limited number of times. Starting an item and accepting it into Done stay human decisions. This policy belongs to the review settings, not to the **Facilitator**, so [ADR 0001](0001-facilitator-never-decides.md) still holds: the Facilitator never changes an item's status.
 

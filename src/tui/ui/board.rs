@@ -576,6 +576,16 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         };
         states.push(("", translate(&finalize.standing()), color));
     }
+    // While this board starts it, the operation below says how far that is.
+    let queued = view.queued_starts.get(&item.id);
+    if let Some(queued) = queued.filter(|_| !view.pending.contains_key(&item.key)) {
+        let color = if queued.is_starting() {
+            yellow()
+        } else {
+            gray()
+        };
+        states.push(("", translate(&queued.standing()), color));
+    }
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
     if let Some(pending) = view.pending.get(&item.key) {
@@ -1432,6 +1442,36 @@ pub(super) mod tests {
             assert_eq!(translated, chinese.replace(' ', ""));
             TEST_LOCALE.set(Some(Locale::En));
         }
+    }
+
+    #[test]
+    fn a_card_says_what_its_item_waits_for_before_it_starts() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Ready;
+        for (queued, english, chinese) in [
+            (
+                queued_start(1, &["S-2", "S-3"], 1),
+                "queued to start · waits for S-2, S-3",
+                "排队等待启动 · 等 S-2, S-3",
+            ),
+            (
+                queued_start(1, &[], 1),
+                "queued to start · waits for room, 1 ahead",
+                "排队等待启动 · 等空位，前面 1 项",
+            ),
+            (starting(1), "starting its agent", "正在启动 Agent"),
+        ] {
+            view.queued_starts.insert(1, queued);
+            assert_eq!(states(&view), [format!("    {english}")]);
+            TEST_LOCALE.set(Some(Locale::Zh));
+            let translated = states(&view).concat().replace(' ', "");
+            assert_eq!(translated, chinese.replace(' ', ""));
+            TEST_LOCALE.set(Some(Locale::En));
+        }
+        // This board starts it, and knows more.
+        view.pending
+            .insert("S-1".to_string(), SpawnKind::Start.into());
+        assert_eq!(states(&view), ["    starting…"]);
     }
 
     #[test]

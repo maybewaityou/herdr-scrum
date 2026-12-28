@@ -1,0 +1,345 @@
+//! The Start Queue: Ready items whose agent is started once that is possible (ADR 0004).
+//!
+//! A human puts them there ([`queue_starts`]). Those whose turn it is at once are started
+//! by the process that queued them ([`start_claimed`]). The others wait in the database
+//! until [`advance`] finds that their dependencies are Done and In Progress has room, see
+//! [`queue`](super::queue). A tab then starts the agent, by `item start-queued`
+//! ([`run_turn`]).
+//!
+//! Nothing is tried twice. An item whose agent does not start leaves the queue, and the
+//! human hears why.
+
+use std::io::Write;
+use std::path::Path;
+
+use super::PreparationStep;
+use super::auto_review::tab::{self, Alive};
+use super::auto_review::{Notice, Progress};
+use super::notify::{Undelivered, announce};
+use super::queue::{self, has_ended, is_awaited, is_gone};
+use super::refusal::{Refusal, is_cancelled_start};
+use super::start::{
+    StartOptions, StartOutcome, StartUpdate, create_side_tab, default_agent_kind, guard_start,
+    item_label, load_items, start_each, start_queued,
+};
+use crate::config::{self, Config};
+use crate::domain::{Board, Item, QueuedStart, Status};
+use crate::herdr::Herdr;
+use crate::store::{NewQueuedStart, Store, StoreError};
+
+/// Name of the lock that shows that some process starts the agent of an entry.
+fn lock_name(id: i64) -> String {
+    format!("start-{id}")
+}
+
+/// Whether the process that starts the agent of an entry exists.
+pub(super) fn is_starting(store: &Store, id: i64) -> bool {
+    Alive::is_held(store, &lock_name(id))
+}
+
+/// The agent that a human wants for the items they queue.
+#[derive(Debug, Clone)]
+pub struct QueuedAgent {
+    pub kind: String,
+    /// Instead of those in the settings.
+    pub args: Option<Vec<String>>,
+}
+
+impl QueuedAgent {
+    /// The agent `kind`, or the one that the settings name now.
+    pub fn from_config(config: &Config, kind: Option<String>) -> Self {
+        Self {
+            kind: default_agent_kind(config, kind),
+            args: None,
+        }
+    }
+}
+
+/// Put Ready items into the Start Queue, in the order of the `keys`: all of them, or none
+/// if one may not be started at all. The error is [`NotStartable`](super::NotStartable)
+/// then, with every such item.
+///
+/// Those that [are starting](QueuedStart::is_starting) do not have to wait. The caller has
+/// to go on with [`start_claimed`].
+pub fn queue_starts(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    agent: &QueuedAgent,
+) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
+    guard_queueable(store, board, keys)?;
+    Ok(store.queue_starts(board.id, keys, request(config, agent))?)
+}
+
+/// What [`queue_starts`] would do at the moment, without doing it.
+pub fn preview_starts(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    agent: &QueuedAgent,
+) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
+    guard_queueable(store, board, keys)?;
+    Ok(store.preview_starts(board.id, keys, request(config, agent))?)
+}
+
+fn request<'a>(config: &Config, agent: &'a QueuedAgent) -> NewQueuedStart<'a> {
+    NewQueuedStart {
+        agent: &agent.kind,
+        agent_args: agent.args.as_deref(),
+        limit: limit(config),
+    }
+}
+
+/// How many items may be In Progress before the queue waits.
+fn limit(config: &Config) -> Option<u32> {
+    config.wip_limits.limit_for(Status::InProgress)
+}
+
+fn guard_queueable(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
+    load_items(store, board, keys, |item| {
+        // Waiting for the dependencies is what the queue is for.
+        guard_start(store, board, item, true)?;
+        Ok(store.guard_start_not_queued(item)?)
+    })?;
+    Ok(())
+}
+
+/// Start the agents of those `items` whose turn it is, which this process has just queued,
+/// all at the same time. `report` works as with [`start_items`](super::start_items).
+pub fn start_claimed(
+    board: &Board,
+    config: &Config,
+    items: &[(Item, QueuedStart)],
+    report: impl FnMut(&str, StartUpdate),
+) {
+    let turns: Vec<(&str, &(Item, QueuedStart))> = items
+        .iter()
+        .filter(|(_, queued)| queued.is_starting())
+        .map(|turn| (turn.0.key.as_str(), turn))
+        .collect();
+    let start = |store: &mut Store,
+                 (item, queued): &(Item, QueuedStart),
+                 report: &mut dyn FnMut(PreparationStep)| {
+        let _alive = Alive::hold_in_turn(store, &lock_name(queued.id))?
+            .ok_or_else(|| StoreError::BeingStarted(item.key.clone()))?;
+        take_turn(store, board, config, item, queued, report)
+    };
+    start_each(&turns, start, report);
+}
+
+/// Have the next items started, if it is their turn.
+pub(super) fn advance(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+) -> Progress {
+    let mut progress = Progress::default();
+    if let Err(error) = try_advance(store, herdr, board, config, &mut progress) {
+        progress.warnings.push(format!("Start Queue: {error:#}"));
+    }
+    progress
+}
+
+fn try_advance(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    progress: &mut Progress,
+) -> anyhow::Result<()> {
+    for (_, queued) in store.start_queue(board.id)? {
+        end_interrupted(store, board, &queued)?;
+    }
+    let limit = limit(config);
+    // Places for items that another Herdr session is about to start.
+    let mut reserved = 0;
+    for (key, queued) in store.start_queue(board.id)? {
+        if queued.is_starting() || queued.has_open_dependencies() {
+            continue;
+        }
+        if !store.has_room(board.id, limit, reserved)? {
+            return Ok(());
+        }
+        let socket = queued.herdr_socket.as_str();
+        // Nobody else starts what was queued in a session that is gone.
+        if Path::new(socket) != config::socket_path() && !has_ended(herdr, socket) {
+            let is_due = || store.start_is_due(queued.id);
+            reserved += u32::from(is_awaited(queued.due_at.as_deref(), is_due)?);
+            continue;
+        }
+        let Some(item) = store.get_item(board.id, &key)? else {
+            continue;
+        };
+        if !store.claim_start(board.id, queued.id, limit, reserved)? {
+            continue;
+        }
+        progress
+            .notices
+            .extend(launch(store, herdr, board, &item, &queued)?);
+    }
+    Ok(())
+}
+
+/// Leave an item to the human if the process that was starting its agent is gone.
+fn end_interrupted(store: &mut Store, board: &Board, queued: &QueuedStart) -> anyhow::Result<()> {
+    let lock = lock_name(queued.id);
+    if !queued.is_starting() || !is_gone(store, &lock, queued.starting_since.as_deref()) {
+        return Ok(());
+    }
+    // It may have ended just now, and well: the entry is over then.
+    let queue = store.start_queue(board.id)?;
+    let is_open = |(_, now): &(String, QueuedStart)| now.id == queued.id && now.is_starting();
+    if queue.iter().any(is_open) {
+        Alive::forget(store, &lock);
+        store.fail_queued_start(queued.id, QueuedStart::INTERRUPTED)?;
+    }
+    Ok(())
+}
+
+/// Open a tab that starts the agent of an item which this process has claimed.
+fn launch(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    queued: &QueuedStart,
+) -> anyhow::Result<Option<Notice>> {
+    let repo = match repository(board) {
+        Ok(repo) => repo,
+        // Waiting does not help.
+        Err(refusal) => {
+            store.fail_queued_start(queued.id, &refusal.to_string())?;
+            return Ok(None);
+        }
+    };
+    let key = item.key.clone();
+    Ok(Some(
+        match open_tab(store, herdr, board, item, queued, repo) {
+            Ok(tab) => Notice::Starting { key, tab },
+            Err(error) => {
+                store.clear_queued_start_tab(queued.id)?;
+                store.release_start(queued.id)?;
+                let (what, reason) = ("starts it", format!("{error:#}"));
+                Notice::Waiting { key, what, reason }
+            }
+        },
+    ))
+}
+
+fn repository(board: &Board) -> Result<&Path, Refusal> {
+    let repo = board.repo_root.as_deref().ok_or(Refusal::NoRepository {
+        board: board.slug.clone(),
+    })?;
+    let path = Path::new(repo);
+    if !path.is_dir() {
+        let repo = repo.to_string();
+        return Err(Refusal::RepositoryGone { repo });
+    }
+    Ok(path)
+}
+
+fn open_tab(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    queued: &QueuedStart,
+    repo: &Path,
+) -> anyhow::Result<String> {
+    let label = format!("{} · start", item_label(item));
+    let target = create_side_tab(store, herdr, board, item, repo, &label)?;
+    store.set_queued_start_tab(queued.id, &target.workspace_id, target.tab_id.as_deref())?;
+    let command = format!("item start-queued {} --id {}", item.key, queued.id);
+    tab::run(herdr, board, &target, &command)?;
+    Ok(target.tab_id.unwrap_or(target.pane_id))
+}
+
+/// Start the agent of an item whose turn it is: `item start-queued`, which a tab was
+/// opened for.
+pub fn run_turn(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    id: i64,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    // To the end: once it is released, the next sync closes this tab.
+    let _alive = Alive::hold_in_turn(store, &lock_name(id))?
+        .ok_or_else(|| StoreError::BeingStarted(key.to_string()))?;
+    let item = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    let queued = store.queued_start(&item)?;
+    let queued = queued.filter(|queued| queued.id == id && queued.is_starting());
+    // What goes wrong is in the history; the transcript is for whoever watches.
+    match queued {
+        Some(queued) => {
+            let _ = writeln!(out, "\nstarting {} for {key}…", queued.agent);
+            let mut report = |step| {
+                let _ = writeln!(out, "{key}: {step}");
+            };
+            match take_turn(store, board, config, &item, &queued, &mut report) {
+                Ok(started) => {
+                    let _ = writeln!(out, "{} works on {key}", started.agent_name);
+                    let left_open = started.left_open.messages();
+                    let left_open = left_open.iter().map(ToString::to_string);
+                    for warning in started.warning.into_iter().chain(left_open) {
+                        let _ = writeln!(out, "warning: {warning}");
+                    }
+                }
+                Err(error) => {
+                    let _ = writeln!(out, "{key} was not started: {error:#}");
+                }
+            }
+        }
+        None => {
+            let _ = writeln!(out, "{key} is not to be started any more");
+        }
+    }
+    let next = queue::advance(store, &Herdr::new(), board, config);
+    for notice in &next.notices {
+        let _ = writeln!(out, "{notice}");
+    }
+    let undelivered = announce(store, board, config, Undelivered::Drop);
+    for warning in next.warnings.iter().chain(&undelivered) {
+        let _ = writeln!(out, "warning: {warning}");
+    }
+    Ok(())
+}
+
+/// Start the agent of an item that this process has claimed. If that fails, the item
+/// leaves the queue. The caller holds the lock of the entry.
+fn take_turn(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    queued: &QueuedStart,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<StartOutcome> {
+    let options = StartOptions::from_config(config, board, Some(queued.agent.clone()));
+    let started = options.and_then(|mut options| {
+        if let Some(args) = &queued.agent_args {
+            options.agent_args = args.clone();
+        }
+        start_queued(store, board, item, queued.id, &options, report)
+    });
+    let error = match started {
+        Ok(started) => return Ok(started),
+        Err(error) => error,
+    };
+    if is_cancelled_start(&error) {
+        return Err(error);
+    }
+    if let Some(Refusal::OpenDependencies { .. }) = error.downcast_ref() {
+        // One was added or reopened just now. The item waits for it like for the others.
+        store.release_start(queued.id)?;
+    } else {
+        store.fail_queued_start(queued.id, &format!("{error:#}"))?;
+    }
+    Err(error)
+}

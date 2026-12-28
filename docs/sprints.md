@@ -243,7 +243,9 @@ points; you pick the number with `item edit KEY --points N`.
 (story points); `sprint edit --clear-capacity` removes it. Capacity is shown
 by `sprint current` but does not block anything. WIP limits are configured in
 `[wip_limits]`; exceeding them prints a warning on `item move` and in the TUI
-status line, but never blocks the move. Archived items do not count.
+status line, but never blocks the move. Archived items do not count. Only the [start
+queue](working-with-agents.md#items-that-start-by-themselves) keeps to `in_progress`: it
+starts the next item once fewer are In Progress.
 
 ```toml
 [wip_limits]

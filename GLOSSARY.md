@@ -77,6 +77,10 @@ _Avoid_: Auto-merge, auto-done, autopilot
 The accepted items of a **Board** that wait to be merged, in the order in which they were accepted, because the Board merges one item at a time. An item in it stays in Review, but it is not **Your Turn**: its **Finalizer** starts by itself when its turn comes. In Chinese it is 合并队列.
 _Avoid_: Merge train, merge lock, backlog of merges
 
+**Start Queue**:
+The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and In Progress has room. The human puts them there; the program never does. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
+_Avoid_: Autostart, scheduler, backlog of starts
+
 **Check Round**:
 One run of the commands in the Definition of Done for an item in Review, started by **Automatic Review** or by the human. Its results count for the commit that was checked.
 _Avoid_: CI run, build, test run
@@ -86,7 +90,7 @@ The return of an item from Review to In Progress, with the reasons it was not ac
 _Avoid_: Changes requested, retry, reopen
 
 **Your Turn**:
-When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance** or the merge could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
+When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required
 
 ### Facilitation
