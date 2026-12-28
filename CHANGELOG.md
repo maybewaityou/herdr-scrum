@@ -431,6 +431,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   situations that really occur, a defect with real consequences, broken existing behaviour,
   missing evidence, or a dependency on uncommitted changes. Anything smaller goes into the
   note of the approval as a suggestion. With `auto_done` the same bar applies.
+- In `worktree` mode with `[finalize] agent` set, Reviewers no longer return an item because
+  it conflicts with its Base Branch or is behind it. The review brief says that this is no
+  reason to reject: the finalizer merges the Base Branch and resolves conflicts after the
+  acceptance. Such a rejection used up one of the `max_rework` rounds for nothing.
 - The reviewer's brief names the exact range to inspect,
   `git diff <base>...<branch>`, instead of "the branch point".
 - The help (`?`) shows the keys as `[keys]` binds them, and marks an action as `no key` if
