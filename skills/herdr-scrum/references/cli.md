@@ -982,6 +982,9 @@ when the Facilitator is on for a board but nothing runs it.
 
 ## Configuration relevant to agents
 
+[All settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings)
+are in the documentation for the user.
+
 ```toml
 default_board = "demo"        # board used when --board is omitted
 default_sprint_days = 14

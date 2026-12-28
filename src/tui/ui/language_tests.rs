@@ -1169,7 +1169,7 @@ fn drawn(screen: &Screen) -> Vec<Vec<String>> {
 }
 
 /// What stays as it is in Chinese: the names of keys and programs, and the terms that
-/// `README.zh-CN.md` leaves in English too. The names of the agents come on top.
+/// the Chinese pages in `docs/` leave in English too. The names of the agents come on top.
 const KEPT: &[&str] = &[
     "Agent",
     "Backlog",

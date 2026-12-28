@@ -1,0 +1,62 @@
+# 开发
+
+[← README](../README.zh-CN.md) · [English](development.md) | **简体中文**
+
+## 构建与运行
+
+```bash
+cargo build --release
+./target/release/herdr-scrum doctor
+herdr plugin link ~/Projects/herdr-scrum
+herdr plugin action list --plugin maybewaityou.scrum
+```
+
+`herdr plugin link` 不会执行构建命令;请先自行构建二进制文件。
+
+从 Herdr 打开看板,或运行:
+
+```bash
+./target/release/herdr-scrum board
+```
+
+调试构建(`cargo run`)会拒绝打开你的真实看板,因为打开时会迁移数据库 schema。请给它一个临时数据库:
+
+```bash
+T=$(mktemp -d) && mkdir "$T/state" "$T/config"
+HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run -- board
+```
+
+## 目录结构
+
+- `herdr-plugin.toml` — Herdr 插件清单
+- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`)
+- `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
+- `src/domain/` — 看板/工作项/冲刺类型以及状态机
+- `src/store/` — SQLite schema、迁移与仓储层
+- `src/service/` — 启动、编辑和元数据徽章工作流
+- `src/herdr/` — Herdr CLI 的类型化客户端
+- `src/tui/` — ratatui 看板
+- `src/commands/` — CLI 子命令
+- `docs/` — 这些页面(中英文各一份),以及设计的依据:[决策记录](adr)(英文)、[路线图](roadmap.md)和 [Scrum 指南 2020](scrum-guide-2020.zh-CN.md)。术语见 [`GLOSSARY.md`](../GLOSSARY.md)
+
+看板的表单使用 ratatui 的 `Table` 对齐字段、每个下拉框使用 `List`、圆角 `Block` 边框以及居中的 `Create` 按钮。
+
+## 检查
+
+每个改动必须通过的检查、设计规则,以及哪种改动要更新哪一页,见 [`AGENTS.md`](../AGENTS.md)。
+
+`cargo test --test integration docs` 只检查文档:每个链接指向的文件和标题都存在,每一页的中英文结构相同,README 链接到了每一页。
+
+## 发布
+
+本仓库是一个普通的 GitHub 仓库。添加 `herdr-plugin` topic,让 Herdr 市场索引能收录它,然后用户就可以这样安装:
+
+```bash
+herdr plugin install maybewaityou/herdr-scrum --yes
+```
+
+给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 GitHub release,说明取自 CHANGELOG 中该版本的一节。发布不含预编译包,因为 Herdr 从源码构建插件。
+
+## 依赖
+
+`cargo audit` 未发现漏洞或警告。日期与时间处理使用仍在积极维护的 [`jiff`](https://github.com/BurntSushi/jiff) 1.1,此前被 `RUSTSEC-2026-0543` 标记为无人维护的 `chrono` 依赖已被移除。

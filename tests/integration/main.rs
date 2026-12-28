@@ -15,6 +15,7 @@ mod cancel_on_the_board;
 mod command_path;
 mod common;
 mod completion;
+mod docs;
 mod doctor;
 mod dod;
 mod facilitator;

@@ -43,10 +43,28 @@ CI also builds with Rust 1.89, the minimum version, so use only APIs that exist 
 
 | When you change | Also update |
 |---|---|
-| User-visible behaviour | `CHANGELOG.md` under `[Unreleased]`, `README.md` and `README.zh-CN.md` |
+| User-visible behaviour | `CHANGELOG.md` under `[Unreleased]`, and its page in the next table |
 | CLI commands or flags | `skills/herdr-scrum/SKILL.md` and `skills/herdr-scrum/references/cli.md` |
 | TUI text | the Chinese translation in `src/tui/ui/i18n.rs` |
 | Agent briefs | both the English and the Chinese version |
+
+Each fact has one home among the pages for users. Change it there, and link to it from other pages instead of repeating it. Every page exists twice, as `NAME.md` in English and `NAME.zh-CN.md` in Chinese, with the same structure; change both.
+
+| When the change is about | Update |
+|---|---|
+| The board on the screen: header, cards, keys, forms, overlays without a page of their own | `docs/board.md` |
+| Creating, listing, moving, linking or archiving items; choosing a board; import, export, backup | `docs/commands.md`, which also has examples of the commands |
+| Planning, goals, Definition of Ready, timebox, capacity, Sprint Review, Retrospective | `docs/sprints.md` |
+| `standup` and `report`, with their charts on the board | `docs/reports.md` |
+| Starting agents, workspace modes, worktree setup, task briefs, messages, status sync, Herdr sessions | `docs/working-with-agents.md` |
+| What happens from an agent's report to Done: diff, checks, review, Rework, merge, follow-ups | `docs/review-and-merge.md` |
+| Reminders, desktop notifications, the background timer | `docs/facilitator-and-notifications.md` |
+| A setting | the page of its feature, and the table in `docs/configuration.md`; `[ui]` and `[keys]` are explained there |
+| Updating, versions, going back, uninstalling | `docs/updating.md` |
+| Building, layout, publishing | `docs/development.md` |
+| Installing, the first steps, the most used keys and commands, a new page | `README.md` |
+
+`tests/integration/docs.rs` checks the links, the structure of both languages, and that the README and this table name every page.
 
 ## Git
 

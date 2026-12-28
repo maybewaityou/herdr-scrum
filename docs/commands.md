@@ -1,0 +1,342 @@
+# Commands
+
+[← README](../README.md) · **English** | [简体中文](commands.zh-CN.md)
+
+## Choose a board
+
+The global `--board <slug|id>` selects a board; without it you get the board of the
+repository you are in, which is created on first use. Commands that only read, such as
+`item list`, and dry runs create neither a board nor the database.
+
+- Repositories are told apart by their path. Of two with the folder name `api`, the
+  first gets the slug `api` and the next one `api-2`. A name without any ASCII letter
+  or digit, such as a Chinese one, gives `default`, `default-2` and so on, while the
+  board itself shows the name of the folder. `herdr-scrum boards` lists them all, and
+  how each of them stands; so does [`o` on the board](board.md#all-boards).
+- When you move a repository, its board follows, and the first command there says so
+  in one line, also if you select the board with `--board` or `default_board`. It goes
+  by the exact folder name, so a renamed folder gets a new board. An archived board
+  does not follow.
+- `boards` and `doctor` mark the boards whose directory no longer exists.
+
+With `default_board = "my-repo"` in the [configuration](configuration.md), commands
+without `--board` use that board instead, wherever you are.
+
+## Commands by example
+
+Run `herdr-scrum --help` for the full command list.
+
+```bash
+# Board (press ? for the full key binding reference · q quit · hjkl nav ·
+#        y your turn · o all boards · n new · s start · f focus · v review ·
+#        D diff · m move · d done · / filter · r reload)
+herdr-scrum board
+herdr-scrum --board demo board
+
+# Items
+herdr-scrum item new "Fix login timeout" --points 3
+herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
+herdr-scrum item list
+herdr-scrum item list --status review --json
+herdr-scrum item show S-1
+herdr-scrum item move S-1 ready
+herdr-scrum item move S-1 in-progress
+herdr-scrum item move S-1 review
+herdr-scrum item move S-1 review --summary "Added a retry; tests pass"   # Completion Report
+herdr-scrum item move S-1 review --summary-file -   # read the summary from stdin
+herdr-scrum item move S-1 review --summary "..." --follow-up "Uploads above 1 GB are slow"
+herdr-scrum item check S-1              # run the Definition of Done checks in Review
+herdr-scrum item move S-1 done
+herdr-scrum item block S-1 --reason "need API key"
+herdr-scrum item unblock S-1
+
+# Independent agent review (human-requested; see review-and-merge.md)
+herdr-scrum item review start S-1 --agent claude
+herdr-scrum item review show S-1
+# The reviewer agent records its own verdict with the token from its brief:
+herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
+  --criteria-json '[{"index":1,"met":true,"note":"tested by hand"}]' --token <token>
+herdr-scrum item review cancel S-1
+
+# Follow-ups: what agents left for later (see review-and-merge.md)
+herdr-scrum follow-up list              # --all includes those you have dealt with
+herdr-scrum follow-up file 3            # put it into the Product Backlog
+herdr-scrum follow-up dismiss 4
+
+# Review -> Done finalization (when [finalize] is configured)
+herdr-scrum item move S-1 done          # starts the finalizer agent, item stays Review
+herdr-scrum item finalize show S-1
+herdr-scrum item move S-1 done --force  # skip merge/cleanup and accept immediately
+
+# Dependencies: S-2 waits for S-1
+herdr-scrum item depend S-2 --on S-1
+herdr-scrum item undepend S-2 --on S-1
+herdr-scrum item list --ready            # Ready items with no open blockers
+herdr-scrum item move S-2 in-progress --force   # override the guard
+
+# Bulk move (one transaction) and manual order within a priority group
+herdr-scrum item move --to ready --key S-1 --key S-2
+herdr-scrum item rank S-2 --top
+herdr-scrum item rank S-2 --after S-1
+
+# Filters: kind, label (repeatable), priority, full-text, limit
+herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+herdr-scrum item list --overdue
+
+# Due date and time tracking (dates are YYYY-MM-DD, time is minutes)
+herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
+herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
+herdr-scrum item edit S-1 --clear-due --clear-estimate --clear-spent
+
+# Copy or move an item to another board
+herdr-scrum item transfer S-1 --to-board other-project --copy
+herdr-scrum item transfer S-1 --to-board other-project
+
+# Soft archive hides an item without deleting its history
+herdr-scrum item archive S-1
+herdr-scrum item unarchive S-1
+herdr-scrum item list --include-archived
+
+# Edit fields, or open $EDITOR with no flags
+herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1 --external-ref github:owner/repo#123
+herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
+
+# Parent / subtask hierarchy (any item may be a parent)
+herdr-scrum item new "Add pagination" --parent S-3
+herdr-scrum item edit S-4 --parent S-3
+herdr-scrum item edit S-4 --clear-parent
+
+# Start a Ready item as a tab + agent (dry-run first)
+herdr-scrum item start S-1 --agent claude --dry-run
+herdr-scrum item start S-1 --agent claude
+# Start several items at once, one agent each
+herdr-scrum item start S-1 S-2 S-3
+# Native agent args go after `--`; repeat --agent-arg for more than one
+herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
+
+# Return a Review item for Rework: status, message to the agent and history in one
+herdr-scrum item rework S-1 "The retry has no test."
+herdr-scrum item rework S-1 --from-file -   # read the reason from stdin
+
+# Send a prompt to the item's linked agent
+herdr-scrum item prompt S-1 "Please add a regression test for the timeout."
+herdr-scrum item prompt S-1 --from-file review-notes.md
+# Also record the agent's recent terminal output as an event
+herdr-scrum item prompt S-1 "Run the full suite." --capture
+
+# Jump in Herdr to the agent working on an item, or to its tab or worktree
+herdr-scrum item focus S-1
+
+# Manual link / unlink
+herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
+herdr-scrum item unlink S-1
+
+# Sprints
+herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1" --capacity 20
+herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "next up" --capacity 20
+herdr-scrum sprint start --from-planned sprint-2
+herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "new goal" --capacity 16
+herdr-scrum sprint current      # also shows last velocity and the next planned sprint
+herdr-scrum sprint close --goal-met partial --goal-note "export slipped"
+herdr-scrum sprint cancel --reason "priorities changed"   # not counted in velocity
+
+# Preview, then create a sprint from a JSON plan written by an agent
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
+# Append new and reused backlog items to the active sprint
+herdr-scrum plan --from plan.json --mode append --dry-run --json
+herdr-scrum plan --from plan.json --mode append
+
+# List or show requirements documents saved from accepted plans
+herdr-scrum requirements list --json
+herdr-scrum requirements show sprint-2026-12-10
+
+# Standup report (Markdown, optional file)
+herdr-scrum standup
+herdr-scrum standup --since 48h --out standup.md
+herdr-scrum standup --json
+
+# Daily point snapshots and burndown (defaults to the active sprint)
+herdr-scrum report snapshot
+herdr-scrum report burndown
+herdr-scrum report burndown --sprint sprint-1 --format json --out burndown.json
+
+# Cumulative flow: item count per status per day
+herdr-scrum report cfd
+herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
+
+# Velocity, lead time and cycle time
+herdr-scrum report velocity --last 5
+herdr-scrum report cycle --format json
+herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
+herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
+
+# Retrospective (docs/retro/<sprint>.md) and tracked action items
+herdr-scrum retro write --draft      # the planner drafts the notes, you edit them
+herdr-scrum retro write --sprint sprint-1
+herdr-scrum retro write --sprint sprint-1 --force --edit
+herdr-scrum retro add-action --sprint sprint-1 "Keep PRs under 300 lines"
+herdr-scrum retro actions            # open improvements (--all for history)
+
+# Sprint Review: Increment summary (docs/review/<sprint>.md) + feedback items
+herdr-scrum sprint review --feedback "Export to CSV" --feedback "Faster search"
+herdr-scrum sprint review --sprint sprint-1 --print
+# The `standup` plugin action opens the same report in a popup.
+
+# Sync agent states and refresh workspace/pane badges
+herdr-scrum sync --json
+# Keep syncing without the TUI open; notify when an item needs you and capture output
+herdr-scrum sync --watch --interval 10s --notify --capture
+# Have launchd or systemd sync every board once a minute and run the Facilitator
+herdr-scrum watch install
+herdr-scrum watch status        # does it work, and when did it last run? (--json)
+herdr-scrum watch uninstall
+# The same for as long as this command runs
+herdr-scrum sync --watch --all-boards
+herdr-scrum badges
+
+# Export the board
+herdr-scrum export --format md
+herdr-scrum export --format json --out board.json
+herdr-scrum export --format csv --out board.csv
+herdr-scrum export --format html --out board.html
+herdr-scrum export --format json --include-events
+
+# Import backlog items
+herdr-scrum import markdown --from checklist.md --dry-run
+herdr-scrum import github --repo owner/name --label scrum --dry-run
+herdr-scrum import github --repo owner/name --label scrum
+
+# Write a versioned full-board backup (includes sprint and event history)
+herdr-scrum backup --out board-backup.json
+
+# Restore into a brand-new board (slug must not exist yet)
+herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root "$PWD"
+
+# Diagnostics and board metadata
+herdr-scrum boards                              # with sprint, progress and what waits for you
+herdr-scrum boards --archived
+herdr-scrum boards rename "我的新项目"          # or --board demo
+herdr-scrum boards archive demo                 # hide from repo auto-resolution
+herdr-scrum boards unarchive demo
+herdr-scrum doctor
+```
+
+## Items
+
+### New items and their sprint
+
+`item new` joins the active sprint by default (`--sprint auto`); use `--sprint backlog`
+to keep an item in the product backlog.
+
+### Move and order items
+
+The state machine is strict: `Ready → In Progress → Review → Done`.
+
+`item move --to STATUS --key KEY ...` moves several items in one SQLite transaction; an
+illegal transition rolls the whole batch back. `item rank` reorders inside the same
+status + priority group (`--top` or `--after KEY`), and the TUI `[` / `]` keys do the
+same, except in Done, which the board sorts by completion time.
+
+### Filter the list
+
+`item list` can filter by `--kind`, `--label` (repeatable, all must match),
+`--priority`, `--text` (key, title, description, acceptance, external ref, labels) and
+`--limit`.
+
+### Dependencies
+
+`item depend` records a static blocker relationship between two items. Moving an item to
+In Progress or starting it is refused while any blocker is not Done or Cancelled;
+`--force` overrides the guard in the CLI. You can still accept such an item;
+[Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you. `item
+list --ready` shows Ready items whose blockers are all finished. Self-dependencies,
+duplicate edges and cycles are rejected. This is separate from the runtime `Blocked`
+status: a dependency is a planning relationship, not an agent or human block. `item show`
+reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists both
+directions in the details panel, and refuses the `m` move to In Progress while a blocker
+is open.
+
+In the TUI, `a` does the same for the selected item. It lists the other items of the
+board with key, status and title: first what the item depends on already, then the
+unfinished ones. Type to filter by key or title, choose with ↑/↓ and press `Space` to
+add or remove the dependency; it is saved at once. A choice that would close a cycle is
+refused, and the list names the item that already waits for this one. `Ctrl-U` clears the
+filter, Enter or `Esc` closes the list.
+
+### Parents and subtasks
+
+Any item can be a parent for another (no extra `kind` is introduced).
+`item new --parent KEY` and `item edit --parent KEY` / `--clear-parent` set or
+clear the link; self-parenting and cycles are rejected. `item show --json`
+returns `"hierarchy": {"parent": "...", "children": [...]}`, and the TUI
+details panel lists `parent` / `children` for the selected item. Archiving a
+parent does not archive its children.
+
+### Archive
+
+`item archive` soft-archives an item: it stays in the database and its events
+remain, but it is hidden from lists, the board, standup and exports. Archiving
+also releases any managed Herdr tab/badges and clears the link, so an agent
+does not keep running unnoticed. Archiving an in-flight item (Ready, In
+Progress, Blocked or Review) prints a warning, because it leaves sprint
+accounting. `item unarchive` makes it visible again.
+Archived items are still returned by `item show`, included in `backup`, and
+excluded from `item list --ready`. Boards archive the same way: an archived
+board is skipped by repository auto-resolution (use `--board <slug>` or
+`boards unarchive` to reach it).
+
+### Move an item to another board
+
+`item transfer` copies or moves an item to another board. The new item starts
+in the target board's product backlog and keeps kind, title, description,
+acceptance, priority, points, labels, external ref, due date, estimate and
+time spent. Links, events, dependencies, hierarchy and sprint membership are
+**not** copied. `--copy` leaves the source visible; without it the source is
+archived (its history stays) and records a `moved_to_board` event. The target
+board must exist and must not be archived.
+
+### Due dates and time
+
+`--due` accepts `YYYY-MM-DD` and is rejected when it does not parse.
+`--estimate` / `--spent` are minutes; clear them with `--clear-due`,
+`--clear-estimate`, `--clear-spent`. `item show` prints all three. Overdue
+items are marked on TUI cards (`due YYYY-MM-DD · overdue`, yellow) and in the
+details panel; `item list --overdue` filters them on the CLI. Done and
+Cancelled items are not shown as overdue.
+
+## Export and import
+
+`export` renders the board as Markdown, JSON, CSV or HTML; `--out` writes a
+file. `--include-events` adds the event history to JSON exports.
+
+`import markdown` reads unchecked `- [ ]` / `* [ ]` bullets into backlog items. `import
+github` uses `gh issue list` (install `gh` and run `gh auth login`); open issues become
+tasks (labeled `bug` becomes a bug), keep their labels, store `github:owner/repo#N` in
+`external_ref`, and skip issues already imported by that ref. Issue bodies are treated
+as untrusted external text: they are stored in the description with a warning header and
+truncated at 8000 characters. Both importers support `--dry-run`, `--json`, `--sprint
+auto|current|backlog` and report imported keys, skipped refs and truncated bodies.
+
+## Backup and restore
+
+`backup` writes the versioned JSON backup format, including every sprint, its item
+events and the follow-ups; `--out` writes a file. `restore` inserts a backup into a
+fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`
+overrides the saved repository path, and `--dry-run` validates and prints counts without
+writing. Herdr workspace/pane/tab/agent links are **not** restored — run `item start`
+again after restoring.
+
+Automatic backups are written by `sync` (including `--watch`) and when the TUI
+starts, when `[backup] dir` is set and the interval has elapsed. Files are
+named `board-<slug>-<YYYYMMDD-HHMMSS>.json`, use the same format as `backup`,
+and the newest `keep` files are retained. The backup before a schema upgrade is a
+different one: see [Go back to an older version](updating.md#go-back-to-an-older-version).
+
+```toml
+[backup]
+dir = "/path/to/backups"   # omit to disable automatic backups
+interval_hours = 24        # 1..=720
+keep = 7                   # 1..=100
+```

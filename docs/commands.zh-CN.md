@@ -1,0 +1,270 @@
+# 命令
+
+[← README](../README.zh-CN.md) · [English](commands.md) | **简体中文**
+
+## 选择看板
+
+全局参数 `--board <slug|id>` 用于选择看板;省略时使用当前仓库的看板,首次使用时自动创建。`item list` 这类只读命令和 dry run 既不创建看板,也不创建数据库。
+
+- 仓库按路径区分。两个文件夹都叫 `api` 时,先建的看板 slug 是 `api`,后一个是 `api-2`。名字里没有 ASCII 字母和数字(例如全是中文)时,slug 依次是 `default`、`default-2`……,看板名称仍显示文件夹名。`herdr-scrum boards` 会列出所有看板和各自的进展,[在看板上按 `o`](board.zh-CN.md#所有看板) 也可以。
+- 仓库移动后,看板会跟过去,在新位置运行的第一个命令用一行提示说明;用 `--board` 或 `default_board` 选中该看板时也一样。它只认完全相同的文件夹名,所以改了名的文件夹会得到新看板。已归档的看板不会跟随。
+- `boards` 和 `doctor` 会标出目录已不存在的看板。
+
+在[配置](configuration.zh-CN.md)里设置 `default_board = "my-repo"` 后,不带 `--board` 的命令无论在哪里运行都使用这个看板。
+
+## 命令示例
+
+运行 `herdr-scrum --help` 查看完整命令列表。
+
+```bash
+# 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
+#       y 轮到你 · o 所有看板 · n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
+herdr-scrum board
+herdr-scrum --board demo board
+
+# 工作项
+herdr-scrum item new "Fix login timeout" --points 3
+herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
+herdr-scrum item list
+herdr-scrum item list --status review --json
+herdr-scrum item show S-1
+herdr-scrum item move S-1 ready
+herdr-scrum item move S-1 in-progress
+herdr-scrum item move S-1 review
+herdr-scrum item move S-1 review --summary "加了重试;测试通过"   # Completion Report
+herdr-scrum item move S-1 review --summary-file -   # 从标准输入读取总结
+herdr-scrum item move S-1 review --summary "..." --follow-up "超过 1 GB 的上传很慢"
+herdr-scrum item check S-1              # 在 Review 中运行完成定义的校验
+herdr-scrum item move S-1 done
+herdr-scrum item block S-1 --reason "need API key"
+herdr-scrum item unblock S-1
+
+# 独立 Agent 审核(由人发起;见 review-and-merge.zh-CN.md)
+herdr-scrum item review start S-1 --agent claude
+herdr-scrum item review show S-1
+# 审核 Agent 使用任务简报中的 token 回写结论:
+herdr-scrum item review finish S-1 --verdict approved --note "tests pass" \
+  --criteria-json '[{"index":1,"met":true,"note":"手动测过"}]' --token <token>
+herdr-scrum item review cancel S-1
+
+# 遗留事项:Agent 留待以后处理的内容(见 review-and-merge.zh-CN.md)
+herdr-scrum follow-up list              # --all 包含已处理的
+herdr-scrum follow-up file 3            # 转为 Product Backlog 里的工作项
+herdr-scrum follow-up dismiss 4
+
+# Review → Done 收尾(配置 [finalize] 时)
+herdr-scrum item move S-1 done          # 启动收尾 Agent,工作项仍在 Review
+herdr-scrum item finalize show S-1
+herdr-scrum item move S-1 done --force  # 跳过合并/清理,立即接受
+
+# 依赖:S-2 等待 S-1
+herdr-scrum item depend S-2 --on S-1
+herdr-scrum item undepend S-2 --on S-1
+herdr-scrum item list --ready            # 阻塞项都已完成、可开始的 Ready 项
+herdr-scrum item move S-2 in-progress --force   # 绕过依赖检查
+
+# 批量移动(单事务)与同一优先级组内的手动排序
+herdr-scrum item move --to ready --key S-1 --key S-2
+herdr-scrum item rank S-2 --top
+herdr-scrum item rank S-2 --after S-1
+
+# 过滤:类型、标签(可重复)、优先级、全文、数量上限
+herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+herdr-scrum item list --overdue
+
+# 截止日与时间跟踪(日期 YYYY-MM-DD,时间以分钟计)
+herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
+herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
+herdr-scrum item edit S-1 --clear-due --clear-estimate --clear-spent
+
+# 复制或移动到另一个看板
+herdr-scrum item transfer S-1 --to-board other-project --copy
+herdr-scrum item transfer S-1 --to-board other-project
+
+# 软归档:隐藏工作项但保留历史
+herdr-scrum item archive S-1
+herdr-scrum item unarchive S-1
+herdr-scrum item list --include-archived
+
+# 编辑字段;不带参数时打开 $EDITOR
+herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1 --external-ref github:owner/repo#123
+herdr-scrum item edit S-1          # 打开 $VISUAL / $EDITOR / vi
+
+# 父子 / 子任务层级(任意工作项都可作为父项)
+herdr-scrum item new "Add pagination" --parent S-3
+herdr-scrum item edit S-4 --parent S-3
+herdr-scrum item edit S-4 --clear-parent
+
+# 将 Ready 工作项作为标签页 + Agent 启动(先试运行)
+herdr-scrum item start S-1 --agent claude --dry-run
+herdr-scrum item start S-1 --agent claude
+# 同时启动多个工作项,每项一个 Agent
+herdr-scrum item start S-1 S-2 S-3
+# 原生的 Agent 参数放在 `--` 之后;多个参数请重复 --agent-arg
+herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
+
+# 把 Review 工作项退回返工(Rework):改状态、通知 Agent、写入历史一步完成
+herdr-scrum item rework S-1 "重试逻辑没有测试。"
+herdr-scrum item rework S-1 --from-file -   # 从标准输入读取原因
+
+# 向工作项已关联的 Agent 发送后续消息
+herdr-scrum item prompt S-1 "请为这个超时补一个回归测试。"
+herdr-scrum item prompt S-1 --from-file review-notes.md
+# 同时把 Agent 的最近终端输出记录为事件
+herdr-scrum item prompt S-1 "跑完整测试。" --capture
+
+# 在 Herdr 中跳到正在处理工作项的 Agent,或它的标签页、worktree
+herdr-scrum item focus S-1
+
+# 手动关联 / 取消关联
+herdr-scrum item link S-1 --workspace w1 --tab w1:t2 --pane w1:p2 --agent reviewer
+herdr-scrum item unlink S-1
+
+# 冲刺
+herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1" --capacity 20
+herdr-scrum sprint schedule --name sprint-2 --days 14 --goal "下一轮" --capacity 20
+herdr-scrum sprint start --from-planned sprint-2
+herdr-scrum sprint edit --name sprint-1-renamed --days 10 --goal "新目标" --capacity 16
+herdr-scrum sprint current      # 同时显示上次速率与下一个计划冲刺
+herdr-scrum sprint close --goal-met partial --goal-note "export slipped"
+herdr-scrum sprint cancel --reason "priorities changed"   # 不计入速率
+
+# 预览,然后根据 agent 写好的 JSON 计划创建冲刺
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md --dry-run --json
+herdr-scrum plan --from plan.json --doc docs/requirements/feature.md
+# 把新工作项和复用的 Backlog 项追加到活跃冲刺
+herdr-scrum plan --from plan.json --mode append --dry-run --json
+herdr-scrum plan --from plan.json --mode append
+
+# 列出或查看已接受计划保存的需求文档
+herdr-scrum requirements list --json
+herdr-scrum requirements show sprint-2026-12-10
+
+# 站会报告(Markdown,可选输出到文件)
+herdr-scrum standup
+herdr-scrum standup --since 48h --out standup.md
+herdr-scrum standup --json
+
+# 每日点数快照与燃尽图(默认使用活跃冲刺)
+herdr-scrum report snapshot
+herdr-scrum report burndown
+herdr-scrum report burndown --sprint sprint-1 --format json --out burndown.json
+
+# 累积流图:每日各状态的工作项数量
+herdr-scrum report cfd
+herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
+
+# 速率、前置时间与周期时间
+herdr-scrum report velocity --last 5
+herdr-scrum report cycle --format json
+herdr-scrum report aging --hours 48 --stale          # 停留太久的在途工作
+herdr-scrum report impediments --sprint sprint-1     # 每次阻塞的时段、原因和时长
+
+# 回顾(docs/retro/<冲刺名>.md)与可跟踪的行动项
+herdr-scrum retro write --draft      # 规划后端起草笔记,由你修改
+herdr-scrum retro write --sprint sprint-1
+herdr-scrum retro write --sprint sprint-1 --force --edit
+herdr-scrum retro add-action --sprint sprint-1 "PR 控制在 300 行以内"
+herdr-scrum retro actions            # 未完成的改进项(--all 包含历史)
+
+# 冲刺评审:增量说明(docs/review/<sprint>.md)+ 反馈入 Backlog
+herdr-scrum sprint review --feedback "导出 CSV" --feedback "搜索更快"
+herdr-scrum sprint review --sprint sprint-1 --print
+# `standup` 插件动作会在弹窗中打开同一份报告。
+
+# 同步 Agent 状态并刷新工作区/窗格徽章
+herdr-scrum sync --json
+# 不打开 TUI 也持续同步;轮到你处理时通知,并捕获输出
+herdr-scrum sync --watch --interval 10s --notify --capture
+# 由 launchd 或 systemd 每分钟同步一次所有看板,并运行 Facilitator
+herdr-scrum watch install
+herdr-scrum watch status        # 是否正常、上次什么时候运行(--json)
+herdr-scrum watch uninstall
+# 做同样的事,但只在这条命令运行期间有效
+herdr-scrum sync --watch --all-boards
+herdr-scrum badges
+
+# 导出看板
+herdr-scrum export --format md
+herdr-scrum export --format json --out board.json
+herdr-scrum export --format csv --out board.csv
+herdr-scrum export --format html --out board.html
+herdr-scrum export --format json --include-events
+
+# 导入 Backlog 工作项
+herdr-scrum import markdown --from checklist.md --dry-run
+herdr-scrum import github --repo owner/name --label scrum --dry-run
+herdr-scrum import github --repo owner/name --label scrum
+
+# 写入带版本号的完整看板备份(包含冲刺与事件历史)
+herdr-scrum backup --out board-backup.json
+
+# 恢复到全新的看板(slug 必须尚不存在)
+herdr-scrum restore --from board-backup.json --as-slug demo-restored --repo-root "$PWD"
+
+# 诊断与看板元数据
+herdr-scrum boards                              # 含冲刺、进度和轮到你的数量
+herdr-scrum boards --archived
+herdr-scrum boards rename "我的新项目"          # 或 --board demo
+herdr-scrum boards archive demo                 # 不再参与仓库自动解析
+herdr-scrum boards unarchive demo
+herdr-scrum doctor
+```
+
+## 工作项
+
+### 新工作项与冲刺
+
+`item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。
+
+### 移动与排序
+
+状态机是严格的:`Ready → In Progress → Review → Done`。
+
+`item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事,但 Done 列除外:看板按完成时间排列它。
+
+### 过滤列表
+
+`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
+
+### 依赖
+
+`item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。`item list --ready` 列出阻塞项都已完成、可以开始的 Ready 项。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
+
+在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
+
+### 父项与子项
+
+任意工作项都可以作为另一个工作项的父项(不新增 `kind`)。`item new --parent KEY` 与 `item edit --parent KEY` / `--clear-parent` 设置或清除关联;自引用与循环会被拒绝。`item show --json` 返回 `"hierarchy": {"parent": "...", "children": [...]}`,TUI 详情面板会列出所选工作项的 `parent` / `children`。归档父项不会连带归档子项。
+
+### 归档
+
+`item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。
+
+### 转移到另一个看板
+
+`item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、标签、外部引用、截止日、估时与实际耗时。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
+
+### 截止日与时间
+
+`--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。TUI 卡片用黄色标记逾期(`due YYYY-MM-DD · overdue`),详情面板也会显示;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
+
+## 导出与导入
+
+`export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。
+
+`import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
+
+## 备份与恢复
+
+`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件和遗留事项;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
+
+配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。升级 schema 之前的备份是另一种,见[退回旧版本](updating.zh-CN.md#退回旧版本)。
+
+```toml
+[backup]
+dir = "/path/to/backups"   # 省略则关闭自动备份
+interval_hours = 24        # 1..=720
+keep = 7                   # 1..=100
+```

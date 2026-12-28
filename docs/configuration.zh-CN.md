@@ -1,0 +1,117 @@
+# 配置
+
+[← README](../README.zh-CN.md) · [English](configuration.md) | **简体中文**
+
+## 配置文件
+
+设置写在 `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml` 里;设置了 `HERDR_PLUGIN_CONFIG_DIR` 时,在它指定的目录里。`herdr-scrum doctor` 会打印这个目录。文件还不存在时,自己新建一个。没有写的设置使用默认值。
+
+- 只要有一个名称不认识或有别的错误,整个文件就无效。命令会给出警告,并且全部使用默认值;已经打开的看板保留原来的设置。`doctor` 会说明错在哪里。
+- 命令每次运行都会读取配置文件。`[ui]` 里的 `theme`、`locale`、`mouse`、`refresh_secs`、`columns` 和 `details` 只在打开看板时读取,其余设置在每次刷新时重新读取。
+
+## 全部设置
+
+| 设置 | 用途 | 详见 |
+|---|---|---|
+| `default_board` | 命令不带 `--board` 时使用的看板 | [选择看板](commands.zh-CN.md#选择看板) |
+| `default_sprint_days` | 新冲刺的长度,1 到 31 天(默认 14) | |
+| `default_agent_kind`、`[agent_args]` | 启动哪种 Agent,带什么参数 | [Agent 类型与参数](working-with-agents.zh-CN.md#agent-类型与参数) |
+| `workspace_mode` | Agent 在哪里工作:`shared`、`per-item` 或 `worktree` | [工作区模式](working-with-agents.zh-CN.md#工作区模式) |
+| `agent_language` | 任务简报和 Agent 回复的语言 | [语言](working-with-agents.zh-CN.md#语言) |
+| `[start]` `prompt_template`、`prompt_template_file` | 自己的任务简报模板 | [任务简报](working-with-agents.zh-CN.md#任务简报) |
+| `[worktree]` `base_branch` | 工作项从哪个分支开始、合并回哪里 | [基础分支](working-with-agents.zh-CN.md#基础分支) |
+| `[worktree]` `setup`、`setup_timeout_secs` | 怎样准备 worktree | [准备 worktree](working-with-agents.zh-CN.md#准备-worktree) |
+| `[review]` `agent` | 默认的审核者 | [Agent 审核](review-and-merge.zh-CN.md#agent-审核) |
+| `[review]` `auto`、`max_rework` | 自动校验、审核和返工 | [自动审核](review-and-merge.zh-CN.md#自动审核automatic-review) |
+| `[review]` `auto_done` | 自动接受 | [自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance) |
+| `[finalize]` `agent`、`merge_args` | 接受之后的测试、合并和清理 | [接受与合并](review-and-merge.zh-CN.md#接受与合并) |
+| `[dod]` `items`、`enforce`、`timeout_secs` | 每个 Done 工作项必须满足什么 | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |
+| `[dor]` `require_acceptance`、`require_points`、`require_description`、`require_dependencies_done`、`max_points`、`enforce` | 每个 Ready 工作项必须具备什么 | [就绪定义](sprints.zh-CN.md#就绪定义definition-of-ready与-backlog-细化) |
+| `[sprint]` `auto_close`、`forecast_sprints` | 冲刺怎样结束,以及预测 | [时间盒、范围与流动](sprints.zh-CN.md#时间盒范围与流动) |
+| `[sprint_planner]` `skills` | 规划器采用的工作流 | [需求工作流技能](sprints.zh-CN.md#需求工作流技能) |
+| `[sprint_planner]` `backend`、`command`、`args`、`timeout_secs` | 规划器运行什么命令 | [规划后端](sprints.zh-CN.md#规划后端) |
+| `[sprint_review]` `tag`、`tag_prefix` | 关闭冲刺时打 Git tag | [Sprint Review](sprints.zh-CN.md#sprint-review) |
+| `[wip_limits]` `in_progress`、`review` | 在途工作超过多少时警告 | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
+| `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
+| `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
+| `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |
+| `[ui]` `diff_command` | 按 `D` 时运行什么 | [查看改动](review-and-merge.zh-CN.md#查看改动) |
+| `[ui]` `theme`、`locale`、`columns`、`details`、`mouse`、`refresh_secs` | 看板在屏幕上的样子 | [看板的外观](#看板的外观) |
+| `[keys]` | 看板的按键 | [按键](#按键) |
+| `[boards.<slug>]` | 只用于一个看板的设置 | [单个看板的设置](#单个看板的设置) |
+
+## 单个看板的设置
+
+所有看板共用一个配置文件,但各仓库的分支和习惯不同。`[boards.<slug>]` 只修改一个看板的设置(`herdr-scrum boards` 会列出 slug):
+
+```toml
+[boards.my-repo]
+workspace_mode = "worktree"
+
+[boards.my-repo.worktree]
+base_branch = "develop"
+setup = "pnpm install"
+
+[boards.my-repo.review]
+agent = "codex"
+
+[boards.my-repo.finalize]
+agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
+```
+
+- `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。
+- 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`worktree` 里写 `setup = ""` 会关闭 setup,`base_branch = ""` 表示启动工作项时主检出所在的分支。
+- `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
+- 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
+
+## 看板的外观
+
+```toml
+[ui]
+refresh_secs = 10   # 1..=300
+mouse = true
+theme = "default"   # 随终端背景;或 "dark"、"light"、"mono"
+locale = "en"       # 或 "zh"
+columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
+details = false     # true:打开看板就显示详情面板
+diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
+```
+
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。[`details`](board.zh-CN.md#详情)、[`mouse` 和 `refresh_secs`](board.zh-CN.md#鼠标撤销与刷新) 在看板一页说明。
+
+### 配色
+
+`[ui] theme` 设置 TUI 的配色:
+
+| 取值 | 配色 |
+|---|---|
+| `"default"` | Tokyo Night,按终端的背景使用深色或浅色 |
+| `"dark"` | 固定使用深色 |
+| `"light"` | 固定使用浅色 |
+| `"mono"` | 只用终端自己定义的颜色 |
+
+使用 `default` 时,看板在打开时向终端查询一次背景色;在 Herdr 窗格里,由 Herdr 转告你的终端的回答。约十分之一秒内没有回答就使用深色。如果浅色终端里因此显示成深色(例如连接较慢),请设置 `"light"`。更换终端背景后,重新打开看板才会生效。未知名称按 `default` 处理。
+
+### 语言
+
+`[ui] locale = "zh"` 会本地化 TUI 界面:标题栏、卡片、详情(包括看板自己写进历史的备注)、页脚、帮助、表单、所有弹窗(包括站会、冲刺评审和回顾)、规划器自带的提示,以及看板自己的所有状态消息,包括启动、审核、返工和验收被拒绝的原因。你和 Agent 写的内容保持原样。消息里引用的来自 store、service、Git 和 Herdr 的其他详细错误与警告仍为英文,和 CLI 一致;CLI 输出和写入 `docs/` 的文档也保持英文,便于 agent 解析。未知语言回退到英文。
+
+## 按键
+
+`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`follow_ups`、`boards`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+
+```toml
+[keys]
+your_turn = "y"
+boards = "o"
+follow_ups = "O"
+new_item = "n"
+move = "m"
+start = "s"
+review = "v"
+done = "d"
+filter = "/"
+reload = "r"
+help = "?"
+quit = "q"
+```
